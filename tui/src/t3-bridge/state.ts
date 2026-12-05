@@ -1,3 +1,5 @@
+export * as CommandOutputState from "@t3tools/client-runtime/state/command-output";
+export * as ContextWindowState from "@t3tools/client-runtime/state/context-window";
 export * as ComposerDispatchState from "@t3tools/client-runtime/state/composer-dispatch";
 export * as ConnectionsState from "@t3tools/client-runtime/state/connections";
 export * as FilesystemState from "@t3tools/client-runtime/state/filesystem";
@@ -12,6 +14,7 @@ export * as ProviderInstanceDisplayState from "@t3tools/client-runtime/state/pro
 export * as PullRequestsState from "@t3tools/client-runtime/state/pull-requests";
 export * as RuntimeState from "@t3tools/client-runtime/state/runtime";
 export * as ServerState from "@t3tools/client-runtime/state/server";
+export * as SessionState from "@t3tools/client-runtime/state/session";
 export * as SharedSettingsState from "@t3tools/client-runtime/state/shared-settings";
 export * as ShellState from "@t3tools/client-runtime/state/shell";
 export * as TerminalState from "@t3tools/client-runtime/state/terminal";
@@ -26,5 +29,14 @@ export * as ThreadStatusState from "@t3tools/client-runtime/state/thread-status"
 export * as ThreadSubagentsState from "@t3tools/client-runtime/state/thread-subagents";
 export * as ThreadWorkflowsState from "@t3tools/client-runtime/state/thread-workflows";
 export * as ThreadsState from "@t3tools/client-runtime/state/threads";
+export * as SubagentDisplayState from "@t3tools/client-runtime/state/subagent-display";
+export * as ThreadInboxState from "@t3tools/client-runtime/state/thread-inbox";
+export * as ThreadListEnvironmentsState from "@t3tools/client-runtime/state/thread-list-environments";
+export * as ThreadOrderState from "@t3tools/client-runtime/state/thread-order";
+export * as ThreadOrderHoldState from "@t3tools/client-runtime/state/thread-order-hold";
+export * as ThreadRequestsState from "@t3tools/client-runtime/state/thread-requests";
+export * as ThreadVisitsState from "@t3tools/client-runtime/state/thread-visits";
+export * as UsageAccessState from "@t3tools/client-runtime/state/usage-access";
+export * as UsageProgressState from "@t3tools/client-runtime/state/usage-progress";
 export * as UsageState from "@t3tools/client-runtime/state/usage";
 export * as VcsState from "@t3tools/client-runtime/state/vcs";

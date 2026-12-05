@@ -1,6 +1,9 @@
 import type { Frame, Line, Rect, Styles } from "tui";
 import type {
   ClientSettings,
+  ModelSelection,
+  OrchestrationV2ThreadProjection,
+  ResolvedKeybindingsConfig,
   ServerConfig,
   T3State,
   T3WorkLog,
@@ -150,6 +153,26 @@ export interface ComposerExecutionState {
   readonly interactionMode: ComposerInteractionMode;
 }
 
+export interface TuiEnvironmentSummary {
+  readonly environmentId: string;
+  readonly label?: string;
+  readonly phase: ConnectionPhase;
+  readonly serverConfig?: ServerConfig | null;
+  readonly errorMessage?: string;
+}
+
+export interface CreateThreadOptionsInput {
+  readonly projectId: string;
+  readonly environmentId?: string;
+  readonly title?: string;
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: ComposerRuntimeMode;
+  readonly interactionMode?: ComposerInteractionMode;
+  readonly branch?: string | null;
+  readonly worktreePath?: string | null;
+  readonly initialPrompt?: string;
+}
+
 export interface TuiAppState {
   readonly connection: {
     readonly phase: ConnectionPhase;
@@ -178,6 +201,24 @@ export interface TuiAppState {
   readonly serverConfig?: ServerConfig | null;
   readonly clientSettings?: ClientSettings;
   readonly composerControls?: ComposerExecutionState;
+  /** Every enabled environment in the live catalog; unlike `connection`, this is not collapsed to the first one. */
+  readonly environments?: readonly TuiEnvironmentSummary[];
+  /** Exact upstream project rows from `projects.projectsAtom`. */
+  readonly rawProjects?: readonly T3State.ModelsState.EnvironmentProject[];
+  /** Exact upstream navigation shell rows from `threads.navigationThreadShellsAtom`. */
+  readonly rawThreadShells?: readonly T3State.ModelsState.EnvironmentThreadShell[];
+  /** Exact raw orchestration projection for the active thread. */
+  readonly activeThreadProjection?: OrchestrationV2ThreadProjection | null;
+  readonly activeQueueWorkflow?: T3State.ThreadWorkflowsState.ThreadQueueWorkflowState | null;
+  readonly activeRunStop?: T3State.ThreadExecutionState.RunStopPresentation | null;
+  readonly activeTurnSubagents?: T3State.ThreadSubagentsState.ThreadTurnSubagents | null;
+  readonly activeContextWindow?: T3State.ContextWindowState.ContextWindowSnapshot | null;
+  readonly resolvedKeybindings?: ResolvedKeybindingsConfig;
+  readonly activeVcsStatus?: unknown;
+  readonly pullRequestEntries?: readonly unknown[];
+  readonly issueEntries?: readonly unknown[];
+  readonly usageSummary?: unknown;
+  readonly terminalSessions?: readonly unknown[];
   readonly sidebarVisible: boolean;
   readonly sidebarWidth?: number;
   readonly diffDrawerVisible: boolean;
@@ -221,6 +262,19 @@ export interface TuiAppActions {
   setInteractionMode?(mode: ComposerInteractionMode): void;
   setRuntimeMode?(mode: ComposerRuntimeMode): void;
   setEffort?(effort: string): void;
+  snoozeThread?(threadId: string, snoozedUntil: string): void;
+  unsnoozeThread?(threadId: string): void;
+  renameThread?(threadId: string, title: string): void;
+  markThreadUnread?(threadId: string): void;
+  reorderPinnedThread?(threadId: string, orderKey: string): void;
+  reorderActiveThread?(threadId: string, orderKey: string): void;
+  createThreadWithOptions?(input: CreateThreadOptionsInput): void;
+  promoteQueuedRun?(runId: string): void;
+  cancelQueuedRun?(runId: string): void;
+  updateClientSettings?(patch: Record<string, unknown>): void;
+  updateServerSettings?(patch: Record<string, unknown>, environmentId?: string): void;
+  upsertKeybinding?(rule: unknown, environmentId?: string): void;
+  removeKeybinding?(command: string, environmentId?: string): void;
   searchWorkspaceFiles?(query: string): void;
 }
 

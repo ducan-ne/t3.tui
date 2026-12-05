@@ -7,11 +7,12 @@ import type {
   WorkspaceViewKind,
 } from "../ui/types.ts";
 
-export interface TuiStore {
+export interface TuiStore<LiveServices = unknown> {
   readonly registry: AtomRegistry.AtomRegistry;
   getState(): TuiAppState;
   subscribe(listener: () => void): () => void;
   readonly actions: TuiAppActions;
+  readonly liveServices?: LiveServices;
   dispose(): void;
 }
 

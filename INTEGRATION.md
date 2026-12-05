@@ -78,6 +78,12 @@ bun run t3:remote local
 | `@t3tools/shared/paletteSearch` | `tui/src/t3-bridge/shared.ts` | Command palette ranking & search |
 | `@t3tools/shared/path` | `tui/src/t3-bridge/shared.ts` | Workspace path normalization helpers |
 | `@t3tools/shared/threadPullRequests` | `tui/src/t3-bridge/shared.ts` | Thread pull-request correlation helpers |
+| `@t3tools/shared/git` | `tui/src/t3-bridge/shared.ts` | Shared git/VCS helpers |
+| `@t3tools/shared/projectScripts` | `tui/src/t3-bridge/shared.ts` | Project action/script helpers |
+| `@t3tools/shared/pullRequestComposerTrigger` | `tui/src/t3-bridge/shared.ts` | Composer pull-request trigger helpers |
+| `@t3tools/shared/searchRanking` | `tui/src/t3-bridge/shared.ts` | Search ranking primitives |
+| `@t3tools/shared/terminalLabels` | `tui/src/t3-bridge/shared.ts` | Terminal tab/session labels |
+| `@t3tools/shared/threadSearch` | `tui/src/t3-bridge/shared.ts` | Thread search helpers |
 
 ### `@t3tools/client-runtime`
 | Subpath | Bridge File | Purpose |
@@ -115,6 +121,18 @@ bun run t3:remote local
 | `@t3tools/client-runtime/state/thread-subagents` | `tui/src/t3-bridge/state.ts` | Subagent turn activity tracking |
 | `@t3tools/client-runtime/state/pull-requests` | `tui/src/t3-bridge/state.ts` | Pull request lists, checks, diffs, actions |
 | `@t3tools/client-runtime/state/issues` | `tui/src/t3-bridge/state.ts` | Issue tracker lists & details |
+| `@t3tools/client-runtime/state/command-output` | `tui/src/t3-bridge/state.ts` | Command output streaming state |
+| `@t3tools/client-runtime/state/context-window` | `tui/src/t3-bridge/state.ts` | Latest context-window/token-usage snapshots |
+| `@t3tools/client-runtime/state/session` | `tui/src/t3-bridge/state.ts` | Per-environment session preparation/config atoms |
+| `@t3tools/client-runtime/state/subagent-display` | `tui/src/t3-bridge/state.ts` | Subagent display state |
+| `@t3tools/client-runtime/state/thread-inbox` | `tui/src/t3-bridge/state.ts` | Thread inbox presentation state |
+| `@t3tools/client-runtime/state/thread-list-environments` | `tui/src/t3-bridge/state.ts` | Thread-list environment grouping state |
+| `@t3tools/client-runtime/state/thread-order` | `tui/src/t3-bridge/state.ts` | Thread ordering state |
+| `@t3tools/client-runtime/state/thread-order-hold` | `tui/src/t3-bridge/state.ts` | Drag/reorder hold state |
+| `@t3tools/client-runtime/state/thread-requests` | `tui/src/t3-bridge/state.ts` | Pending thread request state |
+| `@t3tools/client-runtime/state/thread-visits` | `tui/src/t3-bridge/state.ts` | Upstream visit watermark/throttle tracker |
+| `@t3tools/client-runtime/state/usage-access` | `tui/src/t3-bridge/state.ts` | Usage entitlement/access state |
+| `@t3tools/client-runtime/state/usage-progress` | `tui/src/t3-bridge/state.ts` | Usage progress presentation state |
 | `@t3tools/client-runtime/state/usage` | `tui/src/t3-bridge/state.ts` | Token & cost usage summaries |
 | `@t3tools/client-runtime/state/project-grouping` | `tui/src/t3-bridge/state.ts` | Project grouping rules |
 | `@t3tools/client-runtime/state/provider-instance-display` | `tui/src/t3-bridge/state.ts` | Provider display metadata |
@@ -128,6 +146,21 @@ bun run t3:remote local
 | `@t3tools/client-runtime/user-message` | `tui/src/t3-bridge/workLog.ts` | User message presentation |
 | `@t3tools/client-runtime/worktree-setup` | `tui/src/t3-bridge/workLog.ts` | Worktree setup presentation |
 | `@t3tools/client-runtime/diff-count` | `tui/src/t3-bridge/workLog.ts` | Diff addition/deletion counts |
+| `@t3tools/client-runtime/composer-model-mentions` | `tui/src/t3-bridge/features.ts` | Composer model mention helpers (`T3Features`) |
+| `@t3tools/client-runtime/composerThreadItems` | `tui/src/t3-bridge/features.ts` | Composer thread item helpers (`T3Features`) |
+| `@t3tools/client-runtime/providerSkills` | `tui/src/t3-bridge/features.ts` | Provider skill discovery/presentation (`T3Features`) |
+| `@t3tools/client-runtime/model-search` | `tui/src/t3-bridge/features.ts` | Model search/ranking helpers (`T3Features`) |
+| `@t3tools/client-runtime/workflows` | `tui/src/t3-bridge/features.ts` | Workflow definitions/runs helpers (`T3Features`) |
+| `@t3tools/client-runtime/pull-request-list` | `tui/src/t3-bridge/features.ts` | Pull-request list presentation (`T3Features`) |
+| `@t3tools/client-runtime/pull-request-checks` | `tui/src/t3-bridge/features.ts` | Pull-request checks presentation (`T3Features`) |
+| `@t3tools/client-runtime/issue-list` | `tui/src/t3-bridge/features.ts` | Issue list presentation (`T3Features`) |
+| `@t3tools/client-runtime/issue-presentation` | `tui/src/t3-bridge/features.ts` | Issue presentation helpers (`T3Features`) |
+
+## Wave 3A live-state foundation
+
+- `createLiveTuiStore` now constructs and exposes the real per-environment atom factories on `store.liveServices` (`server`, `projects`, thread shell/state/detail/commands, orchestration, filesystem, terminal, pull requests, issues, and VCS). Server keybindings are no longer omitted, so `serverConfig.keybindings` arrives live.
+- `TuiAppState` carries additive faithful upstream slots (`environments`, `rawProjects`, `rawThreadShells`, active projection/queue/run-stop/subagents/context-window, keybindings, VCS, pull-request/issue/usage/terminal slots) without replacing the existing terminal projections.
+- `saveClientSettingsOverride` atomically writes only the TUI-owned override at `~/.t3/tui/client-settings.json` (`0o600`, temp-file rename) and validates the exact merged settings before replacing the last good file.
 
 ---
 

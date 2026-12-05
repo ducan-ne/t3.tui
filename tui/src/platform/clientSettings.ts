@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { dirname, join } from "node:path";
 
 import * as Schema from "effect/Schema";
 
@@ -78,6 +78,62 @@ export function loadClientSettings(env: NodeJS.ProcessEnv = process.env): Client
       errors,
     };
   }
+}
+
+export function saveClientSettingsOverride(
+  patch: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): ClientSettingsLoadResult {
+  const desktopPath = resolveDesktopClientSettingsPath(env);
+  const overridePath = join(resolveTuiConfigDir(env), "client-settings.json");
+  const desktop = readJsonObject(desktopPath);
+  const currentOverride = readJsonObject(overridePath);
+  const nextOverride = mergeJson(currentOverride.value ?? {}, patch);
+
+  let merged: unknown = DEFAULT_CLIENT_SETTINGS;
+  if (desktop.value !== undefined) merged = mergeJson(merged, desktop.value);
+  merged = mergeJson(merged, nextOverride);
+  try {
+    decodeSettings(merged);
+  } catch (error) {
+    const result = loadClientSettings(env);
+    return {
+      ...result,
+      errors: [
+        ...result.errors,
+        `client settings override rejected: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+    };
+  }
+
+  try {
+    mkdirSync(dirname(overridePath), { recursive: true, mode: 0o700 });
+    const temporaryPath = `${overridePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(temporaryPath, `${JSON.stringify(nextOverride, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    try {
+      chmodSync(temporaryPath, 0o600);
+      renameSync(temporaryPath, overridePath);
+    } catch (error) {
+      try {
+        unlinkSync(temporaryPath);
+      } catch {
+      }
+      throw error;
+    }
+  } catch (error) {
+    const result = loadClientSettings(env);
+    return {
+      ...result,
+      errors: [
+        ...result.errors,
+        `client settings override write failed: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+    };
+  }
+  return loadClientSettings(env);
 }
 
 /** Watches both settings files and re-reads the merged document. Best-effort: missing files are ignored. */
