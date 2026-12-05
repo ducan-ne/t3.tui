@@ -127,7 +127,7 @@ bun run t3:remote local
 | `@pierre/diffs` | Patch parsing (`@pierre/diffs/utils/parsePatchFiles`, `getFiletypeFromFileName`) | Uses `t3/patches/@pierre__diffs@1.7.0-beta.4.patch`; zero WASM |
 | `rolldown` | Bundles `tui/src/main.ts` → single ESM `tui/dist/main.mjs` | Single-file output (`codeSplitting: false`) ready for Porffor |
 | `porf` (`porffor`) | Ahead-of-time JS→C→native compiler (`bun run build:porf`) | Emits single ~11 MB native binary (`tui/dist/t3-tui`), ~70 ms full startup; uses pure-TS `NodeNetWebSocket` polyfill over `node:net`/`node:tls`/`node:crypto` |
-| `rune-highlights` (planned native C-ABI) | Syntax highlighting behind `HighlightBackend` (`tui/src/diff/highlighter.ts`) | No regex fallback tokenizer and no WASM (`@pierre/highlights` removed); clean plain-code default until Rust `rune-highlights` staticlib is linked |
+| `rune-highlights` (native Rust C-ABI) | 80-language syntax highlighting (`native/rune-highlights-ffi/` + `tui/src/diff/runeBackend.ts`) | Built via `bun run build:highlights` (`librune_highlights_ffi.dylib`, 819 KB); loaded over `bun:ffi` (Bun) and `node:ffi` (Porffor native); zero WASM, zero regex fallback |
 
 ---
 

@@ -339,6 +339,25 @@ function statusStyle(styles: T3Styles, status: ThreadActivityStatus): number {
   return styles.status[status] ?? styles.muted;
 }
 
+function toolKindLabel(kind: string): string {
+  switch (kind) {
+    case "hammer":
+    case "wrench":
+      return "tool";
+    case "command":
+    case "terminal":
+      return "$";
+    case "agent":
+      return "agent";
+    case "warning":
+      return "warn";
+    case "zap":
+      return "run";
+    default:
+      return kind;
+  }
+}
+
 function appendToolLines(
   out: Line[],
   metadata: ToolRowMetadata[],
@@ -366,7 +385,7 @@ function appendToolLines(
   out.push([
     { text: `${marker} ${chevron} `, style: selected && focused ? styles.accent : styles.toolBorder },
     { text: icon, style: iconStyle },
-    { text: ` ${tool.kind}`, style: styles.toolKind },
+    { text: ` ${toolKindLabel(tool.kind)}`, style: styles.toolKind },
     { text: ` · ${title}`, style: styles.toolTitle },
   ]);
 
@@ -544,6 +563,7 @@ export function renderThreadView(
   if (rect.columns < 4 || rect.rows < 4) return;
   const focused =
     frame.focused.startsWith("composer") ||
+    frame.focused.startsWith("t3-composer") ||
     frame.focused.startsWith("transcript") ||
     frame.focused.startsWith("t3-tool-cards") ||
     frame.focused.startsWith("t3-thread-copy") ||

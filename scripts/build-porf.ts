@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { execFileSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dir, "..");
 const tuiDir = join(rootDir, "tui");
@@ -59,3 +59,17 @@ try {
 
 const sizeMb = (statSync(outputPath).size / (1024 * 1024)).toFixed(2);
 console.log(`✓ Native binary ready: ${outputPath} (${sizeMb} MB)`);
+
+const highlightDistDir = join(rootDir, "native", "rune-highlights-ffi", "dist");
+for (const libName of [
+  "librune_highlights_ffi.dylib",
+  "librune_highlights_ffi.so",
+  "rune_highlights_ffi.dll",
+]) {
+  const source = join(highlightDistDir, libName);
+  if (existsSync(source)) {
+    const dest = join(dirname(outputPath), libName);
+    copyFileSync(source, dest);
+    console.log(`✓ Co-located native highlighter: ${dest}`);
+  }
+}

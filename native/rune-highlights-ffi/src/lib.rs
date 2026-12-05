@@ -1,0 +1,425 @@
+use rune_highlights::{Highlighter, Lang, Token};
+use std::fmt::Write as _;
+use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+use std::slice;
+use std::str;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TokenStyle {
+    fg: Option<&'static str>,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+impl TokenStyle {
+    const PLAIN: TokenStyle = TokenStyle { fg: None, bold: false, italic: false, underline: false };
+}
+
+const fn style(fg: &'static str) -> TokenStyle {
+    TokenStyle { fg: Some(fg), bold: false, italic: false, underline: false }
+}
+
+const fn styled(fg: &'static str, bold: bool, italic: bool, underline: bool) -> TokenStyle {
+    TokenStyle { fg: Some(fg), bold, italic, underline }
+}
+
+/// A dark terminal palette in the spirit of GitHub Dark, keyed by the Zed capture
+/// names emitted by `rune-highlights`.
+fn style_for(token: Token) -> TokenStyle {
+    let name = token.name();
+    match name {
+        "attribute" | "attribute.jsx" => style("#79c0ff"),
+        "boolean" | "constant" | "constant.builtin" => style("#79c0ff"),
+        "comment" | "comment.doc" => styled("#8b949e", false, true, false),
+        "constructor" => style("#ffa657"),
+        "diff.minus" => style("#ffa198"),
+        "diff.plus" => style("#7ee787"),
+        "embedded" => style("#d2a8ff"),
+        "emphasis" => styled("#c9d1d9", false, true, false),
+        "emphasis.strong" => styled("#c9d1d9", true, false, false),
+        "function" | "function.definition" | "function.method" => style("#d2a8ff"),
+        "label" => style("#79c0ff"),
+        "namespace" => style("#ffa657"),
+        "number" => style("#79c0ff"),
+        "operator" => style("#ff7b72"),
+        "predictive" | "hint" => styled("#8b949e", false, true, false),
+        "preproc" => style("#ff7b72"),
+        "primary" => style("#79c0ff"),
+        "property" | "property.json_key" => style("#79c0ff"),
+        "punctuation" | "punctuation.bracket" | "punctuation.bracket.html" | "punctuation.bracket.jsx"
+        | "punctuation.delimiter" | "punctuation.delimiter.html" | "punctuation.delimiter.jsx"
+        | "punctuation.list_marker" | "punctuation.markup" | "punctuation.special" => style("#8b949e"),
+        "selector" | "selector.class" | "selector.id" | "selector.pseudo" => style("#7ee787"),
+        "string" => style("#a5d6ff"),
+        "string.escape" | "string.regex" | "string.special" | "string.special.symbol" => style("#79c0ff"),
+        "tag" | "tag.doctype" | "tag.jsx" | "tag.component.jsx" => style("#7ee787"),
+        "text.literal" => style("#a5d6ff"),
+        "title" => styled("#d2a8ff", true, false, false),
+        "type" | "type.builtin" | "type.class" | "type.jsdoc" => style("#ffa657"),
+        "variable.parameter" => styled("#c9d1d9", false, true, false),
+        "variable.special" | "variable.jsdoc" => style("#79c0ff"),
+        "enum" | "variant" => style("#ffa657"),
+        "keyword.jsdoc" => styled("#ff7b72", false, true, false),
+        "link_text" => styled("#a5d6ff", false, false, true),
+        "link_uri" => styled("#79c0ff", false, false, true),
+        _ if name.starts_with("keyword") => style("#ff7b72"),
+        _ => TokenStyle::PLAIN,
+    }
+}
+
+fn normalize_line_endings(input: &str) -> String {
+    if !input.contains('\r') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if c <= '\u{1f}' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn push_token_json(out: &mut String, text: &str, token_style: Option<TokenStyle>) {
+    if text.is_empty() {
+        return;
+    }
+    out.push_str("{\"text\":");
+    push_json_string(out, text);
+    if let Some(token_style) = token_style {
+        if let Some(fg) = token_style.fg {
+            out.push_str(",\"fg\":");
+            push_json_string(out, fg);
+        }
+        if token_style.bold {
+            out.push_str(",\"bold\":true");
+        }
+        if token_style.italic {
+            out.push_str(",\"italic\":true");
+        }
+        if token_style.underline {
+            out.push_str(",\"underline\":true");
+        }
+    }
+    out.push('}');
+}
+
+fn push_line_json(
+    out: &mut String,
+    src: &str,
+    line_start: usize,
+    line_end: usize,
+    runs: &[(Range<usize>, Token)],
+    next_run: &mut usize,
+) {
+    while *next_run < runs.len() && runs[*next_run].0.end <= line_start {
+        *next_run += 1;
+    }
+
+    out.push('[');
+    let mut cursor = line_start;
+    let mut first = true;
+    let mut consumed_until = *next_run;
+    let mut run_index = *next_run;
+
+    while run_index < runs.len() {
+        let (range, token) = &runs[run_index];
+        if range.start >= line_end {
+            break;
+        }
+
+        let end = range.end.min(line_end);
+        let start = range.start.max(line_start).max(cursor);
+        if start > cursor {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            push_token_json(out, &src[cursor..start], None);
+        }
+        if end > start {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            push_token_json(out, &src[start..end], Some(style_for(*token)));
+            cursor = cursor.max(end);
+        }
+
+        if range.end > line_end {
+            break;
+        }
+        consumed_until = run_index + 1;
+        run_index += 1;
+    }
+
+    if cursor < line_end {
+        if !first {
+            out.push(',');
+        }
+        push_token_json(out, &src[cursor..line_end], None);
+    }
+    out.push(']');
+    *next_run = consumed_until;
+}
+
+fn serialize_lines(src: &str, runs: &[(Range<usize>, Token)]) -> String {
+    let mut out = String::with_capacity(src.len() + runs.len() * 40 + 2);
+    out.push('[');
+    let mut line_start = 0usize;
+    let mut line_number = 0usize;
+    let mut next_run = 0usize;
+
+    loop {
+        let line_end = src[line_start..].find('\n').map_or(src.len(), |offset| line_start + offset);
+        if line_number > 0 {
+            out.push(',');
+        }
+        push_line_json(&mut out, src, line_start, line_end, runs, &mut next_run);
+        if line_end == src.len() {
+            break;
+        }
+        line_start = line_end + 1;
+        line_number += 1;
+    }
+
+    out.push(']');
+    out
+}
+
+fn tokenize_json(code: &str, lang_name: &str) -> Option<String> {
+    let lang = Lang::from_name(lang_name)?;
+    let normalized = normalize_line_endings(code);
+    if lang == Lang::PLAIN {
+        return Some(serialize_lines(&normalized, &[]));
+    }
+    let mut highlighter = Highlighter::new();
+    let runs = highlighter.highlight(lang, &normalized);
+    Some(serialize_lines(&normalized, &runs))
+}
+
+/// Reads a raw UTF-8 slice for immediate use. The returned borrow must not outlive the call site.
+unsafe fn utf8_from_raw<'a>(data: *const u8, len: usize) -> Option<&'a str> {
+    if len == 0 {
+        return Some("");
+    }
+    if data.is_null() {
+        return None;
+    }
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    str::from_utf8(bytes).ok()
+}
+
+/// Returns 1 when `rune-highlights` has a lexer for the language name or alias, otherwise 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_hl_supports_lang(lang_ptr: *const u8, lang_len: usize) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(lang) = (unsafe { utf8_from_raw(lang_ptr, lang_len) }) else {
+            return 0;
+        };
+        if Lang::from_name(lang).is_some() { 1 } else { 0 }
+    }))
+    .unwrap_or(0)
+}
+
+/// Tokenizes UTF-8 source into UTF-8 JSON encoded HighlightedTokenSpan[][].
+///
+/// The returned buffer is owned by the caller and must be released exactly once with
+/// `t3_hl_free(ptr, len)`, where `len` is the value written to `out_len` by this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_hl_tokenize_json(
+    code_ptr: *const u8,
+    code_len: usize,
+    lang_ptr: *const u8,
+    lang_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() {
+            return None;
+        }
+        let code = unsafe { utf8_from_raw(code_ptr, code_len) }?;
+        let lang = unsafe { utf8_from_raw(lang_ptr, lang_len) }?;
+        let json = tokenize_json(code, lang)?;
+        let boxed = json.into_bytes().into_boxed_slice();
+        let len = boxed.len();
+        let out = Box::into_raw(boxed) as *mut u8;
+        unsafe { *out_len = len };
+        Some(out)
+    }));
+
+    match result {
+        Ok(Some(out)) => out,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Frees a buffer returned by `t3_hl_tokenize_json`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_hl_free(data: *mut u8, len: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() || len == 0 {
+            return;
+        }
+        unsafe {
+            drop(Box::from_raw(ptr::slice_from_raw_parts_mut(data, len)));
+        }
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    fn line_texts(value: &Value) -> Vec<String> {
+        value
+            .as_array()
+            .expect("token lines are an array")
+            .iter()
+            .map(|line| {
+                line.as_array()
+                    .expect("line is an array")
+                    .iter()
+                    .map(|token| token["text"].as_str().expect("token text is a string"))
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    fn colors(value: &Value) -> BTreeSet<String> {
+        value
+            .as_array()
+            .expect("token lines are an array")
+            .iter()
+            .flat_map(|line| line.as_array().expect("line is an array").iter())
+            .filter_map(|token| token["fg"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn assert_real_multicolor_tokens(lang: &str, code: &str) {
+        let json = tokenize_json(code, lang).unwrap_or_else(|| panic!("{lang} should tokenize"));
+        let value: Value = serde_json::from_str(&json).expect("token JSON is valid");
+        let expected_lines: Vec<String> = code.split('\n').map(str::to_owned).collect();
+        assert_eq!(line_texts(&value), expected_lines, "{lang} preserves every line");
+        let colors = colors(&value);
+        assert!(colors.len() >= 2, "{lang} should use multiple colors, got {colors:?} from {json}");
+        assert!(
+            colors.iter().all(|color| {
+                color.len() == 7
+                    && color.starts_with('#')
+                    && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            }),
+            "{lang} colors are #rrggbb: {colors:?}"
+        );
+    }
+
+    #[test]
+    fn tokenizes_typescript_rust_json_and_bash_with_real_colors() {
+        assert_real_multicolor_tokens(
+            "typescript",
+            "const answer: number = 42;\nexport default answer;",
+        );
+        assert_real_multicolor_tokens(
+            "rust",
+            "fn main() {\n    let msg = \"hi\";\n    println!(\"{msg}\");\n}",
+        );
+        assert_real_multicolor_tokens("json", "{\n  \"name\": \"t3\",\n  \"enabled\": true\n}");
+        assert_real_multicolor_tokens(
+            "bash",
+            "#!/usr/bin/env bash\nname=\"world\"\necho \"$name\"",
+        );
+    }
+
+    #[test]
+    fn unsupported_language_returns_none() {
+        assert_eq!(tokenize_json("x = 1", "not-a-real-language"), None);
+    }
+
+    #[test]
+    fn crlf_input_is_normalized_to_lines() {
+        let json = tokenize_json("const x = 1;\r\n// done\r\n", "ts").unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(line_texts(&value), vec!["const x = 1;", "// done", ""]);
+    }
+
+    #[test]
+    fn c_abi_round_trips_json_and_frees_it() {
+        let code = "const x: number = 1;";
+        let lang = "typescript";
+        let mut out_len = 0usize;
+        let out = unsafe {
+            t3_hl_tokenize_json(code.as_ptr(), code.len(), lang.as_ptr(), lang.len(), &mut out_len)
+        };
+        assert!(!out.is_null());
+        assert!(out_len > 0);
+        let json_bytes = unsafe { slice::from_raw_parts(out, out_len) };
+        let json = str::from_utf8(json_bytes).unwrap();
+        let value: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(line_texts(&value), vec![code]);
+        unsafe { t3_hl_free(out, out_len) };
+    }
+
+    #[test]
+    fn c_abi_reports_support_and_null_for_unsupported() {
+        let supported = "TypeScript";
+        let unsupported = "not-a-real-language";
+        assert_eq!(unsafe { t3_hl_supports_lang(supported.as_ptr(), supported.len()) }, 1);
+        assert_eq!(unsafe { t3_hl_supports_lang(unsupported.as_ptr(), unsupported.len()) }, 0);
+
+        let code = "x";
+        let mut out_len = 0usize;
+        let out = unsafe {
+            t3_hl_tokenize_json(
+                code.as_ptr(),
+                code.len(),
+                unsupported.as_ptr(),
+                unsupported.len(),
+                &mut out_len,
+            )
+        };
+        assert!(out.is_null());
+    }
+
+    #[test]
+    fn c_abi_rejects_null_input_without_crashing() {
+        assert_eq!(unsafe { t3_hl_supports_lang(ptr::null(), 4) }, 0);
+        let lang = "rust";
+        let mut out_len = 0usize;
+        let out = unsafe {
+            t3_hl_tokenize_json(ptr::null(), 4, lang.as_ptr(), lang.len(), &mut out_len)
+        };
+        assert!(out.is_null());
+        unsafe { t3_hl_free(ptr::null_mut(), 0) };
+    }
+}

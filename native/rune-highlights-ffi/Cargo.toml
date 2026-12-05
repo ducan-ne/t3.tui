@@ -1,0 +1,19 @@
+[package]
+name = "rune-highlights-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND Apache-2.0"
+description = "C ABI adapter for anomalyco/rune's native rune-highlights crate"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+rune-highlights = { git = "https://github.com/anomalyco/rune.git", branch = "dev" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = true
+opt-level = 3

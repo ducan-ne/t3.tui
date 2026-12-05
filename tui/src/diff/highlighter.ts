@@ -60,21 +60,22 @@ function normalizeHex(color: string | undefined): `#${string}` | undefined {
   return undefined;
 }
 
-function plainLines(code: string, styles: Styles, defaultColor: `#${string}`): Line[] {
-  const style = styles.style({ fg: defaultColor });
+function plainLines(code: string, styles: Styles, defaultColor?: `#${string}`): Line[] {
+  const style = defaultColor ? styles.style({ fg: defaultColor }) : styles.style({});
   return code.replace(/\r\n?/g, "\n").split("\n").map((row) => (row.length > 0 ? [{ text: row, style }] : []));
 }
 
 function compileTokenLines(
   tokenLines: readonly (readonly HighlightedTokenSpan[])[],
   styles: Styles,
-  defaultColor: `#${string}`,
+  defaultColor?: `#${string}`,
 ): Line[] {
   return tokenLines.map((tokens) => {
     const line: Line = [];
     for (const token of tokens) {
       if (token.text.length === 0) continue;
-      const input: StyleInput = { fg: normalizeHex(token.fg) ?? defaultColor };
+      const fg = normalizeHex(token.fg) ?? defaultColor;
+      const input: StyleInput = fg ? { fg } : {};
       if (token.bold) input.bold = true;
       if (token.italic) input.italic = true;
       if (token.underline) input.underline = true;
@@ -91,7 +92,7 @@ function compileTokenLines(
  * Plain code highlighter with zero regex guessing.
  * Used when no native syntax highlighter backend is installed or for unsupported languages.
  */
-export function createPlainHighlighter(defaultColor: `#${string}` = DEFAULT_CODE_COLOR): SyntaxHighlighter {
+export function createPlainHighlighter(defaultColor?: `#${string}`): SyntaxHighlighter {
   return {
     highlightCodeToLines(code: string, _lang: string | undefined, styles: Styles): Line[] {
       return plainLines(code, styles, defaultColor);
@@ -105,7 +106,7 @@ export function createPlainHighlighter(defaultColor: `#${string}` = DEFAULT_CODE
  */
 export function createCachedHighlighter(options: CachedHighlighterOptions = {}): CachedHighlighter {
   const backend = options.backend ?? null;
-  const defaultColor = options.defaultColor ?? DEFAULT_CODE_COLOR;
+  const defaultColor = options.defaultColor;
   const maxEntries = Math.max(1, options.maxCacheEntries ?? 512);
   const cache = new Map<string, Line[]>();
   let hits = 0;

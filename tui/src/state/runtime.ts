@@ -126,19 +126,28 @@ function toTuiConnectionPhase(
   return hasEnvironment ? "connecting" : "discovering";
 }
 
-function statusOfThread(thread: {
-  readonly runtime?: { readonly status?: string } | null;
-  readonly hasPendingApprovals?: boolean;
-  readonly hasPendingUserInput?: boolean;
-  readonly settledAt?: unknown;
-  readonly failedAt?: unknown;
-}): ThreadActivityStatus {
-  if (thread.hasPendingApprovals === true) return "waiting_approval";
-  if (thread.hasPendingUserInput === true) return "waiting_input";
-  if (thread.failedAt != null || thread.runtime?.status === "failed") return "error";
-  if (thread.runtime?.status != null && thread.runtime.status !== "idle") return "working";
-  if (thread.settledAt != null) return "settled";
-  return "idle";
+function statusOfThread(
+  thread: T3State.ThreadStatusState.ThreadListRowStatusInput & {
+    readonly settledAt?: unknown;
+  },
+): ThreadActivityStatus {
+  const status = T3State.ThreadStatusState.resolveThreadListRowStatus(thread);
+  switch (status) {
+    case "approval":
+      return "waiting_approval";
+    case "input":
+    case "request":
+      return "waiting_input";
+    case "failed":
+    case "limited":
+      return "error";
+    case "working":
+    case "preparing":
+    case "waiting":
+      return "working";
+    default:
+      return thread.settledAt != null ? "settled" : "idle";
+  }
 }
 
 function feedMessages(feed: ReadonlyArray<T3WorkLog.ThreadFeed.ThreadFeedEntry>): readonly ThreadFeedMessage[] {

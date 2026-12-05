@@ -8,9 +8,10 @@ import {
   type Filter,
   type Frame,
   Input,
+  type Key,
   type Line,
   Listbox,
-  paint,
+  type PrimitiveContext,
   type Rect,
   type RootProps,
   ScrollArea,
@@ -41,6 +42,23 @@ const ModalFilterState = definePrimitive({
   state: (): FilterMemory => ({ filter: createFilter(), signature: "" }),
   api: () => ({}),
   slots: (_slot, Root) => ({ Root }),
+});
+
+interface ModalShortcutTrapProps extends RootProps {
+  onKey: (key: Key) => boolean;
+}
+
+const ModalShortcutTrap = definePrimitive({
+  name: "t3-modal-shortcut-trap",
+  state: (_context: PrimitiveContext<ModalShortcutTrapProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Trap = slot("trap", {
+      trap: true,
+      keys: (key, part) => part.props.onKey(key),
+    });
+    return { Root, Trap };
+  },
 });
 
 function filterRecords<T>(
@@ -85,6 +103,13 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       detail: "connection, models, display, keybindings",
       closeModal: false,
       run: () => actions.setModal({ kind: "settings" }),
+    },
+    {
+      value: "command:connect",
+      label: "Open connect",
+      detail: "server connection status",
+      closeModal: false,
+      run: () => actions.setModal({ kind: "connect" }),
     },
     {
       value: "command:toggle-sidebar",
@@ -153,7 +178,6 @@ export function renderCommandPalette(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  paint(frame, frame.rect, styles.modalScrim);
   ModalFilterState.Root(frame, { id: "t3-command-palette-state" }, (memory) => {
     Dialog.Root(
       frame,
@@ -171,6 +195,23 @@ export function renderCommandPalette(
         const height = Math.max(10, Math.min(22, frame.rect.rows - 4));
         const rect = center(frame.rect, width, height);
         Dialog.Content(dialog, rect, () => {
+          ModalShortcutTrap.Root(
+            frame,
+            {
+              id: "t3-command-palette-trap",
+              onKey: (key) => {
+                if (
+                  key.name === "escape" ||
+                  (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
+                ) {
+                  closeModal(actions);
+                  return true;
+                }
+                return false;
+              },
+            },
+            (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+          );
           let visibleActions: CommandPaletteAction[] = [];
           const executeFirst = () => executePaletteAction(visibleActions[0], actions);
           Input.Root(
@@ -424,7 +465,6 @@ export function renderSettingsDialog(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  paint(frame, frame.rect, styles.modalScrim);
   Dialog.Root(
     frame,
     {
@@ -443,6 +483,23 @@ export function renderSettingsDialog(
         Math.max(14, Math.min(25, frame.rect.rows - 4)),
       );
       Dialog.Content(dialog, rect, () => {
+        ModalShortcutTrap.Root(
+          frame,
+          {
+            id: "t3-settings-trap",
+            onKey: (key) => {
+              if (
+                key.name === "escape" ||
+                ((key.ctrl || key.alt) && key.name === "char" && key.text === ",")
+              ) {
+                closeModal(actions);
+                return true;
+              }
+              return false;
+            },
+          },
+          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+        );
         Tabs.Root(
           frame,
           { id: "t3-settings-tabs", label: "Settings tabs", items: [...SETTINGS_TABS] },
@@ -474,7 +531,6 @@ export function renderConnectDialog(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  paint(frame, frame.rect, styles.modalScrim);
   Dialog.Root(
     frame,
     {
@@ -646,7 +702,6 @@ export function renderDiffModal(
   styles: T3Styles,
   options: T3AppRenderOptions = {},
 ): void {
-  paint(frame, frame.rect, styles.modalScrim);
   const filePath = state.modal.kind === "diff" ? state.modal.filePath : undefined;
   Dialog.Root(
     frame,

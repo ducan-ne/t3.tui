@@ -80,7 +80,14 @@ export function resolveAppLayout(rect: Rect, state: TuiAppState): T3AppLayout {
 
   let diff = EMPTY_RECT;
   if (diffMode === "pane") {
-    const width = clamp(Math.floor(rect.columns * 0.32), 38, 54);
+    const wantsSplit = state.settings.diffLayout === "split";
+    const maxWidth = wantsSplit
+      ? Math.max(54, Math.min(110, rest.columns - 40))
+      : 54;
+    const desired = wantsSplit
+      ? Math.max(102, Math.floor(rect.columns * 0.56))
+      : Math.floor(rect.columns * 0.32);
+    const width = clamp(desired, 38, Math.max(38, maxWidth));
     const parts = split2(rest, "columns", [-1, width], 1);
     rest = parts[0];
     diff = parts[1];

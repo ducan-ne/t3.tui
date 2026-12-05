@@ -1,32 +1,11 @@
 import { defaultTheme, type Frame, type Theme } from "tui";
-import { T3Shared } from "../t3-bridge/index.ts";
 import type { ThreadActivityStatus } from "./types.ts";
 
-const palette = T3Shared.ThemePalettes.T3_CODE_DARK_THEME_COLORS;
-type HexColor = `#${string}`;
-const hex = (value: string): HexColor => value as HexColor;
-
-export const T3_COLORS = {
-  canvas: hex(palette.canvas),
-  surface: hex(palette.surface),
-  surfaceRaised: hex(palette.surfaceRaised),
-  text: hex(palette.text),
-  muted: hex(palette.textMuted),
-  border: hex(palette.border),
-  borderFocused: hex(palette.focus),
-  accent: hex(palette.accent),
-  accentBright: hex(palette.updateForeground),
-  success: "#3fb950",
-  warning: hex(palette.warningForeground),
-  error: hex(palette.errorForeground),
-  addition: "#3fb950",
-  deletion: "#ff6467",
-  cyan: "#56d4dd",
-  selectionBg: hex(palette.sidebarRowActive),
-  hoverBg: hex(palette.sidebarRowHover),
-  scrim: "#050505",
-} as const;
-
+/**
+ * Terminal-adaptive theme following `vercel-labs/tui`'s `defaultTheme` philosophy:
+ * uses the terminal's own ANSI palette and default background (`bg: undefined`) so the
+ * interface stays crisp on BOTH light and dark terminals with zero checkerboard artifacts.
+ */
 export interface T3Styles {
   background: number;
   header: number;
@@ -68,17 +47,17 @@ export interface T3Styles {
 export function createT3Theme(): Theme {
   return {
     ...defaultTheme,
-    primary: { fg: T3_COLORS.accentBright, bold: true },
-    success: { fg: T3_COLORS.success },
-    destructive: { fg: T3_COLORS.error },
-    muted: { fg: T3_COLORS.muted },
-    highlight: { fg: T3_COLORS.text, bg: T3_COLORS.selectionBg },
-    selected: { fg: T3_COLORS.accentBright, bold: true },
-    code: { fg: hex(palette.codeForeground), bg: hex(palette.codeBackground) },
-    link: { fg: T3_COLORS.cyan, underline: true },
-    heading: { fg: T3_COLORS.text, bold: true },
-    border: { fg: T3_COLORS.border },
-    match: { fg: T3_COLORS.warning, bold: true },
+    primary: { fg: 4, bold: true },
+    success: { fg: 2, bold: true },
+    destructive: { fg: 1, bold: true },
+    muted: { dim: true },
+    highlight: { inverse: true },
+    selected: { fg: 4, bold: true },
+    code: { fg: 6 },
+    link: { fg: 4, underline: true },
+    heading: { bold: true },
+    border: { dim: true },
+    match: { fg: 3, bold: true, underline: true },
   };
 }
 
@@ -94,52 +73,52 @@ export function ensureT3Theme(frame: Frame): Theme {
 export function createT3Styles(frame: Frame): T3Styles {
   const style = frame.styles.style;
   return {
-    background: style({ fg: T3_COLORS.text, bg: T3_COLORS.canvas }),
-    header: style({ fg: hex(palette.toolbarForeground), bg: hex(palette.toolbar) }),
-    headerAccent: style({ fg: T3_COLORS.accentBright, bg: hex(palette.toolbar), bold: true }),
-    headerMuted: style({ fg: T3_COLORS.muted, bg: hex(palette.toolbar) }),
-    pane: style({ fg: T3_COLORS.text, bg: T3_COLORS.canvas }),
-    paneBorder: style({ fg: T3_COLORS.border }),
-    paneBorderFocused: style({ fg: T3_COLORS.borderFocused }),
-    paneTitle: style({ fg: T3_COLORS.muted, bold: true }),
-    text: style({ fg: T3_COLORS.text }),
-    muted: style({ fg: T3_COLORS.muted }),
-    subtle: style({ fg: T3_COLORS.muted, dim: true }),
-    accent: style({ fg: T3_COLORS.accentBright, bold: true }),
-    selected: style({ fg: T3_COLORS.text, bg: T3_COLORS.selectionBg }),
-    sidebarSelected: style({ fg: T3_COLORS.text, bg: T3_COLORS.selectionBg }),
-    sidebarActive: style({ fg: T3_COLORS.accentBright, bold: true }),
-    sidebarProject: style({ fg: T3_COLORS.text, bold: true }),
-    sidebarMatch: style({ fg: T3_COLORS.warning, bold: true }),
-    userRole: style({ fg: T3_COLORS.accentBright, bold: true }),
-    assistantRole: style({ fg: "#bc8cff", bold: true }),
-    systemRole: style({ fg: T3_COLORS.muted, bold: true }),
-    toolBorder: style({ fg: T3_COLORS.border }),
-    toolTitle: style({ fg: T3_COLORS.text, bold: true }),
-    toolKind: style({ fg: T3_COLORS.cyan }),
-    toolSummary: style({ fg: T3_COLORS.muted }),
-    toolDetail: style({ fg: hex(palette.codeForeground), bg: hex(palette.codeBackground) }),
-    diffAddition: style({ fg: T3_COLORS.addition }),
-    diffDeletion: style({ fg: T3_COLORS.deletion }),
-    diffHunk: style({ fg: T3_COLORS.cyan }),
-    modalScrim: style({ bg: T3_COLORS.scrim, dim: true }),
-    modalFrame: style({ fg: T3_COLORS.text, bg: T3_COLORS.surface }),
-    modalTitle: style({ fg: T3_COLORS.text, bg: T3_COLORS.surface, bold: true }),
-    approval: style({ fg: T3_COLORS.warning, bold: true }),
-    inputPrompt: style({ fg: T3_COLORS.cyan, bold: true }),
+    background: style({}),
+    header: style({}),
+    headerAccent: style({ fg: 4, bold: true }),
+    headerMuted: style({ dim: true }),
+    pane: style({}),
+    paneBorder: style({ dim: true }),
+    paneBorderFocused: style({ fg: 4 }),
+    paneTitle: style({ dim: true, bold: true }),
+    text: style({}),
+    muted: style({ dim: true }),
+    subtle: style({ dim: true }),
+    accent: style({ fg: 4, bold: true }),
+    selected: style({ inverse: true }),
+    sidebarSelected: style({ inverse: true }),
+    sidebarActive: style({ fg: 4, bold: true }),
+    sidebarProject: style({ bold: true }),
+    sidebarMatch: style({ fg: 3, bold: true, underline: true }),
+    userRole: style({ fg: 4, bold: true }),
+    assistantRole: style({ fg: 5, bold: true }),
+    systemRole: style({ dim: true, bold: true }),
+    toolBorder: style({ dim: true }),
+    toolTitle: style({ bold: true }),
+    toolKind: style({ fg: 6 }),
+    toolSummary: style({ dim: true }),
+    toolDetail: style({ dim: true }),
+    diffAddition: style({ fg: 2 }),
+    diffDeletion: style({ fg: 1 }),
+    diffHunk: style({ fg: 6 }),
+    modalScrim: style({ dim: true }),
+    modalFrame: style({}),
+    modalTitle: style({ bold: true }),
+    approval: style({ fg: 3, bold: true }),
+    inputPrompt: style({ fg: 6, bold: true }),
     status: {
-      idle: style({ fg: T3_COLORS.muted }),
-      working: style({ fg: T3_COLORS.accentBright }),
-      waiting_approval: style({ fg: T3_COLORS.warning, bold: true }),
-      waiting_input: style({ fg: T3_COLORS.cyan, bold: true }),
-      error: style({ fg: T3_COLORS.error, bold: true }),
-      settled: style({ fg: T3_COLORS.success }),
+      idle: style({ dim: true }),
+      working: style({ fg: 4 }),
+      waiting_approval: style({ fg: 3, bold: true }),
+      waiting_input: style({ fg: 6, bold: true }),
+      error: style({ fg: 1, bold: true }),
+      settled: style({ fg: 2 }),
     },
     connection: {
-      connected: style({ fg: T3_COLORS.success }),
-      pending: style({ fg: T3_COLORS.warning }),
-      error: style({ fg: T3_COLORS.error }),
-      offline: style({ fg: T3_COLORS.muted }),
+      connected: style({ fg: 2, bold: true }),
+      pending: style({ fg: 3 }),
+      error: style({ fg: 1, bold: true }),
+      offline: style({ dim: true }),
     },
   };
 }

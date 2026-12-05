@@ -17,6 +17,7 @@ import {
   DiffView,
   createCachedHighlighter,
   createHighlightedMarkdown,
+  createRuneHighlightBackend,
   type CachedHighlighter,
   type HighlightBackend,
   type HighlightedMarkdown,
@@ -169,8 +170,9 @@ function buildComposerSuggestions(state: TuiAppState): readonly T3ComposerAutoco
         item.value.toLowerCase().includes(query) ||
         (item.label?.toLowerCase().includes(query) ?? false),
     );
-    // If the user already typed an exact, unique slash command (e.g. "/diff"), let Enter execute it directly.
-    if (matches.length === 1 && matches[0]?.value.toLowerCase() === query) {
+    // If the user already typed an exact local slash command (e.g. "/diff" or "/connect"),
+    // suppress autocomplete so Enter executes it immediately even when another command contains it.
+    if (LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query)) {
       return [];
     }
     return matches;
@@ -272,7 +274,13 @@ export function createIntegratedRenderOptions(
 ): T3AppRenderOptions {
   const draftStore = config.draftStore ?? new ComposerDraftStore();
   const highlighter =
-    config.highlighter ?? createCachedHighlighter({ backend: config.highlightBackend ?? null });
+    config.highlighter ??
+    createCachedHighlighter({
+      backend:
+        config.highlightBackend === undefined
+          ? createRuneHighlightBackend()
+          : config.highlightBackend,
+    });
   const markdownCache = new WeakMap<Styles, WeakMap<Theme, HighlightedMarkdown>>();
   let lastThreadKey: string | null = null;
 
@@ -338,8 +346,20 @@ export function createIntegratedRenderOptions(
           submitShortcut: config.submitShortcut ?? "enter",
           suggestions: buildComposerSuggestions(state),
           maxAutocompleteRows: 5,
-          onValueChange: (value) => {
-            draftStore.setText(threadKey, value);
+          onValueChange: (value, details) => {
+            const cause =
+              details.reason === "paste"
+                ? "paste"
+                : details.reason === "deletion"
+                  ? "delete"
+                  : details.reason === "autocomplete"
+                    ? "autocomplete"
+                    : "typing";
+            draftStore.editCurrent(
+              threadKey,
+              { text: value, cursor: value.length, selectionAnchor: null },
+              { cause },
+            );
             actions.updateComposerDraft(value);
           },
           onSubmit: (value) => {
