@@ -1,98 +1,62 @@
-# T3 Code behavior parity matrix
+# T3 Code terminal parity status
 
-This matrix maps behavior covered by T3 Code Desktop/Web tests in `t3/apps/web/src/components/` to the integrated terminal implementation in `tui/src/` and the headless E2E parity suite in `tui/test/parity/`.
+This document records behavior parity between T3 Code Desktop and the terminal UI in `tui/src/`, verified by the headless integration suites in `tui/test/`. The suites mount the real shell (`renderT3App`, `createIntegratedRenderOptions`, and `createGlobalKeyHandler` from `tui/src/app.ts`) through `createTestApp` and assert observable behavior: rendered frames, focus, scroll movement, dispatched actions, and persisted settings.
 
-The parity suite mounts the real four-track integration surface: `renderT3App` + `createIntegratedRenderOptions` + `createGlobalKeyHandler` from `tui/src/app.ts`, driven through `vercel-labs/tui`'s `createTestApp`. The reusable stateful fixture harness is `tui/test/parity/harness.ts`; it includes multiple projects, all six thread statuses, streaming markdown/code, tool cards, pending prompts, realistic multi-file unified patches, models, and settings.
+Verification command:
 
-## Verification status
-
-Last verified on 2026-12-05:
-
-```bash
-bun run typecheck
-bun test tui/test/parity
+```sh
+bun run typecheck && bun run test && bun run build
 ```
 
-Result: typecheck clean; **43 passing active E2E tests, 5 skipped bug/parity repros, 0 failures** (245 assertions).
+## Sidebar inbox and boring project mode
 
-## Behavior matrix
+The sidebar derives its model from upstream `T3State` thread-list logic in `tui/src/state/sidebarProjection.ts`. With `boringSidebarEnabled: false` it renders the inbox sections Pinned, Active, Working, Snoozed, and Settled, using upstream partition precedence, the working-exit grace tracker, and settled pagination of ten initial rows plus twenty-five per page. Pressing `g` with the sidebar focused switches to boring project mode, groups threads under logical repository projects, and persists the preference through `updateClientSettings`. Subagent and delegated children hidden upstream are hidden here. Coverage: `tui/test/ui/sidebarInboxParity.test.ts`, journey 1 of `tui/test/wave3Integration.test.ts`.
 
-| T3 Code Desktop/Web behavior and reference suite | `t3.tui` implementation | Parity coverage | Status |
-| --- | --- | --- | --- |
-| Sidebar project folders and ordered thread grouping (`Sidebar.logic.test.ts`, `groupSidebarThreadsByProject`) | `tui/src/ui/sidebar.ts` flattens project rows followed by their threads | `sidebar.parity.test.ts` verifies project grouping, row order, counts, and project/thread hierarchy | Verified |
-| Thread activity indicators (`Sidebar.logic.test.ts`, `ThreadStatusIndicators.test.ts`) | `statusGlyph` in `tui/src/ui/theme.ts`; rows in `sidebar.ts` | Same test verifies terminal glyphs for `idle`, `working`, `waiting_approval`, `waiting_input`, `error`, and `settled` | Verified; pills are represented as terminal glyphs |
-| Sidebar mouse selection | `SidebarList` item press handling in `sidebar.ts` | Mouse-click test switches project/thread and focuses the sidebar list | Verified |
-| Sidebar keyboard navigation and Enter selection | `createListNavigation` + typeahead in `sidebar.ts` | Keyboard test navigates rows and selects with Enter | Verified |
-| Sidebar `/` filter, match highlighting, Enter chooses first match | `Input` + `createFilter` + `drawMatches` in `sidebar.ts` | Filter test checks focus, narrowed rows, bold match highlight, first-result selection, and focus return | Verified for contiguous substring filtering; web fuzzy ranking is broader (see adaptations) |
-| New thread affordance (`n` and Ctrl+N) | `n` in `sidebar.ts`; Ctrl+N in `createGlobalKeyHandler` | Test covers both sidebar `n` and global Ctrl+N from composer focus | Verified; Ctrl+N remains list-navigation when the sidebar list itself is focused |
-| Narrow terminal sidebar behavior and Ctrl+B | `resolveAppLayout` overlay mode in `tui/src/ui/layout.ts`; Ctrl+B global shortcut | Responsive test resizes below the breakpoint and toggles visibility with Ctrl+B | Verified; terminal adaptation uses an overlay rather than web/desktop panel collapse animation |
-| Command palette open, query, action list, Esc close (`CommandPalette.logic.test.ts`) | `renderCommandPalette` in `tui/src/ui/modals.ts`; Ctrl+K in `createGlobalKeyHandler` | Palette test verifies Ctrl+K open, command/project/thread rows, Esc close, and composer focus fallback | Verified for open/Esc close; Ctrl+K close has a skipped bug repro |
-| Command palette fuzzy filtering and execution | `filterRecords` in `modals.ts` | Tests execute sidebar toggle, diff toggle, settings, reconnect, project switch, and thread switch | Verified for contiguous substring filtering; full ranked fuzzy parity is a gap |
-| Open settings from palette | `command:settings` action | Palette test opens Settings without transiently closing to `none` | Verified |
-| Open connection dialog from palette | No dedicated action in `buildCommandPaletteActions` | Skipped repro in `commandPalette.parity.test.ts` | **Gap/bug** |
-| Composer submit and optimistic user message (`ChatView.logic.test.ts`, `composerSubmission.test.ts`) | `T3Composer` wiring in `createIntegratedRenderOptions`; harness mirrors dispatch append/clear | Submit test checks Enter dispatch, draft clearing, and transcript append | Verified at UI-action level; provider input-size validation is outside the current TUI state model |
-| Multiline composer growth and Shift+Enter | `T3Composer` newline handling + dynamic `composerRows` in `app.ts` | Test checks Shift+Enter newline, adjacent visible rows, and multiline Enter submission | Verified |
-| Composer undo/redo (`composer-undo-grouping` blueprint) | `ComposerUndoHistory` inside `T3Composer` | Ctrl+Z / Ctrl+Shift+Z test | Verified for same-thread interactive editing |
-| Per-thread composer drafts (`resolveThreadSwitchTimeline` / draft preservation behavior) | `ComposerDraftStore` + integrated thread-key restore in `app.ts` | Test types distinct drafts, switches away/back with mouse, and verifies restoration | Text preservation verified; cursor/selection/undo persistence has a skipped bug repro |
-| Slash autocomplete `/set` + Tab + Enter | `buildComposerSuggestions` + `T3Composer` autocomplete trap | Autocomplete test completes `/settings ` and opens Settings | Verified |
-| `@file` autocomplete | Current implementation completes paths from `diffFiles` | Test completes `@src/example.ts ` and submits it in a message | Verified for the TUI's current diff-file-backed source; workspace-wide file search parity is not yet present |
-| `#thread` autocomplete | Threads from sidebar state are offered as references | Test completes `#thread-approval ` | Verified |
-| Exact local slash commands | `tryHandleLocalSlashCommand` in `app.ts` | `/diff`, `/settings`, `/sidebar`, `/model gpt-5.3`, and `/clear` test; `/connect` completion workaround test | Mostly verified; direct single-Enter `/connect` has a skipped bug repro |
-| Streaming assistant markdown and fenced code (`MessagesTimeline.logic.test.ts`) | `createHighlightedMarkdown` integration and transcript renderer | Test verifies streaming label/cursor, markdown, code lines, and final stream update | Verified |
-| Tool card expand/collapse by mouse and keyboard | `ToolCards` primitive in `threadView.ts` | Tests click a card, use Tab focus + Enter, and verify detail visibility | Verified |
-| Copy tool output and latest assistant reply | `c` tool copy and `[copy]` action in `threadView.ts` | Tests clipboard contents for selected tool detail and latest markdown reply | Verified |
-| Pending approval prompt | `ApprovalPrompt` in `tui/src/ui/prompts.ts` | Tests number hotkeys, arrow navigation, and Enter | Verified |
-| Pending user-input choices and freeform answers | `renderUserInputPrompt` in `prompts.ts` | Tests number hotkey, arrow + Enter, and freeform text submission | Verified for single-select/freeform; multi-select is implemented but not yet parity-covered |
-| Settings dialog navigation | `renderSettingsDialog` tabs in `modals.ts`; Ctrl+, global shortcut; `/settings` command | Tests Ctrl+, and `/settings` entry points plus Connection/Models/Display/Keybindings navigation | Verified |
-| Model selection (`ProviderModelPicker.logic.test.ts` behavioral equivalent) | Models tab list | Test moves to `claude-sonnet-4.5` and verifies state/action | Verified at settings-model level; provider-instance locking/catalog parity is outside the current TUI model |
-| Diff layout preference in Settings | Display tab list | Test toggles unified → split | Verified |
-| Reconnect from Settings and Connect dialog | Connection actions in `modals.ts` | Tests settings reconnect and connect dialog error/reconnect | Verified |
-| Diff drawer opening | Ctrl+D global shortcut and `/diff` command; `DiffView` integration in `app.ts` | Test opens via both entry points | Verified |
-| Diff rendering with gutters and intraline emphasis | Track 3 `DiffView` and parser/highlighter | Test checks file header, hunk header, line-number gutters, and exact emphasis background cells | Verified |
-| Multi-file switching | `[`/`]` in `DiffView` | Integrated drawer test switches `src/example.ts` ↔ `lib/answer.py` | Verified |
-| Hunk navigation | `n`/`p` in `DiffView` | Integrated drawer test jumps across three hunks and back | Verified |
-| Copy current hunk | `y` in `DiffView` | Clipboard test includes hunk header and deletion/addition lines | Verified |
-| Unified ↔ split layout and narrow fallback | `DiffView.effectiveLayout` | Wide modal test verifies split, narrow automatic unified fallback, and resize recovery | Verified in modal; drawer split has a skipped bug repro |
-| Targeted diff modal | `modal: { kind: "diff", filePath }` | Test opens `lib/answer.py`, verifies selected file, and closes with Esc | Verified |
+## Snooze, search, and draft-first thread creation
+
+The snooze menu (`tui/src/ui/snoozeMenu.ts`) renders upstream-resolved presets, validates custom input inline through `T3State.ThreadSettledState` parsing, dispatches `snoozeThread` with exact preset timestamps, and offers Unsnooze for snoozed threads. Delete, archive, and unpin operations respect the confirmation settings and route through a floating confirmation dialog when enabled. Project scope filtering uses exact `environment:project` membership keys.
+
+Thread search (`tui/src/ui/threadSearch.ts`) ranks local title matches first, merges server message matches in upstream `nextShownOrder` order, deduplicates by match key, and renders snippets. It is backed by the live `orchestration.threadSearch` atom family when connected and degrades to local-only results offline.
+
+New thread creation is draft-first. Ctrl+N or the palette opens the floating configurator (`tui/src/ui/newThreadDialog.ts` over `tui/src/state/draftThreads.ts`) without dispatching any creation RPC. Confirming stores a local draft session. Submitting the first prompt promotes the draft through `createThreadWithOptions` with the chosen project, branch, worktree mode, model selection, runtime mode, and interaction mode, then sends the prompt as the first turn. Coverage: `tui/test/ui/threadOperations.test.ts`, `tui/test/parity/threadSearch.parity.test.ts`, journeys 2 to 4 of the Wave 3 integration suite.
+
+## Thread feed and scrolling
+
+The transcript renders `deriveThreadFeedPresentation` rows: messages, thinking blocks, work toggles, run folds, proposed plans with Implement Plan, subagent cards with child-thread navigation and stop, queued runs with Steer now and Cancel, runtime error rows, and command output resolved live from the orchestration projection. Wheel events over interactive rows forward to the transcript scroller at three rows per tick. PageUp and PageDown scroll the transcript even while the composer owns focus. Scroll offsets are remembered per thread. Coverage: `tui/test/parity/threadCanvasScroll.parity.test.ts`, journey 5.
+
+## Composer
+
+The composer resolves submission behavior through upstream `T3State.ComposerDispatchState`: `sendShortcut` (enter, mod-enter, mod-enter-multiline), follow-up behavior (steer versus queue), alternate-modifier inversion, and compaction steering blocks. Model, provider, and effort synchronize from the active thread on switch. Context chips and attachments survive submission through the structured `submitComposerPayload` path, including provider text separate from display text. Coverage: `tui/test/parity/composerDispatch.parity.test.ts`, `tui/test/composer/composerParityV3.test.ts`, journey 6.
+
+## Right panel dock
+
+The right panel (`tui/src/diff/rightPanel.ts` over `tui/src/state/rightPanelStore.ts`) keeps per-thread tab state. Diff, Files, and Turns tabs show untruncated counts next to a compact dock mode pill. Dynamic surfaces cover workspace files with syntax highlighting, terminals, pull requests, issues, threads, and workflow runs. Tabs close with `x` or the close button and reopen with Ctrl+Shift+T. Presentation modes cycle inline, sheet, and maximized. Workspace views open the matching pull request, issue, or workflow tab on click. File reads are bounded inside the active workspace root and capped at 512 KB. Coverage: `tui/test/diff/rightPanelDock.test.ts`, `tui/test/diff/rightPanel.test.ts`, journey 7.
+
+## Live workspace projection
+
+Pull requests, issues, usage summaries, and workflow runs project from the live server atoms in `tui/src/state/runtime.ts`, normalized at the boundary in `tui/src/state/workspaceProjection.ts`. Usage refresh and workflow stop dispatch through the server and orchestration command seams.
+
+## Terminal
+
+The terminal drawer uses `libghostty-vt` when the native library is present and an ANSI fallback otherwise. The live controller (`createLiveTerminalController`) dispatches real `terminal.open` and `terminal.write` RPCs and never echoes keystrokes locally; output arrives only through server subscriptions. The offline controller renders `offline (no server)` and also produces no echo. Coverage: `tui/test/terminal/liveController.test.ts`, journey 8.
+
+## Settings and keybindings
+
+Client settings persist under `~/.t3/tui/` only. Server-remapped keybindings resolve through `createKeybindingAwareGlobalHandler` with upstream `when` clause evaluation; TUI-only commands keep local fallback bindings. Coverage: `tui/test/platform/keybindings.test.ts`, journey 9.
+
+## Markdown and highlighting
+
+Markdown renders through the Rust `rune-highlights` FFI when available, including GFM tables, task lists, footnotes, and streaming stabilization, with a TypeScript fallback otherwise. Fenced code uses native token colors when the backend supports the language.
 
 ## Intentional terminal adaptations
 
-- Rich web status pills, hover states, drag-and-drop, animations, and dense visual cards are represented by glyphs, focus inversion, flat terminal rows, and keyboard-first interactions.
-- The sidebar becomes an overlay below 70 columns instead of using web panel collapse animation; Ctrl+B remains the explicit hide/show control.
-- The diff drawer becomes an overlay below the three-pane breakpoint; split diff is reserved for sufficiently wide content, with unified fallback.
-- `Enter` submits the composer and `Shift+Enter` inserts a newline by default. The integrated renderer accepts `submitShortcut: "mod+enter"` for terminal users who prefer the reverse.
-- Palette and sidebar filtering currently use contiguous substring matching plus match highlighting. They do not yet use T3 Code's ranked/fuzzy `paletteSearch` scoring.
-- `@` completion currently uses known changed-file paths rather than a live workspace file-search service.
+- No embedded browser WebView or iframe. HTML renders and MCP apps surface as copyable references and openable URLs.
+- The palette is terminal ANSI colors rather than CSS. Diff and status colors adapt to light and dark terminal themes without painted backgrounds where the terminal cannot support them.
+- Web hover states, drag-and-drop, CSS animations, and rich pills become glyphs, focus inversion, and keyboard-first rows.
+- Sidebar fuzzy filtering matches contiguous substrings; upstream ranked fuzzy matching is broader.
+- Sheet and maximized right-panel modes are rectangular overlays; there is no animated panel transition.
 
-## Resolved parity bugs (fixed & verified green)
+## Known gaps
 
-All 5 bugs discovered during Track 6 have been fixed in `tui/src/**` and their repro tests unskipped and verified passing (`49/49` parity tests):
-
-| Area | Fix applied | Status |
-| --- | --- | --- |
-| Missing palette Connect command | Added dedicated `Open connect` action in `tui/src/ui/modals.ts` (`buildCommandPaletteActions`) | Fixed & tested |
-| Ctrl+K cannot close palette | Added `ModalShortcutTrap` in `tui/src/ui/modals.ts` for `Ctrl+K` / `Esc` (and `Ctrl+,` / `Esc` in Settings) | Fixed & tested |
-| Exact `/connect` needs two Enters | Exact local slash command suppression now matches against `LOCAL_SLASH_COMMANDS` directly in `tui/src/app.ts` | Fixed & tested |
-| ComposerDraftStore persistence was text-only | Wired `draftStore.editCurrent(...)` with edit cause metadata in `tui/src/app.ts` so cursor & undo stacks persist per thread | Fixed & tested |
-| Split mode impossible inside drawer | Wide diff drawer expands up to 110 cols in split mode (`tui/src/ui/layout.ts`) while leaving room for sidebar + thread | Fixed & tested |
-| Floating modal overlays | Removed full-screen `modalScrim` erase in `tui/src/ui/modals.ts` so Command Palette & dialogs float over visible sidebar + thread | Fixed & tested |
-
-## Not yet covered by this E2E suite
-
-The following web behaviors have no meaningful current terminal state surface or require live services beyond the headless harness: provider-instance locking and catalogs, workspace-wide file search, drag-and-drop sidebar ordering, pinned/project-scope grouping, PR correlation, timeline turn folding/minimap, attachments/citations/terminal-context pills, provider input-size validation, multi-select pending input, and live server-backed thread creation/dispatch. They should be added here only after the corresponding TUI state/actions exist; they should not be simulated as already-working behavior.
-
-## Wave 2 integration parity
-
-The Wave 2 shell now exercises all eight verticals through the same `renderT3App` + `createIntegratedRenderOptions` + `createGlobalKeyHandler` path used by the executable:
-
-1. Shell/thread interaction parity, including mouse and keyboard navigation.
-2. Rust `pulldown-cmark` markdown (`t3_md_render_json`) with `rune-kit` streaming stabilization and `rune-highlights` code tokens, plus a TypeScript fallback.
-3. In-thread find and approval/user-input prompts, including multi-select.
-4. Composer drafts, autocomplete, undo/redo, and controlled input behavior.
-5. Composer controls bar, prompt history, and stash/pop workflow.
-6. Adaptive right-panel Diff/Files/Turns tabs with direct modal diff behavior preserved.
-7. `libghostty-vt` terminal drawer with `[+]`, per-tab close, clear, input echo/forwarding, resize propagation, and ANSI fallback.
-8. PRs, Issues, Usage, Workflows, and Threads workspace views.
-
-`PaneSplitter` parity includes mouse drag capture and keyboard resizing: `Alt+Left`/`Alt+Right` for the sidebar and `Alt+Shift+Left`/`Alt+Shift+Right` for the diff drawer. `tui/test/wave2Integration.test.ts` is the end-to-end integrated regression suite for these guarantees.
-
+- Draft-first new threads hold their configuration internally until the first prompt promotes the thread; the thread header does not yet render a dedicated draft-thread banner row before promotion.
+- Workspace-wide `@` file search falls back to diff-file entries when running offline without a live filesystem service.

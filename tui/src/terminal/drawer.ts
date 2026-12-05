@@ -22,7 +22,7 @@ export interface TerminalDrawerProps extends RootProps {
 type Hit = {
   readonly x0: number;
   readonly x1: number;
-  readonly action: "new" | "close" | "clear" | "select";
+  readonly action: "new" | "close" | "clear" | "select" | "restart";
   readonly tabId?: string;
 };
 
@@ -48,16 +48,19 @@ function terminalStyle(style: TerminalSpanStyle | undefined): StyleInput {
   return { ...style };
 }
 
-function spanWidth(line: readonly { readonly text: string }[]): number {
-  return line.reduce((total, span) => total + widthOf(span.text), 0);
-}
-
 function activeTab(props: TerminalDrawerProps) {
   return props.state.tabs.find((tab) => tab.id === props.state.activeTabId) ?? props.state.tabs[0];
 }
 
 function notifyResize(part: { api: { resize: (cols: number, rows: number) => void } }, columns: number, rows: number): void {
   part.api.resize(columns, rows);
+}
+
+function tabMarker(tab: { readonly status?: string; readonly hasRunningSubprocess?: boolean }): string {
+  if (tab.hasRunningSubprocess === true) return "●";
+  if (tab.status === "running") return "•";
+  if (tab.status === "exited" || tab.status === "closed" || tab.status === "error") return "×";
+  return "";
 }
 
 export const TerminalDrawer = definePrimitive({
@@ -140,6 +143,7 @@ export const TerminalDrawer = definePrimitive({
       const actions = props().actions;
       if (hit.action === "new") actions.onCreateTab();
       else if (hit.action === "clear") actions.onClear(current.id);
+      else if (hit.action === "restart") actions.onRestart?.(current.id);
       else if (hit.action === "close" && hit.tabId) actions.onCloseTab(hit.tabId);
       else if (hit.action === "select" && hit.tabId) actions.onSelectTab(hit.tabId);
       return true;
@@ -159,10 +163,18 @@ export const TerminalDrawer = definePrimitive({
         const drawerRect: Rect = { x: rect.x, y: rect.y, columns: rect.columns, rows: height };
         const bodyRect: Rect = { x: rect.x, y: rect.y + 1, columns: rect.columns, rows: Math.max(0, height - 1) };
         const current = viewport.api.tab();
-        notifyResize(viewport, bodyRect.columns, bodyRect.rows);
+        const errorMessage = current?.error ?? props.state.error ?? null;
+        const bannerRows = errorMessage === null || errorMessage.length === 0 ? 0 : 1;
+        const terminalRect: Rect = {
+          x: bodyRect.x,
+          y: bodyRect.y + bannerRows,
+          columns: bodyRect.columns,
+          rows: Math.max(0, bodyRect.rows - bannerRows),
+        };
+        notifyResize(viewport, terminalRect.columns, terminalRect.rows);
         state.hits = [];
 
-        paint(frame, { x: drawerRect.x, y: drawerRect.y, columns: drawerRect.columns, rows: 1 }, { bg: 8, fg: 15 });
+        paint(frame, { x: drawerRect.x, y: drawerRect.y, columns: drawerRect.columns, rows: 1 }, {});
         let x = drawerRect.x;
         const put = (value: string, style: StyleInput, hit?: Omit<Hit, "x0" | "x1">) => {
           if (x >= drawerRect.x + drawerRect.columns) return;
@@ -172,42 +184,67 @@ export const TerminalDrawer = definePrimitive({
           if (hit && width > 0) state.hits.push({ ...hit, x0: x, x1: x + width });
           x += width;
         };
-        put("[+]", { fg: 15, bg: 8, bold: true }, { action: "new" });
-        put(" ", { bg: 8 });
+        put("[+]", { bold: true }, { action: "new" });
+        put(" ", {});
         for (const tab of props.state.tabs) {
           const active = tab.id === current?.id;
-          const style: StyleInput = active ? { fg: 16, bg: 15, bold: true } : { fg: 15, bg: 8 };
-          put(` ${truncate(tab.title, 18)} `, style, { action: "select", tabId: tab.id });
+          const style: StyleInput = active ? { inverse: true, bold: true } : { dim: true };
+          const marker = tabMarker(tab);
+          const label = `${marker === "" ? "" : `${marker} `}${truncate(tab.title, 18)}`;
+          put(` ${label} `, style, { action: "select", tabId: tab.id });
           put("x", { ...style, dim: !active }, { action: "close", tabId: tab.id });
-          put(" ", { bg: 8 });
+          put(" ", {});
         }
-        put("[clear]", { fg: 15, bg: 8 }, { action: "clear" });
-        put(" ", { bg: 8 });
+        put("[clear]", { dim: true }, { action: "clear" });
+        put(" ", {});
+        if (current?.mode === "observe") {
+          put("[observe]", { fg: 6, bold: true });
+          put(" ", {});
+        }
+        if (current?.mode === "offline") {
+          put("[offline]", { dim: true, bold: true });
+          put(" ", {});
+        }
+        if (current?.canRestart === true) {
+          put("[Restart]", { fg: 2, bold: true }, { action: "restart" });
+          put(" ", {});
+        }
         const backend = current?.emulator.backendName === "libghostty-vt" ? "ghostty-vt" : "vt";
         const hint = ` ${backend}  Esc/Ctrl+J close `;
         const start = Math.max(x, drawerRect.x + drawerRect.columns - widthOf(hint));
-        text(frame, start, drawerRect.y, truncate(hint, drawerRect.x + drawerRect.columns - start), { fg: 8, bg: 15 }, drawerRect);
+        text(frame, start, drawerRect.y, truncate(hint, drawerRect.x + drawerRect.columns - start), { dim: true }, drawerRect);
 
         if (!current) {
-          text(frame, bodyRect.x + 1, bodyRect.y, "(no terminal tabs)", { fg: 8 }, bodyRect);
+          text(frame, bodyRect.x + 1, bodyRect.y, "(no terminal tabs)", { dim: true }, bodyRect);
           return;
         }
+        if (bannerRows > 0 && bodyRect.rows > 0) {
+          text(
+            frame,
+            bodyRect.x + 1,
+            bodyRect.y,
+            truncate(`terminal error: ${errorMessage}`, Math.max(1, bodyRect.columns - 2)),
+            { fg: 1, bold: true },
+            bodyRect,
+          );
+        }
+        if (terminalRect.rows <= 0) return;
         const snapshot = current.emulator.snapshot();
-        for (let row = 0; row < bodyRect.rows; row += 1) {
+        for (let row = 0; row < terminalRect.rows; row += 1) {
           const line = snapshot.lines[row] ?? [];
-          let column = bodyRect.x;
-          const right = bodyRect.x + bodyRect.columns;
+          let column = terminalRect.x;
+          const right = terminalRect.x + terminalRect.columns;
           for (const span of line) {
             if (column >= right) break;
             const room = right - column;
             const value = truncate(span.text, room, "");
             if (value.length === 0) break;
-            text(frame, column, bodyRect.y + row, value, terminalStyle(span.style), bodyRect);
+            text(frame, column, terminalRect.y + row, value, terminalStyle(span.style), terminalRect);
             column += widthOf(value);
           }
         }
-        if (snapshot.cursor.visible && snapshot.cursor.y < bodyRect.rows && snapshot.cursor.x < bodyRect.columns) {
-          frame.cursor = { x: bodyRect.x + snapshot.cursor.x, y: bodyRect.y + snapshot.cursor.y };
+        if (snapshot.cursor.visible && snapshot.cursor.y < terminalRect.rows && snapshot.cursor.x < terminalRect.columns) {
+          frame.cursor = { x: terminalRect.x + snapshot.cursor.x, y: terminalRect.y + snapshot.cursor.y };
         }
       },
     });

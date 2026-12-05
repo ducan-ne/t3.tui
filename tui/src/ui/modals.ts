@@ -22,6 +22,7 @@ import {
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane, split2 } from "./layout.ts";
+import { SETTINGS_TABS, renderSettingsTab, type SettingsTabValue } from "./settings/index.ts";
 import { connectionKind, type T3Styles } from "./theme.ts";
 import type {
   DiffFileEntry,
@@ -115,6 +116,10 @@ function rankPaletteActions(
     .map(({ action }) => action);
 }
 
+function activeThreadForPalette(state: TuiAppState) {
+  return state.threads.find((candidate) => candidate.id === state.activeThreadId);
+}
+
 export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppActions): CommandPaletteAction[] {
   const commands: CommandPaletteAction[] = [
     {
@@ -195,14 +200,36 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       value: "command:new-thread",
       label: "New thread in active project",
       detail: `ctrl+n${project ? ` · ${project.title}` : ""}`,
-      keywords: ["create new thread project"],
+      keywords: ["create new thread project draft"],
       run: () => {
-        if (state.activeProjectId) actions.createThread(state.activeProjectId);
+        if (actions.openNewThreadDialog) actions.openNewThreadDialog();
+        else if (state.activeProjectId) actions.createThread(state.activeProjectId);
       },
     });
   }
+  commands.push({
+    value: "command:thread-search",
+    label: "Search threads",
+    detail: "ctrl+shift+f",
+    keywords: ["search threads messages global find"],
+    closeModal: false,
+    run: () => {
+      if (actions.openThreadSearch) actions.openThreadSearch();
+      else actions.setModal({ kind: "thread-search" });
+    },
+  });
+  const activeThread = activeThreadForPalette(state);
+  if (activeThread && actions.openSnoozeMenu) {
+    commands.push({
+      value: "command:snooze-active-thread",
+      label: "Snooze active thread",
+      detail: activeThread.title,
+      keywords: ["snooze thread later hide"],
+      closeModal: false,
+      run: () => actions.openSnoozeMenu?.(activeThread.id),
+    });
+  }
 
-  const activeThread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
   if (activeThread && actions.pinThread) {
     commands.push({
       value: "command:pin-active-thread",
@@ -445,287 +472,6 @@ export function renderCommandPalette(
   );
 }
 
-const SETTINGS_TABS = [
-  { value: "connection", label: "Connection" },
-  { value: "models", label: "Models" },
-  { value: "display", label: "Display" },
-  { value: "keybindings", label: "Keybindings" },
-  { value: "projects", label: "Projects" },
-  { value: "diagnostics", label: "Diagnostics" },
-] as const;
-
-function renderSettingsConnection(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  const kind = connectionKind(state.connection.phase);
-  const lines = [
-    `Status: ${state.connection.phase}`,
-    `Server: ${state.connection.serverOrigin ?? "not configured"}`,
-    `Environment: ${state.connection.environmentName ?? state.settings.environmentName ?? "local"}`,
-    `Auto-sync: ${state.settings.autoSyncEnabled ? "enabled" : "disabled"}`,
-  ];
-  lines.slice(0, Math.max(0, rect.rows - 4)).forEach((line, index) => {
-    text(frame, rect.x, rect.y + index, line, index === 0 ? styles.connection[kind] : styles.text, rect);
-  });
-  if (state.connection.errorMessage) {
-    wrap(state.connection.errorMessage, Math.max(4, rect.columns)).slice(0, 2).forEach((line, index) => {
-      text(frame, rect.x, rect.y + 4 + index, line, styles.status.error, rect);
-    });
-  }
-  Listbox.Root(
-    frame,
-    {
-      id: "t3-settings-connection-actions",
-      label: "Connection actions",
-      items: [
-        { value: "reconnect", label: "Reconnect now" },
-        { value: "close", label: "Close settings" },
-      ],
-      onValueChange: (value) => {
-        if (value === "reconnect") actions.reconnect();
-        if (value === "close") closeModal(actions);
-      },
-    },
-    (list) =>
-      Listbox.Content(list, {
-        x: rect.x,
-        y: rect.y + Math.max(4, rect.rows - 3),
-        columns: rect.columns,
-        rows: Math.min(3, rect.rows),
-      }),
-  );
-}
-
-function renderSettingsModels(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  const providerOptions = state.settings.providerModels ?? [];
-  const defaultProviderLabel = providerOptions.find(
-    (option) => option.provider === state.settings.defaultProvider && option.model === state.settings.defaultModel,
-  )?.providerLabel ?? state.settings.defaultProvider;
-  const defaultLabel = defaultProviderLabel
-    ? `${defaultProviderLabel} · ${state.settings.defaultModel ?? "not selected"}`
-    : (state.settings.defaultModel ?? "not selected");
-  text(frame, rect.x, rect.y, `Default model: ${defaultLabel}`, styles.text, rect);
-  if (providerOptions.length === 0 && state.settings.availableModels.length === 0) {
-    text(frame, rect.x, rect.y + 2, "No models reported by the server yet.", styles.muted, rect);
-    return;
-  }
-
-  if (providerOptions.length > 0) {
-    const valueOf = (option: (typeof providerOptions)[number]) => `${option.provider}\u0000${option.model}`;
-    const selected =
-      providerOptions.find(
-        (option) =>
-          option.model === state.settings.defaultModel &&
-          (state.settings.defaultProvider === undefined || option.provider === state.settings.defaultProvider),
-      ) ?? providerOptions.find((option) => option.model === state.settings.defaultModel);
-    Listbox.Root(
-      frame,
-      {
-        id: "t3-settings-model-list",
-        label: "Models grouped by provider",
-        items: providerOptions.map((option) => ({
-          value: valueOf(option),
-          label: `${option.providerLabel} · ${option.model}`,
-        })),
-        ...(selected ? { value: valueOf(selected) } : {}),
-        onValueChange: (value) => {
-          const option = providerOptions.find((candidate) => valueOf(candidate) === value);
-          if (!option) return;
-          if (actions.selectProviderModel) actions.selectProviderModel(option.provider, option.model);
-          else actions.selectModel(option.model);
-        },
-      },
-      (list) =>
-        Listbox.Content(list, {
-          x: rect.x,
-          y: rect.y + 2,
-          columns: rect.columns,
-          rows: Math.max(0, rect.rows - 2),
-        }),
-    );
-    return;
-  }
-
-  Listbox.Root(
-    frame,
-    {
-      id: "t3-settings-model-list",
-      label: "Models",
-      items: state.settings.availableModels.map((model) => ({ value: model, label: model })),
-      value: state.settings.defaultModel,
-      onValueChange: (value) => actions.selectModel(value),
-    },
-    (list) =>
-      Listbox.Content(list, {
-        x: rect.x,
-        y: rect.y + 2,
-        columns: rect.columns,
-        rows: Math.max(0, rect.rows - 2),
-      }),
-  );
-}
-
-function renderSettingsDisplay(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  const sidebarWidth =
-    state.sidebarWidth ?? Math.max(24, Math.min(32, Math.floor(frame.rect.columns * 0.24)));
-  const terminalVisible = state.terminalDrawerVisible === true;
-  text(frame, rect.x, rect.y, `Theme: ${state.settings.themeName}`, styles.text, rect);
-  text(
-    frame,
-    rect.x,
-    rect.y + 1,
-    `Sidebar width: ${sidebarWidth} · Terminal drawer: ${terminalVisible ? "shown" : "hidden"}`,
-    styles.text,
-    rect,
-  );
-  text(frame, rect.x, rect.y + 2, "Diff layout & workspace display", styles.muted, rect);
-  Listbox.Root(
-    frame,
-    {
-      id: "t3-settings-diff-layout",
-      label: "Display options",
-      items: [
-        { value: "unified", label: "Unified diff" },
-        { value: "split", label: "Split diff" },
-        { value: "sidebar-width-down", label: `- Sidebar width (now ${sidebarWidth})` },
-        { value: "sidebar-width-up", label: `+ Sidebar width (now ${sidebarWidth})` },
-        { value: "terminal-drawer", label: `${terminalVisible ? "Hide" : "Show"} terminal drawer` },
-      ],
-      value: state.settings.diffLayout,
-      onValueChange: (value) => {
-        if (value === "unified" || value === "split") actions.updateDiffLayout(value);
-        else if (value === "sidebar-width-down") actions.resizeSidebar?.(sidebarWidth - 3);
-        else if (value === "sidebar-width-up") actions.resizeSidebar?.(sidebarWidth + 3);
-        else if (value === "terminal-drawer") actions.toggleTerminalDrawer?.();
-      },
-    },
-    (list) =>
-      Listbox.Content(list, {
-        x: rect.x,
-        y: rect.y + 3,
-        columns: rect.columns,
-        rows: Math.max(0, rect.rows - 3),
-      }),
-  );
-}
-
-function renderSettingsProjects(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  text(frame, rect.x, rect.y, `Loaded projects: ${state.projects.length}`, styles.text, rect);
-  if (state.projects.length === 0) {
-    text(frame, rect.x, rect.y + 2, "No projects reported by the server yet.", styles.muted, rect);
-    return;
-  }
-  Listbox.Root(
-    frame,
-    {
-      id: "t3-settings-project-list",
-      label: "Projects",
-      items: state.projects.map((project) => {
-        const threadCount = Math.max(
-          project.threadIds.length,
-          state.threads.filter((thread) => thread.projectId === project.id).length,
-        );
-        return {
-          value: project.id,
-          label: `${project.title} · ${threadCount} thread${threadCount === 1 ? "" : "s"} · ${project.workspaceRoot ?? project.environmentId}`,
-        };
-      }),
-      defaultValue: state.activeProjectId ?? undefined,
-      onValueChange: (value) => {
-        actions.selectProject(value);
-        actions.setActiveView?.("threads");
-        closeModal(actions);
-      },
-    },
-    (list) =>
-      Listbox.Content(list, {
-        x: rect.x,
-        y: rect.y + 2,
-        columns: rect.columns,
-        rows: Math.max(0, rect.rows - 2),
-      }),
-  );
-}
-
-function renderSettingsDiagnostics(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  styles: T3Styles,
-): void {
-  const serverConfig = state.serverConfig ?? null;
-  const capabilities = serverConfig
-    ? Object.entries(serverConfig.environment.capabilities)
-        .filter(([, enabled]) => enabled === true)
-        .map(([name]) => name)
-    : [];
-  const providerCount = state.settings.providerModels
-    ? new Set(state.settings.providerModels.map((option) => option.provider)).size
-    : state.settings.defaultProvider
-      ? 1
-      : 0;
-  const rows = [
-    `Server version: ${serverConfig?.environment.serverVersion ?? "unknown"}`,
-    `Capabilities: ${capabilities.length > 0 ? `${capabilities.length} (${capabilities.slice(0, 5).join(", ")}${capabilities.length > 5 ? ", …" : ""})` : "not reported"}`,
-    `Connection phase: ${state.connection.phase}`,
-    `Projects / threads: ${state.projects.length} / ${state.threads.length}`,
-    `Providers / models: ${providerCount} / ${state.settings.providerModels?.length ?? state.settings.availableModels.length}`,
-    `Runtime mode: ${state.composerControls?.runtimeMode ?? "sandbox"}`,
-    `Interaction mode: ${state.composerControls?.interactionMode ?? "default"}`,
-    `Diff layout: ${state.settings.diffLayout}`,
-    `Active view: ${state.activeView ?? "threads"}`,
-    "Config dir: ~/.t3/tui",
-  ];
-  rows.slice(0, rect.rows).forEach((line, index) => {
-    const style = index === 2 ? styles.connection[connectionKind(state.connection.phase)] : index < 2 ? styles.accent : styles.text;
-    text(frame, rect.x, rect.y + index, truncate(line, rect.columns), style, rect);
-  });
-}
-
-function renderSettingsKeybindings(frame: Frame, rect: Rect, styles: T3Styles): void {
-  const rows = [
-    ["Ctrl+K", "Command palette"],
-    ["Ctrl+B", "Toggle sidebar"],
-    ["Ctrl+D", "Toggle diff drawer"],
-    ["/", "Focus sidebar filter"],
-    ["n", "New thread in active project"],
-    ["Enter", "Select / submit"],
-    ["Esc", "Close dialog"],
-    ["←/→", "Approval options and settings tabs"],
-    ["c", "Copy selected tool block"],
-    ["Ctrl+J", "Toggle terminal drawer"],
-    ["Ctrl+N", "New thread in active project"],
-    ["Ctrl+.", "Stop active run"],
-    ["Alt+←/→", "Resize sidebar"],
-  ];
-  rows.slice(0, rect.rows).forEach(([keys, description], index) => {
-    text(frame, rect.x, rect.y + index, keys ?? "", styles.accent, rect);
-    text(frame, rect.x + 12, rect.y + index, description ?? "", styles.text, rect);
-  });
-}
-
 export function renderSettingsDialog(
   frame: Frame,
   state: TuiAppState,
@@ -780,13 +526,7 @@ export function renderSettingsDialog(
             Tabs.List(tabs, { x: content.x, y: rect.y + 1, columns: content.columns, rows: 1 });
             text(frame, content.x, rect.y + 2, "─".repeat(content.columns), styles.paneBorder, content);
             const body = { x: content.x, y: rect.y + 3, columns: content.columns, rows: Math.max(0, rect.rows - 5) };
-            const selected = tabs.api.value();
-            if (selected === "connection") renderSettingsConnection(frame, body, state, actions, styles);
-            else if (selected === "models") renderSettingsModels(frame, body, state, actions, styles);
-            else if (selected === "display") renderSettingsDisplay(frame, body, state, actions, styles);
-            else if (selected === "projects") renderSettingsProjects(frame, body, state, actions, styles);
-            else if (selected === "diagnostics") renderSettingsDiagnostics(frame, body, state, styles);
-            else renderSettingsKeybindings(frame, body, styles);
+            renderSettingsTab(tabs.api.value() as SettingsTabValue, frame, body, state, actions, styles);
           },
         );
       });
@@ -1004,6 +744,73 @@ export function renderDiffModal(
   );
 }
 
+export function renderConfirmThreadOperationDialog(
+  frame: Frame,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  if (state.modal.kind !== "confirm-thread-operation") return;
+  const modal = state.modal;
+  const run = () => {
+    if (modal.operation === "delete") actions.deleteThread?.(modal.threadId);
+    else if (modal.operation === "archive") actions.archiveThread?.(modal.threadId, true);
+    else actions.pinThread?.(modal.threadId, false);
+    closeModal(actions);
+  };
+  const cancel = () => {
+    if (actions.cancelThreadOperation) actions.cancelThreadOperation();
+    else closeModal(actions);
+  };
+  Dialog.Root(
+    frame,
+    {
+      id: "t3-confirm-thread-operation",
+      label: modal.title,
+      title: modal.title,
+      defaultOpen: true,
+      onOpenChange: (open) => {
+        if (!open) cancel();
+      },
+    },
+    (dialog) => {
+      const rect = center(
+        frame.rect,
+        Math.max(34, Math.min(62, frame.rect.columns - 6)),
+        Math.max(7, Math.min(10, frame.rect.rows - 6)),
+      );
+      Dialog.Content(dialog, rect, () => {
+        ModalShortcutTrap.Root(
+          frame,
+          {
+            id: "t3-confirm-thread-operation-trap",
+            onKey: (key) => {
+              if (key.name === "escape" || (key.name === "char" && key.text.toLowerCase() === "n")) {
+                cancel();
+                return true;
+              }
+              if (key.name === "enter" || (key.name === "char" && key.text.toLowerCase() === "y")) {
+                run();
+                return true;
+              }
+              return false;
+            },
+          },
+          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+        );
+        const content = { x: rect.x + 2, y: rect.y + 2, columns: rect.columns - 4, rows: rect.rows - 4 };
+        for (const [index, line] of wrap(modal.message, Math.max(8, content.columns)).slice(0, 3).entries()) {
+          text(frame, content.x, content.y + index, line, styles.text, content);
+        }
+        const footerY = rect.y + rect.rows - 2;
+        const confirmLabel = modal.operation === "delete" ? "[y] Delete" : modal.operation === "archive" ? "[y] Archive" : "[y] Unpin";
+        text(frame, content.x, footerY, confirmLabel, styles.status.error, content);
+        text(frame, content.x + widthOf(confirmLabel) + 2, footerY, "[n] Cancel", styles.muted, content);
+      });
+    },
+  );
+}
+
 export function renderActiveModal(
   frame: Frame,
   state: TuiAppState,
@@ -1015,4 +822,5 @@ export function renderActiveModal(
   else if (state.modal.kind === "settings") renderSettingsDialog(frame, state, actions, styles);
   else if (state.modal.kind === "connect") renderConnectDialog(frame, state, actions, styles);
   else if (state.modal.kind === "diff") renderDiffModal(frame, state, actions, styles, options);
+  else if (state.modal.kind === "confirm-thread-operation") renderConfirmThreadOperationDialog(frame, state, actions, styles);
 }

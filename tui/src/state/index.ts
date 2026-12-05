@@ -268,5 +268,14 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
   };
 }
 
+
+export * from "./sidebarProjection.ts";
+export * from "./threadOperations.ts";
+export * from "./draftThreads.ts";
+export * from "./feedProjection.ts";
+export * from "./composerProjection.ts";
+export * from "./rightPanelStore.ts";
+export * from "./workspaceProjection.ts";
+export * from "./terminalProjection.ts";
 export { createLiveTuiStore } from "./runtime.ts";
 export type { CreateLiveTuiStoreOptions } from "./runtime.ts";

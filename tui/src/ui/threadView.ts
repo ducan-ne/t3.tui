@@ -23,6 +23,11 @@ import {
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane } from "./layout.ts";
+import { drawThreadHeader as drawRichThreadHeader } from "./threadHeader.ts";
+import { deriveThreadFeedProjection, toggleThreadFeedRunFold, toggleThreadFeedWorkGroup } from "../state/feedProjection.ts";
+import { buildThreadFeedLines } from "./threadFeed/render.ts";
+import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
+import type { ThreadFeedAction } from "./threadFeed/types.ts";
 import { connectionKind, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
 import {
@@ -284,6 +289,7 @@ interface ToolCardsProps extends RootProps {
   onToggle(toolId: string): void;
   onCopyTool(toolId: string): void;
   onCopyLatest(): void;
+  onWheel?(key: Key): boolean;
 }
 
 const ToolCards = definePrimitive({
@@ -334,6 +340,12 @@ const ToolCards = definePrimitive({
   },
   slots: (slot, Root) => {
     const Item = slot("item", {
+      mouse: (key, item) => {
+        if (key.mouse?.action === "scroll-up" || key.mouse?.action === "scroll-down") {
+          return item.props.onWheel?.(key) ?? false;
+        }
+        return false;
+      },
       press: (item) => item.api.toggle(item.value),
     });
     const Content = slot("content", {
@@ -690,6 +702,156 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
+interface TranscriptScrollBinding {
+  readonly offset: () => number;
+  readonly total: () => number;
+  readonly scrollTo: (offset: number) => boolean;
+  readonly scrollToEnd: () => boolean;
+  readonly isAtEnd: () => boolean;
+  rowsVisible: number;
+}
+
+interface TranscriptScrollPosition {
+  offset: number;
+  atEnd: boolean;
+  total: number;
+}
+
+const transcriptScrollBindings = new Map<string, TranscriptScrollBinding>();
+const transcriptScrollPositions = new Map<string, TranscriptScrollPosition>();
+let activeTranscriptScrollKey = "default";
+let previousTranscriptThreadKey: string | null = null;
+
+function transcriptThreadKey(state: TuiAppState): string {
+  return state.activeThreadId ?? "default";
+}
+
+function scrollTranscriptWheel(key: Key, state: TuiAppState, frame: Frame): boolean {
+  const mouse = key.mouse;
+  if (!mouse) return false;
+  const delta = mouse.action === "scroll-up" ? -3 : mouse.action === "scroll-down" ? 3 : 0;
+  if (delta === 0) return false;
+  const binding = transcriptScrollBindings.get(transcriptThreadKey(state));
+  if (!binding) return false;
+  binding.scrollTo(binding.offset() + delta);
+  frame.redraw();
+  return true;
+}
+
+export interface TranscriptScrollController {
+  scrollByRows(delta: number): boolean;
+  scrollByPage(direction: -1 | 1): boolean;
+  scrollToEnd(): boolean;
+  isScrolledUp(): boolean;
+  offset(): number;
+}
+
+export function transcriptScrollController(threadId?: string): TranscriptScrollController | null {
+  const key = threadId ?? activeTranscriptScrollKey;
+  const binding = transcriptScrollBindings.get(key);
+  if (!binding) return null;
+  return {
+    scrollByRows(delta) {
+      return binding.scrollTo(binding.offset() + delta);
+    },
+    scrollByPage(direction) {
+      const page = Math.max(1, binding.rowsVisible - 1);
+      return binding.scrollTo(binding.offset() + direction * page);
+    },
+    scrollToEnd() {
+      return binding.scrollToEnd();
+    },
+    isScrolledUp() {
+      return !binding.isAtEnd();
+    },
+    offset() {
+      return binding.offset();
+    },
+  };
+}
+
+export function scrollTranscriptByPage(direction: -1 | 1, threadId?: string): boolean {
+  return transcriptScrollController(threadId)?.scrollByPage(direction) ?? false;
+}
+
+export function scrollTranscriptToEnd(threadId?: string): boolean {
+  return transcriptScrollController(threadId)?.scrollToEnd() ?? false;
+}
+
+export function isTranscriptScrolledUp(threadId?: string): boolean {
+  return transcriptScrollController(threadId)?.isScrolledUp() ?? false;
+}
+
+function transcriptKeyScope(id: string): boolean {
+  return (
+    id.startsWith("composer") ||
+    id.startsWith("t3-composer") ||
+    id.startsWith("transcript") ||
+    id.startsWith("t3-tool-cards") ||
+    id.startsWith("t3-thread") ||
+    id.startsWith("t3-thread-feed-hit-area")
+  );
+}
+
+export function installTranscriptScrollKeys(frame: Frame): void {
+  for (const focusable of frame.focusables) {
+    if (!transcriptKeyScope(focusable.id)) continue;
+    const original = focusable.keys;
+    focusable.keys = (key: Key) => {
+      if (key.name === "pageup" && !key.ctrl) {
+        return scrollTranscriptByPage(-1) || original(key);
+      }
+      if (key.name === "pagedown" && !key.ctrl) {
+        return scrollTranscriptByPage(1) || original(key);
+      }
+      if (key.alt && key.name === "up") {
+        return (transcriptScrollController()?.scrollByRows(-3) ?? false) || original(key);
+      }
+      if (key.alt && key.name === "down") {
+        return (transcriptScrollController()?.scrollByRows(3) ?? false) || original(key);
+      }
+      return original(key);
+    };
+  }
+}
+
+function runThreadFeedAction(
+  frame: Frame,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  action: ThreadFeedAction,
+): void {
+  const key = transcriptThreadKey(state);
+  switch (action.kind) {
+    case "toggle-work-group":
+      toggleThreadFeedWorkGroup(key, action.groupId);
+      frame.redraw();
+      return;
+    case "toggle-run-fold":
+      toggleThreadFeedRunFold(key, action.runId);
+      frame.redraw();
+      return;
+    case "implement-plan":
+      actions.submitComposer(action.prompt);
+      return;
+    case "open-child-thread":
+      actions.selectThread(action.threadId);
+      return;
+    case "stop-subagent":
+      actions.stopActiveRun?.();
+      return;
+    case "copy-text":
+      frame.copy(action.text);
+      return;
+    case "open-url": {
+      const opener = (frame as Frame & { open?: (url: string) => void }).open;
+      if (opener) opener(action.url);
+      else frame.copy(action.url);
+      return;
+    }
+  }
+}
+
 export function renderThreadView(
   frame: Frame,
   rect: Rect,
@@ -711,7 +873,7 @@ export function renderThreadView(
   const inner = drawPane(frame, rect, { title: "Thread", focused, styles });
   if (inner.columns < 4 || inner.rows < 4) return;
 
-  const headerRects = drawThreadHeader(
+  const headerRects = drawRichThreadHeader(
     frame,
     { x: inner.x, y: inner.y, columns: inner.columns, rows: 1 },
     state,
@@ -731,6 +893,8 @@ export function renderThreadView(
     if (latest) frame.copy(latest);
   };
   const allTools = state.messages.flatMap((message) => message.tools ?? []);
+  const feedProjection = deriveThreadFeedProjection(state);
+  const useUpstreamFeed = (state.feedEntries?.length ?? 0) > 0 || feedProjection.entries.length > 0;
 
   ThreadFind.Root(frame, { id: "t3-thread-find-controller", label: "Thread find" }, (find) => {
     Textarea.Root(
@@ -754,7 +918,12 @@ export function renderThreadView(
         const composerRows = clamp(desiredRows, 2, Math.max(2, Math.min(7, work.rows)));
         const findRows = find.state.open ? 1 : 0;
         const historyRows = state.hasEarlierHistory === true ? 1 : 0;
-        const chromeRows = findRows + historyRows;
+        const queuedRuns = feedProjection.queueWorkflow
+          ? feedProjection.queueWorkflow.queuedRuns
+          : [];
+        const queuedRows = queuedRuns.length > 0 ? 1 : 0;
+        const runtimeErrorRows = feedProjection.runtime?.lastError ? 1 : 0;
+        const chromeRows = findRows + historyRows + queuedRows + runtimeErrorRows;
         const neededPromptRows = pendingPromptRows(state);
         const promptRows = Math.min(
           neededPromptRows,
@@ -767,6 +936,18 @@ export function renderThreadView(
           y: work.y + findRows,
           columns: work.columns,
           rows: historyRows,
+        };
+        const queuedRect = {
+          x: work.x,
+          y: work.y + findRows + historyRows,
+          columns: work.columns,
+          rows: queuedRows,
+        };
+        const runtimeErrorRect = {
+          x: work.x,
+          y: work.y + findRows + historyRows + queuedRows,
+          columns: work.columns,
+          rows: runtimeErrorRows,
         };
         const transcriptRect = {
           x: work.x,
@@ -826,17 +1007,31 @@ export function renderThreadView(
               if (textToCopy) frame.copy(textToCopy);
             },
             onCopyLatest: copyLatest,
+            onWheel: (key) => scrollTranscriptWheel(key, state, frame),
           },
           (toolCards) => {
-            const transcript = buildTranscriptLines(
-              frame,
-              state,
-              Math.max(8, transcriptRect.columns - 1),
-              styles,
-              options,
-              toolCards.api.current(),
-              toolCards.focusWithin,
-            );
+            const feedLines = useUpstreamFeed
+              ? buildThreadFeedLines({
+                  frame,
+                  state,
+                  projection: feedProjection,
+                  columns: Math.max(8, transcriptRect.columns - 1),
+                  styles,
+                  options,
+                  renderMarkdown: renderMarkdownLines,
+                })
+              : null;
+            const transcript = feedLines
+              ? { lines: feedLines.lines, toolRows: [] as readonly ToolRowMetadata[] }
+              : buildTranscriptLines(
+                  frame,
+                  state,
+                  Math.max(8, transcriptRect.columns - 1),
+                  styles,
+                  options,
+                  toolCards.api.current(),
+                  toolCards.focusWithin,
+                );
             if (find.state.open) {
               find.api.setMatches(findThreadMatches(transcript.lines, find.state.query));
             }
@@ -867,6 +1062,49 @@ export function renderThreadView(
               );
             }
 
+            if (runtimeErrorRect.rows > 0 && feedProjection.runtime?.lastError) {
+              const usage = feedProjection.runtime.lastErrorClass === "usage_limit";
+              const prefix = usage ? "⚠ Usage limit reached" : "✗ Runtime error";
+              text(
+                frame,
+                runtimeErrorRect.x,
+                runtimeErrorRect.y,
+                truncate(`${prefix} · ${feedProjection.runtime.lastError}`, runtimeErrorRect.columns),
+                usage ? styles.approval : styles.status.error,
+                runtimeErrorRect,
+              );
+            }
+
+            if (queuedRect.rows > 0 && queuedRuns.length > 0) {
+              const first = queuedRuns[0]!;
+              const count = `${queuedRuns.length} queued prompt${queuedRuns.length === 1 ? "" : "s"}`;
+              let x = queuedRect.x;
+              x = text(frame, x, queuedRect.y, `◇ ${count} `, styles.approval, queuedRect);
+              const steerX = x;
+              x = text(frame, x, queuedRect.y, "[Steer now]", styles.accent, queuedRect);
+              x = text(frame, x, queuedRect.y, " ", styles.muted, queuedRect);
+              const cancelX = x;
+              text(frame, x, queuedRect.y, "[Cancel]", styles.accent, queuedRect);
+              ThreadFeedHitArea.Root(
+                frame,
+                {
+                  id: "t3-queued-run-steer",
+                  label: "Steer queued run now",
+                  onPress: () => actions.promoteQueuedRun?.(String(first.run.id)),
+                },
+                (hit) => ThreadFeedHitArea.Area(hit, { x: steerX, y: queuedRect.y, columns: widthOf("[Steer now]"), rows: 1 }),
+              );
+              ThreadFeedHitArea.Root(
+                frame,
+                {
+                  id: "t3-queued-run-cancel",
+                  label: "Cancel queued run",
+                  onPress: () => actions.cancelQueuedRun?.(String(first.run.id)),
+                },
+                (hit) => ThreadFeedHitArea.Area(hit, { x: cancelX, y: queuedRect.y, columns: widthOf("[Cancel]"), rows: 1 }),
+              );
+            }
+
             ScrollArea.Root(
               frame,
               {
@@ -874,9 +1112,39 @@ export function renderThreadView(
                 label: "Transcript",
                 total: displayLines.length,
                 stickToEnd: true,
+                onOffsetChange: (next: number) => {
+                  const key = transcriptThreadKey(state);
+                  const binding = transcriptScrollBindings.get(key);
+                  transcriptScrollPositions.set(key, {
+                    offset: next,
+                    atEnd: binding?.isAtEnd() ?? false,
+                    total: binding?.total() ?? 0,
+                  });
+                },
               },
-              (area) =>
-                ScrollArea.Viewport(area, transcriptRect, (viewport) => {
+              (area) => {
+                const scrollKey = transcriptThreadKey(state);
+                activeTranscriptScrollKey = scrollKey;
+                transcriptScrollBindings.set(scrollKey, {
+                  offset: area.api.offset,
+                  total: area.api.total,
+                  scrollTo: area.api.scrollTo,
+                  scrollToEnd: area.api.scrollToEnd,
+                  isAtEnd: area.api.isAtEnd,
+                  rowsVisible: transcriptRect.rows,
+                });
+                if (previousTranscriptThreadKey !== null && previousTranscriptThreadKey !== scrollKey) {
+                  const saved = transcriptScrollPositions.get(scrollKey);
+                  if (saved && !saved.atEnd && saved.total === area.api.total()) area.api.scrollTo(saved.offset);
+                  else area.api.scrollToEnd();
+                }
+                previousTranscriptThreadKey = scrollKey;
+
+                const wheelScroll = (key: Key): boolean => scrollTranscriptWheel(key, state, frame);
+
+                return ScrollArea.Viewport(area, transcriptRect, (viewport) => {
+                  const binding = transcriptScrollBindings.get(scrollKey);
+                  if (binding) binding.rowsVisible = viewport.rect.rows;
                   const before = viewport.api.offset();
                   const pendingScroll = find.state.open ? find.api.takePendingScroll() : null;
                   if (
@@ -886,6 +1154,19 @@ export function renderThreadView(
                     if (area.api.scrollTo(pendingScroll)) frame.redraw();
                   }
                   const offset = viewport.api.offset();
+                  transcriptScrollPositions.set(scrollKey, { offset, atEnd: area.api.isAtEnd(), total: area.api.total() });
+
+                  ThreadFeedHitArea.Root(
+                    frame,
+                    {
+                      id: "t3-transcript-wheel",
+                      label: "Transcript mouse scroll",
+                      onPress: () => {},
+                      onWheel: wheelScroll,
+                    },
+                    (hit) => ThreadFeedHitArea.Area(hit, viewport.rect),
+                  );
+
                   if (viewport.rect.rows > 0 && viewport.rect.columns > 0) {
                     drawLines(frame, viewport.rect, displayLines, offset);
                   }
@@ -913,7 +1194,53 @@ export function renderThreadView(
                       },
                     );
                   }
-                }),
+                  for (const [index, row] of (feedLines?.actionRows ?? []).entries()) {
+                    const first = Math.max(row.start, offset);
+                    const last = Math.min(row.start + row.rows, offset + viewport.rect.rows);
+                    if (first >= last) continue;
+                    ThreadFeedHitArea.Root(
+                      frame,
+                      {
+                        id: `t3-feed-action-${index}-${row.start}`,
+                        label: "Thread feed action",
+                        onPress: () => runThreadFeedAction(frame, state, actions, row.action),
+                        onWheel: wheelScroll,
+                      },
+                      (hit) =>
+                        ThreadFeedHitArea.Area(hit, {
+                          x: viewport.rect.x,
+                          y: viewport.rect.y + first - offset,
+                          columns: viewport.rect.columns,
+                          rows: last - first,
+                        }),
+                    );
+                  }
+
+                  if (!area.api.isAtEnd() && viewport.rect.rows > 0 && viewport.rect.columns >= 22) {
+                    const pill = "[↓ Jump to latest]";
+                    const pillRect = {
+                      x: viewport.rect.x + viewport.rect.columns - widthOf(pill) - 1,
+                      y: viewport.rect.y + viewport.rect.rows - 1,
+                      columns: widthOf(pill),
+                      rows: 1,
+                    };
+                    text(frame, pillRect.x, pillRect.y, pill, styles.selected, pillRect);
+                    ThreadFeedHitArea.Root(
+                      frame,
+                      {
+                        id: "t3-transcript-jump-latest",
+                        label: "Jump to latest",
+                        onPress: () => {
+                          area.api.scrollToEnd();
+                          frame.redraw();
+                        },
+                        onWheel: wheelScroll,
+                      },
+                      (hit) => ThreadFeedHitArea.Area(hit, pillRect),
+                    );
+                  }
+                });
+              },
             );
           },
         );
@@ -963,5 +1290,6 @@ export function renderThreadView(
       },
     );
     installThreadFindKeys(frame, find);
+    installTranscriptScrollKeys(frame);
   });
 }

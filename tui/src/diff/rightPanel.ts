@@ -32,9 +32,35 @@ import {
   type AdaptiveDiffStyles,
 } from "./adaptiveDiffColors.ts";
 import { DiffView } from "./diffView.ts";
+import {
+  contentFromMap,
+  createFileViewerState,
+  drawFileViewer,
+  handleFileViewerKey,
+  readWorkspaceFile,
+  type FileContentMap,
+  type FileViewerContent,
+  type FileViewerState,
+} from "./fileViewer.ts";
 import { parseDiffFileEntries, type ParsedDiffFile, type ParsedDiffHunk } from "./parser.ts";
+import {
+  getRightPanelStoreForIntegrationKey,
+  rightPanelSurfaceTitle,
+  rightPanelThreadKeyFor,
+  type RightPanelDockMode,
+  type RightPanelStore,
+  type RightPanelSurface,
+} from "../state/rightPanelStore.ts";
+import {
+  issueEntriesOfState,
+  pullRequestEntriesOfState,
+  workflowEntriesOfState,
+  type WorkspaceIssueEntry,
+  type WorkspacePullRequestEntry,
+  type WorkspaceWorkflowEntry,
+} from "../state/workspaceProjection.ts";
 
-export type RightPanelTab = "diff" | "files" | "checkpoints";
+export type RightPanelTab = "diff" | "files" | "checkpoints" | (string & {});
 
 export interface RightPanelRenderOptions {
   readonly highlighter?: SyntaxHighlighter;
@@ -44,6 +70,10 @@ export interface RightPanelRenderOptions {
   readonly activeTab?: RightPanelTab;
   readonly defaultActiveTab?: RightPanelTab;
   readonly onActiveTabChange?: (tab: RightPanelTab, details: ChangeDetails) => void;
+  readonly rightPanelStore?: RightPanelStore;
+  readonly fileContents?: FileContentMap;
+  readonly readFile?: (relativePath: string, state: TuiAppState) => string | FileViewerContent | null | undefined;
+  readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
 }
 
 export interface RightPanelProps extends RootProps {
@@ -55,6 +85,10 @@ export interface RightPanelProps extends RootProps {
   readonly activeTab?: RightPanelTab;
   readonly defaultActiveTab?: RightPanelTab;
   readonly onActiveTabChange?: (tab: RightPanelTab, details: ChangeDetails) => void;
+  readonly rightPanelStore?: RightPanelStore;
+  readonly fileContents?: FileContentMap;
+  readonly readFile?: (relativePath: string, state: TuiAppState) => string | FileViewerContent | null | undefined;
+  readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
 }
 
 export interface RightPanelState {
@@ -78,6 +112,11 @@ export interface RightPanelState {
   checkpointOffset: number;
   checkpointRowsVisible: number;
   expandedCheckpointRunId: string | null;
+  readonly panelStore: RightPanelStore;
+  panelThreadKey: string;
+  fileViewerState: FileViewerState;
+  addMenuOpen: boolean;
+  addMenuCursor: number;
 }
 
 export type RightPanelFileRow =
@@ -117,12 +156,31 @@ export interface RightPanelApi {
   readonly checkpointRows: () => readonly RightPanelCheckpointRow[];
   readonly activateFileRowValue: (value: string, key: Key | null, part: RightPanelPart) => boolean;
   readonly activateCheckpointRowValue: (value: string, key: Key | null, part: RightPanelPart) => boolean;
+  readonly surfaces: () => readonly RightPanelSurface[];
+  readonly activeSurface: () => RightPanelSurface | null;
+  readonly threadKey: () => string;
+  readonly openWorkspaceFile: (path: string, line?: number | null, key?: Key | null, part?: RightPanelPart) => boolean;
+  readonly openSurfaceKind: (kind: RightPanelSurface["kind"], key?: Key | null, part?: RightPanelPart) => boolean;
+  readonly closeSurface: (surfaceId: string, key?: Key | null, part?: RightPanelPart) => boolean;
+  readonly closeActiveSurface: (key?: Key | null, part?: RightPanelPart) => boolean;
+  readonly reopenLastClosedTab: (key?: Key | null, part?: RightPanelPart) => boolean;
+  readonly cycleDockMode: () => RightPanelDockMode;
+  readonly toggleAddMenu: (open?: boolean) => void;
+  readonly activateAddMenuItem: (value: string, key?: Key | null, part?: RightPanelPart) => boolean;
   readonly handleGlobalKey: (key: Key, part: RightPanelPart) => boolean;
   readonly handleTabBarKey: (key: Key, part: RightPanelPart) => boolean;
   readonly handleBodyKey: (key: Key, part: RightPanelPart) => boolean;
 }
 
-const TABS: readonly RightPanelTab[] = ["diff", "files", "checkpoints"];
+const ADD_MENU_ITEMS: readonly { readonly kind: RightPanelSurface["kind"]; readonly label: string }[] = [
+  { kind: "diff", label: "Diff" },
+  { kind: "files", label: "Files" },
+  { kind: "terminal", label: "Terminal" },
+  { kind: "pull-request", label: "PR" },
+  { kind: "issue", label: "Issue" },
+  { kind: "thread", label: "Thread" },
+  { kind: "workflow-run", label: "Workflow" },
+];
 const orderedFileCache = new WeakMap<readonly DiffFileEntry[], readonly DiffFileEntry[]>();
 
 function patchChangeLines(patch: string, prefix: "+" | "-"): string[] {
@@ -140,18 +198,14 @@ export function orderRightPanelDiffFiles(files: readonly DiffFileEntry[]): reado
   if (files.length < 2) return files;
   const cached = orderedFileCache.get(files);
   if (cached) return cached;
-  try {
-    const orderable = files.map((file) => ({
-      ...file,
-      additionLines: patchChangeLines(file.patch, "+"),
-      deletionLines: patchChangeLines(file.patch, "-"),
-    }));
-    const ordered = T3WorkLog.DiffFileOrder.orderDiffFilesForReview(orderable, (file) => file.path);
-    orderedFileCache.set(files, ordered);
-    return ordered;
-  } catch {
-    return files;
-  }
+  const orderable = files.map((file) => ({
+    ...file,
+    additionLines: patchChangeLines(file.patch, "+"),
+    deletionLines: patchChangeLines(file.patch, "-"),
+  }));
+  const ordered = T3WorkLog.DiffFileOrder.orderDiffFilesForReview(orderable, (file) => file.path);
+  orderedFileCache.set(files, ordered);
+  return ordered;
 }
 
 export function diffFileBadge(file: Pick<DiffFileEntry, "path" | "oldPath" | "patch">): AdaptiveDiffFileBadge {
@@ -518,14 +572,22 @@ function drawFilesBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffSty
       : "/ filter files…";
   text(frame, rect.x + 1, rect.y, truncate(filterLabel, Math.max(0, rect.columns - 2)), state.fileFilterActive ? styles.accent : styles.muted, rect);
 
+  const rows = part.api.fileRows();
+  const focusedRow = rows[state.fileCursor];
+  const focusedPath = focusedRow?.kind === "changed" ? focusedRow.file.path : focusedRow?.kind === "workspace" ? focusedRow.path : undefined;
+  const folder = focusedPath?.includes("/") === true ? focusedPath.slice(0, focusedPath.lastIndexOf("/")) : "";
+  const breadcrumb = `workspace${folder ? ` / ${folder.split("/").join(" / ")}` : ""}`;
+  if (rect.rows > 1) {
+    text(frame, rect.x + 1, rect.y + 1, truncate(breadcrumb, Math.max(0, rect.columns - 2)), styles.subtle, rect);
+  }
+
   const listRect: Rect = {
     x: rect.x,
-    y: rect.y + 1,
+    y: rect.y + 2,
     columns: rect.columns,
-    rows: Math.max(0, rect.rows - 1),
+    rows: Math.max(0, rect.rows - 2),
   };
   state.fileRowsVisible = listRect.rows;
-  const rows = part.api.fileRows();
   if (rows.length === 0) {
     const empty = part.props.state.diffFiles.length === 0 && (part.props.state.workspaceFiles?.length ?? 0) === 0
       ? "No files available"
@@ -617,30 +679,243 @@ function drawCheckpointsBody(part: RightPanelPart, rect: Rect, styles: AdaptiveD
   }
 }
 
+function workspaceRootForPanel(state: TuiAppState): string | undefined {
+  const thread = activeThreadOf(state);
+  if (thread?.worktreePath !== undefined) return thread.worktreePath;
+  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
+  return project?.workspaceRoot;
+}
+
+function fileViewerContentFor(part: RightPanelPart, surface: Extract<RightPanelSurface, { kind: "file" }>): FileViewerContent {
+  const path = surface.relativePath;
+  const custom = part.props.readFile?.(path, part.props.state);
+  if (typeof custom === "string") return { path, text: custom };
+  if (custom !== null && custom !== undefined) return custom;
+  const mapped = contentFromMap(path, part.props.fileContents);
+  if (mapped !== null) return mapped;
+  const disk = readWorkspaceFile(workspaceRootForPanel(part.props.state), path);
+  if (disk !== null) return disk;
+  return { path, text: "", error: "File content unavailable" };
+}
+
+function drawFileSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "file" }>): void {
+  drawFileViewer(part.frame, rect, {
+    content: fileViewerContentFor(part, surface),
+    highlighter: part.props.highlighter,
+    styles: {
+      background: styles.background,
+      text: styles.text,
+      muted: styles.muted,
+      subtle: styles.subtle,
+      accent: styles.accent,
+      selected: styles.selected,
+    },
+    state: part.state.fileViewerState,
+    revealLine: surface.revealLine,
+    revealRequestId: surface.revealRequestId,
+  });
+}
+
+function drawWrappedRows(frame: Frame, rect: Rect, rows: readonly (readonly [string, number])[], startY = rect.y): number {
+  let y = startY;
+  for (const [value, style] of rows) {
+    if (y >= rect.y + rect.rows) break;
+    text(frame, rect.x + 1, y, truncate(value, Math.max(0, rect.columns - 2)), style, rect);
+    y += 1;
+  }
+  return y;
+}
+
+function drawTerminalSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "terminal" }>): void {
+  paint(part.frame, rect, styles.background);
+  if (part.props.renderTerminal) {
+    part.props.renderTerminal(part.frame, rect, surface.terminalId, part.props.state);
+    return;
+  }
+  drawWrappedRows(part.frame, rect, [
+    [`Terminal · ${surface.terminalId}`, styles.accent],
+    ["No terminal renderer is attached to this panel.", styles.muted],
+    ["Pass renderTerminal to renderRightPanel to embed a live terminal.", styles.subtle],
+  ]);
+}
+
+function findPullRequest(part: RightPanelPart, surface: Extract<RightPanelSurface, { kind: "pull-request" }>): WorkspacePullRequestEntry | undefined {
+  return pullRequestEntriesOfState(part.props.state).find((entry) => entry.key === surface.key);
+}
+
+function drawPullRequestSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "pull-request" }>): void {
+  paint(part.frame, rect, styles.background);
+  const entry = findPullRequest(part, surface);
+  if (!entry) {
+    drawWrappedRows(part.frame, rect, [
+      [`Pull Request · ${surface.key}`, styles.accent],
+      ["Pull request details are not loaded in the current projection.", styles.muted],
+    ]);
+    return;
+  }
+  const rows: (readonly [string, number])[] = [
+    [`${entry.number === undefined ? "PR" : `#${entry.number}`} · ${entry.title}`, styles.accent],
+    [`${entry.state}${entry.isDraft === true ? " · draft" : ""} · checks ${entry.checksState ?? "unknown"}`, entry.checksState === "failure" || entry.checksState === "failing" ? styles.deletion : entry.checksState === "success" || entry.checksState === "passing" ? styles.addition : styles.muted],
+    [`${entry.repository ?? "repository unknown"}${entry.headBranch === undefined ? "" : ` · ${entry.headBranch}`}${entry.baseBranch === undefined ? "" : ` → ${entry.baseBranch}`}`, styles.text],
+  ];
+  if (entry.author !== undefined) rows.push([`author ${entry.author}`, styles.muted]);
+  if (entry.additions !== undefined || entry.deletions !== undefined) rows.push([`+${entry.additions ?? 0} -${entry.deletions ?? 0}`, styles.text]);
+  if (entry.url !== undefined) rows.push([entry.url, styles.subtle]);
+  drawWrappedRows(part.frame, rect, rows);
+}
+
+function findIssue(part: RightPanelPart, surface: Extract<RightPanelSurface, { kind: "issue" }>): WorkspaceIssueEntry | undefined {
+  return issueEntriesOfState(part.props.state).find((entry) => entry.key === surface.key || entry.displayKey === surface.key);
+}
+
+function drawIssueSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "issue" }>): void {
+  paint(part.frame, rect, styles.background);
+  const entry = findIssue(part, surface);
+  if (!entry) {
+    drawWrappedRows(part.frame, rect, [
+      [`Issue · ${surface.key}`, styles.accent],
+      ["Issue details are not loaded in the current projection.", styles.muted],
+    ]);
+    return;
+  }
+  const rows: (readonly [string, number])[] = [
+    [`${entry.displayKey ?? entry.key} · ${entry.title}`, styles.accent],
+    [`${entry.state}${entry.assignee === undefined ? "" : ` · ${entry.assignee}`}`, styles.muted],
+  ];
+  if (entry.comments.length === 0) rows.push(["No comments loaded", styles.subtle]);
+  for (const comment of entry.comments.slice(0, Math.max(0, rect.rows - rows.length - 1))) {
+    rows.push([`${comment.author ?? "comment"}: ${comment.body}`, styles.text]);
+  }
+  if (entry.url !== undefined) rows.push([entry.url, styles.subtle]);
+  drawWrappedRows(part.frame, rect, rows);
+}
+
+function drawThreadSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "thread" }>): void {
+  paint(part.frame, rect, styles.background);
+  const thread = part.props.state.threads.find((candidate) => candidate.id === surface.threadId);
+  drawWrappedRows(part.frame, rect, [
+    [`Thread · ${thread?.title ?? surface.title ?? surface.threadId}`, styles.accent],
+    [`${thread?.status ?? "not loaded"}${thread?.provider === undefined ? "" : ` · ${thread.provider}`}`, styles.muted],
+    ["Side-chat rendering hooks live in the workspace projection layer.", styles.subtle],
+  ]);
+}
+
+function findWorkflow(part: RightPanelPart, surface: Extract<RightPanelSurface, { kind: "workflow-run" }>): WorkspaceWorkflowEntry | undefined {
+  return workflowEntriesOfState(part.props.state).find((entry) => entry.runId === surface.runId);
+}
+
+function drawWorkflowSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles, surface: Extract<RightPanelSurface, { kind: "workflow-run" }>): void {
+  paint(part.frame, rect, styles.background);
+  const entry = findWorkflow(part, surface);
+  if (!entry) {
+    drawWrappedRows(part.frame, rect, [
+      [`Workflow · ${surface.title}`, styles.accent],
+      ["Workflow details are not loaded in the current projection.", styles.muted],
+    ]);
+    return;
+  }
+  const rows: (readonly [string, number])[] = [
+    [`${entry.title}`, styles.accent],
+    [`${entry.status}${entry.stoppable ? " · stoppable" : ""}`, entry.stoppable ? styles.addition : styles.muted],
+  ];
+  if (entry.scriptPath !== undefined) rows.push([`script ${entry.scriptPath}`, styles.subtle]);
+  if (entry.phases.length > 0) rows.push([`phases ${entry.phases.join(" → ")}`, styles.text]);
+  for (const agent of entry.agents.slice(0, Math.max(0, rect.rows - rows.length - 1))) {
+    rows.push([`${agent.label}: ${agent.state}${agent.phaseTitle === undefined ? "" : ` · ${agent.phaseTitle}`}`, styles.text]);
+  }
+  drawWrappedRows(part.frame, rect, rows);
+}
+
+function drawActiveSurfaceBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles): void {
+  const surface = part.api.activeSurface();
+  if (surface === null) {
+    paint(part.frame, rect, styles.background);
+    drawWrappedRows(part.frame, rect, [
+      ["No right-panel tabs are open", styles.muted],
+      ["Press + to add a surface", styles.subtle],
+    ]);
+    return;
+  }
+  switch (surface.kind) {
+    case "files": drawFilesBody(part, rect, styles); return;
+    case "checkpoints": drawCheckpointsBody(part, rect, styles); return;
+    case "diff": drawDiffBody(part, rect, styles); return;
+    case "file": drawFileSurfaceBody(part, rect, styles, surface); return;
+    case "terminal": drawTerminalSurfaceBody(part, rect, styles, surface); return;
+    case "pull-request": drawPullRequestSurfaceBody(part, rect, styles, surface); return;
+    case "issue": drawIssueSurfaceBody(part, rect, styles, surface); return;
+    case "thread": drawThreadSurfaceBody(part, rect, styles, surface); return;
+    case "workflow-run": drawWorkflowSurfaceBody(part, rect, styles, surface); return;
+  }
+}
+
+function drawAddSurfaceMenu(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
+  if (!part.state.addMenuOpen || part.rect.rows < 3) return;
+  const width = Math.min(24, Math.max(14, part.rect.columns - 4));
+  const x = part.rect.x + 1;
+  const y = part.rect.y;
+  const height = Math.min(ADD_MENU_ITEMS.length + 1, part.rect.rows);
+  const menuRect: Rect = { x, y, columns: width, rows: height };
+  paint(part.frame, menuRect, styles.background);
+  text(part.frame, x, y, "┌" + "─".repeat(Math.max(0, width - 2)) + "┐", styles.border, menuRect);
+  for (let index = 0; index < Math.min(ADD_MENU_ITEMS.length, height - 1); index += 1) {
+    const item = ADD_MENU_ITEMS[index];
+    if (!item) continue;
+    const rowY = y + 1 + index;
+    const selected = index === part.state.addMenuCursor;
+    RightPanel.MenuItem(
+      part,
+      { x, y: rowY, columns: width, rows: 1 },
+      (menuPart) => {
+        const label = ` ${selected ? "›" : " "} ${item.label}`;
+        text(menuPart.frame, menuPart.rect.x, menuPart.rect.y, truncate(label.padEnd(width - 1), width - 1), selected ? styles.selected : styles.text, menuPart.rect);
+      },
+      { value: `add-surface:${item.kind}`, label: item.label },
+    );
+  }
+}
+
 function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
   const { frame, rect } = part;
   paint(frame, rect, styles.background);
+  const mode = part.state.panelStore.thread(part.api.threadKey()).mode;
+  const controlsLabel = mode === "maximized" ? "[max]" : mode === "sheet" ? "[sheet]" : "[dock]";
+  const controlsWidth = widthOf(controlsLabel) + 5;
+  const tabEnd = rect.x + Math.max(0, rect.columns - controlsWidth);
+  let x = rect.x + 1;
   const counts = {
     diff: part.props.state.diffFiles.length,
     files: part.props.state.diffFiles.length,
     checkpoints: part.props.state.checkpoints?.length ?? 0,
-  } satisfies Record<RightPanelTab, number>;
-  const labels: Record<RightPanelTab, string> = {
-    diff: `Diff (${counts.diff})`,
-    files: `Files (${counts.files})`,
-    checkpoints: `Turns (${counts.checkpoints})`,
   };
-  let x = rect.x + 1;
-  for (const tab of part.api.tabs()) {
-    const label = ` ${labels[tab]} `;
-    const remaining = rect.x + rect.columns - x;
-    if (remaining <= 1) break;
-    const width = Math.min(widthOf(label), remaining);
+  for (const surface of part.api.surfaces()) {
+    const count = surface.kind === "diff" ? counts.diff : surface.kind === "files" ? counts.files : surface.kind === "checkpoints" ? counts.checkpoints : null;
+    const title = `${rightPanelSurfaceTitle(surface)}${count === null ? "" : ` (${count})`}`;
+    const label = title;
+    const closeWidth = 1;
+    const allSurfaces = part.api.surfaces();
+    const surfaceCount = Math.max(1, allSurfaces.length);
+    const availableTabWidth = Math.max(0, tabEnd - rect.x - 1);
+    const activeSurfaceId = part.api.activeSurface()?.id;
+    const activeSurface = allSurfaces.find((candidate) => candidate.id === activeSurfaceId);
+    const activeTitle = activeSurface === undefined ? "" : `${rightPanelSurfaceTitle(activeSurface)} `;
+    const activeReserved = widthOf(activeTitle) + closeWidth;
+    const inactiveWidth = surfaceCount <= 1
+      ? availableTabWidth
+      : Math.max(7, Math.floor((availableTabWidth - activeReserved - (surfaceCount - 1)) / (surfaceCount - 1)));
+    const active = activeSurfaceId === surface.id;
+    const desiredWidth = Math.min(
+      widthOf(label) + closeWidth,
+      active ? Math.max(inactiveWidth, activeReserved) : inactiveWidth,
+    );
+    const remaining = tabEnd - x;
+    if (remaining <= 3) break;
+    const width = Math.min(desiredWidth, remaining);
+    const labelWidth = Math.max(1, width - closeWidth);
     RightPanel.Tab(
       part,
-      { x, y: rect.y, columns: width, rows: 1 },
+      { x, y: rect.y, columns: labelWidth, rows: 1 },
       (tabPart) => {
-        const active = part.api.activeTab() === tab;
         text(
           tabPart.frame,
           tabPart.rect.x,
@@ -650,10 +925,31 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
           tabPart.rect,
         );
       },
-      { value: tab, label: labels[tab] },
+      { value: surface.id, label: title },
+    );
+    RightPanel.CloseButton(
+      part,
+      { x: x + labelWidth, y: rect.y, columns: Math.min(closeWidth, width - labelWidth), rows: 1 },
+      (closePart) => {
+        text(closePart.frame, closePart.rect.x, closePart.rect.y, "×", active ? styles.tabActive : styles.tabInactive, closePart.rect);
+      },
+      { value: surface.id, label: `Close ${title}` },
     );
     x += width + 1;
   }
+  const addX = rect.x + Math.max(0, rect.columns - controlsWidth + 1);
+  RightPanel.Button(
+    part,
+    { x: addX, y: rect.y, columns: 3, rows: 1 },
+    (button) => text(button.frame, button.rect.x, button.rect.y, "[+]", styles.accent, button.rect),
+    { value: "button:add-surface", label: "Add surface" },
+  );
+  RightPanel.Button(
+    part,
+    { x: addX + 4, y: rect.y, columns: widthOf(controlsLabel), rows: 1 },
+    (button) => text(button.frame, button.rect.x, button.rect.y, controlsLabel, styles.muted, button.rect),
+    { value: "button:dock-mode", label: "Cycle dock mode" },
+  );
 }
 
 function paletteStyles(frame: Frame, mode: AdaptiveDiffColorMode): AdaptiveDiffStyles {
@@ -664,6 +960,14 @@ export const RightPanel = definePrimitive({
   name: "t3-right-panel",
   state: (context: PrimitiveContext<RightPanelProps>): RightPanelState => {
     const preferred = context.props().preferredFilePath;
+    const panelStore = context.props().rightPanelStore ?? getRightPanelStoreForIntegrationKey(context.props().actions);
+    const panelThreadKey = rightPanelThreadKeyFor(context.props().state);
+    panelStore.ensureThread(panelThreadKey);
+    const initialTab = context.props().defaultActiveTab;
+    if (initialTab !== undefined) {
+      panelStore.activateSurface(panelThreadKey, initialTab);
+    }
+    panelStore.subscribe(() => context.redraw());
     return {
       activeTab: controllable(
         context,
@@ -689,6 +993,11 @@ export const RightPanel = definePrimitive({
       checkpointOffset: 0,
       checkpointRowsVisible: 1,
       expandedCheckpointRunId: null,
+      panelStore,
+      panelThreadKey,
+      fileViewerState: createFileViewerState(),
+      addMenuOpen: false,
+      addMenuCursor: 0,
     };
   },
   api: (context, state): RightPanelApi => {
@@ -726,9 +1035,31 @@ export const RightPanel = definePrimitive({
       });
     }
 
+    function threadKey(): string {
+      const next = rightPanelThreadKeyFor(props().state);
+      if (next !== state.panelThreadKey) state.panelThreadKey = next;
+      state.panelStore.ensureThread(next);
+      return next;
+    }
+
+    function surfaces(): readonly RightPanelSurface[] {
+      return state.panelStore.surfaces(threadKey());
+    }
+
+    function activeSurface(): RightPanelSurface | null {
+      return state.panelStore.activeSurface(threadKey());
+    }
+
+    function syncControlled(): void {
+      const controlled = props().activeTab;
+      if (controlled !== undefined && controlled !== activeSurface()?.id) {
+        selectTab(controlled, null);
+      }
+    }
+
     function activeTab(): RightPanelTab {
-      const current = state.activeTab.get();
-      return TABS.includes(current) ? current : "diff";
+      syncControlled();
+      return activeSurface()?.id ?? state.activeTab.get();
     }
 
     function selectedFileIndex(): number {
@@ -751,20 +1082,146 @@ export const RightPanel = definePrimitive({
     }
 
     function selectTab(tab: RightPanelTab, key: Key | null = null, part?: RightPanelPart): boolean {
-      if (!TABS.includes(tab)) return false;
-      const changed = activeTab() !== tab;
+      const keyForThread = threadKey();
+      let surface = surfaces().find((candidate) => candidate.id === tab) ?? surfaces().find((candidate) => candidate.kind === tab);
+      if (surface === undefined && (tab === "diff" || tab === "files" || tab === "checkpoints")) {
+        surface = state.panelStore.open(keyForThread, tab as "diff" | "files" | "checkpoints", false);
+      }
+      if (surface === undefined && tab.startsWith("file:")) {
+        surface = state.panelStore.openFile(keyForThread, tab.slice("file:".length), null);
+      }
+      if (surface === undefined) return false;
+      const changed = activeSurface()?.id !== surface.id;
+      state.panelStore.activateSurface(keyForThread, surface.id);
       const handled = changed
-        ? state.activeTab.set(tab, key?.mouse ? "item-press" : key ? "list-navigation" : "imperative", key)
+        ? state.activeTab.set(surface.id, key?.mouse ? "item-press" : key ? "list-navigation" : "imperative", key)
         : true;
-      if (tab !== "diff") state.diffKeysActive = false;
-      focusForTab(part, tab);
+      if (surface.kind !== "diff") state.diffKeysActive = false;
+      if (surface.kind === "file") state.fileViewerState = createFileViewerState();
+      focusForTab(part, surface.id);
+      context.redraw();
       return handled;
     }
 
     function cycleTab(delta: number, key: Key | null = null, part?: RightPanelPart): boolean {
-      const index = TABS.indexOf(activeTab());
-      const next = TABS[(index + delta + TABS.length) % TABS.length] ?? "diff";
-      return selectTab(next, key, part);
+      const tabs = surfaces();
+      if (tabs.length === 0) return false;
+      const activeId = activeSurface()?.id ?? tabs[0]?.id ?? "diff";
+      const index = Math.max(0, tabs.findIndex((surface) => surface.id === activeId));
+      const next = tabs[(index + delta + tabs.length) % tabs.length];
+      return next === undefined ? false : selectTab(next.id, key, part);
+    }
+
+    function openWorkspaceFile(path: string, line?: number | null, key: Key | null = null, part?: RightPanelPart): boolean {
+      const keyForThread = threadKey();
+      const had = surfaces().some((surface) => surface.kind === "file" && surface.relativePath === path);
+      const surface = state.panelStore.openFile(keyForThread, path, line);
+      if (!had || line !== null) state.fileViewerState = createFileViewerState();
+      state.activeTab.set(surface.id, key?.mouse ? "item-press" : key ? "list-navigation" : "imperative", key);
+      state.diffKeysActive = false;
+      focusForTab(part, surface.id);
+      context.redraw();
+      return true;
+    }
+
+    function openSurfaceKind(kind: RightPanelSurface["kind"], key: Key | null = null, part?: RightPanelPart): boolean {
+      const keyForThread = threadKey();
+      const appState = props().state;
+      switch (kind) {
+        case "diff": case "files": case "checkpoints":
+          state.panelStore.open(keyForThread, kind, true);
+          break;
+        case "terminal":
+          state.panelStore.openTerminal(keyForThread);
+          break;
+        case "pull-request": {
+          const entry = pullRequestEntriesOfState(appState)[0];
+          state.panelStore.openPullRequest(keyForThread, {
+            key: entry?.key ?? "unassigned",
+            ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+            ...(entry?.projectId === undefined ? {} : { projectId: entry.projectId }),
+            ...(entry?.repository === undefined ? {} : { repository: entry.repository }),
+            ...(entry?.number === undefined ? {} : { number: entry.number }),
+            title: entry?.title,
+            ...(entry?.url === undefined ? {} : { url: entry.url }),
+          });
+          break;
+        }
+        case "issue": {
+          const entry = issueEntriesOfState(appState)[0];
+          state.panelStore.openIssue(keyForThread, {
+            key: entry?.key ?? "unassigned",
+            ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+            ...(entry?.projectId === undefined ? {} : { projectId: entry.projectId }),
+            ...(entry?.tracker === undefined ? {} : { tracker: entry.tracker }),
+            ...(entry?.scope === undefined ? {} : { scope: entry.scope }),
+            title: entry?.title,
+            ...(entry?.url === undefined ? {} : { url: entry.url }),
+          });
+          break;
+        }
+        case "thread":
+          state.panelStore.openThread(keyForThread, appState.activeThreadId ?? "active", activeThreadOf(appState)?.title ?? undefined);
+          break;
+        case "workflow-run": {
+          const entry = workflowEntriesOfState(appState)[0];
+          state.panelStore.openWorkflowRun(keyForThread, {
+            runId: entry?.runId ?? "unassigned",
+            title: entry?.title,
+            ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+            ...(entry?.threadId === undefined ? {} : { threadId: entry.threadId }),
+          });
+          break;
+        }
+        default:
+          return false;
+      }
+      state.addMenuOpen = false;
+      const active = activeSurface();
+      if (active) state.activeTab.set(active.id, key?.mouse ? "item-press" : key ? "list-navigation" : "imperative", key);
+      focusForTab(part, kind);
+      context.redraw();
+      return true;
+    }
+
+    function closeSurface(surfaceId: string, _key: Key | null = null, part?: RightPanelPart): boolean {
+      const closed = state.panelStore.closeSurface(threadKey(), surfaceId);
+      if (closed) {
+        const active = activeSurface();
+        if (active) state.activeTab.set(active.id, "imperative", null);
+        focusForTab(part, active?.id ?? "diff");
+        context.redraw();
+      }
+      return closed;
+    }
+
+    function closeActiveSurface(key: Key | null = null, part?: RightPanelPart): boolean {
+      const active = activeSurface();
+      return active === null ? false : closeSurface(active.id, key, part);
+    }
+
+    function reopenLastClosedTab(_key: Key | null = null, part?: RightPanelPart): boolean {
+      const restored = state.panelStore.reopenLastClosedTab(threadKey());
+      if (restored === null) return false;
+      state.activeTab.set(restored.id, "imperative", null);
+      focusForTab(part, restored.id);
+      context.redraw();
+      return true;
+    }
+
+    function cycleDockMode(): RightPanelDockMode {
+      return state.panelStore.cycleMode(threadKey());
+    }
+
+    function toggleAddMenu(open = !state.addMenuOpen): void {
+      state.addMenuOpen = open;
+      state.addMenuCursor = 0;
+      context.redraw();
+    }
+
+    function activateAddMenuItem(value: string, key: Key | null = null, part?: RightPanelPart): boolean {
+      if (!value.startsWith("add-surface:")) return false;
+      return openSurfaceKind(value.slice("add-surface:".length) as RightPanelSurface["kind"], key, part);
     }
 
     function selectDiffFile(path: string, key: Key | null = null, part?: RightPanelPart): boolean {
@@ -827,7 +1284,7 @@ export const RightPanel = definePrimitive({
     function activateFileRow(row: RightPanelFileRow | undefined, key: Key | null, part: RightPanelPart): boolean {
       if (!row) return false;
       if (row.kind === "changed") return openFileInDiff(row.file.path, key, part);
-      if (row.kind === "workspace") return true;
+      if (row.kind === "workspace") return openWorkspaceFile(row.path, undefined, key, part);
       return false;
     }
 
@@ -842,7 +1299,7 @@ export const RightPanel = definePrimitive({
         const path = encodedPayload(value, "workspace-file:");
         const index = fileRows().findIndex((row) => row.kind === "workspace" && row.path === path);
         if (index >= 0) state.fileCursor = index;
-        return true;
+        return openWorkspaceFile(path, undefined, key, part);
       }
       return false;
     }
@@ -1062,18 +1519,65 @@ export const RightPanel = definePrimitive({
     }
 
     function handleBodyKey(key: Key, part: RightPanelPart): boolean {
-      const tab = activeTab();
-      if (tab === "files") return handleFilesKey(key, part);
-      if (tab === "checkpoints") return handleCheckpointsKey(key, part);
+      const surface = activeSurface();
+      if (state.addMenuOpen) {
+        if (key.name === "escape") {
+          toggleAddMenu(false);
+          return true;
+        }
+        if (key.name === "up") {
+          state.addMenuCursor = Math.max(0, state.addMenuCursor - 1);
+          return true;
+        }
+        if (key.name === "down") {
+          state.addMenuCursor = Math.min(ADD_MENU_ITEMS.length - 1, state.addMenuCursor + 1);
+          return true;
+        }
+        if (key.name === "enter") {
+          const item = ADD_MENU_ITEMS[state.addMenuCursor] ?? ADD_MENU_ITEMS[0];
+          return item === undefined ? false : openSurfaceKind(item.kind, key, part);
+        }
+        return true;
+      }
+      if (surface?.kind === "file") {
+        const content = fileViewerContentFor(part, surface);
+        return handleFileViewerKey(key, part.frame, content, state.fileViewerState, part.props.highlighter);
+      }
+      if (surface?.kind === "terminal" || surface?.kind === "pull-request" || surface?.kind === "issue" || surface?.kind === "thread" || surface?.kind === "workflow-run") {
+        if (key.name === "char" && characterOf(key) === "x") return closeActiveSurface(key, part);
+        return false;
+      }
+      if (surface?.kind === "files") return handleFilesKey(key, part);
+      if (surface?.kind === "checkpoints") return handleCheckpointsKey(key, part);
       return handleDiffKey(key, part);
     }
 
     function handleGlobalKey(key: Key, part: RightPanelPart): boolean {
-      if (key.ctrl || key.alt) return false;
       const char = characterOf(key);
-      if (char === "1") return selectTab("diff", key, part);
-      if (char === "2") return selectTab("files", key, part);
-      if (char === "3") return selectTab("checkpoints", key, part);
+      if (key.ctrl && key.shift && char === "t") return reopenLastClosedTab(key, part);
+      if (key.ctrl || key.alt) return false;
+      if (state.addMenuOpen) {
+        if (key.name === "escape") {
+          toggleAddMenu(false);
+          return true;
+        }
+        if (key.name === "enter") {
+          const item = ADD_MENU_ITEMS[state.addMenuCursor] ?? ADD_MENU_ITEMS[0];
+          return item === undefined ? false : openSurfaceKind(item.kind, key, part);
+        }
+      }
+      if (char === "+") {
+        toggleAddMenu();
+        return true;
+      }
+      if (/^[1-9]$/.test(char)) {
+        const wanted = Number(char);
+        const legacy = wanted === 1 ? "diff" : wanted === 2 ? "files" : wanted === 3 ? "checkpoints" : undefined;
+        const target = legacy !== undefined
+          ? surfaces().find((surface) => surface.kind === legacy)
+          : surfaces()[wanted - 1];
+        return target === undefined ? false : selectTab(target.id, key, part);
+      }
       if (char === "[") return cycleTab(-1, key, part);
       if (char === "]") return cycleTab(1, key, part);
       return false;
@@ -1083,13 +1587,23 @@ export const RightPanel = definePrimitive({
       if (key.ctrl || key.alt) return false;
       if (key.name === "left") return cycleTab(-1, key, part);
       if (key.name === "right") return cycleTab(1, key, part);
-      if (key.name === "home") return selectTab("diff", key, part);
-      if (key.name === "end") return selectTab("checkpoints", key, part);
+      if (key.name === "home") {
+        const first = surfaces()[0];
+        return first === undefined ? false : selectTab(first.id, key, part);
+      }
+      if (key.name === "end") {
+        const last = surfaces().at(-1);
+        return last === undefined ? false : selectTab(last.id, key, part);
+      }
+      if (key.name === "char" && characterOf(key) === "+") {
+        toggleAddMenu();
+        return true;
+      }
       return false;
     }
 
     return {
-      tabs: () => TABS,
+      tabs: () => surfaces().map((surface) => surface.id),
       activeTab,
       selectTab,
       cycleTab,
@@ -1114,6 +1628,17 @@ export const RightPanel = definePrimitive({
       checkpointRows,
       activateFileRowValue,
       activateCheckpointRowValue,
+      surfaces,
+      activeSurface,
+      threadKey,
+      openWorkspaceFile,
+      openSurfaceKind,
+      closeSurface,
+      closeActiveSurface,
+      reopenLastClosedTab,
+      cycleDockMode,
+      toggleAddMenu,
+      activateAddMenuItem,
       handleGlobalKey,
       handleTabBarKey,
       handleBodyKey,
@@ -1130,7 +1655,7 @@ export const RightPanel = definePrimitive({
     actions: {
       openTab: (args) => {
         const tab = args[0] as RightPanelTab | undefined;
-        if (!tab || !TABS.includes(tab)) return `"${args[0] ?? ""}" isn't a right-panel tab`;
+        if (!tab) return `"${args[0] ?? ""}" isn't a right-panel tab`;
         root.api.selectTab(tab);
         return "";
       },
@@ -1164,10 +1689,8 @@ export const RightPanel = definePrimitive({
         observeTabFocusTransition(part);
         const mode = part.props.colorMode ?? inferAdaptiveDiffColorMode(part.props.state.settings.themeName);
         const styles = paletteStyles(part.frame, mode);
-        const tab = part.api.activeTab();
-        if (tab === "files") drawFilesBody(part, part.rect, styles);
-        else if (tab === "checkpoints") drawCheckpointsBody(part, part.rect, styles);
-        else drawDiffBody(part, part.rect, styles);
+        drawActiveSurfaceBody(part, part.rect, styles);
+        drawAddSurfaceMenu(part, styles);
       },
     });
 
@@ -1184,10 +1707,24 @@ export const RightPanel = definePrimitive({
     });
 
     const Button = slot("button", {
-      press: (part) => {
+      press: (part, key) => {
         if (part.value === "button:layout") part.api.toggleDiffLayout();
         else if (part.value === "button:open-modal") part.api.openDiffModal();
         else if (part.value === "button:diff-selector") part.state.selectorOpen = !part.state.selectorOpen;
+        else if (part.value === "button:add-surface") part.api.toggleAddMenu();
+        else if (part.value === "button:dock-mode") part.api.cycleDockMode();
+      },
+    });
+
+    const CloseButton = slot("close-button", {
+      press: (part, key) => {
+        part.api.closeSurface(String(part.value), key, part);
+      },
+    });
+
+    const MenuItem = slot("menu-item", {
+      press: (part, key) => {
+        part.api.activateAddMenuItem(String(part.value), key, part);
       },
     });
 
@@ -1201,7 +1738,7 @@ export const RightPanel = definePrimitive({
       },
     });
 
-    return { Root, Tab, TabBar, Body, FileRow, CheckpointRow, Button, MouseGuard };
+    return { Root, Tab, TabBar, Body, FileRow, CheckpointRow, Button, CloseButton, MenuItem, MouseGuard };
   },
 });
 
@@ -1229,6 +1766,20 @@ function drawGitHeader(
   drawStatPair(frame, rect, rect.y, totals.additions, totals.deletions, styles);
 }
 
+function rightPanelPresentationRect(frame: Frame, rect: Rect, mode: RightPanelDockMode): Rect {
+  const sameAsFrame = frame.rect.x === rect.x && frame.rect.y === rect.y && frame.rect.columns === rect.columns && frame.rect.rows === rect.rows;
+  if (mode === "inline" || sameAsFrame) return rect;
+  if (mode === "maximized") return { ...frame.rect };
+  const columns = Math.min(frame.rect.columns, Math.max(rect.columns, Math.floor(frame.rect.columns * 0.82)));
+  const rows = Math.min(frame.rect.rows, Math.max(rect.rows, Math.floor(frame.rect.rows * 0.82)));
+  return {
+    x: frame.rect.x + Math.max(0, Math.floor((frame.rect.columns - columns) / 2)),
+    y: frame.rect.y + Math.max(0, Math.floor((frame.rect.rows - rows) / 2)),
+    columns,
+    rows,
+  };
+}
+
 export function renderRightPanel(
   frame: Frame,
   rect: Rect,
@@ -1237,6 +1788,9 @@ export function renderRightPanel(
   options: RightPanelRenderOptions = {},
 ): void {
   if (rect.columns <= 0 || rect.rows <= 0) return;
+  const integrationStore = options.rightPanelStore ?? getRightPanelStoreForIntegrationKey(actions);
+  const dockMode = integrationStore.thread(rightPanelThreadKeyFor(state)).mode;
+  const panelRect = rightPanelPresentationRect(frame, rect, dockMode);
   RightPanel.Root(
     frame,
     {
@@ -1250,22 +1804,26 @@ export function renderRightPanel(
       ...(options.activeTab === undefined ? {} : { activeTab: options.activeTab }),
       ...(options.defaultActiveTab === undefined ? {} : { defaultActiveTab: options.defaultActiveTab }),
       ...(options.onActiveTabChange === undefined ? {} : { onActiveTabChange: options.onActiveTabChange }),
+      ...(options.rightPanelStore === undefined ? {} : { rightPanelStore: options.rightPanelStore }),
+      ...(options.fileContents === undefined ? {} : { fileContents: options.fileContents }),
+      ...(options.readFile === undefined ? {} : { readFile: options.readFile }),
+      ...(options.renderTerminal === undefined ? {} : { renderTerminal: options.renderTerminal }),
     },
     (root) => {
       const mode = options.colorMode ?? inferAdaptiveDiffColorMode(state.settings.themeName);
       const styles = paletteStyles(frame, mode);
-      paint(frame, rect, styles.background);
-      RightPanel.TabBar(root, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 });
-      if (rect.rows === 1) return;
-      drawGitHeader(frame, { x: rect.x, y: rect.y + 1, columns: rect.columns, rows: 1 }, root, styles);
-      if (rect.rows === 2) return;
-      const separatorY = rect.y + 2;
-      text(frame, rect.x, separatorY, "─".repeat(rect.columns), styles.border, rect);
+      paint(frame, panelRect, styles.background);
+      RightPanel.TabBar(root, { x: panelRect.x, y: panelRect.y, columns: panelRect.columns, rows: 1 });
+      if (panelRect.rows === 1) return;
+      drawGitHeader(frame, { x: panelRect.x, y: panelRect.y + 1, columns: panelRect.columns, rows: 1 }, root, styles);
+      if (panelRect.rows === 2) return;
+      const separatorY = panelRect.y + 2;
+      text(frame, panelRect.x, separatorY, "─".repeat(panelRect.columns), styles.border, panelRect);
       const body: Rect = {
-        x: rect.x,
-        y: rect.y + 3,
-        columns: rect.columns,
-        rows: Math.max(0, rect.rows - 3),
+        x: panelRect.x,
+        y: panelRect.y + 3,
+        columns: panelRect.columns,
+        rows: Math.max(0, panelRect.rows - 3),
       };
       if (body.rows > 0) RightPanel.Body(root, body);
       if (!frame.focused) {

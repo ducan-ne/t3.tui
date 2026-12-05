@@ -17,6 +17,8 @@ import {
   truncate,
   widthOf,
 } from "tui";
+import { T3State } from "../t3-bridge/index.ts";
+import { deriveSidebarModel, type SidebarModel, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
 import { drawPane } from "./layout.ts";
 import {
   SidebarThreadMenu,
@@ -50,6 +52,16 @@ export type SidebarEntry =
       readonly project: ProjectSummary;
       readonly threadCount: number;
       readonly collapsed?: boolean;
+      readonly collapseKey?: string;
+    }
+  | {
+      readonly kind: "section";
+      readonly value: string;
+      readonly label: string;
+      readonly depth: 0;
+      readonly section: SidebarSectionKind;
+      readonly count: number;
+      readonly expanded: boolean;
     }
   | {
       readonly kind: "thread";
@@ -58,6 +70,16 @@ export type SidebarEntry =
       readonly depth: 1;
       readonly project: ProjectSummary;
       readonly thread: ThreadSummary;
+      readonly section?: SidebarSectionKind;
+      readonly projectPill?: string;
+      readonly snoozeWakeHint?: string;
+    }
+  | {
+      readonly kind: "show-more";
+      readonly value: string;
+      readonly label: string;
+      readonly depth: 1;
+      readonly count: number;
     };
 
 export type SidebarEffectiveThreadStatus =
@@ -262,10 +284,162 @@ export function flattenSidebarEntries(
   return out;
 }
 
+function projectSummaryFromRaw(
+  project: SidebarModel["projects"][number],
+  threads: readonly SidebarModel["threads"][number][],
+): ProjectSummary {
+  return {
+    id: String(project.id),
+    environmentId: String(project.environmentId),
+    title: project.title,
+    workspaceRoot: project.workspaceRoot,
+    pinned: project.pinnedAt != null,
+    archived: project.archivedAt != null,
+    threadIds: threads
+      .filter((thread) => thread.projectId === project.id && thread.environmentId === project.environmentId)
+      .map((thread) => String(thread.id)),
+  };
+}
+
+function threadEntryFromRow(
+  row: SidebarThreadRow,
+  project: ProjectSummary,
+  options: { readonly inboxRow?: boolean } = {},
+): Extract<SidebarEntry, { kind: "thread" }> {
+  return {
+    kind: "thread",
+    value: `thread:${row.id}`,
+    label: row.title,
+    depth: 1,
+    project,
+    thread: {
+      ...row.summary,
+      id: row.id,
+      projectId: row.projectId,
+      environmentId: row.environmentId,
+      title: row.title,
+      unreadCount: row.unreadCount,
+    },
+    section: row.section,
+    ...(options.inboxRow === true ? { projectPill: row.projectPill } : {}),
+    ...(row.snoozeWakeLabel === undefined ? {} : { snoozeWakeHint: row.snoozeWakeLabel }),
+  };
+}
+
+function sectionEntry(
+  section: SidebarModel["inbox"]["sections"][SidebarSectionKind],
+): Extract<SidebarEntry, { kind: "section" }> {
+  return {
+    kind: "section",
+    value: `section:${section.kind}`,
+    label: section.title,
+    depth: 0,
+    section: section.kind,
+    count: section.count,
+    expanded: section.expanded,
+  };
+}
+
+export function flattenSidebarModelEntries(
+  model: SidebarModel,
+  options: { readonly collapsedProjectKeys?: ReadonlySet<string> } = {},
+): SidebarEntry[] {
+  const out: SidebarEntry[] = [];
+  const projectsByKey = new Map<string, SidebarModel["projects"][number]>(
+    model.projects.map((project) => [`${String(project.environmentId)}:${String(project.id)}`, project] as const),
+  );
+  const threadIdsByProjectKey = new Map<string, string[]>();
+  for (const thread of model.threads) {
+    const key = `${String(thread.environmentId)}:${String(thread.projectId)}`;
+    const existing = threadIdsByProjectKey.get(key);
+    if (existing === undefined) threadIdsByProjectKey.set(key, [String(thread.id)]);
+    else existing.push(String(thread.id));
+  }
+  const projectSummaryCache = new Map<string, ProjectSummary>();
+  const projectForRow = (row: SidebarThreadRow): ProjectSummary => {
+    const key = `${row.environmentId}:${row.projectId}`;
+    const cached = projectSummaryCache.get(key);
+    if (cached !== undefined) return cached;
+    const raw = projectsByKey.get(key);
+    const summary = raw === undefined
+      ? {
+          id: row.projectId,
+          environmentId: row.environmentId,
+          title: row.projectTitle,
+          threadIds: [row.id],
+        }
+      : {
+          id: String(raw.id),
+          environmentId: String(raw.environmentId),
+          title: raw.title,
+          workspaceRoot: raw.workspaceRoot,
+          pinned: raw.pinnedAt != null,
+          archived: raw.archivedAt != null,
+          threadIds: threadIdsByProjectKey.get(`${String(raw.environmentId)}:${String(raw.id)}`) ?? [],
+        };
+    projectSummaryCache.set(key, summary);
+    return summary;
+  };
+  const pushSection = (kind: SidebarSectionKind, options: { readonly force?: boolean } = {}) => {
+    const section = model.inbox.sections[kind];
+    if (section.count === 0 && options.force !== true) return;
+    out.push(sectionEntry(section));
+    if (!section.expanded && (kind === "pinned" || kind === "active")) return;
+    for (const row of section.rows) {
+      out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
+    }
+    if (kind === "settled" && section.expanded && model.inbox.showMoreLabel !== null) {
+      out.push({
+        kind: "show-more",
+        value: "settled:more",
+        label: model.inbox.showMoreLabel,
+        depth: 1,
+        count: model.inbox.showMoreCount,
+      });
+    }
+  };
+
+  if (model.mode === "inbox") {
+    pushSection("pinned");
+    pushSection("active", { force: true });
+    if (model.inbox.workingShelfEnabled) pushSection("working");
+    pushSection("snoozed");
+    pushSection("settled", { force: true });
+    return out;
+  }
+
+  pushSection("pinned");
+  for (const group of model.projectGroups) {
+    const project = projectSummaryFromRaw(group.representative, model.threads);
+    const collapsed = options.collapsedProjectKeys?.has(group.key) === true;
+    out.push({
+      kind: "project",
+      value: `project-group:${group.key}`,
+      label: group.label,
+      depth: 0,
+      project: { ...project, title: group.label },
+      threadCount: group.rows.length,
+      collapsed,
+      collapseKey: group.key,
+    });
+    if (!collapsed) {
+      for (const row of group.rows) {
+        out.push(threadEntryFromRow(row, projectForRow(row)));
+      }
+    }
+  }
+  pushSection("snoozed");
+  pushSection("settled", { force: true });
+  return out;
+}
+
 interface SidebarFilterMemory {
   filter: Filter;
   signature: string;
   collapsedProjectIds: Set<string>;
+  collapsedSectionKinds: Set<SidebarSectionKind>;
+  settledLimit: number;
+  modeOverride: "inbox" | "projects" | null;
   showArchived: boolean;
   sortMode: SidebarSortMode;
   sortModeExplicit: boolean;
@@ -277,6 +451,9 @@ const SidebarState = definePrimitive({
     filter: createFilter(),
     signature: "",
     collapsedProjectIds: new Set<string>(),
+    collapsedSectionKinds: new Set<SidebarSectionKind>(["working", "snoozed", "settled"]),
+    settledLimit: T3State.ThreadListState.THREAD_LIST_SETTLED_INITIAL_COUNT,
+    modeOverride: null,
     showArchived: false,
     sortMode: "recent",
     sortModeExplicit: false,
@@ -289,7 +466,9 @@ function entrySearchText(entry: SidebarEntry): string {
   if (entry.kind === "project") {
     return `${entry.project.title} ${entry.project.workspaceRoot ?? ""}`;
   }
-  return `${entry.project.title} ${entry.thread.title} ${entry.thread.branch ?? ""} ${resolveSidebarThreadStatus(entry.thread)}`;
+  if (entry.kind === "section") return entry.label;
+  if (entry.kind === "show-more") return entry.label;
+  return `${entry.project.title} ${entry.projectPill ?? ""} ${entry.thread.title} ${entry.thread.branch ?? ""} ${entry.snoozeWakeHint ?? ""} ${resolveSidebarThreadStatus(entry.thread)}`;
 }
 
 export function filterSidebarEntries(
@@ -306,34 +485,51 @@ export function filterSidebarEntries(
   memory.filter.update(labels, query);
   if (!query) return [...entries];
 
-  const projects = new Set<string>();
-  const threads = new Set<string>();
+  const matched = new Set<number>();
   for (let index = 0; index < memory.filter.count; index++) {
-    const entry = entries[memory.filter.at(index)];
-    if (!entry) continue;
-    if (entry.kind === "project") projects.add(entry.project.id);
-    else threads.add(entry.thread.id);
+    matched.add(memory.filter.at(index));
   }
 
+  const includeParent = new Set<number>();
+  const includeChild = new Set<number>();
+  let parentIndex = -1;
+  let parentMatches = false;
+  let childMatches = false;
+  const children: number[] = [];
+  const flush = () => {
+    if (parentIndex >= 0 && (parentMatches || childMatches)) {
+      includeParent.add(parentIndex);
+      if (parentMatches) for (const child of children) includeChild.add(child);
+      else for (const child of children) if (matched.has(child)) includeChild.add(child);
+    }
+  };
+  entries.forEach((entry, index) => {
+    if (entry.kind === "project" || entry.kind === "section") {
+      flush();
+      parentIndex = index;
+      parentMatches = matched.has(index);
+      childMatches = false;
+      children.length = 0;
+      return;
+    }
+    if (entry.kind === "show-more") return;
+    if (parentIndex < 0) {
+      if (matched.has(index)) includeChild.add(index);
+      return;
+    }
+    children.push(index);
+    if (matched.has(index)) childMatches = true;
+  });
+  flush();
+
   const out: SidebarEntry[] = [];
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index];
-    if (!entry || entry.kind !== "project") continue;
-    const children: SidebarEntry[] = [];
-    let next = index + 1;
-    while (next < entries.length) {
-      const child = entries[next];
-      if (!child || child.kind !== "thread") break;
-      if (projects.has(entry.project.id) || threads.has(child.thread.id)) {
-        children.push(child);
-      }
-      next++;
+  entries.forEach((entry, index) => {
+    if (entry.kind === "project" || entry.kind === "section") {
+      if (includeParent.has(index)) out.push(entry);
+    } else if (includeChild.has(index)) {
+      out.push(entry);
     }
-    if (projects.has(entry.project.id) || children.length > 0) {
-      out.push(entry, ...children);
-    }
-    index = next - 1;
-  }
+  });
   return out;
 }
 
@@ -342,6 +538,7 @@ const WORKSPACE_VIEWS: readonly { readonly view: WorkspaceViewKind; readonly lab
   { view: "pull-requests", label: "PRs" },
   { view: "issues", label: "Issues" },
   { view: "usage", label: "Usage" },
+  { view: "workflows", label: "Workflows" },
 ];
 
 interface WorkspaceViewSwitcherProps extends RootProps {
@@ -429,6 +626,9 @@ interface SidebarListProps extends RootProps {
   onSelectThread(threadId: string, projectId: string): void;
   onCreateThread(projectId: string): void;
   onToggleProject(projectId: string): void;
+  onToggleSection(section: SidebarSectionKind): void;
+  onShowMoreSettled(): void;
+  onToggleSidebarMode(): void;
   onToggleArchived(): void;
   onCycleSortMode(): void;
   onPinThread(thread: ThreadSummary): void;
@@ -465,13 +665,17 @@ const SidebarList = definePrimitive({
       const entry = entryOf(value);
       const props = context.props();
       if (!entry) return;
-      if (entry.kind === "project") {
+      if (entry.kind === "section") {
+        props.onToggleSection(entry.section);
+      } else if (entry.kind === "show-more") {
+        props.onShowMoreSettled();
+      } else if (entry.kind === "project") {
         props.onSelectProject(entry.project.id);
         const mouseToggle =
           key?.mouse?.action === "press" &&
           key.mouse.button === "left" &&
           (props.collapseOnProjectClick || (anchor !== undefined && key.mouse.x <= anchor.x + 1));
-        if (mouseToggle) props.onToggleProject(entry.project.id);
+        if (mouseToggle) props.onToggleProject(entry.collapseKey ?? entry.project.id);
       } else {
         props.onSelectProject(entry.project.id);
         props.onSelectThread(entry.thread.id, entry.project.id);
@@ -479,15 +683,19 @@ const SidebarList = definePrimitive({
     }
     function toggleProject(value: string) {
       const entry = entryOf(value);
-      if (entry?.kind === "project") context.props().onToggleProject(entry.project.id);
+      if (entry?.kind === "project") context.props().onToggleProject(entry.collapseKey ?? entry.project.id);
     }
     function createThread() {
       const props = context.props();
       const currentEntry = entryOf(current());
+      const currentProjectId =
+        currentEntry?.kind === "project" || currentEntry?.kind === "thread"
+          ? currentEntry.project.id
+          : undefined;
       const projectId =
         props.activeProjectId ??
-        (currentEntry?.kind === "project" ? currentEntry.project.id : currentEntry?.project.id) ??
-        entries().find((entry) => entry.kind === "project")?.project.id;
+        currentProjectId ??
+        entries().find((entry) => entry.kind === "project" || entry.kind === "thread")?.project.id;
       if (projectId) props.onCreateThread(projectId);
     }
     function openThreadMenu(entry: Extract<SidebarEntry, { kind: "thread" }>, anchor: Rect, frame: Frame) {
@@ -542,6 +750,10 @@ const SidebarList = definePrimitive({
         const at = current();
         const currentEntry = entryOf(at);
         const plainChar = key.name === "char" && key.alone && !key.ctrl && !key.alt;
+        if (plainChar && key.text === "g") {
+          props.onToggleSidebarMode();
+          return true;
+        }
         if (plainChar && key.text === "a") {
           props.onToggleArchived();
           return true;
@@ -627,6 +839,34 @@ const SidebarList = definePrimitive({
           return;
         }
 
+        if (entry.kind === "section") {
+          const style = highlighted && item.focusWithin ? styles.sidebarSelected : styles.sidebarProject;
+          const chevron = entry.expanded ? "▾" : "▸";
+          drawMatches(
+            item.frame,
+            x + 1,
+            y,
+            truncate(`${chevron} ${entry.label} (${entry.count})`, Math.max(0, columns - 2)),
+            item.props.query,
+            style,
+            item.rect,
+            styles.sidebarMatch,
+          );
+          return;
+        }
+        if (entry.kind === "show-more") {
+          const style = highlighted && item.focusWithin ? styles.sidebarSelected : styles.accent;
+          text(
+            item.frame,
+            x + 2,
+            y,
+            truncate(entry.label, Math.max(0, columns - 3)),
+            style,
+            item.rect,
+          );
+          return;
+        }
+
         const archived = entry.thread.archived === true;
         const rowStyle = highlighted && item.focusWithin
           ? styles.sidebarSelected
@@ -642,12 +882,30 @@ const SidebarList = definePrimitive({
           text(item.frame, titleX, y, "★", styles.accent, item.rect);
           titleX += 2;
         }
-        const branch = entry.thread.branch ? ` [${entry.thread.branch}]` : "";
-        const unread = entry.thread.unreadCount > 0 ? ` •${entry.thread.unreadCount}` : "";
+        const projectPill = entry.projectPill ? ` [${entry.projectPill}]` : "";
+        const contextHint = entry.snoozeWakeHint
+          ? ` ${entry.snoozeWakeHint}`
+          : entry.thread.branch
+            ? ` [${entry.thread.branch}]`
+            : "";
+        const unread = entry.projectPill
+          ? entry.thread.unreadCount > 0
+            ? " ●"
+            : ""
+          : entry.thread.unreadCount > 0
+            ? ` •${entry.thread.unreadCount}`
+            : "";
         const available = Math.max(0, x + columns - titleX);
-        const title = truncate(entry.thread.title, available);
+        const fullMetadata = `${projectPill}${contextHint}${unread}`;
+        const fullMetadataWidth = widthOf(fullMetadata);
+        const fullTitleWidth = widthOf(entry.thread.title);
+        const reservedMetadataWidth =
+          projectPill.length > 0 && fullMetadataWidth > 0 && fullTitleWidth + fullMetadataWidth > available
+            ? Math.min(fullMetadataWidth, Math.max(0, available - 8))
+            : 0;
+        const title = truncate(entry.thread.title, Math.max(0, available - reservedMetadataWidth));
         const metadataWidth = Math.max(0, available - widthOf(title));
-        const metadata = metadataWidth > 0 ? truncate(`${branch}${unread}`, metadataWidth) : "";
+        const metadata = metadataWidth > 0 ? truncate(fullMetadata, metadataWidth) : "";
         drawMatches(
           item.frame,
           titleX,
@@ -700,6 +958,23 @@ function nextSidebarSortMode(mode: SidebarSortMode): SidebarSortMode {
   return "recent";
 }
 
+function scopedSidebarState(state: TuiAppState): TuiAppState {
+  const scope = state.activeProjectScope;
+  if (scope == null || scope.size === 0) return state;
+  const inScope = (environmentId: string, projectId: string) => scope.has(`${environmentId}:${projectId}`);
+  return {
+    ...state,
+    projects: state.projects.filter((project) => inScope(String(project.environmentId), String(project.id))),
+    threads: state.threads.filter((thread) => inScope(String(thread.environmentId), String(thread.projectId))),
+    ...(state.rawProjects === undefined ? {} : {
+      rawProjects: state.rawProjects.filter((project) => inScope(String(project.environmentId), String(project.id))),
+    }),
+    ...(state.rawThreadShells === undefined ? {} : {
+      rawThreadShells: state.rawThreadShells.filter((thread) => inScope(String(thread.environmentId), String(thread.projectId))),
+    }),
+  };
+}
+
 export function renderSidebar(
   frame: Frame,
   rect: Rect,
@@ -732,8 +1007,10 @@ export function renderSidebar(
     const activateFirstEntry = () => {
       const entry = visibleEntries.find((candidate) => candidate.kind === "thread") ?? visibleEntries[0];
       if (!entry) return;
-      actions.selectProject(entry.project.id);
-      if (entry.kind === "thread") actions.selectThread(entry.thread.id);
+      if (entry.kind === "project" || entry.kind === "thread") {
+        actions.selectProject(entry.project.id);
+        if (entry.kind === "thread") actions.selectThread(entry.thread.id);
+      }
       frame.focused = "t3-sidebar-list/content";
     };
     Input.Root(
@@ -785,11 +1062,30 @@ export function renderSidebar(
           }
         }
 
-        const allEntries = flattenSidebarEntries(state.projects, state.threads, {
-          collapsedProjectIds: sidebarMemory.collapsedProjectIds,
-          showArchived: sidebarMemory.showArchived,
-          ...(sidebarV2Enabled || sidebarMemory.sortModeExplicit ? { sortMode: sidebarMemory.sortMode } : {}),
+        const sectionExpanded = (kind: SidebarSectionKind) => !sidebarMemory.collapsedSectionKinds.has(kind);
+        const projectionState = scopedSidebarState(state);
+        const sidebarModel = deriveSidebarModel(projectionState, {
+          ...(sidebarMemory.modeOverride === null
+            ? {}
+            : { inboxMode: sidebarMemory.modeOverride === "inbox" }),
+          settledLimit: sidebarMemory.settledLimit,
+          pinnedShelfExpanded: sectionExpanded("pinned"),
+          activeShelfExpanded: sectionExpanded("active"),
+          workingShelfExpanded: sectionExpanded("working"),
+          snoozedShelfExpanded: sectionExpanded("snoozed"),
+          settledShelfExpanded: sectionExpanded("settled"),
         });
+        const useLegacyProjectTree =
+          sidebarModel.mode === "projects" && sidebarModel.usesLegacyProjectRows;
+        const allEntries = useLegacyProjectTree
+          ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
+              collapsedProjectIds: sidebarMemory.collapsedProjectIds,
+              showArchived: sidebarMemory.showArchived,
+              ...(sidebarV2Enabled || sidebarMemory.sortModeExplicit ? { sortMode: sidebarMemory.sortMode } : {}),
+            })
+          : flattenSidebarModelEntries(sidebarModel, {
+              collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
+            });
         const entries = filterSidebarEntries(allEntries, query, sidebarMemory);
         visibleEntries = entries;
         const listY = filterY + 2;
@@ -816,6 +1112,26 @@ export function renderSidebar(
               }
               frame.redraw();
             },
+            onToggleSection: (section) => {
+              if (sidebarMemory.collapsedSectionKinds.has(section)) {
+                sidebarMemory.collapsedSectionKinds.delete(section);
+              } else {
+                sidebarMemory.collapsedSectionKinds.add(section);
+              }
+              frame.redraw();
+            },
+            onShowMoreSettled: () => {
+              sidebarMemory.settledLimit += T3State.ThreadListState.THREAD_LIST_SETTLED_PAGE_COUNT;
+              frame.redraw();
+            },
+            onToggleSidebarMode: () => {
+              const nextMode = sidebarModel.mode === "inbox" ? "projects" : "inbox";
+              sidebarMemory.modeOverride = nextMode;
+              if (actions.updateClientSettings) {
+                actions.updateClientSettings({ boringSidebarEnabled: nextMode === "projects" });
+              }
+              frame.redraw();
+            },
             onToggleArchived: () => {
               sidebarMemory.showArchived = !sidebarMemory.showArchived;
               frame.redraw();
@@ -825,9 +1141,21 @@ export function renderSidebar(
               sidebarMemory.sortModeExplicit = true;
               frame.redraw();
             },
-            onPinThread: (thread) => actions.pinThread?.(thread.id, thread.pinned !== true),
+            onPinThread: (thread) => {
+              if (thread.pinned === true && state.clientSettings?.confirmThreadUnpin === true && actions.confirmThreadOperation) {
+                actions.confirmThreadOperation(thread.id, "unpin");
+              } else {
+                actions.pinThread?.(thread.id, thread.pinned !== true);
+              }
+            },
             onSettleThread: (thread) => actions.settleThread?.(thread.id, thread.status !== "settled"),
-            onArchiveThread: (thread) => actions.archiveThread?.(thread.id, thread.archived !== true),
+            onArchiveThread: (thread) => {
+              if (thread.archived !== true && state.clientSettings?.confirmThreadArchive === true && actions.confirmThreadOperation) {
+                actions.confirmThreadOperation(thread.id, "archive");
+              } else {
+                actions.archiveThread?.(thread.id, thread.archived !== true);
+              }
+            },
             onOpenThreadMenu: (threadId, anchor, menuFrame) => {
               menuApi?.open(threadId, anchor, menuFrame);
             },
@@ -846,8 +1174,9 @@ export function renderSidebar(
           {
             id: "t3-sidebar-thread-menu",
             label: "Thread actions",
-            threads: state.threads,
+            threads: [...new Map(entries.flatMap((entry) => entry.kind === "thread" ? [[entry.thread.id, entry.thread] as const] : [])).values()],
             actions,
+            clientSettings: state.clientSettings,
             styles,
             listFocusId: "t3-sidebar-list/content",
           },

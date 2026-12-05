@@ -369,6 +369,28 @@ describe("command palette, settings, connect, and diff overlays", () => {
     expect(screenText(custom)).toContain("CUSTOM DIFF HOOK");
   });
 
+  test("thread-operation cancellation uses the dedicated action once and falls back only when absent", () => {
+    const modal = {
+      kind: "confirm-thread-operation" as const,
+      operation: "unpin" as const,
+      threadId: "t1",
+      title: "Unpin thread",
+      message: "Unpin thread?",
+    };
+    const withCancel = createHarness({ modal });
+    withCancel.actions.cancelThreadOperation = () => {
+      withCancel.calls.push(["cancelThreadOperation"]);
+    };
+    const appWithCancel = createUiTestApp(withCancel, { columns: 90, rows: 24 });
+    appWithCancel.press("escape");
+    expect(withCancel.calls).toEqual([["cancelThreadOperation"]]);
+
+    const withoutCancel = createHarness({ modal });
+    const appWithoutCancel = createUiTestApp(withoutCancel, { columns: 90, rows: 24 });
+    appWithoutCancel.press("escape");
+    expect(withoutCancel.calls).toContainEqual(["setModal", { kind: "none" }]);
+  });
+
   test("renders diff modal for a requested file and Escape closes it", () => {
     const harness = createHarness({ modal: { kind: "diff", filePath: "src/ui/index.ts" } });
     const app = createUiTestApp(harness, { columns: 110, rows: 28 });

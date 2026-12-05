@@ -43,6 +43,7 @@ import { parsePatch } from "../diff/parser.ts";
 import { makeNodeConnectionPlatformLayer } from "../platform/connectivity.ts";
 import { discoverLocalT3Server, type DiscoverLocalT3ServerOptions } from "../platform/discovery.ts";
 import { loadClientSettings, saveClientSettingsOverride, watchClientSettings } from "../platform/clientSettings.ts";
+import { createOrchestrationCommandOutputResolver, registerThreadFeedCommandOutputResolver } from "./feedProjection.ts";
 import { makeStorageLayer, resolveTuiStoragePaths } from "../platform/storage.ts";
 import { formatMarkedText } from "../platform/i18n.ts";
 import { installWebSocketPolyfillIfNeeded } from "../platform/websocketPolyfill.ts";
@@ -50,6 +51,15 @@ import { createInitialAppState, type TuiStore } from "./index.ts";
 import { projectEnvironmentSummaries } from "./projections/environments.ts";
 import { projectThreadShellSummary } from "./projections/threadShells.ts";
 import { createThreadVisitDispatcher } from "./projections/visitTracker.ts";
+import {
+  getRightPanelStoreForIntegrationKey,
+  rightPanelThreadKeyFor,
+} from "./rightPanelStore.ts";
+import {
+  activeProjectScopeAtom,
+  clearProjectScope as clearProjectScopeEffect,
+  toggleProjectScope as toggleProjectScopeEffect,
+} from "./threadOperations.ts";
 
 const EMPTY_CATALOG = Object.freeze({ isReady: false, entries: new Map() });
 
@@ -487,6 +497,11 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const initialLayoutPrefs = loadLayoutPrefs(layoutPrefsPath);
   const initial = createInitialAppState();
   const initialClientSettings = loadClientSettings(effectiveEnv).settings;
+  registerThreadFeedCommandOutputResolver(createOrchestrationCommandOutputResolver({
+    registry,
+    orchestration,
+  }));
+
   const uiAtom = Atom.make({
     activeProjectId: null as string | null,
     activeThreadId: null as string | null,
@@ -506,6 +521,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     runtimeMode: "sandbox" as ComposerRuntimeMode,
     interactionMode: "default" as ComposerInteractionMode,
     workspaceBrowseQuery: "",
+    statusMessage: undefined as string | undefined,
     clientSettings: initialClientSettings,
     toolCollapse: new Map<string, boolean>(),
   }).pipe(Atom.keepAlive);
@@ -825,8 +841,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       serverConfig,
       clientSettings: ui.clientSettings,
       composerControls: {
-        ...(ui.selectedProvider === undefined ? {} : { provider: ui.selectedProvider }),
-        ...(ui.selectedModel === undefined ? {} : { model: ui.selectedModel }),
+        ...(activeThreadSummary?.provider === undefined
+          ? (ui.selectedProvider === undefined ? {} : { provider: ui.selectedProvider })
+          : { provider: String(activeThreadSummary.provider) }),
+        ...(activeThreadSummary?.modelLabel === undefined
+          ? (ui.selectedModel === undefined ? {} : { model: ui.selectedModel })
+          : { model: String(activeThreadSummary.modelLabel) }),
         ...(ui.selectedEffort === undefined ? {} : { effort: ui.selectedEffort }),
         runtimeMode: ui.runtimeMode,
         interactionMode: ui.interactionMode,
@@ -852,8 +872,10 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       terminalDrawerVisible: ui.terminalDrawerVisible,
       ...(ui.terminalHeightRows === undefined ? {} : { terminalHeightRows: ui.terminalHeightRows }),
       modal: ui.modal,
+      activeProjectScope: get(activeProjectScopeAtom),
       composerDraft: ui.composerDraft,
       statusHint: initial.statusHint,
+      ...(ui.statusMessage === undefined ? {} : { statusMessage: ui.statusMessage }),
     };
   });
 
@@ -891,6 +913,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly runtimeMode: ComposerRuntimeMode;
     readonly interactionMode: ComposerInteractionMode;
     readonly workspaceBrowseQuery: string;
+    readonly statusMessage: string | undefined;
     readonly clientSettings: typeof initialClientSettings;
     readonly toolCollapse: Map<string, boolean>;
   };
@@ -910,12 +933,20 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     const environmentId = (thread?.environmentId ?? project?.environmentId) as EnvironmentId | undefined;
     return environmentId === undefined ? undefined : { environmentId, input };
   };
+  const reportCommandFailure = (operation: string) => (error: unknown) => {
+    const message = errorText(error) ?? (error instanceof Error ? error.message : String(error));
+    updateUi((ui) => ({ ...ui, statusMessage: `${operation} failed: ${message}` }));
+  };
+  const runCommandPromise = (promise: Promise<unknown>, operation: string) => {
+    void promise.catch(reportCommandFailure(operation));
+  };
   const voidCommand = (
     command: { readonly run: (registry: AtomRegistry.AtomRegistry, target: never) => Effect.Effect<unknown, unknown> },
     target: object | undefined,
+    operation = "Command",
   ) => {
     if (target === undefined) return;
-    void Effect.runPromise(command.run(registry, target as never)).catch(() => undefined);
+    runCommandPromise(Effect.runPromise(command.run(registry, target as never)), operation);
   };
 
   const upstreamVisitTracker = T3State.ThreadVisitsState.createThreadVisitTracker({
@@ -987,22 +1018,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       }
     },
     createThread(projectId) {
-      const project = state.projects.find((value) => value.id === projectId);
-      if (project === undefined) return;
-      const input = {
-        threadId: randomUUID() as ThreadId,
-        projectId: project.id as ProjectId,
-        title: "New thread",
-        modelSelection: defaultModelSelectionFor(project.environmentId, project.id),
-        runtimeMode: "sandbox",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      };
-      voidCommand(commands.create as never, {
-        environmentId: project.environmentId as EnvironmentId,
-        input,
-      });
+      if (!state.projects.some((value) => value.id === projectId)) return;
+      updateUi((ui) => ({ ...ui, activeProjectId: projectId, modal: { kind: "new-thread" } }));
     },
     submitComposer(text) {
       const trimmed = text.trim();
@@ -1319,10 +1336,90 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     searchWorkspaceFiles(workspaceBrowseQuery) {
       updateUi((ui) => ({ ...ui, workspaceBrowseQuery }));
     },
+    refreshUsageRates(environmentId) {
+      const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
+      if (targetEnvironmentId === undefined) return;
+      voidCommand(server.refreshUsageRates as never, { environmentId: targetEnvironmentId, input: {} });
+    },
+    stopWorkflow(input) {
+      const targetEnvironmentId = defaultEnvironmentId() as EnvironmentId | undefined;
+      if (targetEnvironmentId === undefined) return;
+      voidCommand(orchestration.stopWorkflow as never, { environmentId: targetEnvironmentId, input });
+    },
+    openRightPanelSurface(kind, key) {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      const threadKey = rightPanelThreadKeyFor(state);
+      if (kind === "pull-request") store.openPullRequest(threadKey, { key });
+      else if (kind === "issue") store.openIssue(threadKey, { key });
+      else store.openWorkflowRun(threadKey, { runId: key });
+      updateUi((ui) => ({ ...ui, diffDrawerVisible: true }));
+    },
+    reopenRightPanelTab() {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      store.reopenLastClosedTab(rightPanelThreadKeyFor(state));
+      updateUi((ui) => ({ ...ui, diffDrawerVisible: true }));
+    },
+    toggleRightPanelDockMode() {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      store.cycleMode(rightPanelThreadKeyFor(state));
+      updateUi((ui) => ({ ...ui, diffDrawerVisible: true }));
+    },
+    toggleProjectScope(projectKey) {
+      runCommandPromise(Effect.runPromise(toggleProjectScopeEffect(registry, projectKey as never)), "Toggle project scope");
+    },
+    clearProjectScope() {
+      runCommandPromise(Effect.runPromise(clearProjectScopeEffect(registry)), "Clear project scope");
+    },
+    openThreadSearch() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "thread-search" } }));
+    },
+    openNewThreadDialog() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "new-thread" } }));
+    },
+    openSnoozeMenu(threadId) {
+      updateUi((ui) => ({ ...ui, modal: { kind: "snooze", threadId } }));
+    },
+    confirmThreadOperation(threadId, operation) {
+      const thread = state.threads.find((candidate) => candidate.id === threadId);
+      if (thread === undefined) return;
+      const label = operation === "delete" ? "Delete" : operation === "archive" ? "Archive" : "Unpin";
+      updateUi((ui) => ({
+        ...ui,
+        modal: {
+          kind: "confirm-thread-operation",
+          operation,
+          threadId,
+          title: `${label} thread`,
+          message: `${label} “${thread.title}”?`,
+        },
+      }));
+    },
+    cancelThreadOperation() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "none" } }));
+    },
+    submitComposerPayload(payload) {
+      const { thread } = activeRefs();
+      if (thread === undefined || payload.text.trim().length === 0) return;
+      const currentUi = registry.get(uiAtom);
+      updateUi((ui) => ({ ...ui, composerDraft: "" }));
+      voidCommand(commands.startTurn as never, commandTarget({
+        threadId: thread.id as ThreadId,
+        message: {
+          messageId: randomUUID(),
+          role: "user",
+          text: payload.providerText ?? payload.text,
+          attachments: [...(payload.attachments ?? [])],
+          ...(payload.context === undefined ? {} : { context: payload.context }),
+        },
+        runtimeMode: currentUi.runtimeMode,
+        interactionMode: currentUi.interactionMode,
+        ...(payload.dispatchMode === undefined ? {} : { dispatchMode: payload.dispatchMode }),
+      }));
+    },
     reconnect() {
       const first = state.projects[0]?.environmentId ?? state.threads[0]?.environmentId;
       if (first !== undefined) {
-        void Effect.runPromise(catalog.retryNow.run(registry, first as EnvironmentId)).catch(() => undefined);
+        runCommandPromise(Effect.runPromise(catalog.retryNow.run(registry, first as EnvironmentId)), "Reconnect");
       }
     },
     quit() {
@@ -1345,6 +1442,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       stopWatchingSettings();
       stopProjection();
       listeners.clear();
+      registerThreadFeedCommandOutputResolver(null);
       registry.dispose();
     },
   };

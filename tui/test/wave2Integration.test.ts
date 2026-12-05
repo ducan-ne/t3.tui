@@ -80,7 +80,7 @@ describe("Wave 2 integrated app shell", () => {
     expect(screenText(app)).toContain("stash me");
   });
 
-  test("opens the libghostty-vt terminal drawer with Ctrl+J, echoes VT input, and adds tabs", () => {
+  test("opens the offline terminal drawer with Ctrl+J, shows the no-server state without echo, and adds tabs", () => {
     const harness = createParityHarness();
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 130, rows: 30 });
@@ -90,13 +90,14 @@ describe("Wave 2 integrated app shell", () => {
     expect(screenText(app)).toContain("ghostty-vt");
     expect(app.focused()).toBe("t3-terminal-drawer/viewport");
 
+    expect(screenText(app)).toContain("offline (no server)");
     app.type("echo-wave2");
-    expect(screenText(app)).toContain("echo-wave2");
+    expect(screenText(app)).not.toContain("echo-wave2");
 
     const plus = app.find("[+]");
     expect(plus).not.toBeNull();
     app.click(plus!.x, plus!.y);
-    expect(screenText(app)).toContain("Terminal 2");
+    expect(screenText(app)).toContain("Terminal 2 offlin");
 
     app.press("ctrl+j");
     expect(harness.state.terminalDrawerVisible).toBe(false);

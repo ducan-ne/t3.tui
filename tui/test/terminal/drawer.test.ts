@@ -46,6 +46,7 @@ function harness(initialTabs: readonly TerminalTabState[] = [tab("one"), tab("tw
         calls.push(["toggle"]);
         state.open = !state.open;
       },
+      onRestart: (tabId) => calls.push(["restart", tabId]),
     },
   };
   const app = createTestApp({
@@ -117,6 +118,33 @@ describe("TerminalDrawer", () => {
     const clear = app.find("[clear]");
     if (clear) app.click(clear.x, clear.y);
     expect(calls.some((call) => call[0] === "clear")).toBe(true);
+  });
+
+  test("renders observe, restart, running, and error affordances", () => {
+    const { app, state, calls } = harness();
+    const first = state.tabs[0]!;
+    state.tabs = [
+      {
+        ...first,
+        mode: "observe",
+        status: "exited",
+        error: "open failed: socket exploded",
+        canRestart: true,
+        hasRunningSubprocess: true,
+      },
+      ...state.tabs.slice(1),
+    ];
+    app.resize(72, 10);
+    const screen = app.screen().join("\n");
+    expect(screen).toContain("●");
+    expect(screen).toContain("[observe]");
+    expect(screen).toContain("[Restart]");
+    expect(screen).toContain("terminal error: open failed: socket exploded");
+
+    const restart = app.find("[Restart]");
+    expect(restart).not.toBeNull();
+    app.click(restart!.x, restart!.y);
+    expect(calls).toContainEqual(["restart", "one"]);
   });
 
   test("fires onResize from viewport dimensions and app.resize", () => {

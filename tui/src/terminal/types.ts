@@ -56,11 +56,21 @@ export interface TerminalEmulatorOptions {
   readonly preferNative?: boolean;
 }
 
+export type TerminalTabStatus = "starting" | "running" | "exited" | "error" | "closed" | "closing";
+export type TerminalTabMode = "attached" | "observe" | "offline";
+
 export interface TerminalTabState {
   readonly id: string;
   readonly title: string;
   readonly emulator: TerminalEmulator;
   readonly scrollOffset?: number;
+  readonly mode?: TerminalTabMode;
+  readonly status?: TerminalTabStatus;
+  readonly error?: string | null;
+  readonly canRestart?: boolean;
+  readonly hasRunningSubprocess?: boolean;
+  readonly pid?: number | null;
+  readonly outputVersion?: number;
 }
 
 export interface TerminalDrawerState {
@@ -68,6 +78,7 @@ export interface TerminalDrawerState {
   activeTabId: string;
   open: boolean;
   heightRows: number;
+  error?: string | null;
 }
 
 export interface TerminalDrawerActions {
@@ -78,6 +89,7 @@ export interface TerminalDrawerActions {
   onSelectTab(tabId: string): void;
   onClear(tabId: string): void;
   onToggleDrawer(): void;
+  onRestart?(tabId: string): void;
 }
 
 export interface CreateTerminalEmulatorOptions extends TerminalEmulatorOptions {

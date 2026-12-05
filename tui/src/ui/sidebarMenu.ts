@@ -10,6 +10,7 @@ import {
   text,
   truncate,
 } from "tui";
+import { T3State } from "../t3-bridge/index.ts";
 import type { T3Styles } from "./theme.ts";
 import type { ThreadSummary, TuiAppActions } from "./types.ts";
 
@@ -18,6 +19,9 @@ export type SidebarThreadMenuActionId =
   | "settle"
   | "regenerate-title"
   | "archive"
+  | "snooze"
+  | "mark-unread"
+  | "rename"
   | "delete";
 
 export interface SidebarThreadMenuItem {
@@ -32,6 +36,12 @@ export function isThreadSettled(thread: ThreadSummary): boolean {
   return thread.status === "settled";
 }
 
+function snoozeWakeTime(snoozedUntil: string | null | undefined): number | null {
+  if (snoozedUntil == null) return null;
+  const wakeAt = Date.parse(snoozedUntil);
+  return Number.isNaN(wakeAt) ? null : wakeAt;
+}
+
 /**
  * The terminal sidebar's compact thread action menu. Labels and ordering follow the
  * upstream desktop `threadActionMenu.logic.ts` subset supported by `TuiAppActions`.
@@ -39,6 +49,7 @@ export function isThreadSettled(thread: ThreadSummary): boolean {
 export function buildSidebarThreadMenuItems(
   thread: ThreadSummary,
   actions: TuiAppActions,
+  settings: { readonly confirmThreadDelete?: boolean; readonly confirmThreadArchive?: boolean; readonly confirmThreadUnpin?: boolean } = {},
 ): SidebarThreadMenuItem[] {
   const items: SidebarThreadMenuItem[] = [];
   if (actions.pinThread) {
@@ -47,7 +58,13 @@ export function buildSidebarThreadMenuItems(
       id: "pin",
       label: pinned ? "Unpin thread" : "Pin thread",
       hotkey: "p",
-      run: () => actions.pinThread?.(thread.id, !pinned),
+      run: () => {
+        if (pinned && settings.confirmThreadUnpin === true && actions.confirmThreadOperation) {
+          actions.confirmThreadOperation(thread.id, "unpin");
+        } else {
+          actions.pinThread?.(thread.id, !pinned);
+        }
+      },
     });
   }
   if (actions.settleThread) {
@@ -73,7 +90,43 @@ export function buildSidebarThreadMenuItems(
       id: "archive",
       label: archived ? "Unarchive thread" : "Archive thread",
       hotkey: "x",
-      run: () => actions.archiveThread?.(thread.id, !archived),
+      run: () => {
+        if (!archived && settings.confirmThreadArchive === true && actions.confirmThreadOperation) {
+          actions.confirmThreadOperation(thread.id, "archive");
+        } else {
+          actions.archiveThread?.(thread.id, !archived);
+        }
+      },
+    });
+  }
+  const wakeAt = snoozeWakeTime(thread.snoozedUntil);
+  const snoozed = wakeAt !== null && wakeAt > Date.now();
+  if (snoozed ? actions.unsnoozeThread : actions.snoozeThread) {
+    items.push({
+      id: "snooze",
+      label: snoozed ? "Unsnooze thread" : "Snooze thread",
+      hotkey: "z",
+      run: () => {
+        if (snoozed) actions.unsnoozeThread?.(thread.id);
+        else if (actions.openSnoozeMenu) actions.openSnoozeMenu(thread.id);
+        else actions.snoozeThread?.(thread.id, T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL);
+      },
+    });
+  }
+  if (actions.markThreadUnread) {
+    items.push({
+      id: "mark-unread",
+      label: "Mark unread",
+      hotkey: "u",
+      run: () => actions.markThreadUnread?.(thread.id),
+    });
+  }
+  if (actions.renameThread) {
+    items.push({
+      id: "rename",
+      label: "Rename thread",
+      hotkey: "n",
+      run: () => actions.renameThread?.(thread.id, thread.title),
     });
   }
   if (actions.deleteThread) {
@@ -82,7 +135,13 @@ export function buildSidebarThreadMenuItems(
       label: "Delete thread",
       hotkey: "d",
       destructive: true,
-      run: () => actions.deleteThread?.(thread.id),
+      run: () => {
+        if (settings.confirmThreadDelete === true && actions.confirmThreadOperation) {
+          actions.confirmThreadOperation(thread.id, "delete");
+        } else {
+          actions.deleteThread?.(thread.id);
+        }
+      },
     });
   }
   return items;
@@ -96,6 +155,9 @@ export interface SidebarThreadMenuApi {
   thread(): ThreadSummary | undefined;
   items(): readonly SidebarThreadMenuItem[];
   current(): string;
+  isRenaming(): boolean;
+  renameDraft(): string | null;
+  submitRename(frame?: Frame): boolean;
   move(key: Key): boolean;
   execute(id: string, frame?: Frame): boolean;
 }
@@ -104,11 +166,13 @@ interface SidebarThreadMenuState {
   openThreadId: string | null;
   highlighted: string;
   anchor: Rect | null;
+  renameDraft: string | null;
 }
 
 interface SidebarThreadMenuProps extends RootProps {
   readonly threads: readonly ThreadSummary[];
   readonly actions: TuiAppActions;
+  readonly clientSettings?: { readonly confirmThreadDelete?: boolean; readonly confirmThreadArchive?: boolean; readonly confirmThreadUnpin?: boolean };
   readonly styles: T3Styles;
   readonly listFocusId: string;
 }
@@ -119,6 +183,7 @@ export const SidebarThreadMenu = definePrimitive({
     openThreadId: null,
     highlighted: "",
     anchor: null,
+    renameDraft: null,
   }),
   api: (context, state): SidebarThreadMenuApi => {
     function thread() {
@@ -128,12 +193,25 @@ export const SidebarThreadMenu = definePrimitive({
     }
     function items() {
       const currentThread = thread();
-      return currentThread ? buildSidebarThreadMenuItems(currentThread, context.props().actions) : [];
+      return currentThread ? buildSidebarThreadMenuItems(currentThread, context.props().actions, context.props().clientSettings ?? {}) : [];
     }
     function current() {
       const all = items();
       if (all.some((item) => item.id === state.highlighted)) return state.highlighted;
       return all[0]?.id ?? "";
+    }
+    function submitRename(frame?: Frame): boolean {
+      const currentThread = thread();
+      const draft = state.renameDraft?.trim() ?? "";
+      if (!currentThread || draft.length === 0) return false;
+      context.props().actions.renameThread?.(currentThread.id, draft);
+      state.openThreadId = null;
+      state.highlighted = "";
+      state.anchor = null;
+      state.renameDraft = null;
+      restoreListFocus(frame);
+      context.redraw();
+      return true;
     }
     function focusMenu(frame?: Frame) {
       if (frame) frame.focused = `${context.id}/content`;
@@ -146,6 +224,7 @@ export const SidebarThreadMenu = definePrimitive({
         state.openThreadId = threadId;
         state.anchor = { ...anchor };
         state.highlighted = items()[0]?.id ?? "";
+        state.renameDraft = null;
         focusMenu(frame);
         context.redraw();
       },
@@ -154,6 +233,7 @@ export const SidebarThreadMenu = definePrimitive({
         state.openThreadId = null;
         state.highlighted = "";
         state.anchor = null;
+        state.renameDraft = null;
         restoreListFocus(frame);
         context.redraw();
       },
@@ -162,6 +242,9 @@ export const SidebarThreadMenu = definePrimitive({
       thread,
       items,
       current,
+      isRenaming: () => state.renameDraft !== null,
+      renameDraft: () => state.renameDraft,
+      submitRename,
       move(key) {
         const all = items();
         if (all.length === 0 || key.ctrl || key.alt) return false;
@@ -179,10 +262,16 @@ export const SidebarThreadMenu = definePrimitive({
       execute(id, frame) {
         const item = items().find((candidate) => candidate.id === id);
         if (!item) return false;
+        if (id === "rename") {
+          state.renameDraft = thread()?.title ?? "";
+          context.redraw();
+          return true;
+        }
         item.run();
         state.openThreadId = null;
         state.highlighted = "";
         state.anchor = null;
+        state.renameDraft = null;
         restoreListFocus(frame);
         context.redraw();
         return true;
@@ -221,6 +310,27 @@ export const SidebarThreadMenu = definePrimitive({
       focusable: true,
       trap: true,
       keys: (key, content) => {
+        if (content.api.isRenaming()) {
+          if (key.name === "escape" && key.alone) {
+            content.api.close(content.frame);
+            return true;
+          }
+          if (key.name === "enter" && key.alone) {
+            return content.api.submitRename(content.frame);
+          }
+          if (key.name === "backspace" && key.alone) {
+            const draft = content.api.renameDraft() ?? "";
+            content.state.renameDraft = draft.slice(0, -1);
+            content.frame.redraw();
+            return true;
+          }
+          if ((key.name === "char" || key.base === "space") && key.alone && !key.ctrl && !key.alt) {
+            content.state.renameDraft = `${content.api.renameDraft() ?? ""}${key.text}`;
+            content.frame.redraw();
+            return true;
+          }
+          return true;
+        }
         if (key.name === "escape" && key.alone) {
           content.api.close(content.frame);
           return true;
@@ -251,6 +361,12 @@ export const SidebarThreadMenu = definePrimitive({
           title: truncate(thread.title, Math.max(0, content.rect.columns - 4)),
           titleStyle: styles.paneTitle,
         });
+        if (content.api.isRenaming()) {
+          const draft = content.api.renameDraft() ?? "";
+          text(content.frame, body.x, body.y, truncate("Rename thread", body.columns), styles.accent, body);
+          text(content.frame, body.x, body.y + 1, truncate(draft, body.columns), styles.text, body);
+          return;
+        }
         const items = content.api.items();
         for (let row = 0; row < body.rows && row < items.length; row += 1) {
           const item = items[row];

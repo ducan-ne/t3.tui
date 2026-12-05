@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { buildSidebarThreadMenuItems } from "../../src/ui/sidebarMenu.ts";
 import type { TuiAppState, ThreadSummary } from "../../src/ui/types.ts";
 import { createBaseState, createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
 
@@ -97,14 +98,15 @@ function sidebarRow(app: ReturnType<typeof createUiTestApp>, value: string): str
 }
 
 describe("sidebar v2 workspace view switcher", () => {
-  test("switches Threads, PRs, Issues, and Usage by mouse and keyboard", () => {
-    const harness = createV2Harness();
+  test("switches Threads, PRs, Issues, Usage, and Workflows by mouse and keyboard", () => {
+    const harness = createV2Harness({ sidebarWidth: 44 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
-    const sidebar = sidebarText(app);
+    const sidebar = sidebarText(app, 44);
     expect(sidebar).toContain("Threads");
     expect(sidebar).toContain("PRs");
     expect(sidebar).toContain("Issues");
     expect(sidebar).toContain("Usage");
+    expect(sidebar).toContain("Workflows");
 
     clickSidebarText(app, "PRs");
     expect(harness.calls).toContainEqual(["setActiveView", "pull-requests"]);
@@ -114,6 +116,14 @@ describe("sidebar v2 workspace view switcher", () => {
     app.press("right");
     expect(harness.state.activeView).toBe("issues");
     app.press("right");
+    expect(harness.state.activeView).toBe("usage");
+    app.press("right");
+    expect(harness.state.activeView).toBe("workflows");
+    app.press("right");
+    expect(harness.state.activeView).toBe("threads");
+    app.press("left");
+    expect(harness.state.activeView).toBe("workflows");
+    app.press("left");
     expect(harness.state.activeView).toBe("usage");
     app.press("left");
     expect(harness.state.activeView).toBe("issues");
@@ -287,6 +297,24 @@ describe("sidebar v2 thread actions", () => {
     expect(harness.calls).toContainEqual(["pinThread", "t1", false]);
     expect(harness.calls).toContainEqual(["settleThread", "t1", false]);
     expect(harness.calls).toContainEqual(["archiveThread", "t1", false]);
+  });
+
+  test("asks for unpin confirmation only when the thread is already pinned", () => {
+    const harness = createV2Harness();
+    harness.actions.confirmThreadOperation = (...args) => {
+      harness.calls.push(["confirmThreadOperation", ...args]);
+    };
+    const settings = { confirmThreadUnpin: true };
+    const runPinItem = (thread: ThreadSummary) =>
+      buildSidebarThreadMenuItems(thread, harness.actions, settings).find((item) => item.id === "pin")?.run();
+
+    harness.calls.length = 0;
+    runPinItem(makeThread("pinned", "Pinned", { pinned: true }));
+    expect(harness.calls).toEqual([["confirmThreadOperation", "pinned", "unpin"]]);
+
+    harness.calls.length = 0;
+    runPinItem(makeThread("unpinned", "Unpinned", { pinned: false }));
+    expect(harness.calls).toEqual([["pinThread", "unpinned", true]]);
   });
 
   test("opens the action menu with m and executes pin, settle, regenerate, archive, and delete", () => {

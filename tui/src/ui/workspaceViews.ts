@@ -14,14 +14,28 @@ import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane } from "./layout.ts";
 import type { T3Styles } from "./theme.ts";
 import type { TuiAppActions, TuiAppState, WorkspaceViewKind } from "./types.ts";
-
-type UnknownRecord = Record<string, unknown>;
+import {
+  activeEnvironmentId,
+  environmentConnection,
+  issueEntriesOfState,
+  pullRequestEntriesOfState,
+  summarizeUsage,
+  workflowEntriesOfState,
+  type WorkspaceIssueEntry,
+  type WorkspacePullRequestEntry,
+  type WorkspaceWorkflowEntry,
+} from "../state/workspaceProjection.ts";
+import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 
 type WorkspaceRowAction =
   | { readonly kind: "none" }
   | { readonly kind: "project"; readonly projectId: string }
   | { readonly kind: "thread"; readonly projectId: string; readonly threadId: string }
-  | { readonly kind: "stop-active-run" };
+  | { readonly kind: "stop-active-run" }
+  | { readonly kind: "stop-workflow"; readonly threadId: string; readonly subagentId: string }
+  | { readonly kind: "open-right-panel"; readonly surfaceKind: "pull-request"; readonly key: string; readonly entry?: WorkspacePullRequestEntry }
+  | { readonly kind: "open-right-panel"; readonly surfaceKind: "issue"; readonly key: string; readonly entry?: WorkspaceIssueEntry }
+  | { readonly kind: "open-right-panel"; readonly surfaceKind: "workflow-run"; readonly key: string; readonly entry?: WorkspaceWorkflowEntry };
 
 interface WorkspaceRow {
   readonly value: string;
@@ -31,384 +45,68 @@ interface WorkspaceRow {
   readonly action: WorkspaceRowAction;
 }
 
-function asRecord(value: unknown): UnknownRecord | null {
-  return typeof value === "object" && value !== null ? (value as UnknownRecord) : null;
-}
-
-function firstString(...values: readonly unknown[]): string | undefined {
-  for (const value of values) {
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return undefined;
-}
-
-function firstNumber(...values: readonly unknown[]): number | undefined {
-  for (const value of values) {
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return undefined;
-}
-
-function collectRecords(value: unknown, depth = 0): UnknownRecord[] {
-  if (depth > 3) return [];
-  if (Array.isArray(value)) return value.flatMap((entry) => collectRecords(entry, depth + 1));
-  const record = asRecord(value);
-  if (!record) return [];
+function pullRequestDetail(entry: WorkspacePullRequestEntry): string {
   return [
-    record,
-    ...Object.values(record).flatMap((nested) =>
-      Array.isArray(nested) || asRecord(nested) ? collectRecords(nested, depth + 1) : [],
-    ),
-  ];
-}
-
-function stateRecordsMatching(state: TuiAppState, keyPattern: RegExp): UnknownRecord[] {
-  const source = state as unknown as UnknownRecord;
-  return Object.entries(source).flatMap(([key, value]) => (keyPattern.test(key) ? collectRecords(value) : []));
-}
-
-function nestedRecord(record: UnknownRecord, ...keys: readonly string[]): UnknownRecord {
-  for (const key of keys) {
-    const nested = asRecord(record[key]);
-    if (nested) return nested;
-  }
-  return record;
-}
-
-function uniqueBy<T>(values: readonly T[], keyOf: (value: T) => string): T[] {
-  const seen = new Set<string>();
-  const out: T[] = [];
-  for (const value of values) {
-    const key = keyOf(value);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(value);
-  }
-  return out;
-}
-
-interface PullRequestRowData {
-  readonly key: string;
-  readonly title: string;
-  readonly number?: number;
-  readonly detail: string;
-  readonly search: string;
-  readonly projectId?: string;
-  readonly threadId?: string;
-}
-
-function normalizePullRequest(
-  input: UnknownRecord,
-  fallback: { readonly projectId?: string; readonly threadId?: string } = {},
-): PullRequestRowData | null {
-  const record = nestedRecord(input, "pullRequest", "summary", "pr");
-  const title = firstString(record.title, input.title);
-  if (!title) return null;
-  const rawState = firstString(record.state, record.status)?.toLowerCase();
-  if (rawState === "closed" || rawState === "merged") return null;
-  const number = firstNumber(record.number, record.prNumber, input.number);
-  const repository = firstString(record.repository, record.repositoryName, record.repo, input.repository);
-  const projectId = firstString(record.projectId, input.projectId, fallback.projectId);
-  const threadId = firstString(
-    record.threadId,
-    input.threadId,
-    asRecord(record.thread)?.id,
-    asRecord(input.thread)?.id,
-    fallback.threadId,
-  );
-  const author = firstString(asRecord(record.author)?.login, asRecord(record.author)?.name, record.author);
-  const branch = firstString(record.headBranch, record.branch, record.sourceBranch);
-  const url = firstString(record.url, record.htmlUrl, input.url);
-  const detail = [
-    repository,
-    rawState ?? "open",
-    branch ? `branch ${branch}` : undefined,
-    author ? `by ${author}` : undefined,
-    record.updatedAt,
-  ]
-    .filter((part): part is string => typeof part === "string" && part.length > 0)
-    .join(" · ");
-  const label = `${number !== undefined ? `#${number} ` : ""}${title}`;
-  return {
-    key: firstString(record.id, url, `${projectId ?? ""}:${repository ?? ""}:${number ?? title}`) ?? label,
-    title,
-    ...(number === undefined ? {} : { number }),
-    detail,
-    search: [label, repository, branch, author, url].filter((part): part is string => typeof part === "string").join(" "),
-    ...(projectId === undefined ? {} : { projectId }),
-    ...(threadId === undefined ? {} : { threadId }),
-  };
+    entry.repository,
+    entry.state,
+    entry.checksState === undefined ? undefined : `checks ${entry.checksState}`,
+    entry.headBranch === undefined ? undefined : `branch ${entry.headBranch}`,
+    entry.author === undefined ? undefined : `by ${entry.author}`,
+    entry.updatedAt,
+  ].filter((part): part is string => typeof part === "string" && part.length > 0).join(" · ");
 }
 
 function pullRequestRows(state: TuiAppState): WorkspaceRow[] {
-  const direct = stateRecordsMatching(state, /pull.?request/i);
-  const fromThreads: UnknownRecord[] = [];
-  for (const thread of state.threads) {
-    const record = asRecord(thread);
-    if (!record) continue;
-    for (const key of ["linkedPullRequest", "branchPullRequest"]) {
-      const value = asRecord(record[key]);
-      if (value) fromThreads.push({ ...value, threadId: thread.id, projectId: thread.projectId });
-    }
-    const list = record.pullRequests;
-    if (Array.isArray(list)) {
-      for (const entry of list) {
-        const value = asRecord(entry);
-        if (value) fromThreads.push({ ...value, threadId: thread.id, projectId: thread.projectId });
-      }
-    }
-  }
-  const normalized = uniqueBy(
-    [...direct, ...fromThreads]
-      .map((record) => normalizePullRequest(record))
-      .filter((row): row is PullRequestRowData => row !== null)
-      .map((row) => {
-        if (row.projectId !== undefined || row.threadId === undefined) return row;
-        const projectId = state.threads.find((thread) => thread.id === row.threadId)?.projectId;
-        return projectId === undefined ? row : { ...row, projectId };
-      }),
-    (row) => row.key,
-  );
-  return normalized.map((row) => ({
-    value: `pull-request:${row.key}`,
-    label: `${row.number !== undefined ? `#${row.number} ` : ""}${row.title}`,
-    detail: row.detail,
-    search: row.search,
-    action:
-      row.threadId && row.projectId
-        ? { kind: "thread", threadId: row.threadId, projectId: row.projectId }
-        : row.projectId
-          ? { kind: "project", projectId: row.projectId }
-          : { kind: "none" },
-  }));
+  return pullRequestEntriesOfState(state).map((entry) => {
+    const projectId = entry.projectId ?? (entry.threadId === undefined ? undefined : state.threads.find((thread) => thread.id === entry.threadId)?.projectId);
+    const label = `${entry.number !== undefined ? `#${entry.number} ` : ""}${entry.title}`;
+    const action: WorkspaceRowAction = entry.typed
+      ? { kind: "open-right-panel", surfaceKind: "pull-request", key: entry.key, entry }
+      : entry.threadId && projectId
+        ? { kind: "thread", threadId: entry.threadId, projectId }
+        : projectId
+          ? { kind: "project", projectId }
+          : { kind: "none" };
+    return {
+      value: `pull-request:${entry.key}`,
+      label,
+      detail: pullRequestDetail(entry),
+      search: [label, entry.repository, entry.headBranch, entry.author, entry.url, entry.checksState].filter((part): part is string => typeof part === "string").join(" "),
+      action,
+    };
+  });
 }
 
-interface IssueRowData {
-  readonly key: string;
-  readonly displayKey?: string;
-  readonly title: string;
-  readonly detail: string;
-  readonly search: string;
-  readonly projectId?: string;
+function issueDetail(entry: WorkspaceIssueEntry): string {
+  return [
+    entry.tracker,
+    entry.state,
+    entry.assignee === undefined ? undefined : `assigned ${entry.assignee}`,
+    entry.commentCount === undefined ? undefined : `${entry.commentCount} comments`,
+    entry.updatedAt,
+  ].filter((part): part is string => typeof part === "string" && part.length > 0).join(" · ");
 }
 
-function normalizeIssue(input: UnknownRecord): IssueRowData | null {
-  const record = nestedRecord(input, "issue", "summary");
-  const title = firstString(record.title, input.title);
-  if (!title) return null;
-  const stateRecord = asRecord(record.state) ?? asRecord(record.status);
-  const stateCategory = firstString(stateRecord?.category)?.toLowerCase();
-  const stateName = firstString(
-    stateRecord?.name,
-    typeof record.state === "string" ? record.state : undefined,
-    typeof record.status === "string" ? record.status : undefined,
-  );
-  const stateLabel = stateName ?? stateCategory ?? "open";
-  const rawState = stateLabel.toLowerCase();
-  if (stateCategory === "closed" || rawState === "closed" || rawState === "done" || rawState === "completed") return null;
-  const displayKey = firstString(
-    record.displayKey,
-    record.key,
-    typeof record.number === "number" ? String(record.number) : undefined,
-  );
-  const projectId = firstString(record.projectId, input.projectId);
-  const projectTitle = firstString(record.projectTitle, input.projectTitle);
-  const tracker = firstString(record.tracker, record.host, record.provider);
-  const assigneeRecord = Array.isArray(record.assignees) ? asRecord(record.assignees[0]) : null;
-  const assignee = firstString(assigneeRecord?.login, assigneeRecord?.name);
-  const detail = [
-    tracker,
-    projectTitle,
-    stateLabel,
-    assignee ? `assigned ${assignee}` : undefined,
-  ]
-    .filter((part): part is string => typeof part === "string" && part.length > 0)
-    .join(" · ");
-  return {
-    key: firstString(record.id, record.url, `${projectId ?? ""}:${tracker ?? ""}:${displayKey ?? title}`) ?? title,
-    ...(displayKey === undefined ? {} : { displayKey }),
-    title,
-    detail,
-    search: [displayKey, title, tracker, projectTitle, assignee]
-      .filter((part): part is string => typeof part === "string")
-      .join(" "),
-    ...(projectId === undefined ? {} : { projectId }),
-  };
-}
 function issueRows(state: TuiAppState): WorkspaceRow[] {
-  const rows = uniqueBy(
-    stateRecordsMatching(state, /issue/i)
-      .map((record) => normalizeIssue(record))
-      .filter((row): row is IssueRowData => row !== null),
-    (row) => row.key,
-  );
-  return rows.map((row) => ({
-    value: `issue:${row.key}`,
-    label: `${row.displayKey !== undefined ? `${row.displayKey} ` : ""}${row.title}`,
-    detail: row.detail,
-    search: row.search,
-    action: row.projectId ? { kind: "project", projectId: row.projectId } : { kind: "none" },
-  }));
-}
-
-interface WorkflowRunData {
-  readonly key: string;
-  readonly title: string;
-  readonly status: string;
-  readonly projectId?: string;
-  readonly threadId?: string;
-}
-
-function activeWorkflowStatus(status: string): boolean {
-  return ["preparing", "starting", "running", "waiting", "active"].includes(status);
-}
-
-function normalizeWorkflowRun(
-  input: UnknownRecord,
-  fallback: { readonly projectId?: string; readonly threadId?: string; readonly title?: string } = {},
-): WorkflowRunData | null {
-  const record = nestedRecord(input, "run", "workflowRun", "task");
-  const status = (firstString(record.status, record.state) ?? (record.queued === true ? "queued" : "active")).toLowerCase();
-  if (!activeWorkflowStatus(status) && status !== "queued") return null;
-  const threadId = firstString(record.threadId, input.threadId, asRecord(record.thread)?.id, fallback.threadId);
-  const projectId = firstString(record.projectId, input.projectId, fallback.projectId);
-  const messageRecord = asRecord(record.message) ?? asRecord(input.message);
-  const title = firstString(
-    record.title,
-    record.name,
-    record.text,
-    typeof record.message === "string" ? record.message : undefined,
-    input.title,
-    input.text,
-    typeof input.message === "string" ? input.message : undefined,
-    messageRecord?.text,
-    messageRecord?.title,
-    fallback.title,
-  ) ?? (status === "queued" ? "Queued run" : "Active run");
-  return {
-    key: firstString(record.id, record.runId, `${threadId ?? ""}:${status}:${title}`) ?? title,
-    title,
-    status,
-    ...(projectId === undefined ? {} : { projectId }),
-    ...(threadId === undefined ? {} : { threadId }),
-  };
-}
-
-function looksLikeWorkflowRun(record: UnknownRecord): boolean {
-  return (
-    (typeof record.status === "string" || typeof record.state === "string") &&
-    (typeof record.id === "string" ||
-      typeof record.runId === "string" ||
-      typeof record.threadId === "string" ||
-      typeof record.title === "string" ||
-      typeof record.text === "string")
-  );
-}
-
-function collectWorkflowCandidates(value: unknown, out: UnknownRecord[] = [], depth = 0): UnknownRecord[] {
-  if (depth > 3) return out;
-  if (Array.isArray(value)) {
-    for (const entry of value) collectWorkflowCandidates(entry, out, depth + 1);
-    return out;
-  }
-  const record = asRecord(value);
-  if (!record) return out;
-
-  const inheritedThreadId = firstString(record.threadId, asRecord(record.thread)?.id);
-  const inheritedProjectId = firstString(record.projectId);
-  const activeRun = asRecord(record.activeRun);
-  if (activeRun) {
-    const title = firstString(activeRun.title, asRecord(record.thread)?.title);
-    out.push({
-      ...activeRun,
-      ...(title === undefined ? {} : { title }),
-      ...(inheritedThreadId === undefined ? {} : { threadId: inheritedThreadId }),
-      ...(inheritedProjectId === undefined ? {} : { projectId: inheritedProjectId }),
-    });
-  }
-  if (Array.isArray(record.queuedRuns)) {
-    for (const entry of record.queuedRuns) {
-      const queued = asRecord(entry);
-      if (!queued) continue;
-      const run = asRecord(queued.run) ?? queued;
-      out.push({
-        ...run,
-        title: firstString(queued.text, asRecord(queued.message)?.text, run.title),
-        threadId: firstString(run.threadId, inheritedThreadId),
-        projectId: firstString(run.projectId, inheritedProjectId),
-      });
-    }
-  }
-  if (Array.isArray(record.runs)) {
-    const messages = Array.isArray(record.messages) ? record.messages.map(asRecord).filter((m): m is UnknownRecord => m !== null) : [];
-    for (const entry of record.runs) {
-      const run = asRecord(entry);
-      if (!run) continue;
-      const message = messages.find((candidate) => candidate.id === run.userMessageId);
-      out.push({
-        ...run,
-        title: firstString(run.title, message?.text, message?.title),
-        threadId: firstString(run.threadId, inheritedThreadId, asRecord(record.thread)?.id),
-        projectId: firstString(run.projectId, inheritedProjectId, asRecord(record.thread)?.projectId),
-      });
-    }
-  }
-  if (activeRun || Array.isArray(record.queuedRuns) || Array.isArray(record.runs)) return out;
-  if (looksLikeWorkflowRun(record)) {
-    out.push(record);
-    return out;
-  }
-  for (const nested of Object.values(record)) {
-    if (Array.isArray(nested) || asRecord(nested)) collectWorkflowCandidates(nested, out, depth + 1);
-  }
-  return out;
-}
-
-function workflowCandidates(state: TuiAppState): UnknownRecord[] {
-  const source = state as unknown as UnknownRecord;
-  const out: UnknownRecord[] = [];
-  for (const [key, value] of Object.entries(source)) {
-    if (/workflow|scheduledtask|^runs$|threadruns/i.test(key)) collectWorkflowCandidates(value, out);
-  }
-  return out;
+  return issueEntriesOfState(state).map((entry) => {
+    const label = `${entry.displayKey ?? entry.key} · ${entry.title}`;
+    const projectId = entry.projectId;
+    const action: WorkspaceRowAction = entry.typed
+      ? { kind: "open-right-panel", surfaceKind: "issue", key: entry.key, entry }
+      : projectId
+        ? { kind: "project", projectId }
+        : { kind: "none" };
+    return {
+      value: `issue:${entry.key}`,
+      label,
+      detail: issueDetail(entry),
+      search: [label, entry.tracker, entry.author, entry.assignee, entry.url, entry.projectTitle].filter((part): part is string => typeof part === "string").join(" "),
+      action,
+    };
+  });
 }
 
 function workflowRows(state: TuiAppState): WorkspaceRow[] {
-  const direct = workflowCandidates(state)
-    .map((record) => normalizeWorkflowRun(record))
-    .filter((row): row is WorkflowRunData => row !== null)
-    .map((row) => {
-      const thread = row.threadId === undefined ? undefined : state.threads.find((candidate) => candidate.id === row.threadId);
-      const title = (row.title === "Active run" || row.title === "Queued run") && thread ? thread.title : row.title;
-      if (row.projectId !== undefined) return title === row.title ? row : { ...row, title };
-      return thread ? { ...row, title, projectId: thread.projectId } : { ...row, title };
-    });
-  const directThreadIds = new Set(direct.map((row) => row.threadId).filter((id) => id !== undefined));
-  const derived = state.threads.flatMap((thread) => {
-    if (directThreadIds.has(thread.id)) return [];
-    const active =
-      thread.status === "working" ||
-      thread.status === "waiting_approval" ||
-      thread.status === "waiting_input" ||
-      (state.activeRunActive === true && thread.id === state.activeThreadId);
-    if (!active) return [];
-    const row = normalizeWorkflowRun(
-      {
-        id: `derived:${thread.id}`,
-        title: thread.title,
-        status: "active",
-        threadId: thread.id,
-        projectId: thread.projectId,
-      },
-      { title: thread.title },
-    );
-    return row ? [row] : [];
-  });
-  const runs = uniqueBy([...direct, ...derived], (row) => row.key).sort((left, right) => {
-    const leftActive = activeWorkflowStatus(left.status) ? 0 : 1;
-    const rightActive = activeWorkflowStatus(right.status) ? 0 : 1;
-    return leftActive - rightActive;
-  });
   const rows: WorkspaceRow[] = [];
   if (state.canStopRun === true) {
     rows.push({
@@ -419,21 +117,49 @@ function workflowRows(state: TuiAppState): WorkspaceRow[] {
       action: { kind: "stop-active-run" },
     });
   }
-  for (const run of runs) {
+  for (const run of workflowEntriesOfState(state)) {
+    if (run.stoppable && run.stopTarget !== undefined) {
+      rows.push({
+        value: `workflow-stop:${run.runId}`,
+        label: `[stop] ${run.title}`,
+        detail: "server-marked stoppable",
+        search: `stop ${run.title} ${run.status}`,
+        action: { kind: "stop-workflow", threadId: run.stopTarget.threadId, subagentId: run.stopTarget.subagentId },
+      });
+    }
+    const projectId = run.projectId ?? (run.threadId === undefined ? undefined : state.threads.find((thread) => thread.id === run.threadId)?.projectId);
     rows.push({
       value: `workflow:${run.key}`,
       label: run.title,
       detail: run.status,
-      search: `${run.title} ${run.status}`,
+      search: `${run.title} ${run.status} ${run.scriptPath ?? ""}`,
       action:
-        run.threadId && run.projectId
-          ? { kind: "thread", threadId: run.threadId, projectId: run.projectId }
-          : run.projectId
-            ? { kind: "project", projectId: run.projectId }
-            : { kind: "none" },
+        run.threadId && projectId
+          ? { kind: "thread", threadId: run.threadId, projectId }
+          : projectId
+            ? { kind: "project", projectId }
+            : { kind: "open-right-panel", surfaceKind: "workflow-run", key: run.runId, entry: run },
     });
   }
   return rows;
+}
+
+function connectionBannerRows(state: TuiAppState): WorkspaceRow[] {
+  const connection = environmentConnection(state);
+  if (connection.status === "connected") return [];
+  const label = connection.status === "error" ? "⚠ Environment error" : "⚠ Environment disconnected";
+  return [{
+    value: `connection:${connection.status}`,
+    label,
+    detail: connection.error ?? (connection.status === "error" ? "The environment reported an error." : "Data is unavailable while this environment is disconnected."),
+    search: "connection disconnected error environment",
+    action: { kind: "none" },
+  }];
+}
+
+function rowsWithConnectionBanner(state: TuiAppState, rows: readonly WorkspaceRow[]): WorkspaceRow[] {
+  const banner = connectionBannerRows(state);
+  return banner.length > 0 ? banner : [...rows];
 }
 
 function filterWorkspaceRows(rows: readonly WorkspaceRow[], query: string): WorkspaceRow[] {
@@ -448,7 +174,7 @@ function filterWorkspaceRows(rows: readonly WorkspaceRow[], query: string): Work
   ).map(({ item }) => item);
 }
 
-function activateWorkspaceRow(row: WorkspaceRow, actions: TuiAppActions): void {
+function activateWorkspaceRow(row: WorkspaceRow, actions: TuiAppActions, state?: TuiAppState): void {
   if (row.action.kind === "thread") {
     actions.selectProject(row.action.projectId);
     actions.selectThread(row.action.threadId);
@@ -458,6 +184,45 @@ function activateWorkspaceRow(row: WorkspaceRow, actions: TuiAppActions): void {
     actions.setActiveView?.("threads");
   } else if (row.action.kind === "stop-active-run") {
     actions.stopActiveRun?.();
+  } else if (row.action.kind === "stop-workflow") {
+    actions.stopWorkflow?.({ threadId: row.action.threadId, subagentId: row.action.subagentId });
+  } else if (row.action.kind === "open-right-panel") {
+    actions.openRightPanelSurface?.(row.action.surfaceKind, row.action.key);
+    if (!actions.openRightPanelSurface && state) {
+      const store = state.rightPanelStore ?? getRightPanelStoreForIntegrationKey(actions);
+      const threadKey = rightPanelThreadKeyFor(state);
+      if (row.action.surfaceKind === "pull-request") {
+        const entry = row.action.entry;
+        store.openPullRequest(threadKey, {
+          key: row.action.key,
+          ...(entry?.projectId === undefined ? {} : { projectId: entry.projectId }),
+          ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+          ...(entry?.repository === undefined ? {} : { repository: entry.repository }),
+          ...(entry?.number === undefined ? {} : { number: entry.number }),
+          title: entry?.title,
+          ...(entry?.url === undefined ? {} : { url: entry.url }),
+        });
+      } else if (row.action.surfaceKind === "issue") {
+        const entry = row.action.entry;
+        store.openIssue(threadKey, {
+          key: row.action.key,
+          ...(entry?.projectId === undefined ? {} : { projectId: entry.projectId }),
+          ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+          ...(entry?.tracker === undefined ? {} : { tracker: entry.tracker }),
+          ...(entry?.scope === undefined ? {} : { scope: entry.scope }),
+          title: entry?.title,
+          ...(entry?.url === undefined ? {} : { url: entry.url }),
+        });
+      } else {
+        const entry = row.action.entry;
+        store.openWorkflowRun(threadKey, {
+          runId: row.action.key,
+          title: entry?.title,
+          ...(entry?.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+          ...(entry?.threadId === undefined ? {} : { threadId: entry.threadId }),
+        });
+      }
+    }
   }
 }
 
@@ -487,6 +252,7 @@ function renderWorkspaceRows(
   query: string,
   actions: TuiAppActions,
   styles: T3Styles,
+  state: TuiAppState,
 ): void {
   if (rows.length === 0 || rect.rows <= 0) return;
   Listbox.Root(
@@ -497,7 +263,7 @@ function renderWorkspaceRows(
       items: rows.map((row) => ({ value: row.value, label: row.label })),
       onValueChange: (value) => {
         const row = rows.find((candidate) => candidate.value === value);
-        if (row) activateWorkspaceRow(row, actions);
+        if (row) activateWorkspaceRow(row, actions, state);
       },
     },
     (list) =>
@@ -563,7 +329,7 @@ function renderListWorkspaceView(
       placeholder: "Type to filter…",
       onSubmit: () => {
         const first = visibleRows[0];
-        if (first) activateWorkspaceRow(first, actions);
+        if (first) activateWorkspaceRow(first, actions, state);
       },
     },
     (input) => {
@@ -584,11 +350,82 @@ function renderListWorkspaceView(
           text(frame, body.x + 1, body.y + index, line, index === 0 ? styles.text : styles.muted, body);
         });
       } else {
-        renderWorkspaceRows(frame, body, view, visibleRows, query, actions, styles);
+        renderWorkspaceRows(frame, body, view, visibleRows, query, actions, styles, state);
       }
       renderBackControl(frame, rect, view, actions);
     },
   );
+}
+
+function renderUsageRefreshControl(
+  frame: Frame,
+  rect: Rect,
+  state: TuiAppState,
+  actions: TuiAppActions,
+): void {
+  if (rect.rows <= 0) return;
+  Listbox.Root(
+    frame,
+    {
+      id: "t3-usage-refresh",
+      label: "Refresh usage rates",
+      items: [{ value: "refresh", label: "[refresh rates]" }],
+      onValueChange: () => actions.refreshUsageRates?.(activeEnvironmentId(state)),
+    },
+    (list) => Listbox.Content(list, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 }),
+  );
+}
+
+function usageModelFilterLabel(state: TuiAppState): string | undefined {
+  const filter = state.usageModelFilter ?? (typeof state.usageSummary === "object" && state.usageSummary !== null
+    ? (state.usageSummary as Record<string, unknown>).modelFilter
+    : undefined);
+  if (filter === undefined || filter === null) return undefined;
+  if (typeof filter === "string") return filter;
+  if (Array.isArray(filter)) return filter.map((entry) => typeof entry === "string" ? entry : JSON.stringify(entry)).join(", ");
+  return JSON.stringify(filter);
+}
+
+function renderLiveUsageSummary(
+  frame: Frame,
+  body: Rect,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  const totals = summarizeUsage(state.usageSummary);
+  const environment = state.connection.environmentName ?? state.serverConfig?.environment.label ?? state.settings.environmentName ?? "local";
+  const filter = usageModelFilterLabel(state);
+  const lines = [
+    `Environment: ${environment}`,
+    filter === undefined ? "Model filter: all models" : `Model filter: ${filter}`,
+    `Input tokens: ${totals.inputTokens.toLocaleString()} · Output tokens: ${totals.outputTokens.toLocaleString()} · Total: ${totals.totalTokens.toLocaleString()}`,
+    `Cost: $${totals.costUsd.toFixed(4)} · Records: ${totals.records}`,
+    "Models:",
+  ];
+  let y = body.y;
+  lines.forEach((line, index) => {
+    if (y < body.y + body.rows) text(frame, body.x, y, truncate(line, body.columns), index === 0 ? styles.accent : styles.text, body);
+    y += 1;
+  });
+  for (const model of totals.models.slice(0, Math.max(0, body.y + body.rows - y - 2))) {
+    text(
+      frame,
+      body.x + 1,
+      y,
+      truncate(`${model.provider}/${model.model} — ${model.tokens.toLocaleString()} tokens — $${model.costUsd.toFixed(4)} (${model.records} records)`, Math.max(0, body.columns - 1)),
+      styles.text,
+      body,
+    );
+    y += 1;
+  }
+  if (totals.models.length === 0 && y < body.y + body.rows - 1) {
+    text(frame, body.x + 1, y, "No billable model usage in this window.", styles.muted, body);
+    y += 1;
+  }
+  if (y + 1 < body.y + body.rows) {
+    renderUsageRefreshControl(frame, { x: body.x, y: y + 1, columns: body.columns, rows: 1 }, state, actions);
+  }
 }
 
 function renderUsageView(
@@ -601,6 +438,16 @@ function renderUsageView(
   renderBackControl(frame, rect, "usage", actions);
   const body = { x: rect.x, y: rect.y + 2, columns: rect.columns, rows: Math.max(0, rect.rows - 2) };
   if (body.rows <= 0) return;
+  const connection = environmentConnection(state);
+  if (connection.status !== "connected") {
+    text(frame, body.x, body.y, connection.status === "error" ? "⚠ Environment error" : "⚠ Environment disconnected", styles.accent, body);
+    text(frame, body.x, body.y + 1, truncate(connection.error ?? "Usage data is unavailable until the environment reconnects.", body.columns), styles.muted, body);
+    return;
+  }
+  if (state.usageSummary != null) {
+    renderLiveUsageSummary(frame, body, state, actions, styles);
+    return;
+  }
   const serverProviderCount = Array.isArray(state.serverConfig?.providers) ? state.serverConfig.providers.length : 0;
   const providerCount = state.settings.providerModels
     ? new Set(state.settings.providerModels.map((option) => option.provider)).size
@@ -681,17 +528,17 @@ export function renderWorkspaceView(
   if (inner.columns < 4 || inner.rows < 4) return;
 
   if (view === "pull-requests") {
-    renderListWorkspaceView(frame, inner, state, actions, styles, view, pullRequestRows(state), [
+    renderListWorkspaceView(frame, inner, state, actions, styles, view, rowsWithConnectionBanner(state, pullRequestRows(state)), [
       "No open pull requests reported by the server.",
       "Connect a source-control host or link a thread to a pull request.",
     ]);
   } else if (view === "issues") {
-    renderListWorkspaceView(frame, inner, state, actions, styles, view, issueRows(state), [
+    renderListWorkspaceView(frame, inner, state, actions, styles, view, rowsWithConnectionBanner(state, issueRows(state)), [
       "No open issues reported by the server.",
       "Connect an issue tracker to browse workspace issues here.",
     ]);
   } else if (view === "workflows") {
-    renderListWorkspaceView(frame, inner, state, actions, styles, view, workflowRows(state), [
+    renderListWorkspaceView(frame, inner, state, actions, styles, view, rowsWithConnectionBanner(state, workflowRows(state)), [
       "No active or queued workflow runs.",
       "Workflow runs and scheduled tasks appear here when the server reports them.",
     ]);

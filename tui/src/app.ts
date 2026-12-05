@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import {
   runApp,
   text,
@@ -34,24 +38,42 @@ import {
   parseCliConnectionArgs,
   type CliConnectionArgs,
 } from "./platform/index.ts";
+import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
 import {
   createInitialAppState,
+  createLiveTerminalController,
   createLiveTuiStore,
   createLocalTuiStore,
+  createOfflineTerminalController,
   type CreateLiveTuiStoreOptions,
+  type LiveTerminalController,
   type TuiStore,
+  buildComposerSubmissionPayload,
+  resolveComposerSubmission,
+  createDraftThreadStore,
+  createRightPanelStore,
+  type DraftThreadSession,
+  type DraftThreadStore,
 } from "./state/index.ts";
 import {
   TerminalDrawer,
-  createTerminalEmulator,
-  type TerminalDrawerState,
-  type TerminalEmulator,
-  type TerminalTabState,
 } from "./terminal/index.ts";
+import type {
+  EnvironmentId,
+  OrchestrationV2SearchThreadsInput,
+  OrchestrationV2SearchThreadsResult,
+} from "./t3-bridge/index.ts";
 import {
   createT3Styles,
+  createNewThreadDialogController,
+  createThreadSearchController,
+  renderNewThreadDialog,
+  renderSnoozeMenu,
+  renderThreadSearchIfOpen,
   renderT3App,
   renderWorkspaceView,
+  threadSearchOverlayRect,
+  type NewThreadDialogController,
   type ConnectionPhase,
   type RenderMarkdownLineOptions,
   type SyntaxHighlighter,
@@ -69,9 +91,19 @@ export interface TuiCliFlags extends CliConnectionArgs {
 }
 
 export interface IntegratedRenderOptionsConfig {
+  readonly registry?: AtomRegistry.AtomRegistry;
+  readonly draftThreadStore?: DraftThreadStore;
+  readonly threadSearch?: (
+    environmentId: EnvironmentId,
+    input: OrchestrationV2SearchThreadsInput,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>;
+  readonly rightPanelStore?: ReturnType<typeof createRightPanelStore>;
+  readonly readFile?: (relativePath: string, state: TuiAppState) => string | null;
+  readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
   readonly draftStore?: ComposerDraftStore;
   readonly promptHistory?: ComposerPromptHistory;
   readonly stashStore?: ComposerStashStore;
+  readonly terminalController?: LiveTerminalController;
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
   readonly submitShortcut?: "enter" | "mod+enter";
@@ -350,112 +382,43 @@ function tryHandleLocalSlashCommand(
   }
 }
 
-type MutableTerminalDrawerState = {
-  tabs: TerminalTabState[];
-  activeTabId: string;
-  open: boolean;
-  heightRows: number;
-};
-
-interface IntegratedTerminalSession {
-  readonly state: MutableTerminalDrawerState;
-  createTab(cols?: number, rows?: number): TerminalTabState;
-  closeTab(tabId: string): void;
-  selectTab(tabId: string): void;
-  clearTab(tabId: string): void;
-  inputTab(tabId: string, data: string): void;
-  resizeTab(tabId: string, cols: number, rows: number): void;
+function workspaceRootForState(state: TuiAppState): string | null {
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
+  return thread?.worktreePath ?? project?.workspaceRoot ?? null;
 }
 
-function echoTerminalInput(emulator: TerminalEmulator, data: string): void {
-  const pasted = data.replace(/\x1b\[200~([\s\S]*?)\x1b\[201~/g, (_match, paste: string) => paste);
-  let echo = "";
-  let index = 0;
-  while (index < pasted.length) {
-    const char = pasted[index] ?? "";
-    const code = char.charCodeAt(0);
-    if (char === "\x1b") {
-      const next = pasted[index + 1];
-      if (next === "[") {
-        let end = index + 2;
-        while (end < pasted.length) {
-          const finalCode = pasted.charCodeAt(end);
-          if (finalCode >= 0x40 && finalCode <= 0x7e) break;
-          end += 1;
-        }
-        index = end + 1;
-        continue;
-      }
-      index += next === "O" ? 3 : 2;
-      continue;
-    }
-    if (char === "\r" || char === "\n") {
-      if (char === "\r" && pasted[index + 1] === "\n") index += 1;
-      echo += "\r\n";
-    } else if (char === "\x7f" || char === "\x08") {
-      echo += "\b \b";
-    } else if (char === "\x03") {
-      echo += "^C\r\n";
-    } else if (code === 9 || code >= 32) {
-      echo += char;
-    }
-    index += 1;
+export function readWorkspaceFileSafely(relativePath: string, state: TuiAppState): string | null {
+  const root = workspaceRootForState(state);
+  if (root === null || relativePath.trim().length === 0) return null;
+  const rootPath = resolve(root);
+  const filePath = resolve(rootPath, relativePath);
+  if (filePath !== rootPath && !filePath.startsWith(`${rootPath}${sep}`)) return null;
+  try {
+    const content = readFileSync(filePath, "utf8");
+    return content.length > 512_000 ? `${content.slice(0, 512_000)}\n… file truncated` : content;
+  } catch {
+    return null;
   }
-  if (echo.length > 0) emulator.write(echo);
 }
 
-function createIntegratedTerminalSession(): IntegratedTerminalSession {
-  const state: MutableTerminalDrawerState = {
-    tabs: [],
-    activeTabId: "",
-    open: false,
-    heightRows: 8,
-  };
-  let nextTerminal = 1;
-
-  const findTab = (tabId: string) => state.tabs.find((tab) => tab.id === tabId);
-  const createTab = (cols = 80, rows = Math.max(2, state.heightRows - 1)): TerminalTabState => {
-    const id = `terminal-${nextTerminal}`;
-    const tab: TerminalTabState = {
-      id,
-      title: `Terminal ${nextTerminal}`,
-      emulator: createTerminalEmulator({ cols, rows, scrollbackLines: 1_000 }),
-    };
-    nextTerminal += 1;
-    state.tabs = [...state.tabs, tab];
-    state.activeTabId = id;
-    return tab;
-  };
-
-  createTab();
-
-  return {
-    state,
-    createTab,
-    closeTab(tabId) {
-      const index = state.tabs.findIndex((tab) => tab.id === tabId);
-      const closing = state.tabs[index];
-      if (!closing) return;
-      closing.emulator.dispose();
-      state.tabs = state.tabs.filter((tab) => tab.id !== tabId);
-      if (state.activeTabId === tabId) {
-        state.activeTabId = state.tabs[Math.min(index, state.tabs.length - 1)]?.id ?? "";
-      }
-    },
-    selectTab(tabId) {
-      if (findTab(tabId)) state.activeTabId = tabId;
-    },
-    clearTab(tabId) {
-      findTab(tabId)?.emulator.write("\x1b[H\x1b[2J\x1b[3J");
-    },
-    inputTab(tabId, data) {
-      const tab = findTab(tabId);
-      if (tab) echoTerminalInput(tab.emulator, data);
-    },
-    resizeTab(tabId, cols, rows) {
-      findTab(tabId)?.emulator.resize(Math.max(1, cols), Math.max(1, rows));
-    },
-  };
+function renderTerminalTabPlain(
+  frame: Frame,
+  rect: Rect,
+  terminalId: string,
+  state: TuiAppState,
+  terminal: LiveTerminalController,
+): void {
+  const tab = terminal.state.tabs.find((candidate) => candidate.id === terminalId) ?? terminal.state.tabs[0];
+  if (!tab) {
+    text(frame, rect.x, rect.y, "No terminal session", 0, rect);
+    return;
+  }
+  const snapshot = tab.emulator.snapshot();
+  for (let row = 0; row < rect.rows && row < snapshot.lines.length; row += 1) {
+    const value = (snapshot.lines[row] ?? []).map((span) => span.text).join("");
+    text(frame, rect.x, rect.y + row, value, 0, rect);
+  }
 }
 
 /**
@@ -468,8 +431,69 @@ export function createIntegratedRenderOptions(
   const draftStore = config.draftStore ?? new ComposerDraftStore();
   const promptHistory = config.promptHistory ?? new ComposerPromptHistory();
   const stashStore = config.stashStore ?? new ComposerStashStore();
-  const terminal = createIntegratedTerminalSession();
+  const terminal = config.terminalController ?? createOfflineTerminalController();
+  const integrationRegistry = config.registry ?? AtomRegistry.make();
+  const configuredRightPanelStore = config.rightPanelStore;
+  const draftThreadStore = config.draftThreadStore ?? createDraftThreadStore(integrationRegistry);
   let terminalWasOpen = false;
+  let latestState: TuiAppState | null = null;
+  let latestActions: TuiAppActions | null = null;
+  let activeDraftSession: DraftThreadSession | null = null;
+  let draftArmedThreadKey: string | null = null;
+  let newThreadController: NewThreadDialogController | null = null;
+  let newThreadSignature = "";
+  let snoozeApiWasOpen = false;
+  let newThreadWasOpenLastFrame = false;
+
+  const emptyThreadSearchAtom = Atom.make(AsyncResult.success({ matches: [] }));
+  const searchEnvironmentIds: EnvironmentId[] = [];
+  const threadSearchController = createThreadSearchController<unknown>({
+    registry: integrationRegistry,
+    environmentIds: searchEnvironmentIds,
+    getSearchAtom: (environmentId, input) =>
+      config.threadSearch?.(environmentId, input) ??
+      (emptyThreadSearchAtom as Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>),
+    onOpenThread: (target) => {
+      latestActions?.selectThread(String(target.threadId));
+      latestActions?.setModal({ kind: "none" });
+    },
+  });
+
+  const newThreadProjectsFor = (state: TuiAppState) =>
+    state.projects.map((project) => ({
+      projectId: project.id,
+      environmentId: project.environmentId,
+      title: project.title,
+    }));
+  const newThreadModelsFor = (state: TuiAppState) =>
+    (state.settings.providerModels ?? []).map((option) => ({
+      label: `${option.provider} · ${option.model}`,
+      modelSelection: { instanceId: option.provider, model: option.model } as never,
+    }));
+  const newThreadControllerFor = (state: TuiAppState): NewThreadDialogController => {
+    const signature = JSON.stringify([
+      state.projects.map((project) => `${project.environmentId}:${project.id}:${project.title}`),
+      (state.settings.providerModels ?? []).map((option) => `${option.provider}:${option.model}`),
+    ]);
+    if (newThreadController === null || newThreadSignature !== signature) {
+      const reopen = newThreadController !== null && integrationRegistry.get(newThreadController.stateAtom).open;
+      newThreadSignature = signature;
+      newThreadController = createNewThreadDialogController({
+        registry: integrationRegistry,
+        store: draftThreadStore,
+        projects: newThreadProjectsFor(state),
+        models: newThreadModelsFor(state),
+        initialProjectId: state.activeProjectId ?? undefined,
+        onConfirmDraft: (draft) => {
+          activeDraftSession = draft;
+          draftArmedThreadKey = latestState?.activeThreadId ?? "__default__";
+          latestActions?.setModal({ kind: "none" });
+        },
+      });
+      if (reopen) newThreadController.open();
+    }
+    return newThreadController;
+  };
   const highlighter =
     config.highlighter ??
     createCachedHighlighter({
@@ -529,6 +553,14 @@ export function createIntegratedRenderOptions(
     renderComposer: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const styles = createT3Styles(frame);
       const threadKey = state.activeThreadId ?? "__default__";
+      if (
+        activeDraftSession !== null &&
+        draftArmedThreadKey !== null &&
+        threadKey !== draftArmedThreadKey
+      ) {
+        activeDraftSession = null;
+        draftArmedThreadKey = null;
+      }
       if (lastThreadKey !== null && lastThreadKey !== threadKey) {
         const saved = draftStore.peek(threadKey)?.text ?? "";
         if (saved !== state.composerDraft) {
@@ -575,7 +607,7 @@ export function createIntegratedRenderOptions(
             );
             actions.updateComposerDraft(value);
           },
-          onSubmit: (value) => {
+          onSubmit: (value, key) => {
             if (
               tryHandleLocalSlashCommand(value, state, actions, {
                 threadKey,
@@ -587,7 +619,46 @@ export function createIntegratedRenderOptions(
             }
             if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
             draftStore.clear(threadKey);
-            actions.submitComposer(value);
+            if (activeDraftSession !== null) {
+              const session = activeDraftSession;
+              activeDraftSession = null;
+              draftArmedThreadKey = null;
+              Effect.runSync(
+                draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
+                  Effect.sync(() => {
+                    actions.createThreadWithOptions?.({
+                      projectId: String(input.projectId),
+                      environmentId: String(input.environmentId),
+                      title: input.title,
+                      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+                      runtimeMode: input.runtimeMode as never,
+                      interactionMode: input.interactionMode as never,
+                      branch: input.branch,
+                      worktreePath: input.worktreePath,
+                      initialPrompt: input.initialPrompt,
+                    });
+                    return true;
+                  }),
+                ),
+              );
+              return;
+            }
+            const resolution = resolveComposerSubmission({
+              prompt: value,
+              sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
+              key,
+              running: state.composerRunning ?? state.activeRunActive,
+              activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
+              canSteer: state.composerCanSteer ?? true,
+            });
+            const payload = buildComposerSubmissionPayload({
+              text: value,
+              pendingContextReferences: state.pendingContextReferences,
+              attachments: state.composerAttachments,
+              resolution,
+            });
+            if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
+            else actions.submitComposer(payload.text);
           },
         },
         (composer) => {
@@ -626,6 +697,12 @@ export function createIntegratedRenderOptions(
         renderRightPanel(frame, rect, state, actions, {
           id: "t3",
           highlighter,
+          ...(configuredRightPanelStore === undefined ? {} : { rightPanelStore: configuredRightPanelStore }),
+          readFile: config.readFile ?? readWorkspaceFileSafely,
+          renderTerminal:
+            config.renderTerminal ??
+            ((panelFrame, panelRect, terminalId, panelState) =>
+              renderTerminalTabPlain(panelFrame, panelRect, terminalId, panelState, terminal)),
         });
         return;
       }
@@ -656,8 +733,8 @@ export function createIntegratedRenderOptions(
     },
     renderTerminal: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const open = state.terminalDrawerVisible === true;
-      terminal.state.open = open;
-      terminal.state.heightRows = Math.max(1, rect.rows);
+      terminal.setDrawerOpen(open, Math.max(1, rect.columns), Math.max(1, rect.rows));
+      terminal.setDrawerHeight(Math.max(1, rect.rows));
       const becameOpen = open && !terminalWasOpen;
       terminalWasOpen = open;
       if (becameOpen) frame.focused = "t3-terminal-drawer/viewport";
@@ -687,6 +764,105 @@ export function createIntegratedRenderOptions(
     renderWorkspaceView: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame));
     },
+    renderOverlays: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => {
+      latestState = state;
+      latestActions = actions;
+      const styles = createT3Styles(frame);
+
+      const environmentIds = [
+        ...new Set(
+          ((state.environments ?? []).length > 0
+            ? (state.environments ?? []).map((environment) => environment.environmentId)
+            : state.threads.map((thread) => thread.environmentId)
+          ).map(String),
+        ),
+      ];
+      searchEnvironmentIds.splice(
+        0,
+        searchEnvironmentIds.length,
+        ...environmentIds.map((id) => id as EnvironmentId),
+      );
+      threadSearchController.setThreads(
+        state.threads.map((thread) => ({
+          ...thread,
+          projectTitle: state.projects.find((project) => project.id === thread.projectId)?.title ?? null,
+        })) as never,
+      );
+      const searchOpen = integrationRegistry.get(threadSearchController.inputAtom).open;
+      if (state.modal.kind === "thread-search" && !searchOpen) threadSearchController.open(frame);
+      if (state.modal.kind !== "thread-search" && searchOpen) threadSearchController.close(frame);
+      renderThreadSearchIfOpen(
+        frame,
+        threadSearchOverlayRect(frame.rect),
+        threadSearchController,
+        integrationRegistry,
+        styles,
+        { close: () => actions.setModal({ kind: "none" }) },
+      );
+
+      renderSnoozeMenu(
+        frame,
+        frame.rect,
+        {
+          clientSettings: {
+            ...(state.serverConfig?.settings.snoozePresets === undefined
+              ? {}
+              : { snoozePresets: state.serverConfig.settings.snoozePresets }),
+          },
+          styles,
+          onSnooze: (threadId, untilIso) => {
+            actions.snoozeThread?.(threadId, untilIso);
+            actions.setModal({ kind: "none" });
+          },
+          onUnsnooze: (threadId) => {
+            actions.unsnoozeThread?.(threadId);
+            actions.setModal({ kind: "none" });
+          },
+        },
+        (api) => {
+          if (state.modal.kind === "snooze") {
+            if (!api.isOpen() && snoozeApiWasOpen) {
+              actions.setModal({ kind: "none" });
+              return;
+            }
+            const threadId = state.modal.threadId;
+            if (!api.isOpen() || api.thread()?.id !== threadId) {
+              const thread = state.threads.find((candidate) => candidate.id === threadId);
+              api.open(
+                {
+                  id: threadId,
+                  title: thread?.title ?? threadId,
+                  snoozedUntil: thread?.snoozedUntil ?? null,
+                },
+                null,
+                frame,
+              );
+            }
+          } else if (api.isOpen()) {
+            api.close(frame);
+          }
+          snoozeApiWasOpen = api.isOpen();
+        },
+      );
+
+      const dialogController = newThreadControllerFor(state);
+      const dialogOpen = integrationRegistry.get(dialogController.stateAtom).open;
+      if (state.modal.kind === "new-thread" && !dialogOpen) dialogController.open(frame);
+      if (state.modal.kind !== "new-thread" && dialogOpen) dialogController.close(frame);
+      if (state.modal.kind === "new-thread" && !integrationRegistry.get(dialogController.stateAtom).open && newThreadWasOpenLastFrame) {
+        actions.setModal({ kind: "none" });
+      }
+      newThreadWasOpenLastFrame = integrationRegistry.get(dialogController.stateAtom).open;
+      renderNewThreadDialog(
+        frame,
+        frame.rect,
+        dialogController,
+        integrationRegistry,
+        newThreadProjectsFor(state),
+        newThreadModelsFor(state),
+        styles,
+      );
+    },
   };
 }
 
@@ -697,60 +873,7 @@ export function createGlobalKeyHandler(
   getState: () => TuiAppState,
   getActions: () => TuiAppActions,
 ): (key: Key) => boolean {
-  return (key: Key) => {
-    const state = getState();
-    const actions = getActions();
-
-    if (key.name === "escape" && state.modal.kind !== "none") {
-      actions.setModal({ kind: "none" });
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === "k") {
-      actions.setModal(
-        state.modal.kind === "command-palette" ? { kind: "none" } : { kind: "command-palette" },
-      );
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === "b") {
-      actions.toggleSidebar();
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === "d") {
-      actions.toggleDiffDrawer();
-      return true;
-    }
-    if ((key.ctrl || key.alt) && key.name === "char" && key.text === ",") {
-      actions.setModal(state.modal.kind === "settings" ? { kind: "none" } : { kind: "settings" });
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === "r") {
-      actions.reconnect();
-      return true;
-    }
-    if ((key.ctrl && key.name === "char" && key.text === "j") || (key.ctrl && key.name === "newline")) {
-      actions.toggleTerminalDrawer?.();
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === ".") {
-      actions.stopActiveRun?.();
-      return true;
-    }
-    if (key.alt && !key.ctrl && !key.shift && (key.name === "left" || key.name === "right")) {
-      const current = state.sidebarWidth ?? 28;
-      actions.resizeSidebar?.(current + (key.name === "right" ? 3 : -3));
-      return true;
-    }
-    if (key.alt && key.shift && !key.ctrl && (key.name === "left" || key.name === "right")) {
-      const current = state.diffDrawerWidth ?? 48;
-      actions.resizeDiffDrawer?.(current + (key.name === "left" ? 4 : -4));
-      return true;
-    }
-    if (key.ctrl && key.name === "char" && key.text === "n" && state.activeProjectId) {
-      actions.createThread(state.activeProjectId);
-      return true;
-    }
-    return false;
-  };
+  return createKeybindingAwareGlobalHandler(getState, getActions);
 }
 
 function createFastBootStore(flags: TuiCliFlags, onQuit: () => void): TuiStore {
@@ -918,7 +1041,8 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     scheduleRedraw?.();
   });
 
-  const renderOptions = createIntegratedRenderOptions();
+  let terminalController: LiveTerminalController = createOfflineTerminalController();
+  let renderOptions = createIntegratedRenderOptions({ terminalController });
   const handleKey = createGlobalKeyHandler(
     () => activeStore.getState(),
     () => activeStore.actions,
@@ -945,6 +1069,41 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       if (prevDraft.length > 0) {
         liveStore.actions.updateComposerDraft(prevDraft);
       }
+      const liveTarget = () => {
+        const current = liveStore.getState();
+        const thread = current.threads.find((candidate) => candidate.id === current.activeThreadId);
+        const project = current.projects.find((candidate) => candidate.id === (thread?.projectId ?? current.activeProjectId));
+        if (thread === undefined || project === undefined) return null;
+        return {
+          environmentId: thread.environmentId as never,
+          threadId: thread.id as never,
+          cwd: thread.worktreePath ?? project.workspaceRoot ?? ".",
+          ...(thread.worktreePath === undefined ? {} : { worktreePath: thread.worktreePath }),
+        };
+      };
+      terminalController.dispose();
+      terminalController = createLiveTerminalController({
+        registry: liveStore.registry,
+        terminalAtoms: liveStore.liveServices!.terminal,
+        target: liveTarget,
+        canOperate: () => liveStore.getState().connection.phase === "connected",
+        onRedraw: () => scheduleRedraw?.(),
+      });
+      renderOptions = createIntegratedRenderOptions({
+        terminalController,
+        registry: liveStore.registry,
+        threadSearch:
+          liveStore.liveServices?.orchestration?.threadSearch === undefined
+            ? undefined
+            : (environmentId, input) =>
+                (liveStore.liveServices!.orchestration!.threadSearch as never as (target: {
+                  readonly environmentId: EnvironmentId;
+                  readonly input: OrchestrationV2SearchThreadsInput;
+                }) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>)({
+                  environmentId,
+                  input,
+                }),
+      });
       unsubscribeActive();
       previous.dispose();
       activeStore = liveStore;

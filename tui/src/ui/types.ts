@@ -1,13 +1,18 @@
 import type { Frame, Line, Rect, Styles } from "tui";
 import type {
+  AssistantCitation,
+  ChatAttachment,
   ClientSettings,
+  ComposerContextRecord,
   ModelSelection,
+  OrchestrationV2PromptSuggestion,
   OrchestrationV2ThreadProjection,
   ResolvedKeybindingsConfig,
   ServerConfig,
   T3State,
   T3WorkLog,
 } from "../t3-bridge/index.ts";
+import type { RightPanelStore } from "../state/rightPanelStore.ts";
 
 export type ConnectionPhase =
   | "disconnected"
@@ -143,7 +148,17 @@ export type ActiveModal =
   | { readonly kind: "command-palette" }
   | { readonly kind: "settings" }
   | { readonly kind: "connect" }
-  | { readonly kind: "diff"; readonly filePath?: string };
+  | { readonly kind: "diff"; readonly filePath?: string }
+  | { readonly kind: "thread-search" }
+  | { readonly kind: "new-thread" }
+  | { readonly kind: "snooze"; readonly threadId: string }
+  | {
+      readonly kind: "confirm-thread-operation";
+      readonly operation: "delete" | "archive" | "unpin";
+      readonly threadId: string;
+      readonly title: string;
+      readonly message: string;
+    };
 
 export interface ComposerExecutionState {
   readonly provider?: string;
@@ -219,6 +234,17 @@ export interface TuiAppState {
   readonly issueEntries?: readonly unknown[];
   readonly usageSummary?: unknown;
   readonly terminalSessions?: readonly unknown[];
+  readonly promptSuggestion?: OrchestrationV2PromptSuggestion | string | null;
+  readonly pendingContextReferences?: readonly ComposerContextRecord[];
+  readonly composerAttachments?: readonly ChatAttachment[];
+  readonly composerCitations?: readonly AssistantCitation[];
+  readonly workspaceEntries?: readonly { readonly path: string; readonly kind?: "file" | "directory"; readonly parentPath?: string; readonly modifiedAt?: number }[];
+  readonly composerRunning?: boolean;
+  readonly composerCanSteer?: boolean;
+  readonly activeDraftThreadId?: string | null;
+  readonly activeProjectScope?: ReadonlySet<string> | null;
+  readonly usageModelFilter?: unknown;
+  readonly rightPanelStore?: RightPanelStore;
   readonly sidebarVisible: boolean;
   readonly sidebarWidth?: number;
   readonly diffDrawerVisible: boolean;
@@ -228,6 +254,7 @@ export interface TuiAppState {
   readonly modal: ActiveModal;
   readonly composerDraft: string;
   readonly statusHint?: string;
+  readonly statusMessage?: string;
 }
 
 export interface TuiAppActions {
@@ -276,6 +303,25 @@ export interface TuiAppActions {
   upsertKeybinding?(rule: unknown, environmentId?: string): void;
   removeKeybinding?(command: string, environmentId?: string): void;
   searchWorkspaceFiles?(query: string): void;
+  refreshUsageRates?(environmentId?: string): void;
+  stopWorkflow?(input: { readonly threadId: string; readonly subagentId: string }): void;
+  openRightPanelSurface?(kind: "pull-request" | "issue" | "workflow-run", key: string): void;
+  reopenRightPanelTab?(): void;
+  toggleRightPanelDockMode?(): void;
+  openThreadSearch?(): void;
+  openNewThreadDialog?(): void;
+  openSnoozeMenu?(threadId: string): void;
+  confirmThreadOperation?(threadId: string, operation: "delete" | "archive" | "unpin"): void;
+  cancelThreadOperation?(): void;
+  toggleProjectScope?(projectKey: string): void;
+  clearProjectScope?(): void;
+  submitComposerPayload?(payload: {
+    readonly text: string;
+    readonly providerText?: string;
+    readonly attachments?: readonly ChatAttachment[];
+    readonly context?: { readonly version: 1; readonly records: readonly ComposerContextRecord[] };
+    readonly dispatchMode?: unknown;
+  }): void;
 }
 
 export interface SyntaxHighlighter {
@@ -300,6 +346,7 @@ export interface T3AppRenderOptions {
   renderDiff?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   renderTerminal?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   renderWorkspaceView?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  renderOverlays?: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => void;
   highlighter?: SyntaxHighlighter;
   renderMarkdownLines?: RenderMarkdownLines;
 }

@@ -23,6 +23,13 @@ export * from "./sidebar.ts";
 export * from "./threadView.ts";
 export * from "./prompts.ts";
 export * from "./modals.ts";
+export * from "./workspaceViews.ts";
+export * from "./snoozeMenu.ts";
+export * from "./threadSearch.ts";
+export * from "./newThreadDialog.ts";
+export * from "./composerContext.ts";
+export * from "./threadHeader.ts";
+
 
 interface PaneSplitterProps extends RootProps {
   bodyRect: Rect;
@@ -132,7 +139,7 @@ function renderFooter(frame: Frame, state: TuiAppState, styles: T3Styles): void 
   if (y < frame.rect.y) return;
   const rect = { x: frame.rect.x, y, columns: frame.rect.columns, rows: 1 };
   paint(frame, rect, styles.header);
-  const hint = state.statusHint ?? "Ctrl+K palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+J term · Alt+←/→ resize · Ctrl+C quit";
+  const hint = state.statusMessage ?? state.statusHint ?? "Ctrl+K palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+J term · Alt+←/→ resize · Ctrl+C quit";
   text(frame, rect.x + 1, rect.y, truncate(hint, Math.max(0, rect.columns - 2)), styles.headerMuted, rect);
 }
 
@@ -196,4 +203,5 @@ export function renderT3App(
 
   renderFooter(frame, state, styles);
   renderActiveModal(frame, state, actions, styles, options);
+  options.renderOverlays?.(frame, state, actions);
 }
