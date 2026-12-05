@@ -1,120 +1,73 @@
-import {
-  createMarkdown,
-  drawLines,
-  type Frame,
-  type Line,
-  type Rect,
-  ScrollArea,
-  split,
-  Textarea,
-  text,
-} from "tui";
-import type { TuiAppActions, TuiAppState } from "./types.ts";
+import { type Frame, paint, text, truncate, widthOf } from "tui";
+import { resolveAppLayout } from "./layout.ts";
+import { renderActiveModal, renderDiffDrawer } from "./modals.ts";
+import { renderSidebar } from "./sidebar.ts";
+import { connectionKind, createT3Styles, ensureT3Theme, type T3Styles } from "./theme.ts";
+import { renderThreadView } from "./threadView.ts";
+import type { T3AppRenderOptions, TuiAppActions, TuiAppState } from "./types.ts";
 
 export * from "./types.ts";
+export * from "./theme.ts";
+export * from "./layout.ts";
+export * from "./sidebar.ts";
+export * from "./threadView.ts";
+export * from "./prompts.ts";
+export * from "./modals.ts";
 
-const EMPTY_RECT: Rect = { x: 0, y: 0, columns: 0, rows: 0 };
-
-function split2(rect: Rect, axis: "rows" | "columns", sizes: [number, number]): [Rect, Rect] {
-  const parts = split(rect, axis, sizes);
-  return [parts[0] ?? EMPTY_RECT, parts[1] ?? EMPTY_RECT];
-}
-
-function split3(
-  rect: Rect,
-  axis: "rows" | "columns",
-  sizes: [number, number, number],
-): [Rect, Rect, Rect] {
-  const parts = split(rect, axis, sizes);
-  return [parts[0] ?? EMPTY_RECT, parts[1] ?? EMPTY_RECT, parts[2] ?? EMPTY_RECT];
-}
-
-let cachedMarkdown: ReturnType<typeof createMarkdown> | null = null;
-
-/**
- * Minimal working shell view for smoke testing and base verification.
- * Expanded in Track 4 into the full T3 Code TUI shell (sidebar, thread feed,
- * collapsible tool cards, approvals, diff drawer, command palette, settings).
- */
-export function renderT3App(frame: Frame, state: TuiAppState, actions: TuiAppActions): void {
-  cachedMarkdown ??= createMarkdown(frame.styles, frame.theme);
-  const accent = frame.styles.style({ fg: "#7aa2ff", bold: true });
-  const muted = frame.styles.style(frame.theme.muted);
-  const bold = frame.styles.style({ bold: true });
-
-  const [header, body, footer] = split3(frame.rect, "rows", [1, -1, 1]);
-
-  // Header bar
-  const envLabel = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
-  text(frame, 1, header.y, "◆ t3.tui", accent);
-  text(frame, 11, header.y, `${envLabel} · ${state.connection.phase}`, muted);
-
-  const [sidebarRect, mainRect] =
-    state.sidebarVisible && body.columns >= 60
-      ? split2(body, "columns", [26, -1])
-      : [{ x: body.x, y: body.y, columns: 0, rows: body.rows }, body];
-
-  if (sidebarRect.columns > 0) {
-    text(frame, sidebarRect.x + 1, sidebarRect.y, "Projects & Threads", bold);
-    if (state.projects.length === 0) {
-      text(frame, sidebarRect.x + 1, sidebarRect.y + 2, "(no projects loaded)", muted);
-    } else {
-      state.projects.slice(0, Math.max(0, sidebarRect.rows - 2)).forEach((project, idx) => {
-        text(frame, sidebarRect.x + 1, sidebarRect.y + 2 + idx, `• ${project.title}`, muted);
-      });
-    }
+function renderHeader(frame: Frame, state: TuiAppState, styles: T3Styles): void {
+  const rect = { x: frame.rect.x, y: frame.rect.y, columns: frame.rect.columns, rows: 1 };
+  if (rect.rows <= 0) return;
+  paint(frame, rect, styles.header);
+  const brand = "◆ t3.tui";
+  text(frame, rect.x + 1, rect.y, brand, styles.headerAccent, rect);
+  const environment = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
+  const connection = connectionKind(state.connection.phase);
+  const center = `${environment} · ${state.connection.phase}`;
+  const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  const right = [project?.title, thread?.title].filter(Boolean).join(" / ") || "T3 Code";
+  const centerX = rect.x + widthOf(brand) + 3;
+  const minimumCenterWidth = 10;
+  const rightWidth = Math.max(0, Math.min(widthOf(right), rect.columns - (centerX - rect.x) - minimumCenterWidth - 2));
+  const shownRight = truncate(right, rightWidth);
+  const rightX = rect.x + Math.max(0, rect.columns - widthOf(shownRight) - 1);
+  const centerWidth = Math.max(0, rightX - centerX - 1);
+  if (centerWidth > 0) {
+    text(frame, centerX, rect.y, truncate(center, centerWidth), styles.connection[connection], rect);
   }
+  if (widthOf(shownRight) > 0) {
+    text(frame, rightX, rect.y, shownRight, styles.headerMuted, rect);
+  }
+}
 
-  Textarea.Root(
-    frame,
-    {
-      id: "composer",
-      label: "Composer",
-      value: state.composerDraft,
-      placeholder: "Ask T3 Code anything…",
-      onValueChange: (val) => actions.updateComposerDraft(val),
-      onSubmit: (val) => actions.submitComposer(val),
-    },
-    (composer) => {
-      const inputColumns = Math.max(10, mainRect.columns - 4);
-      const inputRows = Math.min(5, Math.max(1, composer.api.rows(inputColumns)));
-      const [transcriptRect, ruleRect, composerRect] = split3(mainRect, "rows", [-1, 1, inputRows]);
+function renderFooter(frame: Frame, state: TuiAppState, styles: T3Styles): void {
+  const y = frame.rect.y + frame.rect.rows - 1;
+  if (y < frame.rect.y) return;
+  const rect = { x: frame.rect.x, y, columns: frame.rect.columns, rows: 1 };
+  paint(frame, rect, styles.header);
+  const hint = state.statusHint ?? "Ctrl+K palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+C quit";
+  text(frame, rect.x + 1, rect.y, truncate(hint, Math.max(0, rect.columns - 2)), styles.headerMuted, rect);
+}
 
-      const lines: Line[] = [];
-      if (state.messages.length === 0) {
-        lines.push([{ text: "Connected to T3 Code TUI scaffold. Type a message below.", style: muted }]);
-      } else {
-        for (const msg of state.messages) {
-          lines.push([
-            { text: msg.role === "user" ? "❯ " : "◆ ", style: accent },
-            { text: msg.role === "user" ? msg.text : "", style: bold },
-          ]);
-          if (msg.role !== "user") {
-            lines.push(...cachedMarkdown!.lines(msg.text, Math.max(10, transcriptRect.columns - 2)));
-          }
-          lines.push([]);
-        }
-      }
+export function renderT3App(
+  frame: Frame,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  options: T3AppRenderOptions = {},
+): void {
+  ensureT3Theme(frame);
+  const styles = createT3Styles(frame);
+  paint(frame, frame.rect, styles.background);
+  const layout = resolveAppLayout(frame.rect, state);
 
-      text(frame, ruleRect.x, ruleRect.y, "─".repeat(Math.max(0, ruleRect.columns)), muted);
-      text(frame, composerRect.x + 1, composerRect.y, "❯", accent);
-      Textarea.Field(composer, {
-        x: composerRect.x + 3,
-        y: composerRect.y,
-        columns: Math.max(1, composerRect.columns - 4),
-        rows: composerRect.rows,
-      });
-
-      ScrollArea.Root(
-        frame,
-        { id: "transcript", label: "Transcript", total: lines.length, stickToEnd: true },
-        (area) =>
-          ScrollArea.Viewport(area, transcriptRect, (vp) =>
-            drawLines(frame, vp.rect, lines, vp.api.offset()),
-          ),
-      );
-    },
-  );
-
-  text(frame, 1, footer.y, state.statusHint ?? "ctrl+c quits", muted);
+  renderHeader(frame, state, styles);
+  renderThreadView(frame, layout.thread, state, actions, styles, options);
+  if (layout.diffMode !== "hidden") {
+    renderDiffDrawer(frame, layout.diff, state, actions, styles, options);
+  }
+  if (layout.sidebarMode !== "hidden") {
+    renderSidebar(frame, layout.sidebar, state, actions, styles);
+  }
+  renderFooter(frame, state, styles);
+  renderActiveModal(frame, state, actions, styles, options);
 }

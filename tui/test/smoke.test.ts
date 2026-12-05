@@ -15,9 +15,11 @@ describe("t3.tui base scaffold smoke tests", () => {
     expect(typeof T3WorkLog.ToolPresentation.extractToolActivityPresentation).toBe("function");
   });
 
-  test("platform config directory stays isolated from ~/.t3", () => {
-    const dir = resolveTuiConfigDir({ XDG_CONFIG_HOME: "/tmp/test-xdg" });
-    expect(dir).toBe("/tmp/test-xdg/t3-tui");
+  test("platform config directory stays isolated from ~/.t3/userdata", () => {
+    const dir = resolveTuiConfigDir({ T3_HOME: "/tmp/test-t3" });
+    expect(dir).toBe("/tmp/test-t3/tui");
+    const explicit = resolveTuiConfigDir({ T3_TUI_CONFIG_DIR: "/tmp/custom-tui" });
+    expect(explicit).toBe("/tmp/custom-tui");
   });
 
   test("composer trigger bridge detects PR triggers via @t3tools/shared", () => {

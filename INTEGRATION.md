@@ -10,7 +10,7 @@ This document is the authoritative inventory of every dependency between `tui/` 
    - `@t3tools/shared` (`t3/packages/shared`)
    - `@t3tools/client-runtime` (`t3/packages/client-runtime`)
    **NEVER** import runtime code from `t3/apps/web`, `t3/apps/desktop`, `t3/apps/mobile`, or `t3/apps/server`. (We may *port* pure logic/tests from `t3/apps/web/src/*` and `t3/apps/mobile-nitro/src/*` into `tui/src/` and `tui/test/`.)
-3. **Isolated Local Cache:** Never open `~/.t3/userdata/statev2.sqlite` for writing. Store TUI caches, connection registrations, and credentials under `~/.config/t3-tui/` (or `T3_TUI_CONFIG_DIR`). Reading `~/.t3/userdata/client-settings.json` (read-only / optional watch) is allowed for shared UI preferences; `ServerSettings` auto-sync live over the T3 server RPC connection.
+3. **Isolated Local Cache (Zero-Config `~/.t3/tui/`):** Never open `~/.t3/userdata/statev2.sqlite` or Desktop files for writing. Store TUI caches, connection registrations, drafts, and local session tokens under `~/.t3/tui/` (overridable via `T3_TUI_CONFIG_DIR` or `$T3_HOME/tui`). Reading `~/.t3/userdata/server-runtime.json`, `client-settings.json`, and `connection-catalog.json` (read-only / watch) is allowed for zero-config discovery and shared UI preferences; `ServerSettings` auto-sync live over the T3 server RPC connection. On first run against a local runtime-discovered server, `t3 auth session issue --token-only` mints and caches a local bearer token in `~/.t3/tui/local-session.json` (`0o600`).
 4. **Keep `INTEGRATION.md` Current:** Whenever a new `@t3tools/*` subpath is added to `tui/src/t3-bridge/`, record it in the table below.
 
 ---
@@ -74,6 +74,10 @@ bun run t3:remote local
 | `@t3tools/shared/themePalettes` | `tui/src/t3-bridge/shared.ts` | T3 theme color palettes |
 | `@t3tools/shared/messageTimestamp` | `tui/src/t3-bridge/shared.ts` | Consistent timestamp formatting |
 | `@t3tools/shared/model` | `tui/src/t3-bridge/shared.ts` | Model selection & display helpers |
+| `@t3tools/shared/orchestrationV2PendingBackgroundWork` | `tui/src/t3-bridge/shared.ts` | Pending background work helpers |
+| `@t3tools/shared/paletteSearch` | `tui/src/t3-bridge/shared.ts` | Command palette ranking & search |
+| `@t3tools/shared/path` | `tui/src/t3-bridge/shared.ts` | Workspace path normalization helpers |
+| `@t3tools/shared/threadPullRequests` | `tui/src/t3-bridge/shared.ts` | Thread pull-request correlation helpers |
 
 ### `@t3tools/client-runtime`
 | Subpath | Bridge File | Purpose |
@@ -81,13 +85,23 @@ bun run t3:remote local
 | `@t3tools/client-runtime/connection` | `tui/src/t3-bridge/connection.ts` | `Connection`, `EnvironmentRegistry`, `EnvironmentSupervisor`, `Connectivity`, `CredentialStore`, `ProfileStore`, `Wakeups`, `ConnectionOnboarding` |
 | `@t3tools/client-runtime/platform` | `tui/src/t3-bridge/connection.ts` | `Persistence`, `ClientCapabilities`, `PlatformConnectionSource`, cache codecs |
 | `@t3tools/client-runtime/rpc` | `tui/src/t3-bridge/connection.ts` | `layerRemoteHttpClient` and RPC helpers |
+| `@t3tools/client-runtime/authorization` | `tui/src/t3-bridge/connection.ts` | `TokenStore.RemoteDpopAccessTokenStore` and remote auth helpers |
+| `@t3tools/client-runtime/relay` | `tui/src/t3-bridge/connection.ts` | `ManagedRelay` service tags & typed errors |
+| `@t3tools/client-runtime/operations` | `tui/src/t3-bridge/connection.ts` | Environment & orchestration operations |
+| `@t3tools/client-runtime/state/connections` | `tui/src/t3-bridge/state.ts` | Environment catalog & connection state atoms |
+| `@t3tools/client-runtime/state/filesystem` | `tui/src/t3-bridge/state.ts` | Workspace file listing / search state |
+| `@t3tools/client-runtime/state/runtime` | `tui/src/t3-bridge/state.ts` | Runtime lifecycle atoms |
 | `@t3tools/client-runtime/state/shell` | `tui/src/t3-bridge/state.ts` | `ShellSnapshotLoader`, shell / sidebar structure |
 | `@t3tools/client-runtime/state/threads` | `tui/src/t3-bridge/state.ts` | `BoundedThreadSnapshotLoader`, `ThreadHistoryController`, thread state atoms |
 | `@t3tools/client-runtime/state/server` | `tui/src/t3-bridge/state.ts` | Server environment & `ServerSettings` live sync atoms |
 | `@t3tools/client-runtime/state/shared-settings` | `tui/src/t3-bridge/state.ts` | Cross-environment settings sync |
 | `@t3tools/client-runtime/state/models` | `tui/src/t3-bridge/state.ts` | Active models & thread working timestamps |
 | `@t3tools/client-runtime/state/projects` | `tui/src/t3-bridge/state.ts` | Project list & metadata |
+| `@t3tools/client-runtime/state/thread-activity-announcement` | `tui/src/t3-bridge/state.ts` | Thread activity announcements |
 | `@t3tools/client-runtime/state/thread-list` | `tui/src/t3-bridge/state.ts` | Thread list ordering & grouping |
+| `@t3tools/client-runtime/state/thread-search` | `tui/src/t3-bridge/state.ts` | Thread filtering & search |
+| `@t3tools/client-runtime/state/thread-settled` | `tui/src/t3-bridge/state.ts` | Thread settled indicator logic |
+| `@t3tools/client-runtime/state/thread-sort` | `tui/src/t3-bridge/state.ts` | Thread sort ordering |
 | `@t3tools/client-runtime/state/thread-status` | `tui/src/t3-bridge/state.ts` | Thread status & activity state |
 | `@t3tools/client-runtime/state/pending-user-input` | `tui/src/t3-bridge/state.ts` | Pending approval & user-input prompts |
 | `@t3tools/client-runtime/state/composer-dispatch` | `tui/src/t3-bridge/state.ts` | Composer message dispatch |
@@ -98,18 +112,22 @@ bun run t3:remote local
 | `@t3tools/client-runtime/work-log/presentation` | `tui/src/t3-bridge/workLog.ts` | Work-log formatting & failure indicators |
 | `@t3tools/client-runtime/work-log/item-detail` | `tui/src/t3-bridge/workLog.ts` | Turn item detail revision helpers |
 | `@t3tools/client-runtime/work-log/user-input` | `tui/src/t3-bridge/workLog.ts` | User input prompt formatting |
+| `@t3tools/client-runtime/turn-fold-replies` | `tui/src/t3-bridge/workLog.ts` | Folded reply presentation |
+| `@t3tools/client-runtime/user-message` | `tui/src/t3-bridge/workLog.ts` | User message presentation |
+| `@t3tools/client-runtime/worktree-setup` | `tui/src/t3-bridge/workLog.ts` | Worktree setup presentation |
 | `@t3tools/client-runtime/diff-count` | `tui/src/t3-bridge/workLog.ts` | Diff addition/deletion counts |
 
 ---
 
-## External Rendering & Highlighting Dependencies
+## External Rendering, Highlighting & Native Build Dependencies
 
 | Package | Purpose | Notes |
 | --- | --- | --- |
-| `tui` (`vercel-labs/tui`) | Terminal renderer, input/mouse/clipboard, immediate-mode primitives, `createTestApp` | Node >=24 / Bun; future `scriptc` native target |
-| `@pierre/diffs` | Patch parsing (`@pierre/diffs/utils/parsePatchFiles`, `getFiletypeFromFileName`) | Uses `t3/patches/@pierre__diffs@1.7.0-beta.4.patch` |
-| `@pierre/highlights` | Syntax tokenization (`codeToTokens`, `createHighlighter`, `StreamTokenizer`) → `tui` `Line`/`Span[]` | Ships `highlights.wasm`; kept external in `rolldown.config.ts`. Pure-TS fallback & future native C-ABI FFI (`rune-highlights` / `rune-mermaid`) remain drop-in behind `tui/src/diff/` interfaces. |
-| `rolldown` | Bundles `tui/src/main.ts` → `tui/dist/main.mjs` | Fast ESM build for Node >=24 & Bun |
+| `tui` (`vercel-labs/tui`) | Terminal renderer, input/mouse/clipboard, immediate-mode primitives, `createTestApp` | Compiles cleanly through Rolldown + Porffor native |
+| `@pierre/diffs` | Patch parsing (`@pierre/diffs/utils/parsePatchFiles`, `getFiletypeFromFileName`) | Uses `t3/patches/@pierre__diffs@1.7.0-beta.4.patch`; zero WASM |
+| `rolldown` | Bundles `tui/src/main.ts` → single ESM `tui/dist/main.mjs` | Single-file output (`codeSplitting: false`) ready for Porffor |
+| `porf` (`porffor`) | Ahead-of-time JS→C→native compiler (`bun run build:porf`) | Emits single ~11 MB native binary (`tui/dist/t3-tui`), ~70 ms full startup; uses pure-TS `NodeNetWebSocket` polyfill over `node:net`/`node:tls`/`node:crypto` |
+| `rune-highlights` (planned native C-ABI) | Syntax highlighting behind `HighlightBackend` (`tui/src/diff/highlighter.ts`) | No regex fallback tokenizer and no WASM (`@pierre/highlights` removed); clean plain-code default until Rust `rune-highlights` staticlib is linked |
 
 ---
 

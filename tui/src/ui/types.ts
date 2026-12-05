@@ -1,4 +1,4 @@
-import type { Line, Styles } from "tui";
+import type { Frame, Line, Rect, Styles } from "tui";
 
 export type ConnectionPhase =
   | "disconnected"
@@ -143,4 +143,19 @@ export interface TuiAppActions {
 
 export interface SyntaxHighlighter {
   highlightCodeToLines(code: string, lang: string | undefined, styles: Styles): Line[];
+}
+
+export type RenderMarkdownLines = (
+  source: string,
+  columns: number,
+  frame: Frame,
+  highlighter?: SyntaxHighlighter,
+) => Line[];
+
+export interface T3AppRenderOptions {
+  renderComposer?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  composerRows?: number | ((state: TuiAppState) => number);
+  renderDiff?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  highlighter?: SyntaxHighlighter;
+  renderMarkdownLines?: RenderMarkdownLines;
 }

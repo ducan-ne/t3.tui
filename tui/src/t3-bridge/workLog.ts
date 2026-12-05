@@ -2,5 +2,8 @@ export * as DiffCount from "@t3tools/client-runtime/diff-count";
 export * as ItemDetail from "@t3tools/client-runtime/work-log/item-detail";
 export * as ThreadFeed from "@t3tools/client-runtime/work-log/thread-feed";
 export * as ToolPresentation from "@t3tools/client-runtime/work-log/tool-presentation";
+export * as TurnFoldReplies from "@t3tools/client-runtime/turn-fold-replies";
 export * as UserInputPresentation from "@t3tools/client-runtime/work-log/user-input";
+export * as UserMessagePresentation from "@t3tools/client-runtime/user-message";
 export * as WorkLogPresentation from "@t3tools/client-runtime/work-log/presentation";
+export * as WorktreeSetup from "@t3tools/client-runtime/worktree-setup";

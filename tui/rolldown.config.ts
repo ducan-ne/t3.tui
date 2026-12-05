@@ -3,16 +3,11 @@ import { defineConfig } from "rolldown";
 export default defineConfig({
   input: "src/main.ts",
   platform: "node",
-  external: [
-    // Keep Node builtins external
-    /^node:/,
-    // @pierre/highlights ships a .wasm binary loaded relative to its package
-    "@pierre/highlights",
-    /^@pierre\/highlights\//,
-  ],
+  external: [/^node:/],
   output: {
     file: "dist/main.mjs",
     format: "esm",
+    codeSplitting: false,
     sourcemap: true,
     banner: "#!/usr/bin/env node",
   },

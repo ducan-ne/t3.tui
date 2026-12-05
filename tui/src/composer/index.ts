@@ -1,19 +1,13 @@
-import { T3Shared } from "../t3-bridge/index.ts";
+import { detectComposerTrigger } from "./logic.ts";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export * from "./mentions.ts";
+export * from "./logic.ts";
+export * from "./undo.ts";
+export * from "./keybindings.ts";
+export * from "./draftStore.ts";
+export * from "./widget.ts";
 
-export interface ComposerTrigger {
-  readonly kind: ComposerTriggerKind;
-  readonly query: string;
-  readonly rangeStart: number;
-  readonly rangeEnd: number;
-}
-
-/**
- * Lightweight placeholder trigger detector wired to @t3tools/shared/composerTrigger.
- * Expanded in Track 2 with full ported T3 composer logic, mention segments, undo grouping,
- * keybindings, and custom vercel-labs/tui composer primitive.
- */
-export function detectBasicComposerTrigger(text: string, cursorOffset: number): ComposerTrigger | null {
-  return T3Shared.ComposerTrigger.detectComposerTrigger(text, cursorOffset);
+/** Compatibility export used by the scaffold smoke test and simple shell integration. */
+export function detectBasicComposerTrigger(text: string, cursorOffset: number) {
+  return detectComposerTrigger(text, cursorOffset);
 }

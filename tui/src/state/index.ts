@@ -141,3 +141,6 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
     },
   };
 }
+
+export { createLiveTuiStore } from "./runtime.ts";
+export type { CreateLiveTuiStoreOptions } from "./runtime.ts";
