@@ -3,21 +3,27 @@ import {
   text,
   type Frame,
   type Key,
+  type Line,
   type Rect,
   type Styles,
   type Theme,
 } from "tui";
 import {
   ComposerDraftStore,
+  ComposerPromptHistory,
+  ComposerStashStore,
   T3Composer,
   detectComposerTrigger,
+  renderComposerControlsBar,
   type T3ComposerAutocompleteSuggestion,
 } from "./composer/index.ts";
 import {
   DiffView,
   createCachedHighlighter,
   createHighlightedMarkdown,
+  createNativeHighlightedMarkdown,
   createRuneHighlightBackend,
+  renderRightPanel,
   type CachedHighlighter,
   type HighlightBackend,
   type HighlightedMarkdown,
@@ -36,9 +42,18 @@ import {
   type TuiStore,
 } from "./state/index.ts";
 import {
+  TerminalDrawer,
+  createTerminalEmulator,
+  type TerminalDrawerState,
+  type TerminalEmulator,
+  type TerminalTabState,
+} from "./terminal/index.ts";
+import {
   createT3Styles,
   renderT3App,
+  renderWorkspaceView,
   type ConnectionPhase,
+  type RenderMarkdownLineOptions,
   type SyntaxHighlighter,
   type T3AppRenderOptions,
   type TuiAppActions,
@@ -55,6 +70,8 @@ export interface TuiCliFlags extends CliConnectionArgs {
 
 export interface IntegratedRenderOptionsConfig {
   readonly draftStore?: ComposerDraftStore;
+  readonly promptHistory?: ComposerPromptHistory;
+  readonly stashStore?: ComposerStashStore;
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
   readonly submitShortcut?: "enter" | "mod+enter";
@@ -82,6 +99,15 @@ const LOCAL_SLASH_COMMANDS: readonly T3ComposerAutocompleteSuggestion[] = [
   { value: "new", label: "/new", replacement: "/new ", description: "Create a new thread" },
   { value: "model", label: "/model", replacement: "/model ", description: "Select active model" },
   { value: "clear", label: "/clear", replacement: "/clear ", description: "Clear composer draft" },
+  { value: "stash", label: "/stash", replacement: "/stash ", description: "Stash prompt text instead of sending" },
+  { value: "pop", label: "/pop", replacement: "/pop ", description: "Restore the newest stashed prompt" },
+  { value: "terminal", label: "/terminal", replacement: "/terminal ", description: "Toggle embedded terminal" },
+  { value: "stop", label: "/stop", replacement: "/stop ", description: "Stop the active run" },
+  { value: "threads", label: "/threads", replacement: "/threads ", description: "Show Threads workspace view" },
+  { value: "prs", label: "/prs", replacement: "/prs ", description: "Show Pull Requests workspace view" },
+  { value: "issues", label: "/issues", replacement: "/issues ", description: "Show Issues workspace view" },
+  { value: "usage", label: "/usage", replacement: "/usage ", description: "Show Usage workspace view" },
+  { value: "workflows", label: "/workflows", replacement: "/workflows ", description: "Show Workflows workspace view" },
   { value: "quit", label: "/quit", replacement: "/quit ", description: "Quit t3.tui" },
 ];
 
@@ -225,44 +251,49 @@ function buildComposerSuggestions(state: TuiAppState): readonly T3ComposerAutoco
   return [];
 }
 
+interface LocalSlashCommandContext {
+  readonly threadKey: string;
+  readonly draftStore: ComposerDraftStore;
+  readonly stashStore: ComposerStashStore;
+}
+
 function tryHandleLocalSlashCommand(
   rawText: string,
   state: TuiAppState,
   actions: TuiAppActions,
+  context: LocalSlashCommandContext,
 ): boolean {
   const trimmed = rawText.trim();
   if (!trimmed.startsWith("/")) return false;
   const [command, ...rest] = trimmed.split(/\s+/);
   const argument = rest.join(" ").trim();
+  const clearComposer = (): true => {
+    context.draftStore.clear(context.threadKey);
+    actions.updateComposerDraft("");
+    return true;
+  };
 
   switch (command) {
     case "/diff":
       actions.toggleDiffDrawer();
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/settings":
       actions.setModal({ kind: "settings" });
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/connect":
       actions.setModal({ kind: "connect" });
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/reconnect":
       actions.reconnect();
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/sidebar":
       actions.toggleSidebar();
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/new":
       if (state.activeProjectId) actions.createThread(state.activeProjectId);
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/clear":
-      actions.updateComposerDraft("");
-      return true;
+      return clearComposer();
     case "/quit":
     case "/exit":
       actions.quit();
@@ -270,15 +301,161 @@ function tryHandleLocalSlashCommand(
     case "/model":
       if (argument.length > 0) {
         actions.selectModel(argument);
-        actions.updateComposerDraft("");
-        return true;
+        return clearComposer();
       }
       actions.setModal({ kind: "settings" });
-      actions.updateComposerDraft("");
+      return clearComposer();
+    case "/stash": {
+      const fallbackDraft = state.composerDraft.trim() === trimmed ? "" : state.composerDraft;
+      const textToStash = argument.length > 0 ? argument : fallbackDraft;
+      if (textToStash.trim().length > 0) {
+        context.stashStore.stash(context.threadKey, textToStash);
+      }
+      return clearComposer();
+    }
+    case "/pop": {
+      const entry = context.stashStore.pop(context.threadKey);
+      if (!entry) return clearComposer();
+      context.draftStore.editCurrent(
+        context.threadKey,
+        { text: entry.text, cursor: entry.text.length, selectionAnchor: null },
+        { cause: "rewrite" },
+      );
+      actions.updateComposerDraft(entry.text);
       return true;
+    }
+    case "/terminal":
+      actions.toggleTerminalDrawer?.();
+      return clearComposer();
+    case "/stop":
+      actions.stopActiveRun?.();
+      return clearComposer();
+    case "/threads":
+      actions.setActiveView?.("threads");
+      return clearComposer();
+    case "/prs":
+      actions.setActiveView?.("pull-requests");
+      return clearComposer();
+    case "/issues":
+      actions.setActiveView?.("issues");
+      return clearComposer();
+    case "/usage":
+      actions.setActiveView?.("usage");
+      return clearComposer();
+    case "/workflows":
+      actions.setActiveView?.("workflows");
+      return clearComposer();
     default:
       return false;
   }
+}
+
+type MutableTerminalDrawerState = {
+  tabs: TerminalTabState[];
+  activeTabId: string;
+  open: boolean;
+  heightRows: number;
+};
+
+interface IntegratedTerminalSession {
+  readonly state: MutableTerminalDrawerState;
+  createTab(cols?: number, rows?: number): TerminalTabState;
+  closeTab(tabId: string): void;
+  selectTab(tabId: string): void;
+  clearTab(tabId: string): void;
+  inputTab(tabId: string, data: string): void;
+  resizeTab(tabId: string, cols: number, rows: number): void;
+}
+
+function echoTerminalInput(emulator: TerminalEmulator, data: string): void {
+  const pasted = data.replace(/\x1b\[200~([\s\S]*?)\x1b\[201~/g, (_match, paste: string) => paste);
+  let echo = "";
+  let index = 0;
+  while (index < pasted.length) {
+    const char = pasted[index] ?? "";
+    const code = char.charCodeAt(0);
+    if (char === "\x1b") {
+      const next = pasted[index + 1];
+      if (next === "[") {
+        let end = index + 2;
+        while (end < pasted.length) {
+          const finalCode = pasted.charCodeAt(end);
+          if (finalCode >= 0x40 && finalCode <= 0x7e) break;
+          end += 1;
+        }
+        index = end + 1;
+        continue;
+      }
+      index += next === "O" ? 3 : 2;
+      continue;
+    }
+    if (char === "\r" || char === "\n") {
+      if (char === "\r" && pasted[index + 1] === "\n") index += 1;
+      echo += "\r\n";
+    } else if (char === "\x7f" || char === "\x08") {
+      echo += "\b \b";
+    } else if (char === "\x03") {
+      echo += "^C\r\n";
+    } else if (code === 9 || code >= 32) {
+      echo += char;
+    }
+    index += 1;
+  }
+  if (echo.length > 0) emulator.write(echo);
+}
+
+function createIntegratedTerminalSession(): IntegratedTerminalSession {
+  const state: MutableTerminalDrawerState = {
+    tabs: [],
+    activeTabId: "",
+    open: false,
+    heightRows: 8,
+  };
+  let nextTerminal = 1;
+
+  const findTab = (tabId: string) => state.tabs.find((tab) => tab.id === tabId);
+  const createTab = (cols = 80, rows = Math.max(2, state.heightRows - 1)): TerminalTabState => {
+    const id = `terminal-${nextTerminal}`;
+    const tab: TerminalTabState = {
+      id,
+      title: `Terminal ${nextTerminal}`,
+      emulator: createTerminalEmulator({ cols, rows, scrollbackLines: 1_000 }),
+    };
+    nextTerminal += 1;
+    state.tabs = [...state.tabs, tab];
+    state.activeTabId = id;
+    return tab;
+  };
+
+  createTab();
+
+  return {
+    state,
+    createTab,
+    closeTab(tabId) {
+      const index = state.tabs.findIndex((tab) => tab.id === tabId);
+      const closing = state.tabs[index];
+      if (!closing) return;
+      closing.emulator.dispose();
+      state.tabs = state.tabs.filter((tab) => tab.id !== tabId);
+      if (state.activeTabId === tabId) {
+        state.activeTabId = state.tabs[Math.min(index, state.tabs.length - 1)]?.id ?? "";
+      }
+    },
+    selectTab(tabId) {
+      if (findTab(tabId)) state.activeTabId = tabId;
+    },
+    clearTab(tabId) {
+      findTab(tabId)?.emulator.write("\x1b[H\x1b[2J\x1b[3J");
+    },
+    inputTab(tabId, data) {
+      const tab = findTab(tabId);
+      if (tab) echoTerminalInput(tab.emulator, data);
+    },
+    resizeTab(tabId, cols, rows) {
+      findTab(tabId)?.emulator.resize(Math.max(1, cols), Math.max(1, rows));
+    },
+  };
 }
 
 /**
@@ -289,6 +466,10 @@ export function createIntegratedRenderOptions(
   config: IntegratedRenderOptionsConfig = {},
 ): T3AppRenderOptions {
   const draftStore = config.draftStore ?? new ComposerDraftStore();
+  const promptHistory = config.promptHistory ?? new ComposerPromptHistory();
+  const stashStore = config.stashStore ?? new ComposerStashStore();
+  const terminal = createIntegratedTerminalSession();
+  let terminalWasOpen = false;
   const highlighter =
     config.highlighter ??
     createCachedHighlighter({
@@ -297,7 +478,10 @@ export function createIntegratedRenderOptions(
           ? createRuneHighlightBackend()
           : config.highlightBackend,
     });
-  const markdownCache = new WeakMap<Styles, WeakMap<Theme, HighlightedMarkdown>>();
+  const markdownCache = new WeakMap<
+    Styles,
+    WeakMap<Theme, WeakMap<SyntaxHighlighter, HighlightedMarkdown>>
+  >();
   let lastThreadKey: string | null = null;
 
   const markdownFor = (
@@ -309,18 +493,30 @@ export function createIntegratedRenderOptions(
       byTheme = new WeakMap();
       markdownCache.set(frame.styles, byTheme);
     }
-    let renderer = byTheme.get(frame.theme);
+    let byHighlighter = byTheme.get(frame.theme);
+    if (!byHighlighter) {
+      byHighlighter = new WeakMap();
+      byTheme.set(frame.theme, byHighlighter);
+    }
+    let renderer = byHighlighter.get(activeHighlighter);
     if (!renderer) {
-      renderer = createHighlightedMarkdown(frame.styles, frame.theme, activeHighlighter);
-      byTheme.set(frame.theme, renderer);
+      renderer = createNativeHighlightedMarkdown(
+        frame.styles,
+        frame.theme,
+        createHighlightedMarkdown(frame.styles, frame.theme, activeHighlighter),
+        { cacheScope: "integrated" },
+      );
+      byHighlighter.set(activeHighlighter, renderer);
     }
     return renderer;
   };
 
   return {
     highlighter,
-    renderMarkdownLines: (source, columns, frame, activeHighlighter) =>
-      markdownFor(frame, activeHighlighter ?? highlighter).lines(source, columns),
+    renderMarkdownLines: (source, columns, frame, activeHighlighter, markdownOptions) =>
+      (markdownFor(frame, activeHighlighter ?? highlighter) as {
+        lines(source: string, columns: number, options?: RenderMarkdownLineOptions): Line[];
+      }).lines(source, columns, markdownOptions),
     composerRows: (state) => {
       const threadKey = state.activeThreadId ?? "__default__";
       const textValue =
@@ -328,7 +524,7 @@ export function createIntegratedRenderOptions(
           ? state.composerDraft
           : (draftStore.peek(threadKey)?.text ?? state.composerDraft);
       const lineCount = Math.max(1, textValue.split("\n").length);
-      return Math.max(2, Math.min(6, lineCount + 1));
+      return Math.max(3, Math.min(7, lineCount + 2));
     },
     renderComposer: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const styles = createT3Styles(frame);
@@ -345,11 +541,12 @@ export function createIntegratedRenderOptions(
       if (rect.rows <= 1) return;
 
       text(frame, rect.x, rect.y + 1, "❯", styles.accent, rect);
+      const hasControlsRow = rect.rows >= 3;
       const fieldRect: Rect = {
         x: rect.x + 2,
         y: rect.y + 1,
         columns: Math.max(1, rect.columns - 3),
-        rows: Math.max(1, rect.rows - 1),
+        rows: Math.max(1, rect.rows - (hasControlsRow ? 2 : 1)),
       };
 
       T3Composer.Root(
@@ -379,10 +576,16 @@ export function createIntegratedRenderOptions(
             actions.updateComposerDraft(value);
           },
           onSubmit: (value) => {
-            if (tryHandleLocalSlashCommand(value, state, actions)) {
-              draftStore.clear(threadKey);
+            if (
+              tryHandleLocalSlashCommand(value, state, actions, {
+                threadKey,
+                draftStore,
+                stashStore,
+              })
+            ) {
               return;
             }
+            if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
             draftStore.clear(threadKey);
             actions.submitComposer(value);
           },
@@ -391,9 +594,43 @@ export function createIntegratedRenderOptions(
           T3Composer.Field(composer, fieldRect);
         },
       );
+
+      if (hasControlsRow) {
+        renderComposerControlsBar(
+          frame,
+          {
+            x: rect.x + 2,
+            y: rect.y + rect.rows - 1,
+            columns: Math.max(1, rect.columns - 3),
+            rows: 1,
+          },
+          state,
+          actions,
+          {
+            stashStore,
+            stashThreadId: threadKey,
+            onRestoreStash: (entry) => {
+              draftStore.editCurrent(
+                threadKey,
+                { text: entry.text, cursor: entry.text.length, selectionAnchor: null },
+                { cause: "rewrite" },
+              );
+              actions.updateComposerDraft(entry.text);
+            },
+          },
+        );
+      }
     },
     renderDiff: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
-      const preferredPath = state.modal.kind === "diff" ? state.modal.filePath : undefined;
+      if (state.modal.kind !== "diff") {
+        renderRightPanel(frame, rect, state, actions, {
+          id: "t3",
+          highlighter,
+        });
+        return;
+      }
+
+      const preferredPath = state.modal.filePath;
       const preferredIndex =
         preferredPath === undefined
           ? 0
@@ -404,7 +641,7 @@ export function createIntegratedRenderOptions(
       DiffView.Root(
         frame,
         {
-          id: preferredPath ? `t3-diff-view:${preferredPath}` : "t3-diff-view",
+          id: `t3-diff-view:${preferredPath ?? "modal"}`,
           label: "Diff viewer",
           files: state.diffFiles,
           defaultFileIndex: preferredIndex,
@@ -416,6 +653,39 @@ export function createIntegratedRenderOptions(
           DiffView.Viewport(diff, rect);
         },
       );
+    },
+    renderTerminal: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
+      const open = state.terminalDrawerVisible === true;
+      terminal.state.open = open;
+      terminal.state.heightRows = Math.max(1, rect.rows);
+      const becameOpen = open && !terminalWasOpen;
+      terminalWasOpen = open;
+      if (becameOpen) frame.focused = "t3-terminal-drawer/viewport";
+      TerminalDrawer.Root(
+        frame,
+        {
+          id: "t3-terminal-drawer",
+          label: "Embedded terminal",
+          state: terminal.state,
+          actions: {
+            onInput: (tabId, data) => terminal.inputTab(tabId, data),
+            onResize: (tabId, cols, rows) => terminal.resizeTab(tabId, cols, rows),
+            onCreateTab: () => {
+              terminal.createTab(Math.max(1, rect.columns), Math.max(1, rect.rows - 1));
+            },
+            onCloseTab: (tabId) => terminal.closeTab(tabId),
+            onSelectTab: (tabId) => terminal.selectTab(tabId),
+            onClear: (tabId) => terminal.clearTab(tabId),
+            onToggleDrawer: () => actions.toggleTerminalDrawer?.(),
+          },
+        },
+        (drawer) => {
+          TerminalDrawer.Viewport(drawer, rect);
+        },
+      );
+    },
+    renderWorkspaceView: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
+      renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame));
     },
   };
 }
@@ -457,7 +727,7 @@ export function createGlobalKeyHandler(
       actions.reconnect();
       return true;
     }
-    if (key.ctrl && key.name === "char" && key.text === "j") {
+    if ((key.ctrl && key.name === "char" && key.text === "j") || (key.ctrl && key.name === "newline")) {
       actions.toggleTerminalDrawer?.();
       return true;
     }

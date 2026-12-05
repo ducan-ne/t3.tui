@@ -1,11 +1,9 @@
 import {
   center,
-  createFilter,
   definePrimitive,
   Dialog,
   drawLines,
   drawMatches,
-  type Filter,
   type Frame,
   Input,
   type Key,
@@ -22,6 +20,7 @@ import {
   widthOf,
   wrap,
 } from "tui";
+import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane, split2 } from "./layout.ts";
 import { connectionKind, type T3Styles } from "./theme.ts";
 import type {
@@ -32,17 +31,7 @@ import type {
   TuiAppState,
 } from "./types.ts";
 
-interface FilterMemory {
-  filter: Filter;
-  signature: string;
-}
-
-const ModalFilterState = definePrimitive({
-  name: "t3-modal-filter-state",
-  state: (): FilterMemory => ({ filter: createFilter(), signature: "" }),
-  api: () => ({}),
-  slots: (_slot, Root) => ({ Root }),
-});
+export { renderWorkspaceView } from "./workspaceViews.ts";
 
 interface ModalShortcutTrapProps extends RootProps {
   onKey: (key: Key) => boolean;
@@ -61,28 +50,6 @@ const ModalShortcutTrap = definePrimitive({
   },
 });
 
-function filterRecords<T>(
-  memory: FilterMemory,
-  records: readonly T[],
-  query: string,
-  valueOf: (record: T) => string,
-  textOf: (record: T) => string,
-): T[] {
-  const labels = records.map(textOf);
-  const signature = records.map((record, index) => `${valueOf(record)}\u0000${labels[index] ?? ""}`).join("\u0001");
-  if (memory.signature !== signature) {
-    memory.filter = createFilter();
-    memory.signature = signature;
-  }
-  memory.filter.update(labels, query);
-  const out: T[] = [];
-  for (let index = 0; index < memory.filter.count; index++) {
-    const record = records[memory.filter.at(index)];
-    if (record) out.push(record);
-  }
-  return out;
-}
-
 function closeModal(actions: TuiAppActions): void {
   actions.setModal({ kind: "none" });
 }
@@ -91,8 +58,61 @@ export interface CommandPaletteAction {
   readonly value: string;
   readonly label: string;
   readonly detail?: string;
+  readonly keywords?: readonly string[];
   readonly closeModal?: boolean;
   run(): void;
+}
+
+function paletteSearchTerms(action: CommandPaletteAction): readonly string[] {
+  return [
+    action.label,
+    ...(action.detail ? [action.detail] : []),
+    ...(action.keywords ?? []),
+  ];
+}
+
+function fuzzySubsequenceScore(query: string, textValue: string): number | null {
+  const needle = query.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  if (needle.length < 2) return null;
+  const haystack = textValue.toLowerCase();
+  let position = -1;
+  let score = 0;
+  for (const character of needle) {
+    const next = haystack.indexOf(character, position + 1);
+    if (next === -1) return null;
+    const boundary =
+      next === 0 ||
+      /[^\p{L}\p{N}]/u.test(haystack[next - 1] ?? "") ||
+      (/\p{Ll}/u.test(haystack[next - 1] ?? "") && /\p{Lu}/u.test(textValue[next] ?? ""));
+    score += 1 + (boundary ? 1.1 : 0) + (next === position + 1 ? 0.35 : 0);
+    score -= Math.min(0.35, Math.max(0, next - position - 1) * 0.025);
+    position = next;
+  }
+  return score / needle.length - position * 0.002;
+}
+
+function rankPaletteActions(
+  actions: readonly CommandPaletteAction[],
+  query: string,
+): CommandPaletteAction[] {
+  const normalizedQuery = T3Shared.PaletteSearch.foldSearchQuery(query);
+  if (normalizedQuery.length === 0) return [...actions];
+  const ranked = T3Shared.PaletteSearch.rankSearchItems(actions, (action, options) =>
+    T3Shared.PaletteSearch.scoreSearchTerms(normalizedQuery, paletteSearchTerms(action), options),
+  );
+  if (ranked.length > 0) return ranked.map(({ item }) => item);
+
+  return actions
+    .flatMap((action, index) => {
+      let best: number | null = null;
+      for (const term of paletteSearchTerms(action)) {
+        const score = fuzzySubsequenceScore(normalizedQuery, term);
+        if (score !== null && (best === null || score > best)) best = score;
+      }
+      return best === null ? [] : [{ action, score: best, index }];
+    })
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map(({ action }) => action);
 }
 
 export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppActions): CommandPaletteAction[] {
@@ -100,7 +120,8 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
     {
       value: "command:settings",
       label: "Open settings",
-      detail: "connection, models, display, keybindings",
+      detail: "preferences, projects, diagnostics",
+      keywords: ["settings preferences configure"],
       closeModal: false,
       run: () => actions.setModal({ kind: "settings" }),
     },
@@ -108,6 +129,7 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       value: "command:connect",
       label: "Open connect",
       detail: "server connection status",
+      keywords: ["connection server connect"],
       closeModal: false,
       run: () => actions.setModal({ kind: "connect" }),
     },
@@ -115,39 +137,145 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       value: "command:toggle-sidebar",
       label: state.sidebarVisible ? "Hide sidebar" : "Show sidebar",
       detail: "ctrl+b",
+      keywords: ["toggle sidebar projects threads"],
       run: () => actions.toggleSidebar(),
     },
     {
       value: "command:toggle-diff",
       label: state.diffDrawerVisible ? "Hide diff drawer" : "Show diff drawer",
       detail: "ctrl+d",
+      keywords: ["toggle diff drawer hide show diff drawer"],
       run: () => actions.toggleDiffDrawer(),
     },
     {
       value: "command:switch-diff-layout",
       label: state.settings.diffLayout === "unified" ? "Use split diff layout" : "Use unified diff layout",
       detail: state.settings.diffLayout,
+      keywords: ["diff layout unified split"],
       run: () => actions.updateDiffLayout(state.settings.diffLayout === "unified" ? "split" : "unified"),
     },
     {
       value: "command:reconnect",
       label: "Reconnect to T3 server",
       detail: state.connection.serverOrigin ?? state.connection.phase,
+      keywords: ["server reconnect connection retry"],
       run: () => actions.reconnect(),
     },
     {
       value: "command:quit",
       label: "Quit t3.tui",
       detail: "ctrl+c",
+      keywords: ["exit quit close"],
       closeModal: false,
       run: () => actions.quit(),
     },
   ];
+
+  if (actions.toggleTerminalDrawer) {
+    commands.push({
+      value: "command:toggle-terminal",
+      label: "Toggle terminal drawer",
+      detail: `ctrl+j · ${state.terminalDrawerVisible === true ? "visible" : "hidden"}`,
+      keywords: ["terminal shell drawer console"],
+      run: () => actions.toggleTerminalDrawer?.(),
+    });
+  }
+  if (state.canStopRun === true && actions.stopActiveRun) {
+    commands.push({
+      value: "command:stop-active-run",
+      label: "Stop active run",
+      detail: "ctrl+.",
+      keywords: ["interrupt cancel stop running turn"],
+      run: () => actions.stopActiveRun?.(),
+    });
+  }
+  if (state.activeProjectId) {
+    const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
+    commands.push({
+      value: "command:new-thread",
+      label: "New thread in active project",
+      detail: `ctrl+n${project ? ` · ${project.title}` : ""}`,
+      keywords: ["create new thread project"],
+      run: () => {
+        if (state.activeProjectId) actions.createThread(state.activeProjectId);
+      },
+    });
+  }
+
+  const activeThread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  if (activeThread && actions.pinThread) {
+    commands.push({
+      value: "command:pin-active-thread",
+      label: activeThread.pinned === true ? "Unpin active thread" : "Pin active thread",
+      detail: activeThread.title,
+      keywords: ["pin unpin favorite thread"],
+      run: () => actions.pinThread?.(activeThread.id, activeThread.pinned !== true),
+    });
+  }
+  if (activeThread && actions.settleThread) {
+    const settled = activeThread.status === "settled";
+    commands.push({
+      value: "command:settle-active-thread",
+      label: settled ? "Unsettle active thread" : "Settle active thread",
+      detail: activeThread.title,
+      keywords: ["settle unsettle complete thread"],
+      run: () => actions.settleThread?.(activeThread.id, !settled),
+    });
+  }
+  if (activeThread && actions.archiveThread) {
+    commands.push({
+      value: "command:archive-active-thread",
+      label: activeThread.archived === true ? "Unarchive active thread" : "Archive active thread",
+      detail: activeThread.title,
+      keywords: ["archive unarchive thread"],
+      run: () => actions.archiveThread?.(activeThread.id, activeThread.archived !== true),
+    });
+  }
+
+  if (actions.setActiveView) {
+    const views = [
+      ["threads", "Threads"],
+      ["pull-requests", "Pull Requests"],
+      ["issues", "Issues"],
+      ["usage", "Usage"],
+      ["workflows", "Workflows"],
+    ] as const;
+    for (const [view, label] of views) {
+      commands.push({
+        value: `command:view:${view}`,
+        label: `Switch view: ${label}`,
+        detail: state.activeView === view || (view === "threads" && state.activeView === undefined) ? "current" : "workspace",
+        keywords: [`workspace view ${label.toLowerCase()}`],
+        run: () => actions.setActiveView?.(view),
+      });
+    }
+  }
+  if (actions.setInteractionMode) {
+    const mode = state.composerControls?.interactionMode ?? "default";
+    commands.push(
+      {
+        value: "command:mode:plan",
+        label: "Switch mode: Plan",
+        detail: mode === "plan" ? "current" : "interaction mode",
+        keywords: ["plan planning mode"],
+        run: () => actions.setInteractionMode?.("plan"),
+      },
+      {
+        value: "command:mode:default",
+        label: "Switch mode: Default",
+        detail: mode === "default" ? "current" : "interaction mode",
+        keywords: ["default mode"],
+        run: () => actions.setInteractionMode?.("default"),
+      },
+    );
+  }
+
   for (const project of state.projects) {
     commands.push({
       value: `project:${project.id}`,
       label: `Switch to project: ${project.title}`,
       detail: project.workspaceRoot ?? project.environmentId,
+      keywords: ["project workspace", project.title, project.workspaceRoot ?? ""],
       run: () => actions.selectProject(project.id),
     });
   }
@@ -157,6 +285,7 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       value: `thread:${thread.id}`,
       label: `Switch to thread: ${thread.title}`,
       detail: [project?.title, thread.branch, thread.modelLabel].filter(Boolean).join(" · "),
+      keywords: ["thread conversation", thread.title, thread.branch ?? ""],
       run: () => {
         actions.selectProject(thread.projectId);
         actions.selectThread(thread.id);
@@ -178,150 +307,142 @@ export function renderCommandPalette(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  ModalFilterState.Root(frame, { id: "t3-command-palette-state" }, (memory) => {
-    Dialog.Root(
-      frame,
-      {
-        id: "t3-command-palette-dialog",
-        label: "Command palette",
-        title: "Command Palette",
-        defaultOpen: true,
-        onOpenChange: (open) => {
-          if (!open) closeModal(actions);
-        },
+  Dialog.Root(
+    frame,
+    {
+      id: "t3-command-palette-dialog",
+      label: "Command palette",
+      title: "Command Palette",
+      defaultOpen: true,
+      onOpenChange: (open) => {
+        if (!open) closeModal(actions);
       },
-      (dialog) => {
-        const width = Math.max(24, Math.min(76, frame.rect.columns - 4));
-        const height = Math.max(10, Math.min(22, frame.rect.rows - 4));
-        const rect = center(frame.rect, width, height);
-        Dialog.Content(dialog, rect, () => {
-          ModalShortcutTrap.Root(
-            frame,
-            {
-              id: "t3-command-palette-trap",
-              onKey: (key) => {
-                if (
-                  key.name === "escape" ||
-                  (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
-                ) {
-                  closeModal(actions);
-                  return true;
-                }
-                return false;
-              },
-            },
-            (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
-          );
-          let visibleActions: CommandPaletteAction[] = [];
-          const executeFirst = () => executePaletteAction(visibleActions[0], actions);
-          Input.Root(
-            frame,
-            {
-              id: "t3-command-palette-input",
-              label: "Command filter",
-              placeholder: "Type a command, project, or thread…",
-              onSubmit: executeFirst,
-            },
-            (input) => {
-              const content = {
-                x: rect.x + 1,
-                y: rect.y + 1,
-                columns: rect.columns - 2,
-                rows: rect.rows - 2,
-              };
-              if (content.rows <= 1) return;
-              text(frame, content.x, content.y, "❯", styles.accent, content);
-              Input.Field(input, {
-                x: content.x + 2,
-                y: content.y,
-                columns: Math.max(1, content.columns - 2),
-                rows: 1,
-              });
-              const query = input.state.value.get();
-              const allActions = buildCommandPaletteActions(state, actions);
-              visibleActions = filterRecords(
-                memory.state,
-                allActions,
-                query,
-                (action) => action.value,
-                (action) => `${action.label} ${action.detail ?? ""}`,
-              );
-              text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.paneBorder, content);
-              const listRect = {
-                x: content.x,
-                y: content.y + 2,
-                columns: content.columns,
-                rows: Math.max(0, content.rows - 2),
-              };
-              if (visibleActions.length === 0) {
-                text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.muted, listRect);
-                return;
+    },
+    (dialog) => {
+      const width = Math.max(24, Math.min(76, frame.rect.columns - 4));
+      const height = Math.max(10, Math.min(22, frame.rect.rows - 4));
+      const rect = center(frame.rect, width, height);
+      Dialog.Content(dialog, rect, () => {
+        ModalShortcutTrap.Root(
+          frame,
+          {
+            id: "t3-command-palette-trap",
+            onKey: (key) => {
+              if (
+                key.name === "escape" ||
+                (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
+              ) {
+                closeModal(actions);
+                return true;
               }
-              Listbox.Root(
-                frame,
-                {
-                  id: "t3-command-palette-list",
-                  label: "Commands",
-                  items: visibleActions.map((action) => ({ value: action.value, label: action.label })),
-                  onValueChange: (value) =>
-                    executePaletteAction(
-                      visibleActions.find((action) => action.value === value),
-                      actions,
-                    ),
-                },
-                (list) =>
-                  Listbox.Content(list, listRect, (contentPart) => {
-                    const items = contentPart.api.items();
-                    const current = contentPart.api.current();
-                    const index = Math.max(0, items.findIndex((item) => item.value === current));
-                    const offset = scrollIntoView(contentPart.state.offset, index, contentPart.rect.rows, items.length);
-                    contentPart.state.offset = offset;
-                    for (let row = 0; row < contentPart.rect.rows && offset + row < items.length; row++) {
-                      const item = items[offset + row];
-                      if (!item) continue;
-                      Listbox.Item(
-                        contentPart,
-                        {
-                          x: contentPart.rect.x,
-                          y: contentPart.rect.y + row,
-                          columns: contentPart.rect.columns,
-                          rows: 1,
-                        },
-                        (itemPart) => {
-                          const action = visibleActions.find((candidate) => candidate.value === itemPart.value);
-                          const labelWidth = Math.min(widthOf(itemPart.label), Math.max(0, itemPart.rect.columns - 2));
-                          drawMatches(
-                            itemPart.frame,
-                            itemPart.rect.x + 1,
-                            itemPart.rect.y,
-                            truncate(itemPart.label, Math.max(0, itemPart.rect.columns - 2)),
-                            query,
-                            itemPart.style,
-                            itemPart.rect,
-                            styles.sidebarMatch,
-                          );
-                          if (action?.detail && labelWidth + 3 < itemPart.rect.columns) {
-                            text(
-                              itemPart.frame,
-                              itemPart.rect.x + labelWidth + 2,
-                              itemPart.rect.y,
-                              truncate(action.detail, Math.max(0, itemPart.rect.columns - labelWidth - 3)),
-                              styles.muted,
-                              itemPart.rect,
-                            );
-                          }
-                        },
-                        item,
-                      );
-                    }
-                  }),
-              );
+              return false;
             },
-          );
-        });
-      },
-    );
-  });
+          },
+          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+        );
+        let visibleActions: CommandPaletteAction[] = [];
+        const executeFirst = () => executePaletteAction(visibleActions[0], actions);
+        Input.Root(
+          frame,
+          {
+            id: "t3-command-palette-input",
+            label: "Command filter",
+            placeholder: "Type a command, project, or thread…",
+            onSubmit: executeFirst,
+          },
+          (input) => {
+            const content = {
+              x: rect.x + 1,
+              y: rect.y + 1,
+              columns: rect.columns - 2,
+              rows: rect.rows - 2,
+            };
+            if (content.rows <= 1) return;
+            text(frame, content.x, content.y, "❯", styles.accent, content);
+            Input.Field(input, {
+              x: content.x + 2,
+              y: content.y,
+              columns: Math.max(1, content.columns - 2),
+              rows: 1,
+            });
+            const query = input.state.value.get();
+            const allActions = buildCommandPaletteActions(state, actions);
+            visibleActions = rankPaletteActions(allActions, query);
+            text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.paneBorder, content);
+            const listRect = {
+              x: content.x,
+              y: content.y + 2,
+              columns: content.columns,
+              rows: Math.max(0, content.rows - 2),
+            };
+            if (visibleActions.length === 0) {
+              text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.muted, listRect);
+              return;
+            }
+            Listbox.Root(
+              frame,
+              {
+                id: "t3-command-palette-list",
+                label: "Commands",
+                items: visibleActions.map((action) => ({ value: action.value, label: action.label })),
+                onValueChange: (value) =>
+                  executePaletteAction(
+                    visibleActions.find((action) => action.value === value),
+                    actions,
+                  ),
+              },
+              (list) =>
+                Listbox.Content(list, listRect, (contentPart) => {
+                  const items = contentPart.api.items();
+                  const current = contentPart.api.current();
+                  const index = Math.max(0, items.findIndex((item) => item.value === current));
+                  const offset = scrollIntoView(contentPart.state.offset, index, contentPart.rect.rows, items.length);
+                  contentPart.state.offset = offset;
+                  for (let row = 0; row < contentPart.rect.rows && offset + row < items.length; row++) {
+                    const item = items[offset + row];
+                    if (!item) continue;
+                    Listbox.Item(
+                      contentPart,
+                      {
+                        x: contentPart.rect.x,
+                        y: contentPart.rect.y + row,
+                        columns: contentPart.rect.columns,
+                        rows: 1,
+                      },
+                      (itemPart) => {
+                        const action = visibleActions.find((candidate) => candidate.value === itemPart.value);
+                        const labelWidth = Math.min(widthOf(itemPart.label), Math.max(0, itemPart.rect.columns - 2));
+                        drawMatches(
+                          itemPart.frame,
+                          itemPart.rect.x + 1,
+                          itemPart.rect.y,
+                          truncate(itemPart.label, Math.max(0, itemPart.rect.columns - 2)),
+                          query,
+                          itemPart.style,
+                          itemPart.rect,
+                          styles.sidebarMatch,
+                        );
+                        if (action?.detail && labelWidth + 3 < itemPart.rect.columns) {
+                          text(
+                            itemPart.frame,
+                            itemPart.rect.x + labelWidth + 2,
+                            itemPart.rect.y,
+                            truncate(action.detail, Math.max(0, itemPart.rect.columns - labelWidth - 3)),
+                            styles.muted,
+                            itemPart.rect,
+                          );
+                        }
+                      },
+                      item,
+                    );
+                  }
+                }),
+            );
+          },
+        );
+      });
+    },
+  );
 }
 
 const SETTINGS_TABS = [
@@ -329,6 +450,8 @@ const SETTINGS_TABS = [
   { value: "models", label: "Models" },
   { value: "display", label: "Display" },
   { value: "keybindings", label: "Keybindings" },
+  { value: "projects", label: "Projects" },
+  { value: "diagnostics", label: "Diagnostics" },
 ] as const;
 
 function renderSettingsConnection(
@@ -384,11 +507,55 @@ function renderSettingsModels(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  text(frame, rect.x, rect.y, `Default model: ${state.settings.defaultModel ?? "not selected"}`, styles.text, rect);
-  if (state.settings.availableModels.length === 0) {
+  const providerOptions = state.settings.providerModels ?? [];
+  const defaultProviderLabel = providerOptions.find(
+    (option) => option.provider === state.settings.defaultProvider && option.model === state.settings.defaultModel,
+  )?.providerLabel ?? state.settings.defaultProvider;
+  const defaultLabel = defaultProviderLabel
+    ? `${defaultProviderLabel} · ${state.settings.defaultModel ?? "not selected"}`
+    : (state.settings.defaultModel ?? "not selected");
+  text(frame, rect.x, rect.y, `Default model: ${defaultLabel}`, styles.text, rect);
+  if (providerOptions.length === 0 && state.settings.availableModels.length === 0) {
     text(frame, rect.x, rect.y + 2, "No models reported by the server yet.", styles.muted, rect);
     return;
   }
+
+  if (providerOptions.length > 0) {
+    const valueOf = (option: (typeof providerOptions)[number]) => `${option.provider}\u0000${option.model}`;
+    const selected =
+      providerOptions.find(
+        (option) =>
+          option.model === state.settings.defaultModel &&
+          (state.settings.defaultProvider === undefined || option.provider === state.settings.defaultProvider),
+      ) ?? providerOptions.find((option) => option.model === state.settings.defaultModel);
+    Listbox.Root(
+      frame,
+      {
+        id: "t3-settings-model-list",
+        label: "Models grouped by provider",
+        items: providerOptions.map((option) => ({
+          value: valueOf(option),
+          label: `${option.providerLabel} · ${option.model}`,
+        })),
+        ...(selected ? { value: valueOf(selected) } : {}),
+        onValueChange: (value) => {
+          const option = providerOptions.find((candidate) => valueOf(candidate) === value);
+          if (!option) return;
+          if (actions.selectProviderModel) actions.selectProviderModel(option.provider, option.model);
+          else actions.selectModel(option.model);
+        },
+      },
+      (list) =>
+        Listbox.Content(list, {
+          x: rect.x,
+          y: rect.y + 2,
+          columns: rect.columns,
+          rows: Math.max(0, rect.rows - 2),
+        }),
+    );
+    return;
+  }
+
   Listbox.Root(
     frame,
     {
@@ -415,20 +582,81 @@ function renderSettingsDisplay(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
+  const sidebarWidth =
+    state.sidebarWidth ?? Math.max(24, Math.min(32, Math.floor(frame.rect.columns * 0.24)));
+  const terminalVisible = state.terminalDrawerVisible === true;
   text(frame, rect.x, rect.y, `Theme: ${state.settings.themeName}`, styles.text, rect);
-  text(frame, rect.x, rect.y + 1, "Diff layout", styles.muted, rect);
+  text(
+    frame,
+    rect.x,
+    rect.y + 1,
+    `Sidebar width: ${sidebarWidth} · Terminal drawer: ${terminalVisible ? "shown" : "hidden"}`,
+    styles.text,
+    rect,
+  );
+  text(frame, rect.x, rect.y + 2, "Diff layout & workspace display", styles.muted, rect);
   Listbox.Root(
     frame,
     {
       id: "t3-settings-diff-layout",
-      label: "Diff layout",
+      label: "Display options",
       items: [
         { value: "unified", label: "Unified diff" },
         { value: "split", label: "Split diff" },
+        { value: "sidebar-width-down", label: `- Sidebar width (now ${sidebarWidth})` },
+        { value: "sidebar-width-up", label: `+ Sidebar width (now ${sidebarWidth})` },
+        { value: "terminal-drawer", label: `${terminalVisible ? "Hide" : "Show"} terminal drawer` },
       ],
       value: state.settings.diffLayout,
       onValueChange: (value) => {
         if (value === "unified" || value === "split") actions.updateDiffLayout(value);
+        else if (value === "sidebar-width-down") actions.resizeSidebar?.(sidebarWidth - 3);
+        else if (value === "sidebar-width-up") actions.resizeSidebar?.(sidebarWidth + 3);
+        else if (value === "terminal-drawer") actions.toggleTerminalDrawer?.();
+      },
+    },
+    (list) =>
+      Listbox.Content(list, {
+        x: rect.x,
+        y: rect.y + 3,
+        columns: rect.columns,
+        rows: Math.max(0, rect.rows - 3),
+      }),
+  );
+}
+
+function renderSettingsProjects(
+  frame: Frame,
+  rect: Rect,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  text(frame, rect.x, rect.y, `Loaded projects: ${state.projects.length}`, styles.text, rect);
+  if (state.projects.length === 0) {
+    text(frame, rect.x, rect.y + 2, "No projects reported by the server yet.", styles.muted, rect);
+    return;
+  }
+  Listbox.Root(
+    frame,
+    {
+      id: "t3-settings-project-list",
+      label: "Projects",
+      items: state.projects.map((project) => {
+        const threadCount = Math.max(
+          project.threadIds.length,
+          state.threads.filter((thread) => thread.projectId === project.id).length,
+        );
+        return {
+          value: project.id,
+          label: `${project.title} · ${threadCount} thread${threadCount === 1 ? "" : "s"} · ${project.workspaceRoot ?? project.environmentId}`,
+        };
+      }),
+      defaultValue: state.activeProjectId ?? undefined,
+      onValueChange: (value) => {
+        actions.selectProject(value);
+        actions.setActiveView?.("threads");
+        closeModal(actions);
       },
     },
     (list) =>
@@ -439,6 +667,41 @@ function renderSettingsDisplay(
         rows: Math.max(0, rect.rows - 2),
       }),
   );
+}
+
+function renderSettingsDiagnostics(
+  frame: Frame,
+  rect: Rect,
+  state: TuiAppState,
+  styles: T3Styles,
+): void {
+  const serverConfig = state.serverConfig ?? null;
+  const capabilities = serverConfig
+    ? Object.entries(serverConfig.environment.capabilities)
+        .filter(([, enabled]) => enabled === true)
+        .map(([name]) => name)
+    : [];
+  const providerCount = state.settings.providerModels
+    ? new Set(state.settings.providerModels.map((option) => option.provider)).size
+    : state.settings.defaultProvider
+      ? 1
+      : 0;
+  const rows = [
+    `Server version: ${serverConfig?.environment.serverVersion ?? "unknown"}`,
+    `Capabilities: ${capabilities.length > 0 ? `${capabilities.length} (${capabilities.slice(0, 5).join(", ")}${capabilities.length > 5 ? ", …" : ""})` : "not reported"}`,
+    `Connection phase: ${state.connection.phase}`,
+    `Projects / threads: ${state.projects.length} / ${state.threads.length}`,
+    `Providers / models: ${providerCount} / ${state.settings.providerModels?.length ?? state.settings.availableModels.length}`,
+    `Runtime mode: ${state.composerControls?.runtimeMode ?? "sandbox"}`,
+    `Interaction mode: ${state.composerControls?.interactionMode ?? "default"}`,
+    `Diff layout: ${state.settings.diffLayout}`,
+    `Active view: ${state.activeView ?? "threads"}`,
+    "Config dir: ~/.t3/tui",
+  ];
+  rows.slice(0, rect.rows).forEach((line, index) => {
+    const style = index === 2 ? styles.connection[connectionKind(state.connection.phase)] : index < 2 ? styles.accent : styles.text;
+    text(frame, rect.x, rect.y + index, truncate(line, rect.columns), style, rect);
+  });
 }
 
 function renderSettingsKeybindings(frame: Frame, rect: Rect, styles: T3Styles): void {
@@ -452,6 +715,10 @@ function renderSettingsKeybindings(frame: Frame, rect: Rect, styles: T3Styles): 
     ["Esc", "Close dialog"],
     ["←/→", "Approval options and settings tabs"],
     ["c", "Copy selected tool block"],
+    ["Ctrl+J", "Toggle terminal drawer"],
+    ["Ctrl+N", "New thread in active project"],
+    ["Ctrl+.", "Stop active run"],
+    ["Alt+←/→", "Resize sidebar"],
   ];
   rows.slice(0, rect.rows).forEach(([keys, description], index) => {
     text(frame, rect.x, rect.y + index, keys ?? "", styles.accent, rect);
@@ -517,6 +784,8 @@ export function renderSettingsDialog(
             if (selected === "connection") renderSettingsConnection(frame, body, state, actions, styles);
             else if (selected === "models") renderSettingsModels(frame, body, state, actions, styles);
             else if (selected === "display") renderSettingsDisplay(frame, body, state, actions, styles);
+            else if (selected === "projects") renderSettingsProjects(frame, body, state, actions, styles);
+            else if (selected === "diagnostics") renderSettingsDiagnostics(frame, body, state, styles);
             else renderSettingsKeybindings(frame, body, styles);
           },
         );

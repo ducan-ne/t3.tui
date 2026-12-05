@@ -228,11 +228,16 @@ export interface SyntaxHighlighter {
   highlightCodeToLines(code: string, lang: string | undefined, styles: Styles): Line[];
 }
 
+export interface RenderMarkdownLineOptions {
+  readonly streaming?: boolean;
+}
+
 export type RenderMarkdownLines = (
   source: string,
   columns: number,
   frame: Frame,
   highlighter?: SyntaxHighlighter,
+  options?: RenderMarkdownLineOptions,
 ) => Line[];
 
 export interface T3AppRenderOptions {

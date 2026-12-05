@@ -6,8 +6,10 @@ use std::ptr;
 use std::slice;
 use std::str;
 
+mod markdown;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct TokenStyle {
+pub(crate) struct TokenStyle {
     fg: Option<&'static str>,
     bold: bool,
     italic: bool,
@@ -15,15 +17,30 @@ struct TokenStyle {
 }
 
 impl TokenStyle {
-    const PLAIN: TokenStyle = TokenStyle { fg: None, bold: false, italic: false, underline: false };
+    const PLAIN: TokenStyle = TokenStyle {
+        fg: None,
+        bold: false,
+        italic: false,
+        underline: false,
+    };
 }
 
 const fn style(fg: &'static str) -> TokenStyle {
-    TokenStyle { fg: Some(fg), bold: false, italic: false, underline: false }
+    TokenStyle {
+        fg: Some(fg),
+        bold: false,
+        italic: false,
+        underline: false,
+    }
 }
 
 const fn styled(fg: &'static str, bold: bool, italic: bool, underline: bool) -> TokenStyle {
-    TokenStyle { fg: Some(fg), bold, italic, underline }
+    TokenStyle {
+        fg: Some(fg),
+        bold,
+        italic,
+        underline,
+    }
 }
 
 /// A dark terminal palette in the spirit of GitHub Dark, keyed by the Zed capture
@@ -49,12 +66,21 @@ fn style_for(token: Token) -> TokenStyle {
         "preproc" => style("#ff7b72"),
         "primary" => style("#79c0ff"),
         "property" | "property.json_key" => style("#79c0ff"),
-        "punctuation" | "punctuation.bracket" | "punctuation.bracket.html" | "punctuation.bracket.jsx"
-        | "punctuation.delimiter" | "punctuation.delimiter.html" | "punctuation.delimiter.jsx"
-        | "punctuation.list_marker" | "punctuation.markup" | "punctuation.special" => style("#8b949e"),
+        "punctuation"
+        | "punctuation.bracket"
+        | "punctuation.bracket.html"
+        | "punctuation.bracket.jsx"
+        | "punctuation.delimiter"
+        | "punctuation.delimiter.html"
+        | "punctuation.delimiter.jsx"
+        | "punctuation.list_marker"
+        | "punctuation.markup"
+        | "punctuation.special" => style("#8b949e"),
         "selector" | "selector.class" | "selector.id" | "selector.pseudo" => style("#7ee787"),
         "string" => style("#a5d6ff"),
-        "string.escape" | "string.regex" | "string.special" | "string.special.symbol" => style("#79c0ff"),
+        "string.escape" | "string.regex" | "string.special" | "string.special.symbol" => {
+            style("#79c0ff")
+        }
         "tag" | "tag.doctype" | "tag.jsx" | "tag.component.jsx" => style("#7ee787"),
         "text.literal" => style("#a5d6ff"),
         "title" => styled("#d2a8ff", true, false, false),
@@ -70,7 +96,7 @@ fn style_for(token: Token) -> TokenStyle {
     }
 }
 
-fn normalize_line_endings(input: &str) -> String {
+pub(crate) fn normalize_line_endings(input: &str) -> String {
     if !input.contains('\r') {
         return input.to_owned();
     }
@@ -89,7 +115,7 @@ fn normalize_line_endings(input: &str) -> String {
     out
 }
 
-fn push_json_string(out: &mut String, text: &str) {
+pub(crate) fn push_json_string(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -133,21 +159,24 @@ fn push_token_json(out: &mut String, text: &str, token_style: Option<TokenStyle>
     out.push('}');
 }
 
-fn push_line_json(
-    out: &mut String,
-    src: &str,
+pub(crate) struct HighlightPiece<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) style: Option<TokenStyle>,
+}
+
+fn pieces_for_line<'a>(
+    src: &'a str,
     line_start: usize,
     line_end: usize,
     runs: &[(Range<usize>, Token)],
     next_run: &mut usize,
-) {
+) -> Vec<HighlightPiece<'a>> {
     while *next_run < runs.len() && runs[*next_run].0.end <= line_start {
         *next_run += 1;
     }
 
-    out.push('[');
+    let mut pieces = Vec::new();
     let mut cursor = line_start;
-    let mut first = true;
     let mut consumed_until = *next_run;
     let mut run_index = *next_run;
 
@@ -160,18 +189,16 @@ fn push_line_json(
         let end = range.end.min(line_end);
         let start = range.start.max(line_start).max(cursor);
         if start > cursor {
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            push_token_json(out, &src[cursor..start], None);
+            pieces.push(HighlightPiece {
+                text: &src[cursor..start],
+                style: None,
+            });
         }
         if end > start {
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            push_token_json(out, &src[start..end], Some(style_for(*token)));
+            pieces.push(HighlightPiece {
+                text: &src[start..end],
+                style: Some(style_for(*token)),
+            });
             cursor = cursor.max(end);
         }
 
@@ -183,37 +210,80 @@ fn push_line_json(
     }
 
     if cursor < line_end {
-        if !first {
-            out.push(',');
-        }
-        push_token_json(out, &src[cursor..line_end], None);
+        pieces.push(HighlightPiece {
+            text: &src[cursor..line_end],
+            style: None,
+        });
     }
-    out.push(']');
     *next_run = consumed_until;
+    pieces
 }
 
-fn serialize_lines(src: &str, runs: &[(Range<usize>, Token)]) -> String {
-    let mut out = String::with_capacity(src.len() + runs.len() * 40 + 2);
-    out.push('[');
+pub(crate) fn highlight_piece_lines<'a>(
+    src: &'a str,
+    runs: &[(Range<usize>, Token)],
+) -> Vec<Vec<HighlightPiece<'a>>> {
+    let mut lines = Vec::new();
     let mut line_start = 0usize;
-    let mut line_number = 0usize;
     let mut next_run = 0usize;
 
     loop {
-        let line_end = src[line_start..].find('\n').map_or(src.len(), |offset| line_start + offset);
-        if line_number > 0 {
-            out.push(',');
-        }
-        push_line_json(&mut out, src, line_start, line_end, runs, &mut next_run);
+        let line_end = src[line_start..]
+            .find('\n')
+            .map_or(src.len(), |offset| line_start + offset);
+        lines.push(pieces_for_line(
+            src,
+            line_start,
+            line_end,
+            runs,
+            &mut next_run,
+        ));
         if line_end == src.len() {
             break;
         }
         line_start = line_end + 1;
-        line_number += 1;
     }
+    lines
+}
 
+fn serialize_lines(src: &str, runs: &[(Range<usize>, Token)]) -> String {
+    let lines = highlight_piece_lines(src, runs);
+    let mut out = String::with_capacity(src.len() + runs.len() * 40 + 2);
+    out.push('[');
+    for (line_index, line) in lines.iter().enumerate() {
+        if line_index > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        let mut first = true;
+        for piece in line {
+            if piece.text.is_empty() {
+                continue;
+            }
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            push_token_json(&mut out, piece.text, piece.style);
+        }
+        out.push(']');
+    }
     out.push(']');
     out
+}
+
+/// Highlights already-normalized source for terminal Markdown code blocks.
+pub(crate) fn highlight_lines<'a>(
+    code: &'a str,
+    lang_name: &str,
+) -> Option<Vec<Vec<HighlightPiece<'a>>>> {
+    let lang = Lang::from_name(lang_name)?;
+    if lang == Lang::PLAIN {
+        return Some(highlight_piece_lines(code, &[]));
+    }
+    let mut highlighter = Highlighter::new();
+    let runs = highlighter.highlight(lang, code);
+    Some(highlight_piece_lines(code, &runs))
 }
 
 fn tokenize_json(code: &str, lang_name: &str) -> Option<String> {
@@ -246,7 +316,11 @@ pub unsafe extern "C" fn t3_hl_supports_lang(lang_ptr: *const u8, lang_len: usiz
         let Some(lang) = (unsafe { utf8_from_raw(lang_ptr, lang_len) }) else {
             return 0;
         };
-        if Lang::from_name(lang).is_some() { 1 } else { 0 }
+        if Lang::from_name(lang).is_some() {
+            1
+        } else {
+            0
+        }
     }))
     .unwrap_or(0)
 }
@@ -283,7 +357,40 @@ pub unsafe extern "C" fn t3_hl_tokenize_json(
     }
 }
 
-/// Frees a buffer returned by `t3_hl_tokenize_json`.
+/// Renders UTF-8 Markdown into UTF-8 JSON encoded RenderedTerminalLine[].
+///
+/// `columns` is the terminal cell width for word wrapping and table layout. When `streaming`
+/// is non-zero, incomplete inline markup and table/code tails are stabilized before parsing.
+/// The returned buffer is owned by the caller and must be released exactly once with
+/// `t3_hl_free(ptr, len)`, where `len` is the value written to `out_len` by this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_md_render_json(
+    src_ptr: *const u8,
+    src_len: usize,
+    columns: u32,
+    streaming: u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() {
+            return None;
+        }
+        let source = unsafe { utf8_from_raw(src_ptr, src_len) }?;
+        let json = markdown::render_markdown_json(source, columns as usize, streaming != 0);
+        let boxed = json.into_bytes().into_boxed_slice();
+        let len = boxed.len();
+        let out = Box::into_raw(boxed) as *mut u8;
+        unsafe { *out_len = len };
+        Some(out)
+    }));
+
+    match result {
+        Ok(Some(out)) => out,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Frees a buffer returned by `t3_hl_tokenize_json` or `t3_md_render_json`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn t3_hl_free(data: *mut u8, len: usize) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -331,9 +438,16 @@ mod tests {
         let json = tokenize_json(code, lang).unwrap_or_else(|| panic!("{lang} should tokenize"));
         let value: Value = serde_json::from_str(&json).expect("token JSON is valid");
         let expected_lines: Vec<String> = code.split('\n').map(str::to_owned).collect();
-        assert_eq!(line_texts(&value), expected_lines, "{lang} preserves every line");
+        assert_eq!(
+            line_texts(&value),
+            expected_lines,
+            "{lang} preserves every line"
+        );
         let colors = colors(&value);
-        assert!(colors.len() >= 2, "{lang} should use multiple colors, got {colors:?} from {json}");
+        assert!(
+            colors.len() >= 2,
+            "{lang} should use multiple colors, got {colors:?} from {json}"
+        );
         assert!(
             colors.iter().all(|color| {
                 color.len() == 7
@@ -379,7 +493,13 @@ mod tests {
         let lang = "typescript";
         let mut out_len = 0usize;
         let out = unsafe {
-            t3_hl_tokenize_json(code.as_ptr(), code.len(), lang.as_ptr(), lang.len(), &mut out_len)
+            t3_hl_tokenize_json(
+                code.as_ptr(),
+                code.len(),
+                lang.as_ptr(),
+                lang.len(),
+                &mut out_len,
+            )
         };
         assert!(!out.is_null());
         assert!(out_len > 0);
@@ -394,8 +514,14 @@ mod tests {
     fn c_abi_reports_support_and_null_for_unsupported() {
         let supported = "TypeScript";
         let unsupported = "not-a-real-language";
-        assert_eq!(unsafe { t3_hl_supports_lang(supported.as_ptr(), supported.len()) }, 1);
-        assert_eq!(unsafe { t3_hl_supports_lang(unsupported.as_ptr(), unsupported.len()) }, 0);
+        assert_eq!(
+            unsafe { t3_hl_supports_lang(supported.as_ptr(), supported.len()) },
+            1
+        );
+        assert_eq!(
+            unsafe { t3_hl_supports_lang(unsupported.as_ptr(), unsupported.len()) },
+            0
+        );
 
         let code = "x";
         let mut out_len = 0usize;
@@ -412,13 +538,50 @@ mod tests {
     }
 
     #[test]
+    fn markdown_c_abi_round_trips_json_and_frees_it() {
+        let source = "# Hi\n\n- [x] done\n\n```ts\nconst x: number = 1;\n```";
+        let mut out_len = 0usize;
+        let out = unsafe { t3_md_render_json(source.as_ptr(), source.len(), 72, 0, &mut out_len) };
+        assert!(!out.is_null());
+        assert!(out_len > 0);
+        let json_bytes = unsafe { slice::from_raw_parts(out, out_len) };
+        let json = str::from_utf8(json_bytes).unwrap();
+        let value: Value = serde_json::from_str(json).unwrap();
+        let text = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|line| line.as_array().unwrap().iter())
+            .filter_map(|span| span["text"].as_str())
+            .collect::<String>();
+        assert!(text.contains("Hi"));
+        assert!(text.contains("☑ done"));
+        assert!(text.contains("const x: number = 1;"));
+        assert!(
+            json.contains("\"fg\""),
+            "fenced code carries syntax colors: {json}"
+        );
+        unsafe { t3_hl_free(out, out_len) };
+    }
+
+    #[test]
+    fn markdown_c_abi_rejects_invalid_input_without_crashing() {
+        let mut out_len = 0usize;
+        let out = unsafe { t3_md_render_json(ptr::null(), 4, 80, 1, &mut out_len) };
+        assert!(out.is_null());
+        let invalid = [0xffu8, 0xfe];
+        let out =
+            unsafe { t3_md_render_json(invalid.as_ptr(), invalid.len(), 80, 0, &mut out_len) };
+        assert!(out.is_null());
+    }
+
+    #[test]
     fn c_abi_rejects_null_input_without_crashing() {
         assert_eq!(unsafe { t3_hl_supports_lang(ptr::null(), 4) }, 0);
         let lang = "rust";
         let mut out_len = 0usize;
-        let out = unsafe {
-            t3_hl_tokenize_json(ptr::null(), 4, lang.as_ptr(), lang.len(), &mut out_len)
-        };
+        let out =
+            unsafe { t3_hl_tokenize_json(ptr::null(), 4, lang.as_ptr(), lang.len(), &mut out_len) };
         assert!(out.is_null());
         unsafe { t3_hl_free(ptr::null_mut(), 0) };
     }

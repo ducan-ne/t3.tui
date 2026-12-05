@@ -153,3 +153,27 @@ bun run t3:remote local
 | `t3/apps/web/src/composer-editor-mentions.ts` + `.test.ts` | `tui/src/composer/` | Prompt segment splitting & mention tokens |
 | `t3/apps/web/src/composer-undo-grouping.ts` + `.test.ts` | `tui/src/composer/` | Undo/redo coalescing behavior |
 | `t3/apps/web/src/keybindings.ts` + `.test.ts` | `tui/src/composer/` / `tui/src/ui/` | Shortcut command matching & ported unit tests |
+
+## Wave 2 native integration
+
+- **Native Rust markdown:** assistant Markdown is rendered through `t3_md_render_json` in the shared Rust `rune-highlights` library. The Rust renderer uses `pulldown-cmark` with GFM tables, task lists, footnotes, strikethrough, autolinks, `rune-kit` streaming stabilization, and `rune-highlights` syntax tokenization for fenced code. If the shared library is unavailable, the terminal falls back to the TypeScript markdown renderer without changing the application shell.
+- **Embedded terminal:** `native/ghostty-vt-ffi/` builds the `libghostty-vt` FFI bridge and Zig compile cache. `lib/` and `.build/` are intentionally ignored. The TUI terminal drawer uses the native emulator when present and otherwise falls back to the ANSI emulator while preserving the same tab, resize, key-encoding, and scrollback API.
+- **Adaptive diff right panel:** the diff drawer hosts the integrated Diff/Files/Turns right panel. It uses the shared syntax highlighter, canonical review ordering, adaptive dark/light/ANSI palettes, mouse and keyboard tab switching, hunk navigation/copying, compact file selection, and direct modal diff preservation.
+- **Workspace views:** the shell switches the central workspace among Threads, PRs, Issues, Usage, and Workflows without leaving the integrated renderer.
+- **Pane resizing:** `PaneSplitter` owns mouse drag capture across pane boundaries. `Alt+Left`/`Alt+Right` resize the sidebar and `Alt+Shift+Left`/`Alt+Shift+Right` resize the diff drawer.
+
+### Wave 2 vertical parity matrix
+
+| Vertical | Integrated surface | Status |
+| --- | --- | --- |
+| 1. Shell/thread interactions | Sidebar, transcript, prompts, modals, command palette | Integrated |
+| 2. Native Rust markdown | Thread markdown + fenced syntax highlighting | Integrated with fallback |
+| 3. Thread find and user input | `Ctrl+F`, match navigation, multi-select prompts | Integrated |
+| 4. Composer infrastructure | Drafts, autocomplete, undo, controlled composer | Integrated |
+| 5. Composer controls/history/stash | Model/effort/mode/runtime pills, prompt history, `/stash`, `/pop` | Integrated |
+| 6. Adaptive diff right panel | Diff/Files/Turns drawer tabs and modal diffs | Integrated |
+| 7. Ghostty VT terminal drawer | `Ctrl+J`, multi-tab terminal, resize/input forwarding | Integrated with fallback |
+| 8. Workspace views | Threads/PRs/Issues/Usage/Workflows | Integrated |
+
+Build the terminal FFI artifacts with `bun run build:vt`. `scripts/build-porf.ts` co-locates `libt3-ghostty-vt.*` and versioned/unversioned `libghostty-vt.*` beside `tui/dist/t3-tui` when they exist so the compiled binary can dynamically load them.
+

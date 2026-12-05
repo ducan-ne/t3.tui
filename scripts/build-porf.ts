@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dir, "..");
@@ -57,6 +57,26 @@ try {
   throw error;
 }
 
+
+function copyNativeLibraryTree(sourceDir: string, destinationDir: string, prefixes: readonly string[]): void {
+  if (!existsSync(sourceDir)) return;
+  mkdirSync(destinationDir, { recursive: true });
+  for (const name of readdirSync(sourceDir)) {
+    if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
+    const source = join(sourceDir, name);
+    const destination = join(destinationDir, name);
+    try {
+      unlinkSync(destination);
+    } catch {}
+    if (lstatSync(source).isSymbolicLink()) {
+      symlinkSync(readlinkSync(source), destination);
+    } else {
+      copyFileSync(source, destination);
+    }
+    console.log(`✓ Co-located native terminal library: ${destination}`);
+  }
+}
+
 const sizeMb = (statSync(outputPath).size / (1024 * 1024)).toFixed(2);
 console.log(`✓ Native binary ready: ${outputPath} (${sizeMb} MB)`);
 
@@ -73,3 +93,9 @@ for (const libName of [
     console.log(`✓ Co-located native highlighter: ${dest}`);
   }
 }
+
+copyNativeLibraryTree(
+  join(rootDir, "native", "ghostty-vt-ffi", "lib"),
+  dirname(outputPath),
+  ["libt3-ghostty-vt.", "libghostty-vt.", "t3-ghostty-vt.", "ghostty-vt."],
+);

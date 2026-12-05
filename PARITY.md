@@ -80,3 +80,19 @@ All 5 bugs discovered during Track 6 have been fixed in `tui/src/**` and their r
 ## Not yet covered by this E2E suite
 
 The following web behaviors have no meaningful current terminal state surface or require live services beyond the headless harness: provider-instance locking and catalogs, workspace-wide file search, drag-and-drop sidebar ordering, pinned/project-scope grouping, PR correlation, timeline turn folding/minimap, attachments/citations/terminal-context pills, provider input-size validation, multi-select pending input, and live server-backed thread creation/dispatch. They should be added here only after the corresponding TUI state/actions exist; they should not be simulated as already-working behavior.
+
+## Wave 2 integration parity
+
+The Wave 2 shell now exercises all eight verticals through the same `renderT3App` + `createIntegratedRenderOptions` + `createGlobalKeyHandler` path used by the executable:
+
+1. Shell/thread interaction parity, including mouse and keyboard navigation.
+2. Rust `pulldown-cmark` markdown (`t3_md_render_json`) with `rune-kit` streaming stabilization and `rune-highlights` code tokens, plus a TypeScript fallback.
+3. In-thread find and approval/user-input prompts, including multi-select.
+4. Composer drafts, autocomplete, undo/redo, and controlled input behavior.
+5. Composer controls bar, prompt history, and stash/pop workflow.
+6. Adaptive right-panel Diff/Files/Turns tabs with direct modal diff behavior preserved.
+7. `libghostty-vt` terminal drawer with `[+]`, per-tab close, clear, input echo/forwarding, resize propagation, and ANSI fallback.
+8. PRs, Issues, Usage, Workflows, and Threads workspace views.
+
+`PaneSplitter` parity includes mouse drag capture and keyboard resizing: `Alt+Left`/`Alt+Right` for the sidebar and `Alt+Shift+Left`/`Alt+Shift+Right` for the diff drawer. `tui/test/wave2Integration.test.ts` is the end-to-end integrated regression suite for these guarantees.
+

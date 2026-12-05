@@ -4,7 +4,7 @@ import {
   createIntegratedRenderOptions,
   type IntegratedRenderOptionsConfig,
 } from "../../src/app.ts";
-import { ComposerDraftStore } from "../../src/composer/index.ts";
+import { ComposerDraftStore, ComposerPromptHistory, ComposerStashStore } from "../../src/composer/index.ts";
 import {
   renderT3App,
   type TuiAppActions,
@@ -251,6 +251,8 @@ export interface ParityHarness {
   readonly actions: TuiAppActions;
   readonly calls: ActionCall[];
   readonly draftStore: ComposerDraftStore;
+  readonly promptHistory: ComposerPromptHistory;
+  readonly stashStore: ComposerStashStore;
   setState(next: TuiAppState | ((state: TuiAppState) => TuiAppState)): void;
   subscribe(listener: () => void): () => void;
 }
@@ -372,6 +374,8 @@ export function createParityHarness(overrides: StateInput = {}): ParityHarness {
     actions,
     calls,
     draftStore: new ComposerDraftStore(),
+    promptHistory: new ComposerPromptHistory(),
+    stashStore: new ComposerStashStore(),
     setState,
     subscribe(listener) {
       listeners.add(listener);
@@ -395,6 +399,8 @@ export function mountParityApp(
   const renderOptions = createIntegratedRenderOptions({
     ...options.integrated,
     draftStore: harness.draftStore,
+    promptHistory: harness.promptHistory,
+    stashStore: harness.stashStore,
   });
   const keys = createGlobalKeyHandler(
     () => harness.state,
@@ -437,10 +443,15 @@ export function clickSidebarText(app: ReturnType<typeof createTestApp>, text: st
 export function clickComposer(app: ReturnType<typeof createTestApp>): void {
   const rows = app.frame.rect.rows;
   const columns = app.frame.rect.columns;
-  app.click(Math.floor(columns / 2), Math.max(0, rows - 3));
+  app.click(Math.floor(columns / 2), Math.max(0, rows - 4));
 }
 
 export function clickDiffViewport(app: ReturnType<typeof createTestApp>): void {
+  const content = app.find("export const line5 = 500;") ?? app.find("return 42");
+  if (content) {
+    app.click(content.x, content.y);
+    return;
+  }
   const rows = app.screen();
   for (let y = 0; y < rows.length; y++) {
     const x = rows[y]?.indexOf("[1/") ?? -1;

@@ -25,6 +25,25 @@ import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane } from "./layout.ts";
 import { connectionKind, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
+import {
+  findThreadMatches,
+  highlightThreadFindMatches,
+  installThreadFindKeys,
+  renderThreadFindBar,
+  ThreadFind,
+} from "./threadFind.ts";
+export {
+  findThreadMatches,
+  formatThreadFindCount,
+  highlightThreadFindMatches,
+  installThreadFindKeys,
+  lineText,
+  stepThreadFindIndex,
+  THREAD_FIND_INPUT_ID,
+  ThreadFind,
+} from "./threadFind.ts";
+export type { ThreadFindMatch } from "./threadFind.ts";
+
 import type {
   SyntaxHighlighter,
   T3AppRenderOptions,
@@ -208,8 +227,9 @@ export function renderMarkdownLines(
   frame: Frame,
   highlighter?: SyntaxHighlighter,
   render?: T3AppRenderOptions["renderMarkdownLines"],
+  options?: { readonly streaming?: boolean },
 ): Line[] {
-  if (render) return render(source, columns, frame, highlighter);
+  if (render) return render(source, columns, frame, highlighter, options);
   if (highlighter) return highlightedMarkdownLines(source, columns, frame, highlighter);
   return markdownFor(frame).lines(source, columns);
 }
@@ -292,6 +312,10 @@ const ToolCards = definePrimitive({
         key.name === "enter" ||
         ((key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt);
       if (pressed && key.alone && at) {
+        toggle(at);
+        return true;
+      }
+      if (key.name === "char" && key.text === "e" && !key.ctrl && !key.alt && key.alone && at) {
         toggle(at);
         return true;
       }
@@ -417,6 +441,86 @@ function appendToolLines(
   metadata.push({ toolId: tool.id, start, rows: out.length - start });
 }
 
+type CheckpointSummary = NonNullable<TuiAppState["checkpoints"]>[number];
+
+function checkpointTotals(checkpoint: CheckpointSummary): { additions: number; deletions: number } {
+  if (checkpoint.filesTotal) {
+    return { additions: checkpoint.filesTotal.additions, deletions: checkpoint.filesTotal.deletions };
+  }
+  return checkpoint.files.reduce(
+    (totals, file) => ({
+      additions: totals.additions + file.additions,
+      deletions: totals.deletions + file.deletions,
+    }),
+    { additions: 0, deletions: 0 },
+  );
+}
+
+function checkpointsByMessageId(state: TuiAppState): Map<string, CheckpointSummary> {
+  const result = new Map<string, CheckpointSummary>();
+  const checkpoints = state.checkpoints ?? [];
+  if (checkpoints.length === 0) return result;
+
+  const entryIdByMessageId = new Map<string, string>();
+  const assistantEntries: { entryId: string; messageId: string; runId: string | null }[] = [];
+  for (const entry of state.feedEntries ?? []) {
+    if (entry.type !== "message") continue;
+    const entryId = String(entry.id);
+    const messageId = String(entry.message.id);
+    entryIdByMessageId.set(messageId, entryId);
+    if (entry.message.role === "assistant") {
+      assistantEntries.push({
+        entryId,
+        messageId,
+        runId: entry.message.runId === null ? null : String(entry.message.runId),
+      });
+    }
+  }
+
+  for (const checkpoint of checkpoints) {
+    if (checkpoint.assistantMessageId === null) continue;
+    const messageId = String(checkpoint.assistantMessageId);
+    result.set(messageId, checkpoint);
+    const entryId = entryIdByMessageId.get(messageId);
+    if (entryId) result.set(entryId, checkpoint);
+  }
+
+  for (const checkpoint of checkpoints) {
+    const runId = String(checkpoint.runId);
+    const entry = assistantEntries.findLast((candidate) => candidate.runId === runId);
+    if (!entry) continue;
+    if (!result.has(entry.entryId)) result.set(entry.entryId, checkpoint);
+    if (!result.has(entry.messageId)) result.set(entry.messageId, checkpoint);
+  }
+
+  const assistantMessages = state.messages.filter((message) => message.role === "assistant");
+  const ordered = [...checkpoints].sort((a, b) => a.checkpointTurnCount - b.checkpointTurnCount);
+  for (const checkpoint of ordered) {
+    const ordinalTarget = assistantMessages[Math.max(0, checkpoint.checkpointTurnCount - 1)];
+    const target =
+      ordinalTarget ?? (ordered.length === 1 && assistantMessages.length === 1 ? assistantMessages[0] : undefined);
+    if (target && !result.has(target.id)) result.set(target.id, checkpoint);
+  }
+  return result;
+}
+
+function appendCheckpointBadge(out: Line[], checkpoint: CheckpointSummary, styles: T3Styles): void {
+  const totals = checkpointTotals(checkpoint);
+  out.push([
+    { text: "  ", style: 0 },
+    { text: `checkpoint #${checkpoint.checkpointTurnCount} · `, style: styles.muted },
+    { text: `+${totals.additions}`, style: styles.diffAddition },
+    { text: " ", style: styles.muted },
+    { text: `-${totals.deletions}`, style: styles.diffDeletion },
+  ]);
+}
+
+function toolOnlySystemMessage(message: ThreadFeedMessage): boolean {
+  if (message.role !== "system" || (message.tools?.length ?? 0) === 0) return false;
+  const textValue = message.text.trim();
+  return textValue === "" || /^\d+\s+tool\s+activit(?:y|ies)$/i.test(textValue);
+}
+
 export function buildTranscriptLines(
   frame: Frame,
   state: TuiAppState,
@@ -438,35 +542,40 @@ export function buildTranscriptLines(
     return { lines: out, toolRows: metadata };
   }
 
+  const checkpointByMessageId = checkpointsByMessageId(state);
   for (const message of state.messages) {
-    const roleStyle =
-      message.role === "user" ? styles.userRole : message.role === "assistant" ? styles.assistantRole : styles.systemRole;
-    const marker = message.role === "user" ? "❯" : message.role === "assistant" ? "◆" : "●";
-    const timestamp = timestampOf(message);
-    out.push([
-      { text: `${marker} `, style: roleStyle },
-      { text: message.role, style: roleStyle },
-      ...(timestamp ? [{ text: ` · ${timestamp}`, style: styles.muted }] : []),
-      ...(message.streaming ? [{ text: " · streaming", style: styles.status.working }] : []),
-    ]);
+    const compactToolActivity = toolOnlySystemMessage(message);
+    if (!compactToolActivity) {
+      const roleStyle =
+        message.role === "user" ? styles.userRole : message.role === "assistant" ? styles.assistantRole : styles.systemRole;
+      const marker = message.role === "user" ? "❯" : message.role === "assistant" ? "◆" : "●";
+      const timestamp = timestampOf(message);
+      out.push([
+        { text: `${marker} `, style: roleStyle },
+        { text: message.role, style: roleStyle },
+        ...(timestamp ? [{ text: ` · ${timestamp}`, style: styles.muted }] : []),
+        ...(message.streaming ? [{ text: " · streaming", style: styles.status.working }] : []),
+      ]);
 
-    if (message.role === "assistant") {
-      const markdown = renderMarkdownLines(
-        message.text,
-        Math.max(4, width - 2),
-        frame,
-        options.highlighter,
-        options.renderMarkdownLines,
-      );
-      const indented = indentLines(markdown, "  ", 0);
-      if (message.streaming && indented.length > 0) {
-        const last = indented[indented.length - 1] ?? [];
-        indented[indented.length - 1] = [...last, { text: " ▌", style: styles.assistantRole }];
+      if (message.role === "assistant") {
+        const markdown = renderMarkdownLines(
+          message.text,
+          Math.max(4, width - 2),
+          frame,
+          options.highlighter,
+          options.renderMarkdownLines,
+          { streaming: message.streaming === true },
+        );
+        const indented = indentLines(markdown, "  ", 0);
+        if (message.streaming && indented.length > 0) {
+          const last = indented[indented.length - 1] ?? [];
+          indented[indented.length - 1] = [...last, { text: " ▌", style: styles.assistantRole }];
+        }
+        out.push(...indented);
+      } else {
+        const style = message.role === "user" ? styles.text : styles.muted;
+        out.push(...indentLines(plainLines(message.text, Math.max(4, width - 2), style), "  ", 0));
       }
-      out.push(...indented);
-    } else {
-      const style = message.role === "user" ? styles.text : styles.muted;
-      out.push(...indentLines(plainLines(message.text, Math.max(4, width - 2), style), "  ", 0));
     }
 
     for (const tool of message.tools ?? []) {
@@ -481,6 +590,8 @@ export function buildTranscriptLines(
         toolFocus,
       );
     }
+    const checkpoint = message.role === "assistant" ? checkpointByMessageId.get(message.id) : undefined;
+    if (checkpoint) appendCheckpointBadge(out, checkpoint, styles);
     out.push([]);
   }
 
@@ -500,12 +611,24 @@ function toolCopyText(tool: ToolActivityEntry | undefined): string {
   return tool.detail || tool.summary || [tool.kind, tool.title, tool.target].filter(Boolean).join(" ");
 }
 
+interface ThreadHeaderActionRects {
+  readonly diff: Rect;
+  readonly stop: Rect | null;
+  readonly copy: Rect | null;
+}
+
+function worktreeBadge(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const name = trimmed.split(/[\\/]/).filter(Boolean).at(-1) ?? trimmed;
+  return `[wt:${name}]`;
+}
+
 function drawThreadHeader(
   frame: Frame,
   rect: Rect,
   state: TuiAppState,
   styles: T3Styles,
-): Rect | null {
+): ThreadHeaderActionRects | null {
   if (rect.rows <= 0) return null;
   const activeThread =
     state.threads.find((thread) => thread.id === state.activeThreadId) ??
@@ -515,37 +638,52 @@ function drawThreadHeader(
   const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
   const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
   const latest = latestAssistantText(state);
-  const copyWidth = latest ? 7 : 0;
   const stats = state.diffFiles.length > 0 ? `+${additions} -${deletions}` : "±0";
   const connection = connectionKind(state.connection.phase);
-  const model = activeThread?.modelLabel ?? state.settings.defaultModel ?? "";
+
+  let actionX = rect.x + rect.columns;
+  const placeAction = (label: string): Rect => {
+    const columns = widthOf(label);
+    actionX -= columns;
+    const actionRect = { x: actionX, y: rect.y, columns, rows: 1 };
+    actionX -= 1;
+    return actionRect;
+  };
+  const copyRect = latest ? placeAction("[copy]") : null;
+  const stopRect = state.canStopRun === true ? placeAction("[stop]") : null;
+  const diffRect = placeAction(`[${stats}]`);
+
+  const provider = activeThread?.provider ?? state.composerControls?.provider ?? state.settings.defaultProvider ?? "";
+  const model = activeThread?.modelLabel ?? state.composerControls?.model ?? state.settings.defaultModel ?? "";
+  const pill = provider && model ? `[${provider}·${model}]` : model ? `[${model}]` : provider ? `[${provider}]` : "";
+  const info = pill ? `${state.connection.phase} · ${pill}` : state.connection.phase;
+  const infoRight = Math.max(rect.x, diffRect.x - 2);
+  const infoWidth = widthOf(info) + 2;
+  const infoX = Math.max(rect.x + 8, infoRight - infoWidth);
+  const shownInfo = truncate(info, Math.max(0, infoRight - infoX - 2));
 
   let x = rect.x;
   if (activeThread) {
     text(frame, x, rect.y, statusGlyph(activeThread.status, frame), statusStyle(styles, activeThread.status), rect);
     x += 2;
   }
-  const rightText = `${model ? `${model} · ` : ""}${state.connection.phase} · ${stats}`;
-  const copyCellWidth = latest ? copyWidth : 0;
-  const availableRight = Math.max(0, rect.columns - copyCellWidth - (latest ? 1 : 0));
-  const shownRight = truncate(rightText, Math.max(0, availableRight - 2));
-  const rightX = rect.x + Math.max(0, availableRight - widthOf(shownRight) - 2);
-  const titleWidth = Math.max(4, rightX - rect.x - 3);
+  const titleLimit = shownInfo ? infoX - 1 : infoRight;
+  const titleWidth = Math.max(0, titleLimit - x);
   x = text(frame, x, rect.y, truncate(title, titleWidth), styles.text, rect);
-  const branch = activeThread?.branch ? ` [${activeThread.branch}]` : "";
-  if (branch && x - rect.x + widthOf(branch) < titleWidth) {
-    text(frame, x, rect.y, branch, styles.muted, rect);
+  const badges = [
+    ...(activeThread?.branch ? [`[${activeThread.branch}]`] : []),
+    ...(activeThread?.worktreePath ? [worktreeBadge(activeThread.worktreePath)] : []),
+  ];
+  for (const badge of badges) {
+    if (x + widthOf(badge) + 1 >= titleLimit) break;
+    x = text(frame, x, rect.y, ` ${badge}`, styles.muted, rect);
   }
-  text(frame, rightX, rect.y, "●", styles.connection[connection], rect);
-  text(frame, rightX + 2, rect.y, shownRight, styles.muted, rect);
-  return latest
-    ? {
-        x: rect.x + Math.max(0, rect.columns - copyWidth),
-        y: rect.y,
-        columns: copyWidth,
-        rows: 1,
-      }
-    : null;
+
+  if (shownInfo) {
+    text(frame, infoX, rect.y, "●", styles.connection[connection], rect);
+    text(frame, infoX + 2, rect.y, shownInfo, styles.muted, rect);
+  }
+  return { diff: diffRect, stop: stopRect, copy: copyRect };
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {
@@ -566,13 +704,14 @@ export function renderThreadView(
     frame.focused.startsWith("t3-composer") ||
     frame.focused.startsWith("transcript") ||
     frame.focused.startsWith("t3-tool-cards") ||
-    frame.focused.startsWith("t3-thread-copy") ||
+    frame.focused.startsWith("t3-thread") ||
+    frame.focused.startsWith("t3-load-earlier") ||
     frame.focused.startsWith("t3-approval") ||
     frame.focused.startsWith("t3-user-input");
   const inner = drawPane(frame, rect, { title: "Thread", focused, styles });
   if (inner.columns < 4 || inner.rows < 4) return;
 
-  const copyRect = drawThreadHeader(
+  const headerRects = drawThreadHeader(
     frame,
     { x: inner.x, y: inner.y, columns: inner.columns, rows: 1 },
     state,
@@ -593,148 +732,236 @@ export function renderThreadView(
   };
   const allTools = state.messages.flatMap((message) => message.tools ?? []);
 
-  Textarea.Root(
-    frame,
-    {
-      id: "composer",
-      label: "Composer",
-      value: state.composerDraft,
-      placeholder: "Ask T3 Code anything…",
-      onValueChange: (value) => actions.updateComposerDraft(value),
-      onSubmit: (value) => actions.submitComposer(value),
-    },
-    (composer) => {
-      const inputColumns = Math.max(10, work.columns - 5);
-      const defaultRows = composer.api.rows(inputColumns);
-      const customRows =
-        typeof options.composerRows === "function"
-          ? options.composerRows(state)
-          : (options.composerRows ?? 3);
-      const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
-      const composerRows = clamp(desiredRows, 2, Math.max(2, Math.min(6, work.rows)));
-      const neededPromptRows = pendingPromptRows(state);
-      const promptRows = Math.min(neededPromptRows, Math.max(0, work.rows - composerRows - 3));
-      const transcriptRows = Math.max(0, work.rows - composerRows - promptRows);
-      const transcriptRect = { x: work.x, y: work.y, columns: work.columns, rows: transcriptRows };
-      const promptsRect = {
-        x: work.x,
-        y: work.y + transcriptRows,
-        columns: work.columns,
-        rows: promptRows,
-      };
-      const composerRect = {
-        x: work.x,
-        y: work.y + transcriptRows + promptRows,
-        columns: work.columns,
-        rows: Math.max(0, work.rows - transcriptRows - promptRows),
-      };
+  ThreadFind.Root(frame, { id: "t3-thread-find-controller", label: "Thread find" }, (find) => {
+    Textarea.Root(
+      frame,
+      {
+        id: "composer",
+        label: "Composer",
+        value: state.composerDraft,
+        placeholder: "Ask T3 Code anything…",
+        onValueChange: (value) => actions.updateComposerDraft(value),
+        onSubmit: (value) => actions.submitComposer(value),
+      },
+      (composer) => {
+        const inputColumns = Math.max(10, work.columns - 5);
+        const defaultRows = composer.api.rows(inputColumns);
+        const customRows =
+          typeof options.composerRows === "function"
+            ? options.composerRows(state)
+            : (options.composerRows ?? 3);
+        const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
+        const composerRows = clamp(desiredRows, 2, Math.max(2, Math.min(7, work.rows)));
+        const findRows = find.state.open ? 1 : 0;
+        const historyRows = state.hasEarlierHistory === true ? 1 : 0;
+        const chromeRows = findRows + historyRows;
+        const neededPromptRows = pendingPromptRows(state);
+        const promptRows = Math.min(
+          neededPromptRows,
+          Math.max(0, work.rows - composerRows - chromeRows - 3),
+        );
+        const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - chromeRows);
+        const findRect = { x: work.x, y: work.y, columns: work.columns, rows: findRows };
+        const historyRect = {
+          x: work.x,
+          y: work.y + findRows,
+          columns: work.columns,
+          rows: historyRows,
+        };
+        const transcriptRect = {
+          x: work.x,
+          y: work.y + chromeRows,
+          columns: work.columns,
+          rows: transcriptRows,
+        };
+        const promptsRect = {
+          x: work.x,
+          y: work.y + chromeRows + transcriptRows,
+          columns: work.columns,
+          rows: promptRows,
+        };
+        const composerRect = {
+          x: work.x,
+          y: work.y + chromeRows + transcriptRows + promptRows,
+          columns: work.columns,
+          rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows),
+        };
 
-      const renderComposer = () => {
-        if (composerRect.rows <= 0) return;
-        if (options.renderComposer) {
-          options.renderComposer(frame, composerRect, state, actions);
-          return;
-        }
-        text(frame, composerRect.x, composerRect.y, "─".repeat(composerRect.columns), styles.paneBorder, composerRect);
-        if (composerRect.rows > 1) {
-          text(frame, composerRect.x, composerRect.y + 1, "❯", styles.accent, composerRect);
-          Textarea.Field(composer, {
-            x: composerRect.x + 2,
-            y: composerRect.y + 1,
-            columns: Math.max(1, composerRect.columns - 3),
-            rows: Math.max(1, composerRect.rows - 1),
-          });
-        }
-      };
+        const renderComposer = () => {
+          if (composerRect.rows <= 0) return;
+          if (options.renderComposer) {
+            options.renderComposer(frame, composerRect, state, actions);
+            return;
+          }
+          text(frame, composerRect.x, composerRect.y, "─".repeat(composerRect.columns), styles.paneBorder, composerRect);
+          if (composerRect.rows > 1) {
+            text(frame, composerRect.x, composerRect.y + 1, "❯", styles.accent, composerRect);
+            Textarea.Field(composer, {
+              x: composerRect.x + 2,
+              y: composerRect.y + 1,
+              columns: Math.max(1, composerRect.columns - 3),
+              rows: Math.max(1, composerRect.rows - 1),
+            });
+          }
+        };
 
-      const renderPrompts = () => {
-        if (promptsRect.rows > 0) {
-          renderPendingPrompts(frame, promptsRect, state, actions, styles);
-        }
-      };
+        const renderPrompts = () => {
+          if (promptsRect.rows > 0) {
+            renderPendingPrompts(frame, promptsRect, state, actions, styles);
+          }
+        };
 
-      if (promptRows > 0) renderPrompts();
-      renderComposer();
+        if (promptRows > 0) renderPrompts();
+        renderComposer();
 
-      ToolCards.Root(
-        frame,
-        {
-          id: "t3-tool-cards",
-          label: "Tool activity",
-          tools: allTools,
-          onToggle: (toolId) => actions.toggleToolCard(toolId),
-          onCopyTool: (toolId) => {
-            const textToCopy = toolCopyText(allTools.find((tool) => tool.id === toolId));
-            if (textToCopy) frame.copy(textToCopy);
-          },
-          onCopyLatest: copyLatest,
-        },
-        (toolCards) => {
-          const transcript = buildTranscriptLines(
-            frame,
-            state,
-            Math.max(8, transcriptRect.columns - 1),
-            styles,
-            options,
-            toolCards.api.current(),
-            toolCards.focusWithin,
-          );
-          ScrollArea.Root(
-            frame,
-            {
-              id: "transcript",
-              label: "Transcript",
-              total: transcript.lines.length,
-              stickToEnd: true,
-            },
-            (area) =>
-              ScrollArea.Viewport(area, transcriptRect, (viewport) => {
-                if (viewport.rect.rows > 0 && viewport.rect.columns > 0) {
-                  drawLines(frame, viewport.rect, transcript.lines, viewport.api.offset());
-                }
-                if (allTools.length > 0) {
-                  ToolCards.Content(
-                    toolCards,
-                    { x: viewport.rect.x, y: viewport.rect.y, columns: 0, rows: 0 },
-                    (content) => {
-                      const offset = viewport.api.offset();
-                      for (const row of transcript.toolRows) {
-                        const first = Math.max(row.start, offset);
-                        const last = Math.min(row.start + row.rows, offset + viewport.rect.rows);
-                        if (first >= last) continue;
-                        ToolCards.Item(
-                          content,
-                          {
-                            x: viewport.rect.x,
-                            y: viewport.rect.y + first - offset,
-                            columns: viewport.rect.columns,
-                            rows: last - first,
-                          },
-                          null,
-                          { value: row.toolId, label: row.toolId },
-                        );
-                      }
-                    },
-                  );
-                }
-              }),
-          );
-        },
-      );
-
-      if (copyRect) {
-        ActionButton.Root(
+        ToolCards.Root(
           frame,
           {
-            id: "t3-thread-copy",
-            label: "Copy latest assistant reply",
-            labelText: "[copy]",
-            styles,
-            onPress: copyLatest,
+            id: "t3-tool-cards",
+            label: "Tool activity",
+            tools: allTools,
+            onToggle: (toolId) => actions.toggleToolCard(toolId),
+            onCopyTool: (toolId) => {
+              const textToCopy = toolCopyText(allTools.find((tool) => tool.id === toolId));
+              if (textToCopy) frame.copy(textToCopy);
+            },
+            onCopyLatest: copyLatest,
           },
-          (button) => ActionButton.Button(button, copyRect, null, { value: "copy", label: "copy" }),
+          (toolCards) => {
+            const transcript = buildTranscriptLines(
+              frame,
+              state,
+              Math.max(8, transcriptRect.columns - 1),
+              styles,
+              options,
+              toolCards.api.current(),
+              toolCards.focusWithin,
+            );
+            if (find.state.open) {
+              find.api.setMatches(findThreadMatches(transcript.lines, find.state.query));
+            }
+            const displayLines =
+              find.state.open && find.state.query
+                ? highlightThreadFindMatches(
+                    transcript.lines,
+                    find.state.matches,
+                    find.state.matchIndex,
+                    styles.sidebarMatch,
+                    styles.selected,
+                  )
+                : transcript.lines;
+
+            renderThreadFindBar(frame, findRect, find, styles);
+
+            if (historyRect.rows > 0) {
+              ActionButton.Root(
+                frame,
+                {
+                  id: "t3-load-earlier",
+                  label: "Load earlier messages",
+                  labelText: "↑ Load earlier messages",
+                  styles,
+                  onPress: () => actions.loadEarlierHistory?.(),
+                },
+                (button) => ActionButton.Button(button, historyRect, null, { value: "load", label: "load earlier" }),
+              );
+            }
+
+            ScrollArea.Root(
+              frame,
+              {
+                id: "transcript",
+                label: "Transcript",
+                total: displayLines.length,
+                stickToEnd: true,
+              },
+              (area) =>
+                ScrollArea.Viewport(area, transcriptRect, (viewport) => {
+                  const before = viewport.api.offset();
+                  const pendingScroll = find.state.open ? find.api.takePendingScroll() : null;
+                  if (
+                    pendingScroll !== null &&
+                    (pendingScroll < before || pendingScroll >= before + Math.max(1, viewport.rect.rows))
+                  ) {
+                    if (area.api.scrollTo(pendingScroll)) frame.redraw();
+                  }
+                  const offset = viewport.api.offset();
+                  if (viewport.rect.rows > 0 && viewport.rect.columns > 0) {
+                    drawLines(frame, viewport.rect, displayLines, offset);
+                  }
+                  if (allTools.length > 0) {
+                    ToolCards.Content(
+                      toolCards,
+                      { x: viewport.rect.x, y: viewport.rect.y, columns: 0, rows: 0 },
+                      (content) => {
+                        for (const row of transcript.toolRows) {
+                          const first = Math.max(row.start, offset);
+                          const last = Math.min(row.start + row.rows, offset + viewport.rect.rows);
+                          if (first >= last) continue;
+                          ToolCards.Item(
+                            content,
+                            {
+                              x: viewport.rect.x,
+                              y: viewport.rect.y + first - offset,
+                              columns: viewport.rect.columns,
+                              rows: last - first,
+                            },
+                            null,
+                            { value: row.toolId, label: row.toolId },
+                          );
+                        }
+                      },
+                    );
+                  }
+                }),
+            );
+          },
         );
-      }
-    },
-  );
+
+        if (headerRects) {
+          const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
+          const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
+          const stats = state.diffFiles.length > 0 ? `+${additions} -${deletions}` : "±0";
+          ActionButton.Root(
+            frame,
+            {
+              id: "t3-thread-diff-stats",
+              label: "Toggle diff drawer",
+              labelText: `[${stats}]`,
+              styles,
+              onPress: () => actions.toggleDiffDrawer(),
+            },
+            (button) => ActionButton.Button(button, headerRects.diff, null, { value: "diff", label: "diff stats" }),
+          );
+          if (headerRects.stop) {
+            ActionButton.Root(
+              frame,
+              {
+                id: "t3-thread-stop",
+                label: "Stop active run",
+                labelText: "[stop]",
+                styles,
+                onPress: () => actions.stopActiveRun?.(),
+              },
+              (button) => ActionButton.Button(button, headerRects.stop!, null, { value: "stop", label: "stop" }),
+            );
+          }
+          if (headerRects.copy) {
+            ActionButton.Root(
+              frame,
+              {
+                id: "t3-thread-copy",
+                label: "Copy latest assistant reply",
+                labelText: "[copy]",
+                styles,
+                onPress: copyLatest,
+              },
+              (button) => ActionButton.Button(button, headerRects.copy!, null, { value: "copy", label: "copy" }),
+            );
+          }
+        }
+      },
+    );
+    installThreadFindKeys(frame, find);
+  });
 }

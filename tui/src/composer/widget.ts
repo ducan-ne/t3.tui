@@ -593,7 +593,7 @@ const T3Composer = definePrimitive({
         return replaceSelectionOrInsert(pasted, "paste", key, "paste");
       }
 
-      if (key.name === "enter" || key.name === "newline" || ctrlLetter("j")) {
+      if (key.name === "enter" || key.name === "newline") {
         return replaceSelectionOrInsert("\n", "typing", key, "newline");
       }
 
@@ -635,6 +635,7 @@ const T3Composer = definePrimitive({
         return vertical(key);
       }
 
+      if ((key.name === "left" || key.name === "right") && key.alt && !key.ctrl) return false;
       if (key.name === "left" || key.name === "right") {
         const direction = key.name === "left" ? -1 : 1;
         if (selection && !key.shift && !key.ctrl && !key.alt) {

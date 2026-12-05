@@ -5,6 +5,9 @@ export * from "./logic.ts";
 export * from "./undo.ts";
 export * from "./keybindings.ts";
 export * from "./draftStore.ts";
+export * from "./promptHistory.ts";
+export * from "./stashStore.ts";
+export * from "./controlsBar.ts";
 export * from "./widget.ts";
 
 /** Compatibility export used by the scaffold smoke test and simple shell integration. */

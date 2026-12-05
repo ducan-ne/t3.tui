@@ -41,7 +41,7 @@ describe("diff drawer and modal behavior parity", () => {
     const app = mountParityApp(harness, { columns: 140, rows: 20 });
 
     clickDiffViewport(app);
-    expect(app.focused()).toBe("t3-diff-view/viewport");
+    expect(app.focused()).toBe("t3/body");
     expect(screenText(app)).toContain("[1/2] src/example.ts");
 
     app.press("]");
@@ -73,13 +73,20 @@ describe("diff drawer and modal behavior parity", () => {
     const app = mountParityApp(harness, { columns: 140, rows: 20 });
 
     clickDiffViewport(app);
-    expect(screenText(app)).toContain("unified");
+    let deletion = app.find("export const line5 = 5;");
+    let addition = app.find("export const line5 = 500;");
+    expect(deletion).not.toBeNull();
+    expect(addition).not.toBeNull();
+    expect(deletion!.y).not.toBe(addition!.y);
     app.press("v");
 
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
     expect(harness.state.settings.diffLayout).toBe("split");
-    expect(screenText(app)).toContain("unified");
-    expect(screenText(app)).not.toContain(" split ");
+    deletion = app.find("export const line5 = 5;");
+    addition = app.find("export const line5 = 500;");
+    expect(deletion).not.toBeNull();
+    expect(addition).not.toBeNull();
+    expect(deletion!.y).not.toBe(addition!.y);
   });
 
   test("copies the current hunk with y", () => {
@@ -145,6 +152,10 @@ describe("diff drawer and modal behavior parity", () => {
     const app = mountParityApp(harness, { columns: 180, rows: 24 });
     clickDiffViewport(app);
     app.press("v");
-    expect(screenText(app)).toContain(" split ");
+    const deletion = app.find("export const line5 = 5;");
+    const addition = app.find("export const line5 = 500;");
+    expect(deletion).not.toBeNull();
+    expect(addition).not.toBeNull();
+    expect(deletion!.y).toBe(addition!.y);
   });
 });

@@ -13,7 +13,8 @@
     "typecheck": "bun run --cwd tui typecheck",
     "test": "bun test tui/src tui/test",
     "sync:t3": "bun scripts/sync-t3-workspace.ts",
-    "t3:remote": "bun scripts/set-t3-remote.ts"
+    "t3:remote": "bun scripts/set-t3-remote.ts",
+    "build:vt": "bun scripts/build-ghostty-vt.ts"
   },
   "workspaces": {
     "packages": [

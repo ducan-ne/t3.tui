@@ -9,7 +9,10 @@ description = "C ABI adapter for anomalyco/rune's native rune-highlights crate"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+pulldown-cmark = "0.13"
 rune-highlights = { git = "https://github.com/anomalyco/rune.git", branch = "dev" }
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 serde_json = "1"

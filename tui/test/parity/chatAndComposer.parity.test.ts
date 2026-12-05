@@ -205,7 +205,7 @@ describe("chat transcript and composer behavior parity", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    app.press("tab");
+    for (let index = 0; index < 5; index += 1) app.press("tab");
     expect(app.focused()).toBe("transcript/viewport");
     app.press("tab");
     expect(app.focused()).toBe("t3-tool-cards/content");

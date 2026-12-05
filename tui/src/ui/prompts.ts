@@ -1,14 +1,16 @@
 import {
-  CheckboxGroup,
+  createListNavigation,
   definePrimitive,
   drawBox,
   type Frame,
   Input,
+  type Key,
   Listbox,
   paint,
   type PrimitiveContext,
   type Rect,
   type RootProps,
+  scrollIntoView,
   text,
   truncate,
   widthOf,
@@ -162,6 +164,139 @@ const ApprovalPrompt = definePrimitive({
   },
 });
 
+interface MultiSelectChoicesProps extends RootProps {
+  inputId: string;
+  items: readonly { readonly value: string; readonly label: string }[];
+  styles: T3Styles;
+  onSubmit(values: readonly string[]): void;
+}
+
+const MultiSelectChoices = definePrimitive({
+  name: "t3-multi-select-choices",
+  state: (_context: PrimitiveContext<MultiSelectChoicesProps>) => ({
+    inputId: "",
+    highlighted: "",
+    selected: [] as readonly string[],
+    offset: 0,
+  }),
+  api: (context, state) => {
+    const navigation = createListNavigation({ loop: true });
+    function syncInput() {
+      const inputId = context.props().inputId;
+      if (state.inputId === inputId) return;
+      state.inputId = inputId;
+      state.highlighted = "";
+      state.selected = [];
+      state.offset = 0;
+    }
+    function items() {
+      syncInput();
+      return context.props().items;
+    }
+    function values() {
+      return items().map((item) => item.value);
+    }
+    function current() {
+      const all = values();
+      return all.includes(state.highlighted) ? state.highlighted : (all[0] ?? "");
+    }
+    function toggle(value: string) {
+      if (!value) return;
+      syncInput();
+      state.selected = state.selected.includes(value)
+        ? state.selected.filter((candidate) => candidate !== value)
+        : items()
+            .map((item) => item.value)
+            .filter((candidate) => candidate === value || state.selected.includes(candidate));
+      context.redraw();
+    }
+    function submit() {
+      syncInput();
+      context.props().onSubmit(state.selected);
+      return true;
+    }
+    function navigate(key: Key) {
+      const all = values();
+      if (!all.length) return false;
+      const at = current();
+      const moved = navigation.move(all, at, key);
+      if (moved !== null) {
+        state.highlighted = moved;
+        context.redraw();
+        return true;
+      }
+      if (key.name === "char" && !key.ctrl && !key.alt && key.alone) {
+        const digit = Number(key.text);
+        if (Number.isInteger(digit) && digit >= 1 && digit <= Math.min(9, all.length)) {
+          state.highlighted = all[digit - 1] ?? at;
+          toggle(state.highlighted);
+          return true;
+        }
+      }
+      const space = (key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt;
+      if (space && key.alone) {
+        toggle(at);
+        return true;
+      }
+      if (key.name === "enter" && !key.ctrl && !key.alt && !key.shift && key.alone) {
+        submit();
+        return true;
+      }
+      return false;
+    }
+    return {
+      items,
+      current,
+      selected: () => state.selected,
+      checked: (value: string) => state.selected.includes(value),
+      toggle,
+      submit,
+      navigate,
+    };
+  },
+  slots: (slot, Root) => {
+    const Content = slot("content", {
+      focusable: true,
+      keys: (key, content) => content.api.navigate(key),
+      mouse: (key, content) => {
+        const mouse = key.mouse;
+        if (mouse?.action !== "press" || mouse.button !== "left") return false;
+        const index = content.state.offset + mouse.y - content.rect.y;
+        const item = content.api.items()[index];
+        if (!item) return false;
+        content.state.highlighted = item.value;
+        content.api.toggle(item.value);
+        return true;
+      },
+      draw: (content) => {
+        const items = content.api.items();
+        const at = content.api.current();
+        const index = Math.max(0, items.findIndex((item) => item.value === at));
+        const { x, y, columns, rows } = content.rect;
+        const offset = scrollIntoView(content.state.offset, index, rows, items.length);
+        content.state.offset = offset;
+        for (let row = 0; row < rows && offset + row < items.length; row++) {
+          const item = items[offset + row];
+          if (!item) continue;
+          const checked = content.api.checked(item.value);
+          const highlighted = item.value === at && content.focused;
+          const rowRect = { x, y: y + row, columns, rows: 1 };
+          if (highlighted) paint(content.frame, rowRect, content.props.styles.selected);
+          const rowStyle = highlighted ? content.props.styles.selected : content.props.styles.text;
+          const markStyle = highlighted
+            ? content.props.styles.selected
+            : checked
+              ? content.props.styles.inputPrompt
+              : content.props.styles.muted;
+          text(content.frame, x, y + row, checked ? "[x]" : "[ ]", markStyle, rowRect);
+          text(content.frame, x + 4, y + row, truncate(item.label, Math.max(0, columns - 4)), rowStyle, rowRect);
+        }
+      },
+    });
+    return { Root, Content };
+  },
+});
+
 export function approvalPromptRows(approval: PendingApprovalItem): number {
   let rows = 4;
   if (approval.description) rows += Math.min(1, approval.description.length > 0 ? 1 : 0);
@@ -230,15 +365,17 @@ export function renderUserInputPrompt(
       label: `${index + 1} ${choice.label}${choice.description ? ` — ${choice.description}` : ""}`,
     }));
     if (input.multiSelect) {
-      CheckboxGroup.Root(
+      MultiSelectChoices.Root(
         frame,
         {
           id: "t3-user-input-choices",
           label: "User input choices",
+          inputId: input.id,
           items,
+          styles,
           onSubmit: (values) => actions.respondUserInput(input.id, values.join(",")),
         },
-        (group) => CheckboxGroup.Content(group, control),
+        (group) => MultiSelectChoices.Content(group, control),
       );
     } else {
       Listbox.Root(
