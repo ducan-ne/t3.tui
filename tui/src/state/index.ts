@@ -1,5 +1,11 @@
 import { AtomRegistry } from "effect/reactivity";
-import type { TuiAppActions, TuiAppState } from "../ui/types.ts";
+import type {
+  ComposerInteractionMode,
+  ComposerRuntimeMode,
+  TuiAppActions,
+  TuiAppState,
+  WorkspaceViewKind,
+} from "../ui/types.ts";
 
 export interface TuiStore {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -18,21 +24,34 @@ export function createInitialAppState(): TuiAppState {
     threads: [],
     activeProjectId: null,
     activeThreadId: null,
+    activeView: "threads",
     messages: [],
+    feedEntries: [],
+    checkpoints: [],
+    activeRunActive: false,
+    canStopRun: false,
+    hasEarlierHistory: false,
+    workspaceFiles: [],
     pendingApproval: null,
     pendingUserInput: null,
     diffFiles: [],
     settings: {
       availableModels: [],
+      providerModels: [],
       themeName: "default",
       diffLayout: "unified",
       autoSyncEnabled: true,
     },
+    composerControls: {
+      runtimeMode: "sandbox",
+      interactionMode: "default",
+    },
     sidebarVisible: true,
     diffDrawerVisible: false,
+    terminalDrawerVisible: false,
     modal: { kind: "none" },
     composerDraft: "",
-    statusHint: "Ctrl+K command palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+C quit",
+    statusHint: "Ctrl+K palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+J term · Alt+←/→ resize · Ctrl+C quit",
   };
 }
 
@@ -57,10 +76,10 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
       setState((prev) => ({ ...prev, activeProjectId: projectId }));
     },
     selectThread(threadId) {
-      setState((prev) => ({ ...prev, activeThreadId: threadId }));
+      setState((prev) => ({ ...prev, activeThreadId: threadId, activeView: "threads" }));
     },
     createThread() {
-      // Wired to T3 client-runtime thread creation in Track 1
+      // Live thread creation is backed by `@t3tools/client-runtime` in `createLiveTuiStore`.
     },
     submitComposer(text) {
       const trimmed = text.trim();
@@ -115,8 +134,114 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
       setState((prev) => ({ ...prev, settings: { ...prev.settings, diffLayout: layout } }));
     },
     selectModel(model) {
-      setState((prev) => ({ ...prev, settings: { ...prev.settings, defaultModel: model } }));
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, defaultModel: model },
+        composerControls: {
+          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          interactionMode: prev.composerControls?.interactionMode ?? "default",
+          ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
+          ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
+          model,
+        },
+      }));
     },
+    selectProviderModel(provider: string, model: string) {
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, defaultProvider: provider, defaultModel: model },
+        composerControls: {
+          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          interactionMode: prev.composerControls?.interactionMode ?? "default",
+          ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
+          provider,
+          model,
+        },
+      }));
+    },
+    resizeSidebar(columns: number) {
+      setState((prev) => ({ ...prev, sidebarWidth: Math.max(18, Math.min(56, Math.round(columns))) }));
+    },
+    resizeDiffDrawer(columns: number) {
+      setState((prev) => ({ ...prev, diffDrawerWidth: Math.max(32, Math.min(120, Math.round(columns))) }));
+    },
+    toggleTerminalDrawer() {
+      setState((prev) => ({ ...prev, terminalDrawerVisible: !prev.terminalDrawerVisible }));
+    },
+    setActiveView(view: WorkspaceViewKind) {
+      setState((prev) => ({ ...prev, activeView: view }));
+    },
+    stopActiveRun() {
+      setState((prev) => ({ ...prev, activeRunActive: false, canStopRun: false }));
+    },
+    loadEarlierHistory() {},
+    pinThread(threadId: string, pinned: boolean) {
+      setState((prev) => ({
+        ...prev,
+        threads: prev.threads.map((thread) => (thread.id === threadId ? { ...thread, pinned } : thread)),
+      }));
+    },
+    archiveThread(threadId: string, archived: boolean) {
+      setState((prev) => ({
+        ...prev,
+        threads: prev.threads.map((thread) => (thread.id === threadId ? { ...thread, archived } : thread)),
+      }));
+    },
+    settleThread(threadId: string, settled: boolean) {
+      setState((prev) => ({
+        ...prev,
+        threads: prev.threads.map((thread) =>
+          thread.id === threadId
+            ? { ...thread, status: settled ? "settled" : "idle" }
+            : thread,
+        ),
+      }));
+    },
+    deleteThread(threadId: string) {
+      setState((prev) => ({
+        ...prev,
+        threads: prev.threads.filter((thread) => thread.id !== threadId),
+        activeThreadId: prev.activeThreadId === threadId ? null : prev.activeThreadId,
+      }));
+    },
+    regenerateThreadTitle() {},
+    setInteractionMode(interactionMode: ComposerInteractionMode) {
+      setState((prev) => ({
+        ...prev,
+        composerControls: {
+          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
+          ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),
+          ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
+          interactionMode,
+        },
+      }));
+    },
+    setRuntimeMode(runtimeMode: ComposerRuntimeMode) {
+      setState((prev) => ({
+        ...prev,
+        composerControls: {
+          interactionMode: prev.composerControls?.interactionMode ?? "default",
+          ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
+          ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),
+          ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
+          runtimeMode,
+        },
+      }));
+    },
+    setEffort(effort: string) {
+      setState((prev) => ({
+        ...prev,
+        composerControls: {
+          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          interactionMode: prev.composerControls?.interactionMode ?? "default",
+          ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
+          ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),
+          effort,
+        },
+      }));
+    },
+    searchWorkspaceFiles() {},
     reconnect() {
       setState((prev) => ({ ...prev, connection: { ...prev.connection, phase: "connecting" } }));
     },

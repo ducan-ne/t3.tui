@@ -107,6 +107,18 @@ bun run t3:remote local
 | `@t3tools/client-runtime/state/composer-dispatch` | `tui/src/t3-bridge/state.ts` | Composer message dispatch |
 | `@t3tools/client-runtime/state/terminal` | `tui/src/t3-bridge/state.ts` | Embedded terminal session streams |
 | `@t3tools/client-runtime/state/git` | `tui/src/t3-bridge/state.ts` | Git status / diff state |
+| `@t3tools/client-runtime/state/orchestration` | `tui/src/t3-bridge/state.ts` | Full thread diff, turn diff, search, command output, force stop |
+| `@t3tools/client-runtime/state/vcs` | `tui/src/t3-bridge/state.ts` | VCS branches, refs, status subscriptions |
+| `@t3tools/client-runtime/state/thread-checkpoints` | `tui/src/t3-bridge/state.ts` | Per-turn checkpoint summaries & changed file totals |
+| `@t3tools/client-runtime/state/thread-workflows` | `tui/src/t3-bridge/state.ts` | Active run & queued run workflow state |
+| `@t3tools/client-runtime/state/thread-execution` | `tui/src/t3-bridge/state.ts` | Run stop presentation & usage limit notices |
+| `@t3tools/client-runtime/state/thread-subagents` | `tui/src/t3-bridge/state.ts` | Subagent turn activity tracking |
+| `@t3tools/client-runtime/state/pull-requests` | `tui/src/t3-bridge/state.ts` | Pull request lists, checks, diffs, actions |
+| `@t3tools/client-runtime/state/issues` | `tui/src/t3-bridge/state.ts` | Issue tracker lists & details |
+| `@t3tools/client-runtime/state/usage` | `tui/src/t3-bridge/state.ts` | Token & cost usage summaries |
+| `@t3tools/client-runtime/state/project-grouping` | `tui/src/t3-bridge/state.ts` | Project grouping rules |
+| `@t3tools/client-runtime/state/provider-instance-display` | `tui/src/t3-bridge/state.ts` | Provider display metadata |
+| `@t3tools/client-runtime/diff-file-order` | `tui/src/t3-bridge/workLog.ts` | Canonical diff file ordering |
 | `@t3tools/client-runtime/work-log/thread-feed` | `tui/src/t3-bridge/workLog.ts` | Thread timeline feed construction |
 | `@t3tools/client-runtime/work-log/tool-presentation` | `tui/src/t3-bridge/workLog.ts` | Tool activity grouping & labels |
 | `@t3tools/client-runtime/work-log/presentation` | `tui/src/t3-bridge/workLog.ts` | Work-log formatting & failure indicators |

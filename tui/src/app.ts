@@ -179,14 +179,30 @@ function buildComposerSuggestions(state: TuiAppState): readonly T3ComposerAutoco
   }
 
   if (trigger.kind === "path") {
-    return state.diffFiles
-      .filter((file) => query.length === 0 || file.path.toLowerCase().includes(query))
-      .map((file) => ({
+    const seen = new Set<string>();
+    const results: T3ComposerAutocompleteSuggestion[] = [];
+    for (const file of state.diffFiles) {
+      if (query.length > 0 && !file.path.toLowerCase().includes(query)) continue;
+      seen.add(file.path);
+      results.push({
         value: file.path,
         label: `@${file.path}`,
         replacement: `@${file.path} `,
         description: `+${file.additions} -${file.deletions}`,
-      }));
+      });
+    }
+    for (const filePath of state.workspaceFiles ?? []) {
+      if (seen.has(filePath)) continue;
+      if (query.length > 0 && !filePath.toLowerCase().includes(query)) continue;
+      seen.add(filePath);
+      results.push({
+        value: filePath,
+        label: `@${filePath}`,
+        replacement: `@${filePath} `,
+        description: "workspace",
+      });
+    }
+    return results.slice(0, 20);
   }
 
   if (trigger.kind === "pull-request") {
@@ -439,6 +455,24 @@ export function createGlobalKeyHandler(
     }
     if (key.ctrl && key.name === "char" && key.text === "r") {
       actions.reconnect();
+      return true;
+    }
+    if (key.ctrl && key.name === "char" && key.text === "j") {
+      actions.toggleTerminalDrawer?.();
+      return true;
+    }
+    if (key.ctrl && key.name === "char" && key.text === ".") {
+      actions.stopActiveRun?.();
+      return true;
+    }
+    if (key.alt && !key.ctrl && !key.shift && (key.name === "left" || key.name === "right")) {
+      const current = state.sidebarWidth ?? 28;
+      actions.resizeSidebar?.(current + (key.name === "right" ? 3 : -3));
+      return true;
+    }
+    if (key.alt && key.shift && !key.ctrl && (key.name === "left" || key.name === "right")) {
+      const current = state.diffDrawerWidth ?? 48;
+      actions.resizeDiffDrawer?.(current + (key.name === "left" ? 4 : -4));
       return true;
     }
     if (key.ctrl && key.name === "char" && key.text === "n" && state.activeProjectId) {

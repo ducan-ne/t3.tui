@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,15 +23,21 @@ import {
 } from "../t3-bridge/index.ts";
 import type {
   ActiveModal,
+  ComposerInteractionMode,
+  ComposerRuntimeMode,
   ConnectionPhase,
+  DiffFileEntry,
   PendingApprovalItem,
   PendingUserInputItem,
+  ProviderModelOption,
   ThreadActivityStatus,
   ThreadFeedMessage,
   ThreadSummary,
   TuiAppActions,
   TuiAppState,
+  WorkspaceViewKind,
 } from "../ui/types.ts";
+import { parsePatch } from "../diff/parser.ts";
 import { makeNodeConnectionPlatformLayer } from "../platform/connectivity.ts";
 import { discoverLocalT3Server, type DiscoverLocalT3ServerOptions } from "../platform/discovery.ts";
 import { loadClientSettings, watchClientSettings } from "../platform/clientSettings.ts";
@@ -126,13 +134,85 @@ function toTuiConnectionPhase(
   return hasEnvironment ? "connecting" : "discovering";
 }
 
-function statusOfThread(
-  thread: T3State.ThreadStatusState.ThreadListRowStatusInput & {
-    readonly settledAt?: unknown;
-  },
+interface PersistedLayoutPrefs {
+  readonly sidebarWidth?: number;
+  readonly diffDrawerWidth?: number;
+}
+
+function loadLayoutPrefs(path: string): PersistedLayoutPrefs {
+  try {
+    if (!existsSync(path)) return {};
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<PersistedLayoutPrefs>;
+    return {
+      ...(typeof parsed.sidebarWidth === "number" && Number.isFinite(parsed.sidebarWidth)
+        ? { sidebarWidth: parsed.sidebarWidth }
+        : {}),
+      ...(typeof parsed.diffDrawerWidth === "number" && Number.isFinite(parsed.diffDrawerWidth)
+        ? { diffDrawerWidth: parsed.diffDrawerWidth }
+        : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function saveLayoutPrefs(path: string, prefs: PersistedLayoutPrefs): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(prefs, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // Best-effort permission tightening
+    }
+    renameSync(tmp, path);
+  } catch {
+    // Non-fatal: layout persists in-memory even if disk write fails
+  }
+}
+
+function splitRawUnifiedDiffByFile(rawDiff: string): readonly DiffFileEntry[] {
+  const trimmed = rawDiff.trim();
+  if (trimmed.length === 0) return [];
+  const rawChunks = rawDiff
+    .split(/(?=^diff --git )/m)
+    .map((chunk) => chunk.trimEnd())
+    .filter((chunk) => chunk.trim().length > 0);
+  const parsedFiles = parsePatch(rawDiff);
+  if (parsedFiles.length === 0) return [];
+  return parsedFiles.map((file, index) => ({
+    path: file.path,
+    ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
+    additions: file.additions,
+    deletions: file.deletions,
+    patch: rawChunks[index] ?? rawDiff,
+  }));
+}
+
+function extractCheckpointDiffFiles(
+  fullDiffText: string | null,
+  checkpoints: readonly T3State.ThreadCheckpointsState.ThreadCheckpointSummary[],
+): readonly DiffFileEntry[] {
+  if (fullDiffText !== null && fullDiffText.trim().length > 0) {
+    const parsed = splitRawUnifiedDiffByFile(fullDiffText);
+    if (parsed.length > 0) return parsed;
+  }
+  const latest = checkpoints.at(-1);
+  if (!latest || latest.files.length === 0) return [];
+  return latest.files.map((file) => ({
+    path: file.path,
+    additions: file.additions,
+    deletions: file.deletions,
+    patch: "",
+  }));
+}
+
+function statusFromListStatus(
+  listStatus: T3State.ThreadStatusState.ThreadListStatus,
+  settledAt: unknown,
 ): ThreadActivityStatus {
-  const status = T3State.ThreadStatusState.resolveThreadListRowStatus(thread);
-  switch (status) {
+  switch (listStatus) {
     case "approval":
       return "waiting_approval";
     case "input":
@@ -146,7 +226,7 @@ function statusOfThread(
     case "waiting":
       return "working";
     default:
-      return thread.settledAt != null ? "settled" : "idle";
+      return settledAt != null ? "settled" : "idle";
   }
 }
 
@@ -342,20 +422,37 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     shell.statusAtom,
     shell.commandHistoryAtom,
   );
+  const orchestration = T3State.OrchestrationState.createOrchestrationEnvironmentAtoms(runtime, {
+    shellState: shell.stateValueAtom,
+  });
+  const filesystem = T3State.FilesystemState.createFilesystemEnvironmentAtoms(runtime);
 
   const toTuiDiffLayout = (layout: string): "unified" | "split" =>
     layout === "split" ? "split" : "unified";
+  const layoutPrefsPath = join(storagePaths.rootDir, "layout.json");
+  const initialLayoutPrefs = loadLayoutPrefs(layoutPrefsPath);
   const initial = createInitialAppState();
   const initialClientSettings = loadClientSettings(effectiveEnv).settings;
   const uiAtom = Atom.make({
     activeProjectId: null as string | null,
     activeThreadId: null as string | null,
+    activeView: "threads" as WorkspaceViewKind,
     composerDraft: "",
     sidebarVisible: initial.sidebarVisible,
+    sidebarWidth: initialLayoutPrefs.sidebarWidth as number | undefined,
     diffDrawerVisible: initial.diffDrawerVisible,
+    diffDrawerWidth: initialLayoutPrefs.diffDrawerWidth as number | undefined,
+    terminalDrawerVisible: false,
+    terminalHeightRows: undefined as number | undefined,
     modal: initial.modal as ActiveModal,
     diffLayout: toTuiDiffLayout(initialClientSettings.diffLayout),
+    selectedProvider: undefined as string | undefined,
     selectedModel: undefined as string | undefined,
+    selectedEffort: undefined as string | undefined,
+    runtimeMode: "sandbox" as ComposerRuntimeMode,
+    interactionMode: "default" as ComposerInteractionMode,
+    workspaceBrowseQuery: "",
+    clientSettings: initialClientSettings,
     toolCollapse: new Map<string, boolean>(),
   }).pipe(Atom.keepAlive);
   const feedCache = T3WorkLog.ThreadFeed.createThreadFeedCache();
@@ -364,9 +461,11 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       ? () => undefined
       : watchClientSettings((result) => {
           const nextLayout = toTuiDiffLayout(result.settings.diffLayout);
-          registry.update(uiAtom, (ui) =>
-            ui.diffLayout === nextLayout ? ui : { ...ui, diffLayout: nextLayout },
-          );
+          registry.update(uiAtom, (ui) => ({
+            ...ui,
+            diffLayout: nextLayout,
+            clientSettings: result.settings,
+          }));
         }, effectiveEnv);
 
   const projectionAtom = Atom.make((get): TuiAppState => {
@@ -393,19 +492,35 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       environmentId: project.environmentId,
       threadIds: [] as readonly string[],
     }));
-    const threadSummaries: ThreadSummary[] = threadRows.map((thread) => ({
-      id: thread.id,
-      projectId: thread.projectId,
-      environmentId: thread.environmentId,
-      title: thread.title,
-      ...(thread.branch == null ? {} : { branch: thread.branch }),
-      ...(thread.modelSelection?.model === undefined
-        ? {}
-        : { modelLabel: String(thread.modelSelection.model) }),
-      status: statusOfThread(thread),
-      updatedAt: typeof thread.updatedAt === "string" ? thread.updatedAt : new Date().toISOString(),
-      unreadCount: 0,
-    }));
+    const threadSummaries: ThreadSummary[] = threadRows.map((thread) => {
+      const listStatus = T3State.ThreadStatusState.resolveThreadListRowStatus(thread);
+      const unseenCompletion = T3State.ThreadStatusState.hasUnseenCompletion(thread);
+      const rawProvider = (thread.modelSelection as { readonly provider?: string } | null | undefined)?.provider;
+      const rawPinnedAt = (thread as { readonly pinnedAt?: unknown }).pinnedAt;
+      const rawArchivedAt = (thread as { readonly archivedAt?: unknown }).archivedAt;
+      const rawSnoozedUntil = (thread as { readonly snoozedUntil?: string | null }).snoozedUntil;
+      const rawWorktreePath = (thread as { readonly worktreePath?: string | null }).worktreePath;
+      return {
+        id: thread.id,
+        projectId: thread.projectId,
+        environmentId: thread.environmentId,
+        title: thread.title,
+        ...(thread.branch == null ? {} : { branch: thread.branch }),
+        ...(rawWorktreePath == null ? {} : { worktreePath: rawWorktreePath }),
+        ...(rawProvider === undefined ? {} : { provider: String(rawProvider) }),
+        ...(thread.modelSelection?.model === undefined
+          ? {}
+          : { modelLabel: String(thread.modelSelection.model) }),
+        status: statusFromListStatus(listStatus, thread.settledAt),
+        listStatus,
+        ...(rawPinnedAt != null ? { pinned: true } : {}),
+        ...(rawArchivedAt != null ? { archived: true } : {}),
+        ...(rawSnoozedUntil !== undefined ? { snoozedUntil: rawSnoozedUntil } : {}),
+        ...(unseenCompletion ? { unseenCompletion: true } : {}),
+        updatedAt: typeof thread.updatedAt === "string" ? thread.updatedAt : new Date().toISOString(),
+        unreadCount: unseenCompletion ? 1 : 0,
+      };
+    });
     const projectsWithThreads = projectSummaries.map((project) => ({
       ...project,
       threadIds: threadSummaries
@@ -423,6 +538,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     const activeThreadSummary = selectedSummary ?? threadsInProject[0] ?? threadSummaries[0];
 
     let messages: readonly ThreadFeedMessage[] = [];
+    let feedEntries: readonly T3WorkLog.ThreadFeed.ThreadFeedEntry[] = [];
+    let checkpoints: readonly T3State.ThreadCheckpointsState.ThreadCheckpointSummary[] = [];
+    let diffFiles: readonly DiffFileEntry[] = [];
+    let activeRunActive = false;
+    let canStopRun = false;
+    let hasEarlierHistory = false;
     let pendingApproval: PendingApprovalItem | null = null;
     let pendingUserInput: PendingUserInputItem | null = null;
     if (activeThreadSummary !== undefined) {
@@ -431,7 +552,54 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         threadId: activeThreadSummary.id as ThreadId,
       };
       const visibleTurnItems = get(threadDetails.visibleTurnItemsAtom(ref));
-      messages = feedMessages(T3WorkLog.ThreadFeed.buildThreadFeed(visibleTurnItems, { cache: feedCache }));
+      feedEntries = T3WorkLog.ThreadFeed.buildThreadFeed(visibleTurnItems, { cache: feedCache });
+      messages = feedMessages(feedEntries).map((message) =>
+        message.tools
+          ? {
+              ...message,
+              tools: message.tools.map((tool) => {
+                const toggled = ui.toolCollapse.get(tool.id);
+                return toggled === undefined ? tool : { ...tool, collapsed: !toggled };
+              }),
+            }
+          : message,
+      );
+      checkpoints = get(threadDetails.checkpointSummariesAtom(ref));
+      const latestTurnCount = checkpoints.at(-1)?.checkpointTurnCount ?? 0;
+      let fullDiffText: string | null = null;
+      if (latestTurnCount > 0) {
+        const diffResult = AsyncResult.getOrElse(
+          get(
+            orchestration.fullThreadDiff({
+              environmentId: ref.environmentId,
+              input: {
+                threadId: ref.threadId,
+                toTurnCount: latestTurnCount,
+                ignoreWhitespace: false,
+              },
+            }),
+          ),
+          () => null,
+        );
+        if (diffResult !== null) {
+          const repoDiffs = (diffResult.repositories ?? [])
+            .map((repo) => repo.diff)
+            .filter((patch) => patch.trim().length > 0);
+          const combined = [diffResult.diff, ...repoDiffs]
+            .filter((patch) => patch.trim().length > 0)
+            .join("\n");
+          fullDiffText = combined.length > 0 ? combined : null;
+        }
+      }
+      diffFiles = extractCheckpointDiffFiles(fullDiffText, checkpoints);
+
+      const queueWorkflow = get(threadDetails.queueWorkflowAtom(ref));
+      const runStop = get(threadDetails.runStopAtom(ref));
+      activeRunActive = queueWorkflow?.activeRun != null || activeThreadSummary.status === "working";
+      canStopRun = activeRunActive && runStop?.state !== "stopping";
+      const history = get(threadDetails.historyAtom(ref));
+      hasEarlierHistory = Boolean((history as { readonly hasEarlier?: boolean } | null)?.hasEarlier);
+
       const pending = get(threadDetails.pendingRequestsAtom(ref)) as {
         readonly approval?: unknown;
         readonly userInput?: unknown;
@@ -454,11 +622,41 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       });
     }
 
+    const activeProject = projectsWithThreads.find((project) => project.id === activeProjectId);
+    let workspaceFiles: readonly string[] = [];
+    if (firstEnvironmentId !== undefined && activeProject?.workspaceRoot) {
+      const browseResult = AsyncResult.getOrElse(
+        get(
+          filesystem.browse({
+            environmentId: activeProject.environmentId as EnvironmentId,
+            input: {
+              partialPath: ui.workspaceBrowseQuery.trim() || ".",
+              cwd: activeProject.workspaceRoot,
+            } as never,
+          }),
+        ),
+        () => null,
+      );
+      if (browseResult && Array.isArray(browseResult.entries)) {
+        workspaceFiles = browseResult.entries.slice(0, 64).map((entry) => entry.name);
+      }
+    }
+
     const shellError = shellState === null ? undefined : errorText(Option.getOrNull(shellState.error));
     const connectionError = errorText(connectionState.lastFailure) ?? shellError;
-    const availableModels = (serverConfig?.providers ?? []).flatMap((provider) =>
-      (provider.models ?? []).map((model) => model.slug),
+    const providerModels: ProviderModelOption[] = (serverConfig?.providers ?? []).flatMap((provider) =>
+      (provider.models ?? []).map((model) => ({
+        provider: String((provider as { readonly provider?: string }).provider ?? "default"),
+        providerLabel: String(
+          (provider as { readonly label?: string; readonly provider?: string }).label ??
+            (provider as { readonly provider?: string }).provider ??
+            "Provider",
+        ),
+        model: model.slug,
+        label: String((model as { readonly name?: string }).name ?? model.slug),
+      })),
     );
+    const availableModels = providerModels.map((entry) => entry.model);
     const phase = toTuiConnectionPhase(
       connectionState.phase,
       connectionState.stage,
@@ -480,10 +678,17 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       threads: threadSummaries,
       activeProjectId,
       activeThreadId: activeThreadSummary?.id ?? null,
+      activeView: ui.activeView,
       messages,
+      feedEntries,
+      checkpoints,
+      activeRunActive,
+      canStopRun,
+      hasEarlierHistory,
+      workspaceFiles,
       pendingApproval,
       pendingUserInput,
-      diffFiles: [],
+      diffFiles,
       settings: {
         ...(serverOrigin === undefined ? {} : { serverOrigin }),
         ...(firstEnvironmentId === undefined || serverConfig === null
@@ -491,14 +696,29 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           : {
               environmentName: serverConfig.environment.label,
             }),
+        ...(ui.selectedProvider === undefined ? {} : { defaultProvider: ui.selectedProvider }),
         ...(ui.selectedModel === undefined ? {} : { defaultModel: ui.selectedModel }),
         availableModels,
+        providerModels,
         themeName: "default",
         diffLayout: ui.diffLayout,
         autoSyncEnabled: true,
       },
+      serverConfig,
+      clientSettings: ui.clientSettings,
+      composerControls: {
+        ...(ui.selectedProvider === undefined ? {} : { provider: ui.selectedProvider }),
+        ...(ui.selectedModel === undefined ? {} : { model: ui.selectedModel }),
+        ...(ui.selectedEffort === undefined ? {} : { effort: ui.selectedEffort }),
+        runtimeMode: ui.runtimeMode,
+        interactionMode: ui.interactionMode,
+      },
       sidebarVisible: ui.sidebarVisible,
+      ...(ui.sidebarWidth === undefined ? {} : { sidebarWidth: ui.sidebarWidth }),
       diffDrawerVisible: ui.diffDrawerVisible,
+      ...(ui.diffDrawerWidth === undefined ? {} : { diffDrawerWidth: ui.diffDrawerWidth }),
+      terminalDrawerVisible: ui.terminalDrawerVisible,
+      ...(ui.terminalHeightRows === undefined ? {} : { terminalHeightRows: ui.terminalHeightRows }),
       modal: ui.modal,
       composerDraft: ui.composerDraft,
       statusHint: initial.statusHint,
@@ -523,12 +743,23 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   type UiState = {
     readonly activeProjectId: string | null;
     readonly activeThreadId: string | null;
+    readonly activeView: WorkspaceViewKind;
     readonly composerDraft: string;
     readonly sidebarVisible: boolean;
+    readonly sidebarWidth: number | undefined;
     readonly diffDrawerVisible: boolean;
+    readonly diffDrawerWidth: number | undefined;
+    readonly terminalDrawerVisible: boolean;
+    readonly terminalHeightRows: number | undefined;
     readonly modal: ActiveModal;
     readonly diffLayout: "unified" | "split";
+    readonly selectedProvider: string | undefined;
     readonly selectedModel: string | undefined;
+    readonly selectedEffort: string | undefined;
+    readonly runtimeMode: ComposerRuntimeMode;
+    readonly interactionMode: ComposerInteractionMode;
+    readonly workspaceBrowseQuery: string;
+    readonly clientSettings: typeof initialClientSettings;
     readonly toolCollapse: Map<string, boolean>;
   };
   const updateUi = (updater: (ui: UiState) => UiState) => {
@@ -584,6 +815,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const trimmed = text.trim();
       const { thread } = activeRefs();
       if (trimmed.length === 0 || thread === undefined) return;
+      const currentUi = registry.get(uiAtom);
       updateUi((ui) => ({ ...ui, composerDraft: "" }));
       const target = commandTarget({
         threadId: thread.id as ThreadId,
@@ -593,8 +825,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           text: trimmed,
           attachments: [],
         },
-        runtimeMode: "sandbox",
-        interactionMode: "default",
+        runtimeMode: currentUi.runtimeMode,
+        interactionMode: currentUi.interactionMode,
       });
       voidCommand(commands.startTurn as never, target);
     },
@@ -641,14 +873,122 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       updateUi((ui) => ({ ...ui, diffLayout: layout }));
     },
     selectModel(model) {
-      updateUi((ui) => ({ ...ui, selectedModel: model }));
+      const matched = state.settings.providerModels?.find((entry) => entry.model === model);
+      const provider = matched?.provider;
+      updateUi((ui) => ({
+        ...ui,
+        selectedModel: model,
+        ...(provider === undefined ? {} : { selectedProvider: provider }),
+      }));
       const { thread } = activeRefs();
       if (thread === undefined) return;
       const target = commandTarget({
         threadId: thread.id as ThreadId,
-        modelSelection: { kind: "custom", model },
+        modelSelection: provider
+          ? { kind: "custom", provider, model }
+          : { kind: "custom", model },
       });
       voidCommand(commands.setModelSelection as never, target);
+    },
+    selectProviderModel(provider, model) {
+      updateUi((ui) => ({ ...ui, selectedProvider: provider, selectedModel: model }));
+      const { thread } = activeRefs();
+      if (thread === undefined) return;
+      const target = commandTarget({
+        threadId: thread.id as ThreadId,
+        modelSelection: { kind: "custom", provider, model },
+      });
+      voidCommand(commands.setModelSelection as never, target);
+    },
+    resizeSidebar(columns) {
+      const clamped = Math.max(18, Math.min(56, Math.round(columns)));
+      updateUi((ui) => {
+        saveLayoutPrefs(layoutPrefsPath, {
+          sidebarWidth: clamped,
+          ...(ui.diffDrawerWidth === undefined ? {} : { diffDrawerWidth: ui.diffDrawerWidth }),
+        });
+        return { ...ui, sidebarWidth: clamped };
+      });
+    },
+    resizeDiffDrawer(columns) {
+      const clamped = Math.max(32, Math.min(120, Math.round(columns)));
+      updateUi((ui) => {
+        saveLayoutPrefs(layoutPrefsPath, {
+          ...(ui.sidebarWidth === undefined ? {} : { sidebarWidth: ui.sidebarWidth }),
+          diffDrawerWidth: clamped,
+        });
+        return { ...ui, diffDrawerWidth: clamped };
+      });
+    },
+    toggleTerminalDrawer() {
+      updateUi((ui) => ({ ...ui, terminalDrawerVisible: !ui.terminalDrawerVisible }));
+    },
+    setActiveView(activeView) {
+      updateUi((ui) => ({ ...ui, activeView }));
+    },
+    stopActiveRun() {
+      const { thread } = activeRefs();
+      if (thread === undefined) return;
+      const target = commandTarget({ threadId: thread.id as ThreadId });
+      voidCommand(commands.interruptTurn as never, target);
+    },
+    loadEarlierHistory() {
+      const { thread } = activeRefs();
+      if (thread === undefined) return;
+      const target = commandTarget({ threadId: thread.id as ThreadId });
+      voidCommand(commands.loadEarlierHistory as never, target);
+    },
+    pinThread(threadId, pinned) {
+      const targetThread = state.threads.find((candidate) => candidate.id === threadId);
+      if (!targetThread) return;
+      voidCommand((pinned ? commands.pin : commands.unpin) as never, {
+        environmentId: targetThread.environmentId as EnvironmentId,
+        input: { threadId: targetThread.id as ThreadId },
+      });
+    },
+    archiveThread(threadId, archived) {
+      const targetThread = state.threads.find((candidate) => candidate.id === threadId);
+      if (!targetThread) return;
+      voidCommand((archived ? commands.archive : commands.unarchive) as never, {
+        environmentId: targetThread.environmentId as EnvironmentId,
+        input: { threadId: targetThread.id as ThreadId },
+      });
+    },
+    settleThread(threadId, settled) {
+      const targetThread = state.threads.find((candidate) => candidate.id === threadId);
+      if (!targetThread) return;
+      voidCommand((settled ? commands.settle : commands.unsettle) as never, {
+        environmentId: targetThread.environmentId as EnvironmentId,
+        input: { threadId: targetThread.id as ThreadId },
+      });
+    },
+    deleteThread(threadId) {
+      const targetThread = state.threads.find((candidate) => candidate.id === threadId);
+      if (!targetThread) return;
+      voidCommand(commands.delete as never, {
+        environmentId: targetThread.environmentId as EnvironmentId,
+        input: { threadId: targetThread.id as ThreadId },
+      });
+    },
+    regenerateThreadTitle(threadId) {
+      const targetThread = state.threads.find((candidate) => candidate.id === threadId);
+      if (!targetThread) return;
+      voidCommand(commands.regenerateTitle as never, {
+        environmentId: targetThread.environmentId as EnvironmentId,
+        input: { threadId: targetThread.id as ThreadId },
+      });
+    },
+    setInteractionMode(interactionMode) {
+      updateUi((ui) => ({ ...ui, interactionMode }));
+    },
+    setRuntimeMode(runtimeMode) {
+      updateUi((ui) => ({ ...ui, runtimeMode }));
+    },
+    setEffort(selectedEffort) {
+      updateUi((ui) => ({ ...ui, selectedEffort }));
+    },
+    searchWorkspaceFiles(workspaceBrowseQuery) {
+      updateUi((ui) => ({ ...ui, workspaceBrowseQuery }));
     },
     reconnect() {
       const first = state.projects[0]?.environmentId ?? state.threads[0]?.environmentId;

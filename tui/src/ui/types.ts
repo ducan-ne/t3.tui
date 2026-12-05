@@ -1,4 +1,10 @@
 import type { Frame, Line, Rect, Styles } from "tui";
+import type {
+  ClientSettings,
+  ServerConfig,
+  T3State,
+  T3WorkLog,
+} from "../t3-bridge/index.ts";
 
 export type ConnectionPhase =
   | "disconnected"
@@ -8,6 +14,32 @@ export type ConnectionPhase =
   | "connected"
   | "reconnecting"
   | "error";
+
+/** Direct T3 Code thread list status from `@t3tools/client-runtime/state/thread-status`. */
+export type T3ThreadListStatus = T3State.ThreadStatusState.ThreadListStatus;
+
+/** Direct T3 Code thread feed entry from `@t3tools/client-runtime/work-log/thread-feed`. */
+export type T3ThreadFeedEntry = T3WorkLog.ThreadFeed.ThreadFeedEntry;
+
+/** Direct T3 Code checkpoint summary from `@t3tools/client-runtime/state/thread-checkpoints`. */
+export type T3ThreadCheckpointSummary = T3State.ThreadCheckpointsState.ThreadCheckpointSummary;
+
+export type WorkspaceViewKind =
+  | "threads"
+  | "pull-requests"
+  | "issues"
+  | "usage"
+  | "workflows";
+
+export type ComposerRuntimeMode = "sandbox" | "full-access" | "approval-required";
+export type ComposerInteractionMode = "default" | "plan";
+
+export interface ProviderModelOption {
+  readonly provider: string;
+  readonly providerLabel: string;
+  readonly model: string;
+  readonly label: string;
+}
 
 export interface ProjectSummary {
   readonly id: string;
@@ -33,8 +65,16 @@ export interface ThreadSummary {
   readonly environmentId: string;
   readonly title: string;
   readonly branch?: string;
+  readonly worktreePath?: string;
+  readonly provider?: string;
   readonly modelLabel?: string;
   readonly status: ThreadActivityStatus;
+  /** Exact upstream status from `T3State.ThreadStatusState.resolveThreadListRowStatus`. */
+  readonly listStatus?: T3ThreadListStatus;
+  readonly pinned?: boolean;
+  readonly archived?: boolean;
+  readonly snoozedUntil?: string | null;
+  readonly unseenCompletion?: boolean;
   readonly updatedAt: string;
   readonly unreadCount: number;
 }
@@ -86,8 +126,10 @@ export interface DiffFileEntry {
 export interface SettingsSummary {
   readonly serverOrigin?: string;
   readonly environmentName?: string;
+  readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly availableModels: readonly string[];
+  readonly providerModels?: readonly ProviderModelOption[];
   readonly themeName: string;
   readonly diffLayout: "unified" | "split";
   readonly autoSyncEnabled: boolean;
@@ -100,6 +142,14 @@ export type ActiveModal =
   | { readonly kind: "connect" }
   | { readonly kind: "diff"; readonly filePath?: string };
 
+export interface ComposerExecutionState {
+  readonly provider?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly runtimeMode: ComposerRuntimeMode;
+  readonly interactionMode: ComposerInteractionMode;
+}
+
 export interface TuiAppState {
   readonly connection: {
     readonly phase: ConnectionPhase;
@@ -111,13 +161,29 @@ export interface TuiAppState {
   readonly threads: readonly ThreadSummary[];
   readonly activeProjectId: string | null;
   readonly activeThreadId: string | null;
+  readonly activeView?: WorkspaceViewKind;
   readonly messages: readonly ThreadFeedMessage[];
+  /** Raw upstream feed entries from `@t3tools/client-runtime/work-log/thread-feed`. */
+  readonly feedEntries?: readonly T3ThreadFeedEntry[];
+  readonly checkpoints?: readonly T3ThreadCheckpointSummary[];
+  readonly activeRunActive?: boolean;
+  readonly canStopRun?: boolean;
+  readonly hasEarlierHistory?: boolean;
+  readonly workspaceFiles?: readonly string[];
   readonly pendingApproval: PendingApprovalItem | null;
   readonly pendingUserInput: PendingUserInputItem | null;
   readonly diffFiles: readonly DiffFileEntry[];
   readonly settings: SettingsSummary;
+  /** Raw upstream server config & client settings from `@t3tools/contracts`. */
+  readonly serverConfig?: ServerConfig | null;
+  readonly clientSettings?: ClientSettings;
+  readonly composerControls?: ComposerExecutionState;
   readonly sidebarVisible: boolean;
+  readonly sidebarWidth?: number;
   readonly diffDrawerVisible: boolean;
+  readonly diffDrawerWidth?: number;
+  readonly terminalDrawerVisible?: boolean;
+  readonly terminalHeightRows?: number;
   readonly modal: ActiveModal;
   readonly composerDraft: string;
   readonly statusHint?: string;
@@ -139,6 +205,23 @@ export interface TuiAppActions {
   selectModel(model: string): void;
   reconnect(): void;
   quit(): void;
+  // Wave 2 T3 Desktop Parity Actions (optional for backwards compatibility with existing fixtures)
+  resizeSidebar?(columns: number): void;
+  resizeDiffDrawer?(columns: number): void;
+  toggleTerminalDrawer?(): void;
+  setActiveView?(view: WorkspaceViewKind): void;
+  stopActiveRun?(): void;
+  loadEarlierHistory?(): void;
+  pinThread?(threadId: string, pinned: boolean): void;
+  archiveThread?(threadId: string, archived: boolean): void;
+  settleThread?(threadId: string, settled: boolean): void;
+  deleteThread?(threadId: string): void;
+  regenerateThreadTitle?(threadId: string): void;
+  selectProviderModel?(provider: string, model: string): void;
+  setInteractionMode?(mode: ComposerInteractionMode): void;
+  setRuntimeMode?(mode: ComposerRuntimeMode): void;
+  setEffort?(effort: string): void;
+  searchWorkspaceFiles?(query: string): void;
 }
 
 export interface SyntaxHighlighter {
@@ -156,6 +239,8 @@ export interface T3AppRenderOptions {
   renderComposer?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   composerRows?: number | ((state: TuiAppState) => number);
   renderDiff?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  renderTerminal?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  renderWorkspaceView?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   highlighter?: SyntaxHighlighter;
   renderMarkdownLines?: RenderMarkdownLines;
 }

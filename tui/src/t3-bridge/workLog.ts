@@ -1,4 +1,5 @@
 export * as DiffCount from "@t3tools/client-runtime/diff-count";
+export * as DiffFileOrder from "@t3tools/client-runtime/diff-file-order";
 export * as ItemDetail from "@t3tools/client-runtime/work-log/item-detail";
 export * as ThreadFeed from "@t3tools/client-runtime/work-log/thread-feed";
 export * as ToolPresentation from "@t3tools/client-runtime/work-log/tool-presentation";
