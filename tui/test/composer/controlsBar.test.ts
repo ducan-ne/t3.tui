@@ -197,16 +197,11 @@ describe("ComposerControlsBar", () => {
     const app = createControlsApp(harness);
     const row = app.screen()[10] ?? "";
 
-    expect(row).toContain("[claude-sonnet-4 ▾]");
-    expect(row).toContain("[effort: medium]");
+    expect(row).toContain("[claude-sonnet-4 ▾] · medium");
     expect(row).toContain("[default]");
     expect(row).toContain("[sandbox]");
     expect(row).toContain("[■ stop]");
 
-    const effort = app.find("[effort: medium]");
-    expect(effort).not.toBeNull();
-    expect(app.cell(effort!.x, effort!.y).fg).toBe(6);
-    expect(app.cell(effort!.x, effort!.y).bg).toBe("default");
     const stop = app.find("[■ stop]");
     expect(stop).not.toBeNull();
     expect(app.cell(stop!.x, stop!.y).fg).toBe(1);
@@ -273,17 +268,19 @@ describe("ComposerControlsBar", () => {
     expect(harness.calls.some(([name]) => name === "selectProviderModel")).toBe(false);
   });
 
-  test("clicking effort, interaction mode, and runtime pills cycles their values", () => {
+  test("clicking model picker effort, interaction mode, and runtime pills cycles their values", () => {
     const harness = createControlsHarness();
     const app = createControlsApp(harness);
 
-    clickText(app, "[effort: medium]");
-    clickText(app, "[effort: high]");
-    clickText(app, "[effort: max]");
+    clickText(app, "[claude-sonnet-4 ▾]");
+    app.press("right");
+    app.press("right");
+    app.press("right");
+    app.press("escape");
     expect(harness.calls).toContainEqual(["setEffort", "high"]);
     expect(harness.calls).toContainEqual(["setEffort", "max"]);
     expect(harness.calls).toContainEqual(["setEffort", "low"]);
-    expect(app.screen()[10]).toContain("[effort: low]");
+    expect(app.screen()[10]).toContain("[claude-sonnet-4 ▾] · low");
 
     clickText(app, "[default]");
     expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
@@ -305,14 +302,13 @@ describe("ComposerControlsBar", () => {
     expect(app.focused()).toBe("t3-composer-controls/model-pill");
     app.press("enter");
     expect(app.focused()).toBe("t3-composer-controls/picker");
+    app.press("right");
+    expect(harness.calls).toContainEqual(["setEffort", "high"]);
     app.press("escape");
-    expect(app.focused()).toBe("t3-composer-controls/model-pill");
+    expect(app.focused()).toBe("test-composer/field");
 
     app.press("tab");
-    expect(app.focused()).toBe("t3-composer-controls/effort-pill");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["setEffort", "high"]);
-
+    expect(app.focused()).toBe("t3-composer-controls/model-pill");
     app.press("tab");
     expect(app.focused()).toBe("t3-composer-controls/interaction-mode-pill");
     app.press("enter");

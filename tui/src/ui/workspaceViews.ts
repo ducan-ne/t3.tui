@@ -26,6 +26,7 @@ import {
   type WorkspaceWorkflowEntry,
 } from "../state/workspaceProjection.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
+import { renderUsageDashboard } from "./workspace/usageView.ts";
 
 type WorkspaceRowAction =
   | { readonly kind: "none" }
@@ -321,6 +322,8 @@ function renderListWorkspaceView(
   emptyLines: readonly string[],
 ): void {
   let visibleRows: WorkspaceRow[] = [];
+  const filterFocusId = `t3-${view}-filter/field`;
+  if (frame.focused.length === 0) frame.focused = filterFocusId;
   Input.Root(
     frame,
     {
@@ -438,70 +441,7 @@ function renderUsageView(
   renderBackControl(frame, rect, "usage", actions);
   const body = { x: rect.x, y: rect.y + 2, columns: rect.columns, rows: Math.max(0, rect.rows - 2) };
   if (body.rows <= 0) return;
-  const connection = environmentConnection(state);
-  if (connection.status !== "connected") {
-    text(frame, body.x, body.y, connection.status === "error" ? "⚠ Environment error" : "⚠ Environment disconnected", styles.accent, body);
-    text(frame, body.x, body.y + 1, truncate(connection.error ?? "Usage data is unavailable until the environment reconnects.", body.columns), styles.muted, body);
-    return;
-  }
-  if (state.usageSummary != null) {
-    renderLiveUsageSummary(frame, body, state, actions, styles);
-    return;
-  }
-  const serverProviderCount = Array.isArray(state.serverConfig?.providers) ? state.serverConfig.providers.length : 0;
-  const providerCount = state.settings.providerModels
-    ? new Set(state.settings.providerModels.map((option) => option.provider)).size
-    : serverProviderCount > 0
-      ? serverProviderCount
-      : state.settings.defaultProvider
-        ? 1
-        : 0;
-  const modelCount = state.settings.providerModels?.length ?? state.settings.availableModels.length;
-  const working = state.threads.filter(
-    (thread) => thread.status === "working" || thread.status === "waiting_approval" || thread.status === "waiting_input",
-  ).length;
-  const active = state.threads.filter((thread) => thread.status !== "settled" && thread.status !== "error").length;
-  const settled = state.threads.filter((thread) => thread.status === "settled").length;
-  const errored = state.threads.filter((thread) => thread.status === "error").length;
-  const lines = [
-    `Environment: ${state.connection.environmentName ?? state.serverConfig?.environment.label ?? state.settings.environmentName ?? "local"}`,
-    `Providers: ${providerCount} · Models: ${modelCount}`,
-    `Threads — Active: ${active} · Working: ${working} · Settled: ${settled} · Error: ${errored}`,
-    `Active runs: ${state.activeRunActive === true ? 1 : 0}`,
-    "Threads by project:",
-  ];
-  lines.forEach((line, index) => {
-    if (index < body.rows) text(frame, body.x, body.y + index, truncate(line, body.columns), index === 0 ? styles.accent : styles.text, body);
-  });
-  const barStart = body.y + lines.length + 1;
-  const projectRows = state.projects.map((project) => ({
-    project,
-    count: Math.max(
-      project.threadIds.length,
-      state.threads.filter((thread) => thread.projectId === project.id).length,
-    ),
-  }));
-  const maximum = Math.max(1, ...projectRows.map((row) => row.count));
-  const available = Math.max(0, body.y + body.rows - barStart);
-  projectRows.slice(0, available).forEach((row, index) => {
-    const y = barStart + index;
-    const label = truncate(row.project.title, Math.min(20, Math.max(8, body.columns - 24)));
-    text(frame, body.x, y, label, styles.text, body);
-    const barX = body.x + Math.min(22, Math.max(10, Math.floor(body.columns * 0.35)));
-    const barWidth = Math.max(4, body.x + body.columns - barX - 6);
-    if (barX + barWidth <= body.x + body.columns) {
-      drawMeter(
-        frame,
-        { x: barX, y, columns: barWidth, rows: 1 },
-        row.count / maximum,
-        { style: styles.accent, track: styles.muted },
-      );
-      text(frame, body.x + body.columns - 4, y, String(row.count), styles.muted, body);
-    }
-  });
-  if (projectRows.length === 0 && available > 0) {
-    text(frame, body.x, barStart, "No project thread distribution reported yet.", styles.muted, body);
-  }
+  renderUsageDashboard(frame, body, state, actions, styles);
 }
 
 const VIEW_TITLES: Record<Exclude<WorkspaceViewKind, "threads">, string> = {

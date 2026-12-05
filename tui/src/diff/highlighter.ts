@@ -1,4 +1,9 @@
-import type { Line, StyleInput, Styles } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, mergeStyles, type Line, type StyleInput, type Styles } from "tui";
+import {
+  adaptSyntaxHexForPolarity,
+  resolveTerminalPolarity,
+  type TerminalPolarity,
+} from "../platform/terminalTheme.ts";
 import type { SyntaxHighlighter } from "../ui/types.ts";
 
 /**
@@ -27,6 +32,14 @@ export interface CachedHighlighterOptions {
   readonly backend?: HighlightBackend | null;
   readonly defaultColor?: `#${string}`;
   readonly maxCacheEntries?: number;
+  readonly polarity?: TerminalPolarity | "system";
+  readonly baseStyle?: StyleInput;
+}
+
+export interface CompileHighlightedTokenLinesOptions {
+  readonly defaultColor?: `#${string}`;
+  readonly polarity?: TerminalPolarity;
+  readonly baseStyle?: StyleInput;
 }
 
 export interface CachedHighlighter extends SyntaxHighlighter {
@@ -60,22 +73,26 @@ function normalizeHex(color: string | undefined): `#${string}` | undefined {
   return undefined;
 }
 
-function plainLines(code: string, styles: Styles, defaultColor?: `#${string}`): Line[] {
-  const style = defaultColor ? styles.style({ fg: defaultColor }) : styles.style({});
+function plainLines(code: string, styles: Styles, defaultColor?: `#${string}`, baseStyle: StyleInput = {}): Line[] {
+  const style = styles.style(mergeStyles(baseStyle, defaultColor ? { fg: defaultColor } : {}));
   return code.replace(/\r\n?/g, "\n").split("\n").map((row) => (row.length > 0 ? [{ text: row, style }] : []));
 }
 
-function compileTokenLines(
+export function compileHighlightedTokenLines(
   tokenLines: readonly (readonly HighlightedTokenSpan[])[],
   styles: Styles,
-  defaultColor?: `#${string}`,
+  options: CompileHighlightedTokenLinesOptions = {},
 ): Line[] {
+  const polarity = options.polarity ?? resolveTerminalPolarity("system");
+  const baseStyle = options.baseStyle ?? {};
   return tokenLines.map((tokens) => {
     const line: Line = [];
     for (const token of tokens) {
       if (token.text.length === 0) continue;
-      const fg = normalizeHex(token.fg) ?? defaultColor;
-      const input: StyleInput = fg ? { fg } : {};
+      const tokenHex = normalizeHex(token.fg);
+      const adaptedHex = tokenHex ? normalizeHex(adaptSyntaxHexForPolarity(tokenHex, polarity)) : undefined;
+      const fg = adaptedHex ?? options.defaultColor;
+      const input: StyleInput = mergeStyles(baseStyle, fg ? { fg } : {});
       if (token.bold) input.bold = true;
       if (token.italic) input.italic = true;
       if (token.underline) input.underline = true;
@@ -86,6 +103,40 @@ function compileTokenLines(
     }
     return line;
   });
+}
+
+function appendSpan(line: Line, text: string, style: number): void {
+  if (!text) return;
+  const last = line[line.length - 1];
+  if (last && last.style === style) last.text += text;
+  else line.push({ text, style });
+}
+
+export function wrapHighlightedLine(line: Line, columns: number): Line[] {
+  const width = Math.max(1, columns);
+  if (line.length === 0) return [[]];
+  const out: Line[] = [];
+  let current: Line = [];
+  let used = 0;
+  const flush = () => {
+    out.push(current);
+    current = [];
+    used = 0;
+  };
+  for (const span of line) {
+    let at = 0;
+    while (at < span.text.length) {
+      const packed = clusterAt(span.text, at);
+      const end = clusterEnd(packed);
+      const cellWidth = clusterWidth(packed);
+      if (used + cellWidth > width && used > 0) flush();
+      appendSpan(current, span.text.slice(at, end), span.style);
+      used += cellWidth;
+      at = end;
+    }
+  }
+  if (current.length > 0 || out.length === 0) out.push(current);
+  return out;
 }
 
 /**
@@ -116,7 +167,8 @@ export function createCachedHighlighter(options: CachedHighlighterOptions = {}):
     backendName: backend?.name ?? "plain",
     highlightCodeToLines(code: string, lang: string | undefined, styles: Styles): Line[] {
       const normalizedLang = lang?.trim().toLowerCase() ?? "";
-      const key = `${stylesIdOf(styles)}\0${normalizedLang}\0${code}`;
+      const polarity = resolveTerminalPolarity(options.polarity ?? "system");
+      const key = `${stylesIdOf(styles)}\0${polarity}\0${normalizedLang}\0${code}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;
@@ -128,8 +180,8 @@ export function createCachedHighlighter(options: CachedHighlighterOptions = {}):
       misses += 1;
       const tokenLines = backend ? backend.tokenizeToLines(code, normalizedLang || undefined) : null;
       const result = tokenLines
-        ? compileTokenLines(tokenLines, styles, defaultColor)
-        : plainLines(code, styles, defaultColor);
+        ? compileHighlightedTokenLines(tokenLines, styles, { defaultColor, polarity, baseStyle: options.baseStyle })
+        : plainLines(code, styles, defaultColor, options.baseStyle);
 
       if (cache.size >= maxEntries) {
         const oldest = cache.keys().next().value;

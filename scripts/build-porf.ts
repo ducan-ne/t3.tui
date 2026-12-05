@@ -40,6 +40,7 @@ function run(command: string, commandArgs: string[], cwd: string): void {
 }
 
 console.log(`Building t3.tui native binary with Porffor (${isDev ? "dev -O0" : "release -O2"})...`);
+process.env.T3_TUI_TARGET = "porf";
 run("bun", ["run", "build"], tuiDir);
 
 if (!existsSync(bundlePath)) {

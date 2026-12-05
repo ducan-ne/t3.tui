@@ -14,6 +14,38 @@ import {
 import { encodeKeyToVt } from "./keyEncoder.ts";
 import type { TerminalDrawerActions, TerminalDrawerState, TerminalSpanStyle } from "./types.ts";
 
+export const TERMINAL_SURFACE_FOCUS_ID = "t3-terminal-drawer/viewport";
+export const COMPOSER_FALLBACK_FOCUS_ID = "t3-composer/field";
+
+export interface TerminalFocusCoordinator {
+  readonly previousFocusId: string | null;
+  observe(frame: Frame, open: boolean, surfaceFocusId?: string): void;
+  restore(frame: Frame, fallbackFocusId?: string): void;
+}
+
+export function createTerminalFocusCoordinator(): TerminalFocusCoordinator {
+  let wasOpen = false;
+  let previousFocusId: string | null = null;
+  return {
+    get previousFocusId() {
+      return previousFocusId;
+    },
+    observe(frame, open, surfaceFocusId = TERMINAL_SURFACE_FOCUS_ID) {
+      if (open && !wasOpen) {
+        if (frame.focused !== surfaceFocusId) previousFocusId = frame.focused || null;
+        frame.focused = surfaceFocusId;
+      } else if (!open && wasOpen && frame.focused === surfaceFocusId) {
+        frame.focused = previousFocusId ?? COMPOSER_FALLBACK_FOCUS_ID;
+      }
+      wasOpen = open;
+    },
+    restore(frame, fallbackFocusId = COMPOSER_FALLBACK_FOCUS_ID) {
+      frame.focused = previousFocusId ?? fallbackFocusId;
+      wasOpen = false;
+    },
+  };
+}
+
 export interface TerminalDrawerProps extends RootProps {
   readonly state: TerminalDrawerState;
   readonly actions: TerminalDrawerActions;
@@ -32,6 +64,7 @@ type DrawerState = {
   hits: Hit[];
   scrollOffsets: Map<string, number>;
   resizeByTab: Map<string, string>;
+  focusCoordinator: TerminalFocusCoordinator;
 };
 
 function digit(key: Key): number | null {
@@ -71,6 +104,7 @@ export const TerminalDrawer = definePrimitive({
     hits: [],
     scrollOffsets: new Map(),
     resizeByTab: new Map(),
+    focusCoordinator: createTerminalFocusCoordinator(),
   }),
   api: (context, state) => {
     function props() {
@@ -106,7 +140,8 @@ export const TerminalDrawer = definePrimitive({
       const current = tab();
       if (!current) return false;
       const actions = props().actions;
-      if (key.name === "escape" || (key.name === "newline" && key.ctrl && !key.alt) || (key.name === "char" && key.text === "j" && key.ctrl && !key.alt)) {
+      if (key.name === "escape" || (key.name === "newline" && key.ctrl && !key.alt) || (key.name === "char" && key.text.toLowerCase() === "j" && key.ctrl && !key.alt)) {
+        state.focusCoordinator.restore(frame);
         actions.onToggleDrawer();
         return true;
       }
@@ -158,6 +193,7 @@ export const TerminalDrawer = definePrimitive({
       mouse: (key, viewport) => viewport.api.mouse(key, viewport.rect),
       draw: (viewport) => {
         const { frame, rect, props, state } = viewport;
+        state.focusCoordinator.observe(frame, props.state.open, `${viewport.core.id}/viewport`);
         if (!props.state.open || rect.rows <= 0 || rect.columns <= 0) return;
         const height = Math.max(1, Math.min(rect.rows, props.state.heightRows));
         const drawerRect: Rect = { x: rect.x, y: rect.y, columns: rect.columns, rows: height };

@@ -7,6 +7,7 @@ use std::slice;
 use std::str;
 
 mod markdown;
+mod markdown_ast;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenStyle {
@@ -297,6 +298,52 @@ fn tokenize_json(code: &str, lang_name: &str) -> Option<String> {
     Some(serialize_lines(&normalized, &runs))
 }
 
+#[repr(C)]
+struct Winsize {
+    ws_row: u16,
+    ws_col: u16,
+    ws_xpixel: u16,
+    ws_ypixel: u16,
+}
+
+#[cfg(target_os = "macos")]
+const TIOCGWINSZ: usize = 0x4008_7468;
+#[cfg(target_os = "linux")]
+const TIOCGWINSZ: usize = 0x5413;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const TIOCGWINSZ: usize = 0;
+
+unsafe extern "C" {
+    fn ioctl(fd: i32, request: usize, ...) -> i32;
+}
+
+/// Reads the terminal size for a file descriptor through POSIX `ioctl(TIOCGWINSZ)`.
+/// Returns 1 after writing columns and rows, or 0 for invalid descriptors and non-TTYs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_tty_winsize(fd: i32, out_cols: *mut u16, out_rows: *mut u16) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if fd < 0 || out_cols.is_null() || out_rows.is_null() || TIOCGWINSZ == 0 {
+            return 0;
+        }
+        let mut winsize = Winsize {
+            ws_row: 0,
+            ws_col: 0,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let result = unsafe { ioctl(fd, TIOCGWINSZ, &mut winsize as *mut Winsize) };
+        if result != 0 {
+            return 0;
+        }
+        unsafe {
+            *out_cols = winsize.ws_col;
+            *out_rows = winsize.ws_row;
+        }
+        1
+    }))
+    .unwrap_or(0)
+}
+
 /// Reads a raw UTF-8 slice for immediate use. The returned borrow must not outlive the call site.
 unsafe fn utf8_from_raw<'a>(data: *const u8, len: usize) -> Option<&'a str> {
     if len == 0 {
@@ -390,7 +437,40 @@ pub unsafe extern "C" fn t3_md_render_json(
     }
 }
 
-/// Frees a buffer returned by `t3_hl_tokenize_json` or `t3_md_render_json`.
+/// Renders UTF-8 Markdown into UTF-8 JSON encoded T3MarkdownAstDocument.
+///
+/// `columns` is accepted for ABI symmetry with `t3_md_render_json`; the structured AST itself
+/// is width-independent. The returned buffer is owned by the caller and must be released exactly
+/// once with `t3_hl_free(ptr, len)`, where `len` is the value written to `out_len` by this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_md_render_ast_json(
+    src_ptr: *const u8,
+    src_len: usize,
+    columns: u32,
+    streaming: u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let _ = columns;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() {
+            return None;
+        }
+        let source = unsafe { utf8_from_raw(src_ptr, src_len) }?;
+        let json = markdown_ast::render_markdown_ast_json(source, streaming != 0);
+        let boxed = json.into_bytes().into_boxed_slice();
+        let len = boxed.len();
+        let out = Box::into_raw(boxed) as *mut u8;
+        unsafe { *out_len = len };
+        Some(out)
+    }));
+
+    match result {
+        Ok(Some(out)) => out,
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Frees a buffer returned by `t3_hl_tokenize_json`, `t3_md_render_json`, or `t3_md_render_ast_json`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn t3_hl_free(data: *mut u8, len: usize) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -584,5 +664,47 @@ mod tests {
             unsafe { t3_hl_tokenize_json(ptr::null(), 4, lang.as_ptr(), lang.len(), &mut out_len) };
         assert!(out.is_null());
         unsafe { t3_hl_free(ptr::null_mut(), 0) };
+    }
+
+    #[test]
+    fn winsize_rejects_invalid_fd_and_null_outputs() {
+        let mut cols = 0u16;
+        let mut rows = 0u16;
+        assert_eq!(unsafe { t3_tty_winsize(-1, &mut cols, &mut rows) }, 0);
+        assert_eq!(unsafe { t3_tty_winsize(1, ptr::null_mut(), &mut rows) }, 0);
+        assert_eq!(unsafe { t3_tty_winsize(1, &mut cols, ptr::null_mut()) }, 0);
+    }
+
+    #[test]
+    fn markdown_ast_c_abi_round_trips_json_and_frees_it() {
+        let source = "# Hi\n\n[link](https://example.com)";
+        let mut out_len = 0usize;
+        let out =
+            unsafe { t3_md_render_ast_json(source.as_ptr(), source.len(), 80, 0, &mut out_len) };
+        assert!(!out.is_null());
+        assert!(out_len > 0);
+        let json_bytes = unsafe { slice::from_raw_parts(out, out_len) };
+        let json = str::from_utf8(json_bytes).unwrap();
+        let value: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(value["blocks"][0]["kind"], "heading");
+        assert!(
+            value["blocks"][1]["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|span| span["href"] == "https://example.com")
+        );
+        unsafe { t3_hl_free(out, out_len) };
+    }
+
+    #[test]
+    fn markdown_ast_c_abi_rejects_invalid_input_without_crashing() {
+        let mut out_len = 0usize;
+        let out = unsafe { t3_md_render_ast_json(ptr::null(), 4, 80, 1, &mut out_len) };
+        assert!(out.is_null());
+        let invalid = [0xffu8, 0xfe];
+        let out =
+            unsafe { t3_md_render_ast_json(invalid.as_ptr(), invalid.len(), 80, 0, &mut out_len) };
+        assert!(out.is_null());
     }
 }

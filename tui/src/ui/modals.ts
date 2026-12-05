@@ -2,10 +2,12 @@ import {
   center,
   definePrimitive,
   Dialog,
+  drawBox,
   drawLines,
   drawMatches,
   type Frame,
   Input,
+  paint,
   type Key,
   type Line,
   Listbox,
@@ -53,6 +55,21 @@ const ModalShortcutTrap = definePrimitive({
 
 function closeModal(actions: TuiAppActions): void {
   actions.setModal({ kind: "none" });
+}
+
+function paintOpaqueDialogSurface(
+  frame: Frame,
+  rect: Rect,
+  styles: T3Styles,
+  title: string,
+): Rect {
+  paint(frame, rect, styles.modalFrame);
+  return drawBox(frame.cells, rect, {
+    border: "rounded",
+    style: styles.paneBorder,
+    title,
+    titleStyle: styles.modalTitle,
+  });
 }
 
 export interface CommandPaletteAction {
@@ -328,6 +345,64 @@ function executePaletteAction(action: CommandPaletteAction | undefined, actions:
   if (action.closeModal !== false) closeModal(actions);
 }
 
+interface CommandPaletteViewState {
+  query: string;
+  highlightedIndex: number;
+  offset: number;
+  generation: number;
+}
+
+const commandPaletteViewStates = new WeakMap<Frame, CommandPaletteViewState>();
+
+function commandPaletteViewState(frame: Frame): CommandPaletteViewState {
+  let state = commandPaletteViewStates.get(frame);
+  if (!state) {
+    state = { query: "", highlightedIndex: 0, offset: 0, generation: 0 };
+    commandPaletteViewStates.set(frame, state);
+  }
+  return state;
+}
+
+function paletteCtrlLetter(key: Key, letter: string): boolean {
+  return key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === letter;
+}
+
+function movePaletteHighlight(
+  state: CommandPaletteViewState,
+  count: number,
+  key: Key,
+  pageSize: number,
+): boolean {
+  if (count <= 0) return false;
+  const last = count - 1;
+  const current = Math.max(0, Math.min(last, state.highlightedIndex));
+  if (key.name === "down" || paletteCtrlLetter(key, "n")) {
+    state.highlightedIndex = current >= last ? 0 : current + 1;
+    return true;
+  }
+  if (key.name === "up" || paletteCtrlLetter(key, "p")) {
+    state.highlightedIndex = current <= 0 ? last : current - 1;
+    return true;
+  }
+  if (key.name === "pagedown") {
+    state.highlightedIndex = Math.min(last, current + Math.max(1, pageSize));
+    return true;
+  }
+  if (key.name === "pageup") {
+    state.highlightedIndex = Math.max(0, current - Math.max(1, pageSize));
+    return true;
+  }
+  if (key.name === "home" && !key.ctrl) {
+    state.highlightedIndex = 0;
+    return true;
+  }
+  if (key.name === "end" && !key.ctrl) {
+    state.highlightedIndex = last;
+    return true;
+  }
+  return false;
+}
+
 export function renderCommandPalette(
   frame: Frame,
   state: TuiAppState,
@@ -350,32 +425,52 @@ export function renderCommandPalette(
       const height = Math.max(10, Math.min(22, frame.rect.rows - 4));
       const rect = center(frame.rect, width, height);
       Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, "Command Palette");
+        const viewState = commandPaletteViewState(frame);
+        if (viewState.generation !== 0 && frame.generation > viewState.generation + 1) {
+          viewState.query = "";
+          viewState.highlightedIndex = 0;
+          viewState.offset = 0;
+        }
+        viewState.generation = frame.generation;
+        let visibleActions: CommandPaletteAction[] = [];
+        let viewportRows = 1;
+        const highlightedIndex = () =>
+          visibleActions.length === 0
+            ? 0
+            : Math.max(0, Math.min(visibleActions.length - 1, viewState.highlightedIndex));
+        const executeHighlighted = () =>
+          executePaletteAction(visibleActions[highlightedIndex()], actions);
+        const handleKey = (key: Key): boolean => {
+          if (
+            key.name === "escape" ||
+            (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
+          ) {
+            closeModal(actions);
+            return true;
+          }
+          if (key.event === "release") return false;
+          if (key.name === "enter" && key.alone && !key.ctrl && !key.alt) {
+            executeHighlighted();
+            return true;
+          }
+          return movePaletteHighlight(viewState, visibleActions.length, key, viewportRows);
+        };
         ModalShortcutTrap.Root(
           frame,
           {
             id: "t3-command-palette-trap",
-            onKey: (key) => {
-              if (
-                key.name === "escape" ||
-                (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
-              ) {
-                closeModal(actions);
-                return true;
-              }
-              return false;
-            },
+            onKey: handleKey,
           },
           (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
         );
-        let visibleActions: CommandPaletteAction[] = [];
-        const executeFirst = () => executePaletteAction(visibleActions[0], actions);
         Input.Root(
           frame,
           {
             id: "t3-command-palette-input",
             label: "Command filter",
             placeholder: "Type a command, project, or thread…",
-            onSubmit: executeFirst,
+            onSubmit: executeHighlighted,
           },
           (input) => {
             const content = {
@@ -393,8 +488,14 @@ export function renderCommandPalette(
               rows: 1,
             });
             const query = input.state.value.get();
+            if (query !== viewState.query) {
+              viewState.query = query;
+              viewState.highlightedIndex = 0;
+              viewState.offset = 0;
+            }
             const allActions = buildCommandPaletteActions(state, actions);
             visibleActions = rankPaletteActions(allActions, query);
+            viewState.highlightedIndex = highlightedIndex();
             text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.paneBorder, content);
             const listRect = {
               x: content.x,
@@ -402,6 +503,7 @@ export function renderCommandPalette(
               columns: content.columns,
               rows: Math.max(0, content.rows - 2),
             };
+            viewportRows = Math.max(1, listRect.rows);
             if (visibleActions.length === 0) {
               text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.muted, listRect);
               return;
@@ -420,14 +522,15 @@ export function renderCommandPalette(
               },
               (list) =>
                 Listbox.Content(list, listRect, (contentPart) => {
-                  const items = contentPart.api.items();
-                  const current = contentPart.api.current();
-                  const index = Math.max(0, items.findIndex((item) => item.value === current));
-                  const offset = scrollIntoView(contentPart.state.offset, index, contentPart.rect.rows, items.length);
+                  const index = highlightedIndex();
+                  const offset = scrollIntoView(viewState.offset, index, contentPart.rect.rows, visibleActions.length);
+                  viewState.offset = offset;
                   contentPart.state.offset = offset;
-                  for (let row = 0; row < contentPart.rect.rows && offset + row < items.length; row++) {
-                    const item = items[offset + row];
-                    if (!item) continue;
+                  for (let row = 0; row < contentPart.rect.rows && offset + row < visibleActions.length; row++) {
+                    const actionIndex = offset + row;
+                    const action = visibleActions[actionIndex];
+                    if (!action) continue;
+                    const item = { value: action.value, label: action.label };
                     Listbox.Item(
                       contentPart,
                       {
@@ -437,7 +540,9 @@ export function renderCommandPalette(
                         rows: 1,
                       },
                       (itemPart) => {
-                        const action = visibleActions.find((candidate) => candidate.value === itemPart.value);
+                        const highlighted = actionIndex === index;
+                        paint(itemPart.frame, itemPart.rect, highlighted ? styles.sidebarSelected : styles.modalFrame);
+                        const baseStyle = highlighted ? styles.sidebarSelected : styles.text;
                         const labelWidth = Math.min(widthOf(itemPart.label), Math.max(0, itemPart.rect.columns - 2));
                         drawMatches(
                           itemPart.frame,
@@ -445,17 +550,17 @@ export function renderCommandPalette(
                           itemPart.rect.y,
                           truncate(itemPart.label, Math.max(0, itemPart.rect.columns - 2)),
                           query,
-                          itemPart.style,
+                          baseStyle,
                           itemPart.rect,
                           styles.sidebarMatch,
                         );
-                        if (action?.detail && labelWidth + 3 < itemPart.rect.columns) {
+                        if (action.detail && labelWidth + 3 < itemPart.rect.columns) {
                           text(
                             itemPart.frame,
                             itemPart.rect.x + labelWidth + 2,
                             itemPart.rect.y,
                             truncate(action.detail, Math.max(0, itemPart.rect.columns - labelWidth - 3)),
-                            styles.muted,
+                            highlighted ? styles.sidebarSelected : styles.muted,
                             itemPart.rect,
                           );
                         }
@@ -496,6 +601,7 @@ export function renderSettingsDialog(
         Math.max(14, Math.min(25, frame.rect.rows - 4)),
       );
       Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, "Settings");
         ModalShortcutTrap.Root(
           frame,
           {
@@ -558,6 +664,7 @@ export function renderConnectDialog(
         Math.max(11, Math.min(16, frame.rect.rows - 6)),
       );
       Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, "Connection");
         const content = { x: rect.x + 2, y: rect.y + 2, columns: rect.columns - 4, rows: rect.rows - 4 };
         const kind = connectionKind(state.connection.phase);
         text(frame, content.x, content.y, `Phase: ${state.connection.phase}`, styles.connection[kind], content);
@@ -730,6 +837,7 @@ export function renderDiffModal(
         Math.max(14, frame.rect.rows - 6),
       );
       Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, filePath ? `Diff — ${filePath}` : "Diff");
         renderDiffContent(
           frame,
           { x: rect.x + 1, y: rect.y + 1, columns: rect.columns - 2, rows: rect.rows - 2 },
@@ -780,6 +888,7 @@ export function renderConfirmThreadOperationDialog(
         Math.max(7, Math.min(10, frame.rect.rows - 6)),
       );
       Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, modal.title);
         ModalShortcutTrap.Root(
           frame,
           {

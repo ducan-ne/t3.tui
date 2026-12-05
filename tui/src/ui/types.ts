@@ -13,6 +13,7 @@ import type {
   T3WorkLog,
 } from "../t3-bridge/index.ts";
 import type { RightPanelStore } from "../state/rightPanelStore.ts";
+import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
 
 export type ConnectionPhase =
   | "disconnected"
@@ -47,6 +48,20 @@ export interface ProviderModelOption {
   readonly providerLabel: string;
   readonly model: string;
   readonly label: string;
+  readonly instanceId?: string;
+  readonly driver?: string;
+  readonly contextWindow?: number | string;
+  readonly capabilities?: readonly string[];
+  readonly capabilityBadges?: readonly string[];
+  readonly reasoningEffortOptions?: readonly string[];
+  readonly effortOptions?: readonly string[];
+  readonly supportsReasoningEffort?: boolean;
+  readonly authStatus?: string;
+  readonly isUnavailable?: boolean;
+  readonly unavailableReason?: string;
+  readonly isFavorite?: boolean;
+  readonly isPinned?: boolean;
+  readonly isRecent?: boolean;
 }
 
 export interface ProjectSummary {
@@ -241,6 +256,11 @@ export interface TuiAppState {
   readonly workspaceEntries?: readonly { readonly path: string; readonly kind?: "file" | "directory"; readonly parentPath?: string; readonly modifiedAt?: number }[];
   readonly composerRunning?: boolean;
   readonly composerCanSteer?: boolean;
+  /** Effective environment used by workspace surfaces and the TopBar environment switcher. */
+  readonly activeEnvironmentId?: string | null;
+  /** Presence marker for the integrated right-panel store/projection. */
+  readonly rightPanel?: unknown;
+  readonly usageRange?: "7d" | "30d" | "90d" | "all";
   readonly activeDraftThreadId?: string | null;
   readonly activeProjectScope?: ReadonlySet<string> | null;
   readonly usageModelFilter?: unknown;
@@ -260,6 +280,9 @@ export interface TuiAppState {
 export interface TuiAppActions {
   selectProject(projectId: string): void;
   selectThread(threadId: string): void;
+  selectEnvironment?(environmentId: string): void;
+  setUsageRange?(range: "7d" | "30d" | "90d" | "all"): void;
+  clearUsageModelFilter?(): void;
   createThread(projectId: string): void;
   submitComposer(text: string): void;
   updateComposerDraft(text: string): void;
@@ -269,6 +292,7 @@ export interface TuiAppActions {
   toggleSidebar(): void;
   toggleDiffDrawer(): void;
   setModal(modal: ActiveModal): void;
+  openSettings?(): void;
   updateDiffLayout(layout: "unified" | "split"): void;
   selectModel(model: string): void;
   reconnect(): void;
@@ -330,6 +354,7 @@ export interface SyntaxHighlighter {
 
 export interface RenderMarkdownLineOptions {
   readonly streaming?: boolean;
+  readonly workspaceCwd?: string;
 }
 
 export type RenderMarkdownLines = (
@@ -341,6 +366,8 @@ export type RenderMarkdownLines = (
 ) => Line[];
 
 export interface T3AppRenderOptions {
+  readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+  readonly onOpenExternalUrl?: (url: string) => void;
   renderComposer?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   composerRows?: number | ((state: TuiAppState) => number);
   renderDiff?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;

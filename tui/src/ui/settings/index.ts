@@ -1,6 +1,7 @@
 import type { Frame, Rect } from "tui";
 import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
+import { paintSettingsSurface } from "./shared.ts";
 import { renderSettingsConnection } from "./connection.ts";
 import { renderSettingsDiagnostics } from "./diagnostics.ts";
 import { renderSettingsDisplay } from "./display.ts";
@@ -34,6 +35,7 @@ export function renderSettingsTab(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
+  paintSettingsSurface(frame, rect, styles);
   if (tab === "connection") renderSettingsConnection(frame, rect, state, actions, styles);
   else if (tab === "models") renderSettingsModels(frame, rect, state, actions, styles);
   else if (tab === "display") renderSettingsDisplay(frame, rect, state, actions, styles);

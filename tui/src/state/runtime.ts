@@ -48,6 +48,7 @@ import { makeStorageLayer, resolveTuiStoragePaths } from "../platform/storage.ts
 import { formatMarkedText } from "../platform/i18n.ts";
 import { installWebSocketPolyfillIfNeeded } from "../platform/websocketPolyfill.ts";
 import { createInitialAppState, type TuiStore } from "./index.ts";
+import { createOlderSettledShelfUpstream } from "./olderSettledShelf.ts";
 import { projectEnvironmentSummaries } from "./projections/environments.ts";
 import { projectThreadShellSummary } from "./projections/threadShells.ts";
 import { createThreadVisitDispatcher } from "./projections/visitTracker.ts";
@@ -340,6 +341,7 @@ export interface TuiLiveServices {
   readonly pullRequests: ReturnType<typeof T3State.PullRequestsState.createPullRequestEnvironmentAtoms>;
   readonly issues: ReturnType<typeof T3State.IssuesState.createIssueEnvironmentAtoms>;
   readonly vcs: ReturnType<typeof T3State.VcsState.createVcsEnvironmentAtoms>;
+  readonly olderSettledUpstream: ReturnType<typeof createOlderSettledShelfUpstream>;
 }
 
 function usageDaysBack(days: number): { readonly sinceDay: string; readonly untilDay: string } {
@@ -472,6 +474,10 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const pullRequests = T3State.PullRequestsState.createPullRequestEnvironmentAtoms(runtime);
   const issues = T3State.IssuesState.createIssueEnvironmentAtoms(runtime);
   const vcs = T3State.VcsState.createVcsEnvironmentAtoms(runtime);
+  const olderSettledUpstream = createOlderSettledShelfUpstream({
+    runtime,
+    shellStateAtom: shell.stateAtom,
+  });
   const liveServices: TuiLiveServices = {
     registry,
     catalog,
@@ -489,6 +495,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     pullRequests,
     issues,
     vcs,
+    olderSettledUpstream,
   };
 
   const toTuiDiffLayout = (layout: string): "unified" | "split" =>
@@ -521,11 +528,16 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     runtimeMode: "sandbox" as ComposerRuntimeMode,
     interactionMode: "default" as ComposerInteractionMode,
     workspaceBrowseQuery: "",
+    activeEnvironmentId: undefined as string | undefined,
+    usageRange: (["7d", "30d", "90d", "all"].includes(String((initialClientSettings as { readonly usageRange?: unknown }).usageRange))
+      ? (initialClientSettings as { readonly usageRange?: "7d" | "30d" | "90d" | "all" }).usageRange
+      : "30d") as "7d" | "30d" | "90d" | "all",
     statusMessage: undefined as string | undefined,
     clientSettings: initialClientSettings,
     toolCollapse: new Map<string, boolean>(),
   }).pipe(Atom.keepAlive);
   const feedCache = T3WorkLog.ThreadFeed.createThreadFeedCache();
+  const stateRightPanelMarker = Object.freeze({ integrated: true });
   const stopWatchingSettings =
     options.watchSettings === false
       ? () => undefined
@@ -731,9 +743,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
 
     let activeVcsStatus: unknown = null;
     const activeWorkspaceCwd = activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
-    const activeEnvironmentId = (activeThreadSummary?.environmentId ?? activeProject?.environmentId ?? firstEnvironmentId) as
+    const derivedEnvironmentId = (activeThreadSummary?.environmentId ?? activeProject?.environmentId ?? firstEnvironmentId) as
       | EnvironmentId
       | undefined;
+    const activeEnvironmentId = ((ui.activeEnvironmentId !== undefined && environmentIds.some((id) => String(id) === ui.activeEnvironmentId)
+      ? ui.activeEnvironmentId
+      : derivedEnvironmentId) ?? derivedEnvironmentId) as EnvironmentId | undefined;
     if (activeEnvironmentId !== undefined && activeWorkspaceCwd !== undefined) {
       activeVcsStatus = AsyncResult.getOrElse(
         get(vcs.status({ environmentId: activeEnvironmentId, input: { cwd: activeWorkspaceCwd } })),
@@ -754,7 +769,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         () => null,
       );
       issueEntries = issueList?.entries ?? [];
-      const days = usageDaysBack(30);
+      const days = usageDaysBack(ui.usageRange === "7d" ? 7 : ui.usageRange === "90d" ? 90 : ui.usageRange === "all" ? 3650 : 30);
       usageSummary = AsyncResult.getOrElse(
         get(
           server.usageSummary({
@@ -778,18 +793,50 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       : get(server.configValueAtom(activeEnvironmentId));
     const shellError = shellState === null ? undefined : errorText(Option.getOrNull(shellState.error));
     const connectionError = errorText(connectionState.lastFailure) ?? shellError;
-    const providerModels: ProviderModelOption[] = (serverConfig?.providers ?? []).flatMap((provider) =>
-      (provider.models ?? []).map((model) => ({
-        provider: String((provider as { readonly provider?: string }).provider ?? "default"),
-        providerLabel: String(
-          (provider as { readonly label?: string; readonly provider?: string }).label ??
-            (provider as { readonly provider?: string }).provider ??
-            "Provider",
-        ),
-        model: model.slug,
-        label: String((model as { readonly name?: string }).name ?? model.slug),
-      })),
-    );
+    const providerModels: ProviderModelOption[] = (activeServerConfig?.providers ?? []).flatMap((provider) => {
+      const providerRecord = provider as unknown as Record<string, unknown>;
+      const instanceId = String(providerRecord.instanceId ?? providerRecord.provider ?? providerRecord.driver ?? "default");
+      const providerLabel = String(providerRecord.displayName ?? providerRecord.label ?? instanceId);
+      return (provider.models ?? []).map((model) => {
+        const modelRecord = model as unknown as Record<string, unknown>;
+        const capabilities = Array.isArray(modelRecord.capabilities)
+          ? modelRecord.capabilities.filter((value): value is string => typeof value === "string")
+          : Array.isArray(modelRecord.capabilityBadges)
+            ? modelRecord.capabilityBadges.filter((value): value is string => typeof value === "string")
+            : [];
+        const effortOptions = Array.isArray(modelRecord.reasoningEffortOptions)
+          ? modelRecord.reasoningEffortOptions.filter((value): value is string => typeof value === "string")
+          : Array.isArray(modelRecord.effortOptions)
+            ? modelRecord.effortOptions.filter((value): value is string => typeof value === "string")
+            : [];
+        const contextWindow = typeof modelRecord.contextWindow === "number" || typeof modelRecord.contextWindow === "string"
+          ? modelRecord.contextWindow
+          : typeof modelRecord.contextWindowTokens === "number"
+            ? modelRecord.contextWindowTokens
+            : undefined;
+        const unavailableReason = typeof modelRecord.unavailableReason === "string"
+          ? modelRecord.unavailableReason
+          : typeof modelRecord.authRequired === "boolean" && modelRecord.authRequired
+            ? "authentication required"
+            : undefined;
+        return {
+          provider: instanceId,
+          providerLabel,
+          model: model.slug,
+          label: String((model as { readonly name?: string }).name ?? model.slug),
+          instanceId,
+          ...(typeof providerRecord.driver === "string" ? { driver: providerRecord.driver } : {}),
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+          ...(capabilities.length === 0 ? {} : { capabilities, capabilityBadges: capabilities }),
+          ...(effortOptions.length === 0 ? {} : { reasoningEffortOptions: effortOptions, effortOptions, supportsReasoningEffort: true }),
+          ...(typeof modelRecord.authStatus === "string" ? { authStatus: modelRecord.authStatus } : {}),
+          ...(unavailableReason === undefined ? {} : { isUnavailable: true, unavailableReason }),
+          ...(modelRecord.isFavorite === true ? { isFavorite: true } : {}),
+          ...(modelRecord.isPinned === true ? { isPinned: true } : {}),
+          ...(modelRecord.isRecent === true ? { isRecent: true } : {}),
+        };
+      });
+    });
     const availableModels = providerModels.map((entry) => entry.model);
     const phase = toTuiConnectionPhase(
       connectionState.phase,
@@ -838,8 +885,11 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         diffLayout: ui.diffLayout,
         autoSyncEnabled: true,
       },
-      serverConfig,
+      serverConfig: activeServerConfig ?? serverConfig,
       clientSettings: ui.clientSettings,
+      activeEnvironmentId: activeEnvironmentId === undefined ? null : String(activeEnvironmentId),
+      rightPanel: stateRightPanelMarker,
+      usageRange: ui.usageRange,
       composerControls: {
         ...(activeThreadSummary?.provider === undefined
           ? (ui.selectedProvider === undefined ? {} : { provider: ui.selectedProvider })
@@ -913,6 +963,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly runtimeMode: ComposerRuntimeMode;
     readonly interactionMode: ComposerInteractionMode;
     readonly workspaceBrowseQuery: string;
+    readonly activeEnvironmentId: string | undefined;
+    readonly usageRange: "7d" | "30d" | "90d" | "all";
     readonly statusMessage: string | undefined;
     readonly clientSettings: typeof initialClientSettings;
     readonly toolCollapse: Map<string, boolean>;
@@ -1016,6 +1068,25 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           threadId: threadId as ThreadId,
         });
       }
+    },
+    selectEnvironment(environmentId) {
+      updateUi((ui) => ({ ...ui, activeEnvironmentId: environmentId }));
+      const project = state.projects.find((candidate) => candidate.environmentId === environmentId);
+      if (project !== undefined) {
+        updateUi((ui) => ({ ...ui, activeProjectId: project.id }));
+      }
+    },
+    setUsageRange(range) {
+      updateUi((ui) => ({ ...ui, usageRange: range }));
+      saveClientSettingsOverride({ usageRange: range } as Record<string, unknown>, effectiveEnv);
+    },
+    clearUsageModelFilter() {
+      const targetEnvironmentId = defaultEnvironmentId() as EnvironmentId | undefined;
+      if (targetEnvironmentId === undefined) return;
+      voidCommand(server.updateSettings as never, {
+        environmentId: targetEnvironmentId,
+        input: { patch: { usageModelFilter: undefined } },
+      });
     },
     createThread(projectId) {
       if (!state.projects.some((value) => value.id === projectId)) return;

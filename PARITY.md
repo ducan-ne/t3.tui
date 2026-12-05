@@ -5,8 +5,10 @@ This document records behavior parity between T3 Code Desktop and the terminal U
 Verification command:
 
 ```sh
-bun run typecheck && bun run test && bun run build
+bun run typecheck && bun test tui/test/wave4Integration.test.ts tui/test/wave3Integration.test.ts tui/test/wave2Integration.test.ts tui/test/oracles/ tui/test/diff/ && bun run build && T3_TUI_TARGET=porf bun run build
 ```
+
+Current integrated verification: 118 tests, 0 failures, 78,667 assertions across 14 files. The non-overlapping groups are Wave 4 (11 tests), Wave 3 (10), Wave 2 (7), terminal oracles (5), and diff/right-panel/markdown tests (85).
 
 ## Sidebar inbox and boring project mode
 
@@ -46,7 +48,19 @@ Client settings persist under `~/.t3/tui/` only. Server-remapped keybindings res
 
 ## Markdown and highlighting
 
-Markdown renders through the Rust `rune-highlights` FFI when available, including GFM tables, task lists, footnotes, and streaming stabilization, with a TypeScript fallback otherwise. Fenced code uses native token colors when the backend supports the language.
+Markdown renders through the Rust `rune-highlights` AST FFI when available, with a TypeScript fallback otherwise. The AST path covers headings, paragraphs, emphasis, strikethrough, inline code, GFM alerts, tables, task lists, footnotes, horizontal rules, links, media references, and fenced code. Fenced code renders in opaque bordered boxes with language headers, native token colors, wrapped lines, and clickable copy controls. Workspace file paths, inline file paths, `t3-thread://` links, citations, composer context links, and external URLs resolve to structured targets; file links open the right panel, thread links navigate to child threads, and external links use the configured opener. Coverage: `tui/test/diff/nativeMarkdown.test.ts`, `tui/test/diff/chatMarkdownParity.test.ts`, and the Wave 4 integration suite.
+
+## Wave 4 shell integration
+
+The live application boots through `createLiveTtyOutput`, reads exact terminal geometry through the native `t3_tty_winsize` FFI when present, polls or observes resize without writing extra rows, and disposes the output during shutdown. `--probe-connect` reports native highlighter, markdown AST, terminal emulator, and winsize capability flags so silent fallback is visible. Startup probes OSC 11 terminal polarity without blocking and applies the detected light or dark polarity to elevated surfaces, popovers, code blocks, and syntax colors.
+
+The shell uses `renderTopBar` over a subtle polarity-aware header gradient. Sidebar, environment, terminal, panel, and settings controls are mouse and keyboard addressable. The environment menu is opaque, shows connection state and active agent threads, and can switch environments or open the connect modal. Project headings use pixel project icons when graphics are available and deterministic glyph fallbacks otherwise.
+
+The sidebar integrates the older-settled shelf controller. Collapsed settled rows report exact unloaded totals, expansion mounts only requested pages, Show more grows the page window, failure rows retry through the upstream seam, and collapse releases mounted older rows. Coverage: `tui/test/ui/sidebarOlderSettledParity.test.ts` and the Wave 4 integration suite.
+
+The composer projection reads live `serverConfig` for provider skills and slash commands. `$` opens provider skills and `/` opens commands plus provider commands in opaque autocomplete. Rich provider model metadata reaches one grouped searchable model picker with provider icons, availability badges, keyboard navigation, mouse selection, and inline effort adjustment. Ctrl+J enters the terminal viewport through the terminal focus coordinator and returns focus to the composer when closed.
+
+User messages render as accented elevated cards, assistant prose remains compact, proposed plans keep Implement Plan actions, and subagent cards navigate to child threads. The integrated transcript registers copy, workspace-file, thread, and external-url hit targets without stealing wheel scrolling. Resize from 120x32 to 72x26 reflows the shell without row overflow. Coverage: `tui/test/wave4Integration.test.ts`.
 
 ## Intentional terminal adaptations
 

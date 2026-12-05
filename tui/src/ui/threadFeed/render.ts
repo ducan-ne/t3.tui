@@ -1,5 +1,5 @@
 import type { Frame, Line } from "tui";
-import { truncate, wrap } from "tui";
+import { truncate, widthOf, wrap } from "tui";
 
 import {
   resolveThreadFeedCommandOutput,
@@ -46,6 +46,17 @@ function indented(source: readonly Line[], prefix = "  "): Line[] {
   return source.map((row) => (row.length ? [{ text: prefix, style: 0 }, ...row] : row));
 }
 
+function userCardLines(source: readonly Line[], width: number, styles: T3Styles): Line[] {
+  return source.map((row) => {
+    const used = row.reduce((sum, span) => sum + widthOf(span.text), 0);
+    return [
+      { text: "▌ ", style: styles.userRole },
+      ...row.map((span) => ({ ...span, style: styles.pillSurface })),
+      { text: " ".repeat(Math.max(0, width - used - 2)), style: styles.pillSurface },
+    ];
+  });
+}
+
 function plain(source: string, columns: number, style: number): Line[] {
   return wrap(source, Math.max(1, columns)).map((row) => line(row, style));
 }
@@ -85,6 +96,12 @@ function attachmentCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+function workspaceCwdForState(state: TuiAppState): string | undefined {
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
+  return thread?.worktreePath ?? project?.workspaceRoot ?? undefined;
+}
+
 function appendMessage(
   out: Line[],
   input: BuildThreadFeedLinesInput,
@@ -105,6 +122,7 @@ function appendMessage(
     const rows = indented(
       renderMarkdown(message.text, width, frame, options.highlighter, options.renderMarkdownLines, {
         streaming: message.streaming,
+        ...(workspaceCwdForState(input.state) === undefined ? {} : { workspaceCwd: workspaceCwdForState(input.state) }),
       }),
     );
     if (message.streaming && rows.length) {
@@ -112,6 +130,8 @@ function appendMessage(
       rows[rows.length - 1] = [...last, { text: " ▌", style: styles.assistantRole }];
     }
     out.push(...rows);
+  } else if (message.role === "user") {
+    out.push(...userCardLines(plain(message.text, width - 2, styles.text), width, styles));
   } else {
     out.push(...indented(plain(message.text, width, styles.text)));
   }

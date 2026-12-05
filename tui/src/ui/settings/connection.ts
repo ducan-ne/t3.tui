@@ -3,6 +3,8 @@ import { connectionKind, type T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import {
   onOff,
+  settingsEnvironmentId,
+  unknownRecord,
   serverSettingsFailure,
   serverSettingsOf,
   updateServerSettings,
@@ -19,6 +21,8 @@ const SERVER_BOOLEAN_SETTINGS = [
   ["defaultAutoPull", "Default Auto-Pull"],
   ["workflowsEnabled", "Workflows Enabled"],
   ["promptSuggestionsEnabled", "Prompt Suggestions Enabled"],
+  ["newWorktreesStartFromOrigin", "New Worktrees Start From Origin"],
+  ["ghqCloneLayout", "GHQ Clone Layout"],
 ] as const;
 
 export function renderSettingsConnection(
@@ -34,6 +38,7 @@ export function renderSettingsConnection(
     `Server: ${state.connection.serverOrigin ?? "not configured"}`,
     `Environment: ${state.connection.environmentName ?? state.settings.environmentName ?? "local"}`,
     `Auto-sync: ${state.settings.autoSyncEnabled ? "enabled" : "disabled"}`,
+    `Session storage: ~/.t3/tui/local-session.json`,
   ];
   lines.slice(0, Math.max(0, rect.rows - 4)).forEach((line, index) => {
     text(frame, rect.x, rect.y + index, line, index === 0 ? styles.connection[kind] : styles.text, rect);
@@ -58,6 +63,10 @@ export function renderSettingsConnection(
   }
 
   const serverSettings = serverSettingsOf(state);
+  const environmentItems = (state.environments ?? []).map((environment, index) => ({
+    value: `environment:${index}`,
+    label: `${environment.environmentId === settingsEnvironmentId(state) ? "● active" : "○"} ${environment.label ?? environment.environmentId} · ${environment.phase} · ${unknownRecord(environment)?.origin ?? unknownRecord(environment)?.url ?? "local"}`,
+  }));
   const serverItems = SERVER_BOOLEAN_SETTINGS.map(([key, label]) => {
     const enabled = serverSettings[key] === true;
     return {
@@ -67,9 +76,12 @@ export function renderSettingsConnection(
       enabled,
     };
   });
+  const snoozeSummary = serverSettings.snoozePresets.map((preset) => preset.kind === "after" ? `after ${preset.minutes}m` : `${preset.day} ${preset.time}`).join(" · ") || "default presets";
   const items = [
     { value: "reconnect", label: "Reconnect now" },
     { value: "close", label: "Close settings" },
+    ...environmentItems,
+    { value: "snooze", label: `Snooze presets: ${snoozeSummary}` },
     ...serverItems,
   ];
   const listY = diagnosticRow + 1;

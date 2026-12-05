@@ -1,7 +1,12 @@
-import { statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  createUint64OutParam,
+  findSharedLibraryPath,
+  getNodeFfi,
+  int64Argument,
+  readUint64OutParam,
+  uint64Argument,
+  type PorfforNodeFfi,
+} from "../platform/nodeFfi.ts";
 import type {
   TerminalEmulator,
   TerminalEmulatorOptions,
@@ -28,14 +33,6 @@ interface BunFfiLike {
     definitions: Record<string, { readonly args: readonly string[]; readonly returns: string }>,
   ) => { readonly symbols: Partial<NativeSymbolTable> };
   readonly toArrayBuffer: (pointer: unknown, byteOffset: number, byteLength: number) => ArrayBuffer;
-}
-
-interface PorfforFfiLike {
-  readonly dlopen: (
-    path: string,
-    definitions: Record<string, { readonly arguments: readonly string[]; readonly return: string }>,
-  ) => { readonly functions: Partial<NativeSymbolTable> };
-  readonly toArrayBuffer: (pointer: unknown, byteLength: number) => ArrayBuffer;
 }
 
 interface NativeRuntime {
@@ -78,77 +75,18 @@ const sharedLibraryNames = [
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-const nodeRequire = createRequire(import.meta.url);
 const runtimeCache = new Map<string, NativeRuntime | null>();
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function resolveLibraryCandidate(pathOrDirectory: string): string | null {
-  const expanded = resolve(pathOrDirectory);
-  if (isFile(expanded)) return expanded;
-  if (!isDirectory(expanded)) return null;
-  for (const name of sharedLibraryNames) {
-    const candidate = join(expanded, name);
-    if (isFile(candidate)) return candidate;
-  }
-  return null;
-}
-
-function moduleDirectory(): string | null {
-  try {
-    return dirname(fileURLToPath(import.meta.url));
-  } catch {
-    return null;
-  }
-}
-
-function defaultLibraryCandidates(): string[] {
-  const roots = new Set<string>();
-  try {
-    roots.add(resolve(process.cwd()));
-    roots.add(resolve(process.cwd(), ".."));
-  } catch {}
-  const moduleDir = moduleDirectory();
-  if (moduleDir) {
-    roots.add(resolve(moduleDir, "..", "..", ".."));
-    roots.add(resolve(moduleDir, "..", ".."));
-  }
-  const candidates: string[] = [];
-  for (const root of roots) {
-    const base = join(root, "native", "ghostty-vt-ffi");
-    for (const directory of [join(base, "lib"), join(base, "dist"), base]) {
-      for (const name of sharedLibraryNames) candidates.push(join(directory, name));
-    }
-  }
-  return candidates;
-}
 
 /** Resolves the optional thin libghostty-vt wrapper. `T3_GHOSTTY_VT_LIB` may be a file or directory. */
 export function resolveGhosttyVtLibPath(customPath?: string): string | null {
-  if (customPath !== undefined) return customPath.trim().length > 0 ? resolveLibraryCandidate(customPath) : null;
-  const envPath = typeof process === "undefined" ? undefined : process.env.T3_GHOSTTY_VT_LIB;
-  if (envPath && envPath.trim().length > 0) {
-    const resolved = resolveLibraryCandidate(envPath);
-    if (resolved) return resolved;
-  }
-  for (const candidate of defaultLibraryCandidates()) {
-    if (isFile(candidate)) return candidate;
-  }
-  return null;
+  return findSharedLibraryPath({
+    customPath,
+    envPath: typeof process === "undefined" ? undefined : process.env.T3_GHOSTTY_VT_LIB,
+    libraryNames: sharedLibraryNames,
+    nativeRelativeDir: "native/ghostty-vt-ffi",
+    artifactDirs: ["lib", "dist", ""],
+    moduleUrl: import.meta.url,
+  });
 }
 
 function asBunFfi(value: unknown): BunFfiLike | null {
@@ -157,22 +95,8 @@ function asBunFfi(value: unknown): BunFfiLike | null {
   return typeof candidate.dlopen === "function" && typeof candidate.toArrayBuffer === "function" ? candidate as BunFfiLike : null;
 }
 
-function asPorfforFfi(value: unknown): PorfforFfiLike | null {
-  if ((typeof value !== "object" && typeof value !== "function") || value === null) return null;
-  const candidate = value as Partial<PorfforFfiLike>;
-  return typeof candidate.dlopen === "function" && typeof candidate.toArrayBuffer === "function" ? candidate as PorfforFfiLike : null;
-}
-
 function globalBunFfi(): BunFfiLike | null {
   return asBunFfi((globalThis as { readonly Bun?: { readonly FFI?: unknown } }).Bun?.FFI);
-}
-
-function requiredNodeFfi(): PorfforFfiLike | null {
-  try {
-    return asPorfforFfi(nodeRequire("node:ffi"));
-  } catch {
-    return null;
-  }
 }
 
 function isNullPointer(pointer: unknown): boolean {
@@ -199,10 +123,10 @@ function createBunRuntime(ffi: BunFfiLike, libraryPath: string): NativeRuntime |
       feed: (handle, bytes) => symbols.t3_vt_feed!(handle, bytes, bytes.byteLength),
       ...(typeof symbols.t3_vt_scroll_viewport === "function" ? { scrollViewport: (handle: unknown, delta: number) => symbols.t3_vt_scroll_viewport!(handle, -delta) } : {}),
       snapshotJson: (handle) => {
-        const outLength = new BigUint64Array(1);
+        const outLength = createUint64OutParam();
         const pointer = symbols.t3_vt_snapshot_json!(handle, outLength);
         if (isNullPointer(pointer)) return null;
-        const length = Number(outLength[0]);
+        const length = readUint64OutParam(outLength);
         try {
           return textDecoder.decode(new Uint8Array(ffi.toArrayBuffer(pointer, 0, length)));
         } finally {
@@ -215,15 +139,15 @@ function createBunRuntime(ffi: BunFfiLike, libraryPath: string): NativeRuntime |
   }
 }
 
-function createPorfforRuntime(ffi: PorfforFfiLike, libraryPath: string): NativeRuntime | null {
+function createPorfforRuntime(ffi: PorfforNodeFfi, libraryPath: string): NativeRuntime | null {
   try {
     const library = ffi.dlopen(libraryPath, {
       t3_vt_new: { arguments: ["uint16", "uint16"], return: "pointer" },
       t3_vt_free: { arguments: ["pointer"], return: "void" },
       t3_vt_resize: { arguments: ["pointer", "uint16", "uint16"], return: "int32" },
-      t3_vt_feed: { arguments: ["pointer", "pointer", "uint64"], return: "void" },
+      t3_vt_feed: { arguments: ["pointer", "buffer", "uint64"], return: "void" },
       t3_vt_scroll_viewport: { arguments: ["pointer", "int64"], return: "int32" },
-      t3_vt_snapshot_json: { arguments: ["pointer", "pointer"], return: "pointer" },
+      t3_vt_snapshot_json: { arguments: ["pointer", "buffer"], return: "pointer" },
       t3_vt_free_snapshot: { arguments: ["pointer", "uint64"], return: "void" },
     });
     const functions = library.functions;
@@ -232,17 +156,17 @@ function createPorfforRuntime(ffi: PorfforFfiLike, libraryPath: string): NativeR
       create: (cols, rows) => functions.t3_vt_new!(cols, rows),
       dispose: (handle) => functions.t3_vt_free!(handle),
       resize: (handle, cols, rows) => Number(functions.t3_vt_resize!(handle, cols, rows)),
-      feed: (handle, bytes) => functions.t3_vt_feed!(handle, bytes, bytes.byteLength),
-      ...(typeof functions.t3_vt_scroll_viewport === "function" ? { scrollViewport: (handle: unknown, delta: number) => functions.t3_vt_scroll_viewport!(handle, -delta) } : {}),
+      feed: (handle, bytes) => functions.t3_vt_feed!(handle, bytes, uint64Argument(bytes.byteLength)),
+      ...(typeof functions.t3_vt_scroll_viewport === "function" ? { scrollViewport: (handle: unknown, delta: number) => functions.t3_vt_scroll_viewport!(handle, int64Argument(-delta)) } : {}),
       snapshotJson: (handle) => {
-        const outLength = new BigUint64Array(1);
+        const outLength = createUint64OutParam();
         const pointer = functions.t3_vt_snapshot_json!(handle, outLength);
         if (isNullPointer(pointer)) return null;
-        const length = Number(outLength[0]);
+        const length = readUint64OutParam(outLength);
         try {
           return textDecoder.decode(new Uint8Array(ffi.toArrayBuffer(pointer, length)));
         } finally {
-          functions.t3_vt_free_snapshot!(pointer, length);
+          functions.t3_vt_free_snapshot!(pointer, uint64Argument(length));
         }
       },
     };
@@ -258,7 +182,7 @@ function createNativeRuntime(libraryPath: string): NativeRuntime | null {
   const bunFfi = globalBunFfi();
   if (bunFfi) runtime = createBunRuntime(bunFfi, libraryPath);
   if (!runtime) {
-    const nodeFfi = requiredNodeFfi();
+    const nodeFfi = getNodeFfi();
     if (nodeFfi) runtime = createPorfforRuntime(nodeFfi, libraryPath);
   }
   runtimeCache.set(libraryPath, runtime);

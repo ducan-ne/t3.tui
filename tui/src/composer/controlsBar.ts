@@ -20,6 +20,7 @@ import {
   type RootProps,
   type StyleInput,
 } from "tui";
+import { drawProviderIcon } from "../ui/graphics/providerIcons.ts";
 import type {
   ComposerInteractionMode,
   ComposerRuntimeMode,
@@ -28,6 +29,17 @@ import type {
   TuiAppState,
 } from "../ui/types.ts";
 import type { ComposerStashEntry, ComposerStashStore } from "./stashStore.ts";
+import {
+  composerModelEffortOptions,
+  composerModelPickerBadges,
+  composerModelSupportsEffort,
+  decodeComposerModelPickerValue,
+  encodeComposerModelPickerValue,
+  groupComposerModelPickerOptions,
+  paintModelPickerSurface,
+  rankComposerModelPickerOptions,
+  type ComposerModelPickerOption,
+} from "./modelPicker.ts";
 
 export const COMPOSER_EFFORT_LEVELS = ["low", "medium", "high", "max"] as const;
 export const COMPOSER_RUNTIME_MODE_ORDER = ["sandbox", "approval-required", "full-access"] as const;
@@ -64,6 +76,7 @@ export interface ComposerControlsBarProps extends RootProps {
   readonly runtimeMode?: ComposerRuntimeMode;
   readonly interactionMode?: ComposerInteractionMode;
   readonly providerModels?: readonly ProviderModelOption[];
+  readonly unifiedModelPicker?: boolean;
   readonly stashCount?: number;
   readonly canStopRun?: boolean;
   /** The one-row bar's rect. The model picker floats above it without changing layout height. */
@@ -130,18 +143,11 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 function encodePickerValue(provider: string, model: string): string {
-  return JSON.stringify([provider, model]);
+  return encodeComposerModelPickerValue(provider, model);
 }
 
 function decodePickerValue(value: string): { provider: string; model: string } | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed)) return null;
-    const [provider, model] = parsed;
-    return typeof provider === "string" && typeof model === "string" ? { provider, model } : null;
-  } catch {
-    return null;
-  }
+  return decodeComposerModelPickerValue(value);
 }
 
 export function cycleComposerEffort(current: string, direction: 1 | -1 = 1): string {
@@ -169,84 +175,32 @@ export function composerRuntimeModeLabel(mode: ComposerRuntimeMode): string {
   return mode === "approval-required" ? "approval" : mode;
 }
 
-function subsequenceScore(haystack: string, needle: string): number | null {
-  if (needle.length === 0) return 0;
-  let at = 0;
-  let score = 0;
-  let contiguousRun = 0;
-  for (const char of needle) {
-    const found = haystack.indexOf(char, at);
-    if (found < 0) return null;
-    const gap = found - at;
-    score += gap * 4;
-    if (gap === 0) {
-      contiguousRun += 1;
-      score -= 3 + contiguousRun;
-    } else {
-      contiguousRun = 0;
-      if (found === 0 || /[\s/_:.-]/.test(haystack[found - 1] ?? "")) score -= 2;
-    }
-    at = found + char.length;
-  }
-  return score + haystack.length / 1000;
-}
-
-function optionSearchText(option: ProviderModelOption): string {
-  return `${option.providerLabel} ${option.provider} ${option.label} ${option.model}`;
-}
-
-function fuzzyScore(option: ProviderModelOption, query: string): number | null {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return 0;
-  const haystack = optionSearchText(option).toLowerCase();
-  let total = 0;
-  for (const token of normalized.split(/\s+/).filter(Boolean)) {
-    const score = subsequenceScore(haystack, token);
-    if (score === null) return null;
-    total += score;
-  }
-  return total;
-}
-
-/**
- * Fuzzy-filters provider/model choices. Every whitespace-separated query token must match as a
- * subsequence of the combined provider and model text, so both contiguous searches (`sonnet`) and
- * abbreviated searches (`cs4`) work while preserving a deterministic ranking.
- */
+/** Fuzzy-filters provider/model choices with the same ranking implementation as the web picker. */
 export function filterProviderModelOptions(
   options: readonly ProviderModelOption[],
   query: string,
 ): ProviderModelOption[] {
-  return scoredProviderModelOptions(options, query).map(({ option }) => option);
+  return rankComposerModelPickerOptions(options as readonly ComposerModelPickerOption[], query);
 }
 
 function scoredProviderModelOptions(
   options: readonly ProviderModelOption[],
   query: string,
 ): readonly { option: ProviderModelOption; index: number; score: number }[] {
-  return options
-    .map((option, index) => ({ option, index, score: fuzzyScore(option, query) }))
-    .filter((entry): entry is { option: ProviderModelOption; index: number; score: number } => entry.score !== null)
-    .sort((left, right) => left.score - right.score || left.index - right.index);
+  const ranked = rankComposerModelPickerOptions(options as readonly ComposerModelPickerOption[], query);
+  return ranked.map((option) => ({ option, index: options.indexOf(option), score: 0 }));
 }
 
-/** Groups ranked matches by provider while preserving input order when the query is empty. */
+/** Groups ranked matches by provider, with Recent/Pinned sections when those annotations exist. */
 export function groupProviderModelOptions(
   options: readonly ProviderModelOption[],
   query: string,
 ): ProviderModelOptionGroup[] {
-  const groups: ProviderModelOptionGroup[] = [];
-  const byProvider = new Map<string, ProviderModelOptionGroup & { options: ProviderModelOption[] }>();
-  for (const { option } of scoredProviderModelOptions(options, query)) {
-    let group = byProvider.get(option.provider);
-    if (!group) {
-      group = { provider: option.provider, providerLabel: option.providerLabel, options: [] };
-      byProvider.set(option.provider, group);
-      groups.push(group);
-    }
-    group.options.push(option);
-  }
-  return groups;
+  return groupComposerModelPickerOptions(options as readonly ComposerModelPickerOption[], query).map((group) => ({
+    provider: group.provider ?? group.key,
+    providerLabel: group.label,
+    options: group.options,
+  }));
 }
 
 /** Lays out as many pills as fit in one row, truncating the elastic model pill before dropping low-priority pills. */
@@ -312,6 +266,18 @@ export function layoutComposerControlPills(
   return out;
 }
 
+function cycleModelEffort(
+  option: ComposerModelPickerOption | undefined,
+  current: string,
+  direction: 1 | -1,
+): string {
+  const levels = composerModelEffortOptions(option);
+  if (levels.length === 0) return cycleComposerEffort(current, direction);
+  const index = levels.indexOf(current);
+  if (index < 0) return direction === 1 ? (levels[0] ?? current) : (levels[levels.length - 1] ?? current);
+  return levels[(index + direction + levels.length) % levels.length] ?? current;
+}
+
 /** Computes the floating picker's rect. It opens upward from the bar and remains inside the frame. */
 export function resolveComposerModelPickerRect(
   frameRect: Rect,
@@ -363,6 +329,13 @@ function drawPill(part: PillPartLike, kind: ComposerControlPillKind): void {
     pillStyle(part, kind),
     part.rect,
   );
+  if (kind === "model" && part.props.unifiedModelPicker === true && part.rect.x >= 2) {
+    drawProviderIcon(
+      part.frame,
+      { x: Math.max(0, part.rect.x - 2), y: part.rect.y, columns: 2, rows: 1 },
+      part.props.provider ?? part.props.model ?? "",
+    );
+  }
 }
 
 function activationKey(key: Key): boolean {
@@ -411,8 +384,8 @@ export const ComposerControlsBar = definePrimitive({
       return context.props();
     }
 
-    function providerOptions(): readonly ProviderModelOption[] {
-      return props().providerModels ?? [];
+    function providerOptions(): readonly ComposerModelPickerOption[] {
+      return (props().providerModels ?? []) as readonly ComposerModelPickerOption[];
     }
 
     function selectedOption(): ProviderModelOption | undefined {
@@ -440,9 +413,14 @@ export const ComposerControlsBar = definePrimitive({
     function pills(): ComposerControlPill[] {
       const runtimeMode = props().runtimeMode ?? "sandbox";
       const interactionMode = props().interactionMode ?? "default";
+      const unified = props().unifiedModelPicker === true && providerOptions().length > 0;
       const out: ComposerControlPill[] = [
-        { kind: "model", label: `[${displayModel()} ▾]`, priority: 90 },
-        { kind: "effort", label: `[effort: ${displayEffort()}]`, priority: 50 },
+        {
+          kind: "model",
+          label: unified ? `[${displayModel()} ▾] · ${displayEffort()}` : `[${displayModel()} ▾]`,
+          priority: 90,
+        },
+        ...(unified ? [] : [{ kind: "effort" as const, label: `[effort: ${displayEffort()}]`, priority: 50 }]),
         { kind: "interaction-mode", label: `[${interactionMode}]`, priority: 80 },
         { kind: "runtime-mode", label: `[${composerRuntimeModeLabel(runtimeMode)}]`, priority: 70 },
       ];
@@ -453,7 +431,11 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function pickerGroups(): ProviderModelOptionGroup[] {
-      return groupProviderModelOptions(providerOptions(), state.pickerQuery);
+      return groupComposerModelPickerOptions(providerOptions(), state.pickerQuery).map((group) => ({
+        provider: group.provider ?? group.key,
+        providerLabel: group.label,
+        options: group.options,
+      }));
     }
 
     function pickerOptions(): ProviderModelOption[] {
@@ -498,7 +480,10 @@ export const ComposerControlsBar = definePrimitive({
       if (open) resetPickerState();
       const changed = state.pickerOpen.set(open, open ? "picker-open" : "picker-close", key);
       if (frame && coreId) {
-        frame.focused = open ? `${coreId}/picker` : `${coreId}/model-pill`;
+        const composerField = frame.focusables
+          .map((focusable) => focusable.id)
+          .find((id) => id.endsWith("/field") && id.includes("composer") && !id.startsWith(`${coreId}/`));
+        frame.focused = open ? `${coreId}/picker` : (composerField ?? `${coreId}/model-pill`);
       }
       return changed;
     }
@@ -590,6 +575,24 @@ export const ComposerControlsBar = definePrimitive({
       const options = pickerOptions();
       const values = options.map((option) => encodePickerValue(option.provider, option.model));
       const current = currentPickerValue();
+      const highlighted = options.find((option) => encodePickerValue(option.provider, option.model) === current);
+      const canAdjustEffort =
+        composerModelSupportsEffort(highlighted) ||
+        (props().unifiedModelPicker === true &&
+          (props().onSetEffort ?? props().onEffortChange) !== undefined &&
+          highlighted?.supportsReasoningEffort !== false);
+      if (
+        (key.name === "left" || key.name === "right" || key.name === "tab") &&
+        !key.ctrl &&
+        !key.alt &&
+        canAdjustEffort
+      ) {
+        const direction = key.name === "left" || (key.name === "tab" && key.shift) ? -1 : 1;
+        (props().onSetEffort ?? props().onEffortChange)?.(
+          cycleModelEffort(highlighted, displayEffort(), direction),
+        );
+        return true;
+      }
       const moved = navigation.moveIndex(values.length, values.indexOf(current), key);
       if (moved !== null) {
         state.pickerHighlighted = values[moved] ?? "";
@@ -694,7 +697,7 @@ export const ComposerControlsBar = definePrimitive({
       draw: (picker) => {
         const { frame, rect } = picker;
         if (rect.columns < 8 || rect.rows < 4) return;
-        paint(frame, rect, {});
+        paintModelPickerSurface(frame, rect, frame.styles.style({}));
         const borderStyle = frame.styles.style({ dim: true });
         const titleStyle = frame.styles.style({ bold: true });
         const inner = drawBox(frame.cells, rect, {
@@ -717,6 +720,18 @@ export const ComposerControlsBar = definePrimitive({
           text(frame, queryRect.x, queryRect.y, truncate(query, queryRect.columns), {}, queryRect);
         } else {
           text(frame, queryRect.x, queryRect.y, "filter provider or model…", frame.theme.muted, queryRect);
+        }
+        const matchCount = `${picker.api.pickerOptions().length} / ${picker.api.providerOptions().length} models`;
+        const countWidth = widthOf(matchCount);
+        if (queryRect.columns > countWidth + 2) {
+          text(
+            frame,
+            queryRect.x + queryRect.columns - countWidth,
+            queryRect.y,
+            matchCount,
+            frame.theme.muted,
+            queryRect,
+          );
         }
         if (picker.focused && queryRect.columns > 0) {
           frame.cursor = {
@@ -756,7 +771,8 @@ export const ComposerControlsBar = definePrimitive({
           const y = listRect.y + rowIndex;
           const rowRect: Rect = { x: listRect.x, y, columns: listRect.columns, rows: 1 };
           if (row.kind === "header") {
-            text(frame, rowRect.x, y, truncate(row.label, rowRect.columns), { dim: true, bold: true }, rowRect);
+            const iconWidth = drawProviderIcon(frame, { x: rowRect.x, y, columns: 2, rows: 1 }, row.label);
+            text(frame, rowRect.x + iconWidth + (iconWidth > 0 ? 1 : 0), y, truncate(row.label, Math.max(0, rowRect.columns - iconWidth - 1)), { dim: true, bold: true }, rowRect);
             continue;
           }
           PickerItem(
@@ -767,20 +783,24 @@ export const ComposerControlsBar = definePrimitive({
               const selected =
                 item.props.model === row.option.model &&
                 (item.props.provider === undefined || item.props.provider === row.option.provider);
-              const marker = selected ? "●" : " ";
+              const marker = selected ? "✓" : " ";
               const label = `${marker} ${row.option.label}`;
               const style = active ? item.frame.theme.highlight : selected ? item.frame.theme.selected : {};
+              const iconWidth = drawProviderIcon(item.frame, { x: rowRect.x, y, columns: 2, rows: 1 }, row.option.provider || row.option.model);
+              const labelX = rowRect.x + iconWidth + (iconWidth > 0 ? 1 : 0);
               drawMatches(
                 item.frame,
-                rowRect.x,
+                labelX,
                 y,
-                truncate(label, rowRect.columns),
+                truncate(label, Math.max(0, rowRect.columns - iconWidth - 1)),
                 query,
                 style,
                 rowRect,
                 item.frame.theme.match,
               );
-              const detail = row.option.model === row.option.label ? row.option.provider : row.option.model;
+              const modelDetail = row.option.model === row.option.label ? row.option.provider : row.option.model;
+              const badges = composerModelPickerBadges(row.option);
+              const detail = badges.length > 0 ? `${modelDetail}  ${badges.join(" ")}` : modelDetail;
               const detailWidth = Math.min(widthOf(detail), Math.max(0, rowRect.columns - widthOf(label) - 2));
               if (detailWidth > 3) {
                 const shown = truncate(detail, detailWidth);
@@ -896,6 +916,7 @@ export function renderComposerControlsBar(
       runtimeMode: controls?.runtimeMode ?? "sandbox",
       interactionMode: controls?.interactionMode ?? "default",
       providerModels,
+      unifiedModelPicker: (state.settings.providerModels?.length ?? 0) > 0,
       stashCount,
       canStopRun: state.canStopRun === true,
       anchorRect: rect,
@@ -943,7 +964,7 @@ export function renderComposerControlsBar(
         ComposerControlsBar.PickerBackdrop(bar, frame.rect);
         ComposerControlsBar.Picker(
           bar,
-          resolveComposerModelPickerRect(frame.rect, rect, extra.maxPickerRows ?? 6),
+          resolveComposerModelPickerRect(frame.rect, rect, extra.maxPickerRows ?? Math.max(6, Math.min(8, rect.y - 4))),
         );
       }
     },

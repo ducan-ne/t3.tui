@@ -12,7 +12,10 @@ import {
 import { resolveAppLayout } from "./layout.ts";
 import { renderActiveModal, renderDiffDrawer } from "./modals.ts";
 import { renderSidebar } from "./sidebar.ts";
-import { connectionKind, createT3Styles, ensureT3Theme, type T3Styles } from "./theme.ts";
+import { renderTopBar } from "./shell.ts";
+import { paintHeaderGradientBg } from "./graphics/headerGradient.ts";
+import { createT3Styles, ensureT3Theme, type T3Styles } from "./theme.ts";
+import { resolveT3ThemeMode } from "../platform/terminalTheme.ts";
 import { renderThreadView } from "./threadView.ts";
 import type { T3AppRenderOptions, TuiAppActions, TuiAppState } from "./types.ts";
 
@@ -29,6 +32,9 @@ export * from "./threadSearch.ts";
 export * from "./newThreadDialog.ts";
 export * from "./composerContext.ts";
 export * from "./threadHeader.ts";
+export * from "./shell.ts";
+export * from "./environmentMenu.ts";
+export * from "./graphics/index.ts";
 
 
 interface PaneSplitterProps extends RootProps {
@@ -108,32 +114,6 @@ const PaneSplitter = definePrimitive({
   },
 });
 
-function renderHeader(frame: Frame, state: TuiAppState, styles: T3Styles): void {
-  const rect = { x: frame.rect.x, y: frame.rect.y, columns: frame.rect.columns, rows: 1 };
-  if (rect.rows <= 0) return;
-  paint(frame, rect, styles.header);
-  const brand = "◆ t3.tui";
-  text(frame, rect.x + 1, rect.y, brand, styles.headerAccent, rect);
-  const environment = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
-  const connection = connectionKind(state.connection.phase);
-  const center = `${environment} · ${state.connection.phase}`;
-  const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
-  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
-  const right = [project?.title, thread?.title].filter(Boolean).join(" / ") || "T3 Code";
-  const centerX = rect.x + widthOf(brand) + 3;
-  const minimumCenterWidth = 10;
-  const rightWidth = Math.max(0, Math.min(widthOf(right), rect.columns - (centerX - rect.x) - minimumCenterWidth - 2));
-  const shownRight = truncate(right, rightWidth);
-  const rightX = rect.x + Math.max(0, rect.columns - widthOf(shownRight) - 1);
-  const centerWidth = Math.max(0, rightX - centerX - 1);
-  if (centerWidth > 0) {
-    text(frame, centerX, rect.y, truncate(center, centerWidth), styles.connection[connection], rect);
-  }
-  if (widthOf(shownRight) > 0) {
-    text(frame, rightX, rect.y, shownRight, styles.headerMuted, rect);
-  }
-}
-
 function renderFooter(frame: Frame, state: TuiAppState, styles: T3Styles): void {
   const y = frame.rect.y + frame.rect.rows - 1;
   if (y < frame.rect.y) return;
@@ -150,11 +130,16 @@ export function renderT3App(
   options: T3AppRenderOptions = {},
 ): void {
   ensureT3Theme(frame);
-  const styles = createT3Styles(frame);
+  const styles = createT3Styles(frame, resolveT3ThemeMode({ theme: (state.clientSettings as { readonly theme?: unknown } | undefined)?.theme }));
   paint(frame, frame.rect, styles.background);
   const layout = resolveAppLayout(frame.rect, state);
 
-  renderHeader(frame, state, styles);
+  const topBarRect = { x: frame.rect.x, y: frame.rect.y, columns: frame.rect.columns, rows: 1 };
+  paintHeaderGradientBg(frame, topBarRect, styles.polarity);
+  renderTopBar(frame, topBarRect, state, actions, styles, {
+    activeEnvironmentId: state.activeEnvironmentId ?? null,
+    onSelectEnvironment: (environmentId) => actions.selectEnvironment?.(environmentId),
+  });
 
   if (state.activeView && state.activeView !== "threads" && options.renderWorkspaceView) {
     options.renderWorkspaceView(frame, layout.thread, state, actions);
@@ -166,7 +151,9 @@ export function renderT3App(
     renderDiffDrawer(frame, layout.diff, state, actions, styles, options);
   }
   if (layout.sidebarMode !== "hidden") {
-    renderSidebar(frame, layout.sidebar, state, actions, styles);
+    renderSidebar(frame, layout.sidebar, state, actions, styles, {
+      ...(options.olderSettledShelf === undefined ? {} : { olderSettledShelf: options.olderSettledShelf }),
+    });
   }
   if (layout.terminal.rows > 0 && options.renderTerminal) {
     options.renderTerminal(frame, layout.terminal, state, actions);

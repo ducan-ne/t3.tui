@@ -68,23 +68,33 @@ export function drawThreadHeader(
   const connection = connectionKind(state.connection.phase);
 
   let actionX = rect.x + rect.columns;
-  const placeAction = (label: string): Rect => {
-    const columns = widthOf(label);
+  const placeAction = (label: string, options: { readonly required?: boolean } = {}): { readonly rect: Rect; readonly label: string } | null => {
+    const available = actionX - rect.x + 1;
+    if (available <= 0) return null;
+    const columns = Math.min(widthOf(label), available);
+    if (columns < widthOf(label) && options.required !== true) return null;
+    const shown = truncate(label, columns);
     actionX -= columns;
     const actionRect = { x: actionX, y: rect.y, columns, rows: 1 };
     actionX -= 1;
-    return actionRect;
+    return { rect: actionRect, label: shown };
   };
-  const copyRect = latest ? placeAction("[copy]") : null;
-  const stopRect = state.canStopRun === true ? placeAction("[stop]") : null;
-  const panelRect = placeAction("[Panel ▸]");
-  const diffRect = placeAction(`[${stats}]`);
+  const panelLabel = state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]";
+  const panelAction = placeAction(panelLabel, { required: true });
+  const diffAction = placeAction(`[${stats}]`, { required: true });
+  const copyAction = latest ? placeAction("[copy]") : null;
+  const stopAction = state.canStopRun === true ? placeAction("[stop]") : null;
+  const panelRect = panelAction?.rect ?? null;
+  const diffRect = diffAction?.rect ?? { x: rect.x + rect.columns, y: rect.y, columns: 0, rows: 1 };
+  const copyRect = copyAction?.rect ?? null;
+  const stopRect = stopAction?.rect ?? null;
 
   const vcs = (state.activeVcsStatus ?? null) as { readonly refName?: string | null } | null;
   const branch = activeThread?.branch ?? vcs?.refName ?? null;
   const branchMismatch = Boolean(branch && vcs?.refName && branch !== vcs.refName);
   const gitLabel = branch ? `[${branchMismatch ? "!" : ""}${branch}]` : "";
-  const gitRect = gitLabel ? placeAction(gitLabel) : null;
+  const gitAction = gitLabel ? placeAction(gitLabel) : null;
+  const gitRect = gitAction?.rect ?? null;
 
   const provider = activeThread?.provider ?? state.composerControls?.provider ?? state.settings.defaultProvider ?? "";
   const model = activeThread?.modelLabel ?? state.composerControls?.model ?? state.settings.defaultModel ?? "";
@@ -92,7 +102,11 @@ export function drawThreadHeader(
   const contextGauge = formatContextWindowGauge(state.activeContextWindow);
   const infoParts = [state.connection.phase, providerPill, contextGauge].filter(Boolean);
   const info = infoParts.join(" · ");
-  const infoRight = Math.max(rect.x, (gitRect ?? diffRect).x - 2);
+  const leftmostActionX = Math.min(
+    ...[gitRect, stopRect, copyRect, diffRect, panelRect].filter((actionRect) => actionRect !== null).map((actionRect) => actionRect.x),
+    rect.x + rect.columns,
+  );
+  const infoRight = Math.max(rect.x, leftmostActionX - 2);
   const infoWidth = widthOf(info) + 2;
   const infoX = Math.max(rect.x + 8, infoRight - infoWidth);
   const shownInfo = truncate(info, Math.max(0, infoRight - infoX - 2));
@@ -120,6 +134,20 @@ export function drawThreadHeader(
   if (shownInfo) {
     text(frame, infoX, rect.y, "●", styles.connection[connection], rect);
     text(frame, infoX + 2, rect.y, shownInfo, styles.muted, rect);
+  }
+  if (diffAction) text(frame, diffAction.rect.x, rect.y, diffAction.label, styles.diffAddition, rect);
+  if (copyAction) text(frame, copyAction.rect.x, rect.y, copyAction.label, styles.muted, rect);
+  if (stopAction) text(frame, stopAction.rect.x, rect.y, stopAction.label, styles.status.error, rect);
+  if (gitAction) text(frame, gitAction.rect.x, rect.y, gitAction.label, branchMismatch ? styles.approval : styles.muted, rect);
+  if (panelAction) {
+    text(
+      frame,
+      panelAction.rect.x,
+      rect.y,
+      panelAction.label,
+      state.diffDrawerVisible ? styles.sidebarActive : styles.accent,
+      rect,
+    );
   }
   return { diff: diffRect, stop: stopRect, copy: copyRect, panel: panelRect, git: gitRect };
 }

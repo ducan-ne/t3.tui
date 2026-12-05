@@ -27,6 +27,13 @@ import { drawThreadHeader as drawRichThreadHeader } from "./threadHeader.ts";
 import { deriveThreadFeedProjection, toggleThreadFeedRunFold, toggleThreadFeedWorkGroup } from "../state/feedProjection.ts";
 import { buildThreadFeedLines } from "./threadFeed/render.ts";
 import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
+import {
+  activateMarkdownCodeCopyTarget,
+  markdownCodeCopyLineTargets,
+  markdownLinkLineTargets,
+} from "../diff/nativeMarkdown.ts";
+import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
+import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
 import type { ThreadFeedAction } from "./threadFeed/types.ts";
 import { connectionKind, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
@@ -533,6 +540,12 @@ function toolOnlySystemMessage(message: ThreadFeedMessage): boolean {
   return textValue === "" || /^\d+\s+tool\s+activit(?:y|ies)$/i.test(textValue);
 }
 
+function transcriptWorkspaceCwd(state: TuiAppState): string | undefined {
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
+  return thread?.worktreePath ?? project?.workspaceRoot ?? undefined;
+}
+
 export function buildTranscriptLines(
   frame: Frame,
   state: TuiAppState,
@@ -576,7 +589,10 @@ export function buildTranscriptLines(
           frame,
           options.highlighter,
           options.renderMarkdownLines,
-          { streaming: message.streaming === true },
+          {
+            streaming: message.streaming === true,
+            ...(transcriptWorkspaceCwd(state) === undefined ? {} : { workspaceCwd: transcriptWorkspaceCwd(state) }),
+          },
         );
         const indented = indentLines(markdown, "  ", 0);
         if (message.streaming && indented.length > 0) {
@@ -852,6 +868,34 @@ function runThreadFeedAction(
   }
 }
 
+function runMarkdownLinkTarget(
+  frame: Frame,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  options: T3AppRenderOptions,
+  target: T3MarkdownLinkTarget,
+): void {
+  if (target.kind === "workspace-file") {
+    const store = getRightPanelStoreForIntegrationKey(actions);
+    store.openFile(rightPanelThreadKeyFor(state), target.path, target.line ?? null);
+    if (!state.diffDrawerVisible) actions.toggleDiffDrawer();
+    frame.redraw();
+    return;
+  }
+  if (target.kind === "thread") {
+    actions.selectThread(target.threadId);
+    return;
+  }
+  const url = target.kind === "external-url"
+    ? target.url
+    : target.kind === "citation" || target.kind === "composer-context"
+      ? target.href
+      : "";
+  if (!url) return;
+  if (options.onOpenExternalUrl) options.onOpenExternalUrl(url);
+  else frame.copy(url);
+}
+
 export function renderThreadView(
   frame: Frame,
   rect: Rect,
@@ -992,9 +1036,7 @@ export function renderThreadView(
           }
         };
 
-        if (promptRows > 0) renderPrompts();
-        renderComposer();
-
+        const transcriptFocusStart = frame.focusables.length;
         ToolCards.Root(
           frame,
           {
@@ -1216,6 +1258,49 @@ export function renderThreadView(
                     );
                   }
 
+                  for (let lineIndex = Math.max(0, offset); lineIndex < Math.min(displayLines.length, offset + viewport.rect.rows); lineIndex += 1) {
+                    const line = displayLines[lineIndex];
+                    if (!line) continue;
+                    const y = viewport.rect.y + lineIndex - offset;
+                    for (const [copyIndex, copyHit] of markdownCodeCopyLineTargets(line).entries()) {
+                      ThreadFeedHitArea.Root(
+                        frame,
+                        {
+                          id: `t3-markdown-copy-${lineIndex}-${copyIndex}`,
+                          label: copyHit.target.label,
+                          onPress: () => {
+                            activateMarkdownCodeCopyTarget(copyHit.target, (code) => frame.copy(code));
+                            frame.redraw();
+                          },
+                          onWheel: wheelScroll,
+                        },
+                        (hit) => ThreadFeedHitArea.Area(hit, {
+                          x: viewport.rect.x + copyHit.column,
+                          y,
+                          columns: copyHit.width,
+                          rows: 1,
+                        }),
+                      );
+                    }
+                    for (const [linkIndex, linkHit] of markdownLinkLineTargets(line).entries()) {
+                      ThreadFeedHitArea.Root(
+                        frame,
+                        {
+                          id: `t3-markdown-link-${lineIndex}-${linkIndex}`,
+                          label: "Markdown link",
+                          onPress: () => runMarkdownLinkTarget(frame, state, actions, options, linkHit.target),
+                          onWheel: wheelScroll,
+                        },
+                        (hit) => ThreadFeedHitArea.Area(hit, {
+                          x: viewport.rect.x + linkHit.startCol,
+                          y,
+                          columns: Math.max(1, linkHit.endCol - linkHit.startCol),
+                          rows: 1,
+                        }),
+                      );
+                    }
+                  }
+
                   if (!area.api.isAtEnd() && viewport.rect.rows > 0 && viewport.rect.columns >= 22) {
                     const pill = "[↓ Jump to latest]";
                     const pillRect = {
@@ -1245,6 +1330,14 @@ export function renderThreadView(
           },
         );
 
+        const interactiveFocusStart = frame.focusables.length;
+        if (promptRows > 0) renderPrompts();
+        renderComposer();
+        if (frame.focusables.length > interactiveFocusStart) {
+          const interactiveFocusables = frame.focusables.splice(interactiveFocusStart);
+          frame.focusables.splice(transcriptFocusStart, 0, ...interactiveFocusables);
+        }
+
         if (headerRects) {
           const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
           const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
@@ -1260,6 +1353,19 @@ export function renderThreadView(
             },
             (button) => ActionButton.Button(button, headerRects.diff, null, { value: "diff", label: "diff stats" }),
           );
+          if (headerRects.panel) {
+            ActionButton.Root(
+              frame,
+              {
+                id: "t3-thread-panel-toggle",
+                label: "Toggle right panel",
+                labelText: state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]",
+                styles,
+                onPress: () => actions.toggleDiffDrawer(),
+              },
+              (button) => ActionButton.Button(button, headerRects.panel!, null, { value: "panel", label: "panel" }),
+            );
+          }
           if (headerRects.stop) {
             ActionButton.Root(
               frame,

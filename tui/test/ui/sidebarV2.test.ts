@@ -134,6 +134,29 @@ describe("sidebar v2 workspace view switcher", () => {
     expect(harness.state.activeView).toBe("threads");
     expect(harness.calls).toContainEqual(["setActiveView", "threads"]);
   });
+
+
+  test("keeps full workspace labels when the sidebar is 36 columns wide", () => {
+    const harness = createV2Harness({ sidebarWidth: 36 });
+    const app = createUiTestApp(harness, { columns: 100, rows: 28 });
+    const sidebar = sidebarText(app, 36);
+    expect(sidebar).toContain("Threads");
+    expect(sidebar).toContain("PRs");
+    expect(sidebar).toContain("Issues");
+    expect(sidebar).toContain("Usage");
+    expect(sidebar).toContain("Workflows");
+  });
+
+  test("uses compact labels that all fit at narrow sidebar widths", () => {
+    const harness = createV2Harness({ sidebarWidth: 27 });
+    const app = createUiTestApp(harness, { columns: 100, rows: 28 });
+    const sidebar = sidebarText(app, 27);
+    expect(sidebar).toContain("Chats");
+    expect(sidebar).toContain("PRs");
+    expect(sidebar).toContain("Iss");
+    expect(sidebar).toContain("Use");
+    expect(sidebar).toContain("Flow");
+  });
 });
 
 describe("sidebar v2 project tree behavior", () => {

@@ -19,7 +19,9 @@ import {
 } from "tui";
 import { T3State } from "../t3-bridge/index.ts";
 import { deriveSidebarModel, type SidebarModel, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
+import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
 import { drawPane } from "./layout.ts";
+import { drawProjectIcon } from "./graphics/projectIcons.ts";
 import {
   SidebarThreadMenu,
   sidebarThreadMenuRect,
@@ -80,6 +82,7 @@ export type SidebarEntry =
       readonly label: string;
       readonly depth: 1;
       readonly count: number;
+      readonly status?: "ready" | "loading" | "failed";
     };
 
 export type SidebarEffectiveThreadStatus =
@@ -342,7 +345,10 @@ function sectionEntry(
 
 export function flattenSidebarModelEntries(
   model: SidebarModel,
-  options: { readonly collapsedProjectKeys?: ReadonlySet<string> } = {},
+  flattenOptions: {
+    readonly collapsedProjectKeys?: ReadonlySet<string>;
+    readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+  } = {},
 ): SidebarEntry[] {
   const out: SidebarEntry[] = [];
   const projectsByKey = new Map<string, SidebarModel["projects"][number]>(
@@ -388,14 +394,24 @@ export function flattenSidebarModelEntries(
     for (const row of section.rows) {
       out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
     }
-    if (kind === "settled" && section.expanded && model.inbox.showMoreLabel !== null) {
-      out.push({
-        kind: "show-more",
-        value: "settled:more",
-        label: model.inbox.showMoreLabel,
-        depth: 1,
-        count: model.inbox.showMoreCount,
-      });
+    if (kind === "settled" && section.expanded) {
+      const loading = flattenOptions.olderSettledShelf?.loading === true;
+      const failed = flattenOptions.olderSettledShelf?.failed === true;
+      const label = loading
+        ? "Loading older threads…"
+        : failed
+          ? "Retry loading older threads"
+          : model.inbox.showMoreLabel;
+      if (label !== null) {
+        out.push({
+          kind: "show-more",
+          value: "settled:more",
+          label,
+          depth: 1,
+          count: model.inbox.showMoreCount,
+          status: loading ? "loading" : failed ? "failed" : "ready",
+        });
+      }
     }
   };
 
@@ -411,7 +427,7 @@ export function flattenSidebarModelEntries(
   pushSection("pinned");
   for (const group of model.projectGroups) {
     const project = projectSummaryFromRaw(group.representative, model.threads);
-    const collapsed = options.collapsedProjectKeys?.has(group.key) === true;
+    const collapsed = flattenOptions.collapsedProjectKeys?.has(group.key) === true;
     out.push({
       kind: "project",
       value: `project-group:${group.key}`,
@@ -533,13 +549,24 @@ export function filterSidebarEntries(
   return out;
 }
 
-const WORKSPACE_VIEWS: readonly { readonly view: WorkspaceViewKind; readonly label: string }[] = [
-  { view: "threads", label: "Threads" },
-  { view: "pull-requests", label: "PRs" },
-  { view: "issues", label: "Issues" },
-  { view: "usage", label: "Usage" },
-  { view: "workflows", label: "Workflows" },
+const WORKSPACE_VIEWS: readonly {
+  readonly view: WorkspaceViewKind;
+  readonly label: string;
+  readonly compactLabel: string;
+  readonly shortLabel: string;
+}[] = [
+  { view: "threads", label: "Threads", compactLabel: "Chats", shortLabel: "T" },
+  { view: "pull-requests", label: "PRs", compactLabel: "PRs", shortLabel: "P" },
+  { view: "issues", label: "Issues", compactLabel: "Iss", shortLabel: "I" },
+  { view: "usage", label: "Usage", compactLabel: "Use", shortLabel: "U" },
+  { view: "workflows", label: "Workflows", compactLabel: "Flow", shortLabel: "W" },
 ];
+
+function workspaceViewLabel(item: (typeof WORKSPACE_VIEWS)[number], columns: number): string {
+  if (columns >= 34) return item.label;
+  if (columns >= 22) return item.compactLabel;
+  return item.shortLabel;
+}
 
 interface WorkspaceViewSwitcherProps extends RootProps {
   readonly activeView: WorkspaceViewKind;
@@ -580,9 +607,9 @@ const WorkspaceViewSwitcher = definePrimitive({
         }
         let column = list.rect.x;
         const right = list.rect.x + list.rect.columns;
-        const gap = list.rect.columns >= 25 ? 1 : 0;
+        const gap = 1;
         for (const [index, item] of list.api.items().entries()) {
-          const width = widthOf(item.label) + (index > 0 ? gap : 0);
+          const width = widthOf(workspaceViewLabel(item, list.rect.columns)) + (index > 0 ? gap : 0);
           if (column + width > right) break;
           if (mouse.x >= column && mouse.x < column + width) {
             list.api.select(item.view);
@@ -595,10 +622,11 @@ const WorkspaceViewSwitcher = definePrimitive({
       draw: (list) => {
         const { x, y, columns } = list.rect;
         const right = x + columns;
-        const gap = columns >= 25 ? 1 : 0;
+        const gap = 1;
         let column = x;
         for (const [index, item] of list.api.items().entries()) {
-          const width = widthOf(item.label) + (index > 0 ? gap : 0);
+          const label = workspaceViewLabel(item, columns);
+          const width = widthOf(label) + (index > 0 ? gap : 0);
           if (column + width > right) break;
           const active = item.view === list.api.active();
           const style = active
@@ -606,7 +634,7 @@ const WorkspaceViewSwitcher = definePrimitive({
             : list.focused
               ? list.props.styles.sidebarActive
               : list.props.styles.muted;
-          column = text(list.frame, column + (index > 0 ? gap : 0), y, item.label, style, list.rect);
+          column = text(list.frame, column + (index > 0 ? gap : 0), y, label, style, list.rect);
         }
       },
     });
@@ -823,11 +851,17 @@ const SidebarList = definePrimitive({
           const count = entry.threadCount > 0 ? `${entry.threadCount}` : "";
           const countWidth = count ? widthOf(count) + 1 : 0;
           const chevron = entry.collapsed === true ? "▸" : "▾";
+          const iconWidth = columns >= 8
+            ? drawProjectIcon(item.frame, { x: x + 1, y, columns: 2, rows: 1 }, entry.project.title, {
+                polarity: styles.polarity,
+              })
+            : 0;
+          const textX = x + 1 + (iconWidth > 0 ? iconWidth + 1 : 0);
           drawMatches(
             item.frame,
-            x + 1,
+            textX,
             y,
-            truncate(`${chevron} ${entry.project.title}`, Math.max(0, columns - 2 - countWidth)),
+            truncate(`${chevron} ${entry.project.title}`, Math.max(0, columns - (textX - x) - 1 - countWidth)),
             item.props.query,
             style,
             item.rect,
@@ -855,7 +889,13 @@ const SidebarList = definePrimitive({
           return;
         }
         if (entry.kind === "show-more") {
-          const style = highlighted && item.focusWithin ? styles.sidebarSelected : styles.accent;
+          const style = highlighted && item.focusWithin
+            ? styles.sidebarSelected
+            : entry.status === "failed"
+              ? styles.status.error
+              : entry.status === "loading"
+                ? styles.muted
+                : styles.accent;
           text(
             item.frame,
             x + 2,
@@ -975,22 +1015,26 @@ function scopedSidebarState(state: TuiAppState): TuiAppState {
   };
 }
 
+export interface SidebarRenderIntegration {
+  readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+}
+
+type SidebarStateWithOlderSettledShelf = TuiAppState & {
+  readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+};
+
 export function renderSidebar(
   frame: Frame,
   rect: Rect,
   state: TuiAppState,
   actions: TuiAppActions,
   styles: T3Styles,
+  integration: SidebarRenderIntegration = {},
 ): void {
   if (rect.columns < 4 || rect.rows < 4) return;
   const focused = frame.focused.startsWith("t3-sidebar");
-  const inner = drawPane(frame, rect, {
-    title: "Projects & Threads",
-    focused,
-    styles,
-  });
-  if (inner.columns < 3 || inner.rows < 2) return;
-
+  const olderSettledShelf =
+    integration.olderSettledShelf ?? (state as SidebarStateWithOlderSettledShelf).olderSettledShelf;
   const setActiveView = actions.setActiveView;
   const sidebarV2Enabled = Boolean(
     setActiveView ||
@@ -1003,6 +1047,20 @@ export function renderSidebar(
   let menuApi: SidebarThreadMenuApi | null = null;
 
   SidebarState.Root(frame, { id: "t3-sidebar-state", label: "Sidebar state" }, (sidebarState) => {
+    const sidebarMemory = sidebarState.state;
+    const mode = sidebarMemory.modeOverride ?? (
+      state.rawThreadShells === undefined
+        ? null
+        : state.clientSettings?.boringSidebarEnabled === true
+          ? "projects"
+          : "inbox"
+    );
+    const inner = drawPane(frame, rect, {
+      title: mode === null ? "Projects & Threads" : mode === "projects" ? "Projects" : "Inbox",
+      focused,
+      styles,
+    });
+    if (inner.columns < 3 || inner.rows < 2) return;
     let visibleEntries: SidebarEntry[] = [];
     const activateFirstEntry = () => {
       const entry = visibleEntries.find((candidate) => candidate.kind === "thread") ?? visibleEntries[0];
@@ -1053,7 +1111,6 @@ export function renderSidebar(
         });
         const separatorY = filterY + 1;
         text(frame, inner.x, separatorY, "─".repeat(inner.columns), styles.paneBorder, inner);
-        const sidebarMemory = sidebarState.state;
         if (sidebarMemory.showArchived || sidebarMemory.sortMode !== "recent") {
           const indicator = `${sidebarMemory.showArchived ? "all" : ""}${sidebarMemory.showArchived && sidebarMemory.sortMode !== "recent" ? " · " : ""}${sidebarMemory.sortMode !== "recent" ? sidebarMemory.sortMode : ""}`;
           const shown = truncate(indicator, Math.max(0, inner.columns - 2));
@@ -1063,7 +1120,31 @@ export function renderSidebar(
         }
 
         const sectionExpanded = (kind: SidebarSectionKind) => !sidebarMemory.collapsedSectionKinds.has(kind);
-        const projectionState = scopedSidebarState(state);
+        const scopedState = scopedSidebarState(state);
+        if (olderSettledShelf !== undefined) {
+          const environmentIds = scopedState.environments?.map((environment) => environment.environmentId) ?? [
+            ...new Set([
+              ...(scopedState.rawProjects?.map((project) => String(project.environmentId)) ?? []),
+              ...(scopedState.rawThreadShells?.map((thread) => String(thread.environmentId)) ?? []),
+              ...scopedState.projects.map((project) => String(project.environmentId)),
+            ]),
+          ];
+          olderSettledShelf.setScope({
+            environmentIds,
+            scopedProjectKeys: state.activeProjectScope ?? null,
+          });
+          olderSettledShelf.setExpanded(sectionExpanded("settled"));
+          olderSettledShelf.setVisibleCount(sidebarMemory.settledLimit);
+        }
+        const projectionState = olderSettledShelf === undefined
+          ? scopedState
+          : {
+              ...scopedState,
+              rawThreadShells: olderSettledShelf.threads.filter((thread) => {
+                const scope = state.activeProjectScope;
+                return scope == null || scope.size === 0 || scope.has(`${String(thread.environmentId)}:${String(thread.projectId)}`);
+              }),
+            };
         const sidebarModel = deriveSidebarModel(projectionState, {
           ...(sidebarMemory.modeOverride === null
             ? {}
@@ -1074,6 +1155,14 @@ export function renderSidebar(
           workingShelfExpanded: sectionExpanded("working"),
           snoozedShelfExpanded: sectionExpanded("snoozed"),
           settledShelfExpanded: sectionExpanded("settled"),
+          ...(olderSettledShelf === undefined
+            ? {}
+            : {
+                isListedSettled: (thread: Parameters<OlderSettledShelfSnapshot["isListed"]>[0]) =>
+                  olderSettledShelf.isListed(thread),
+                unloadedSettledCount: (threads: Parameters<OlderSettledShelfSnapshot["unloadedCount"]>[0]) =>
+                  olderSettledShelf.unloadedCount(threads),
+              }),
         });
         const useLegacyProjectTree =
           sidebarModel.mode === "projects" && sidebarModel.usesLegacyProjectRows;
@@ -1085,6 +1174,7 @@ export function renderSidebar(
             })
           : flattenSidebarModelEntries(sidebarModel, {
               collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
+              ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
             });
         const entries = filterSidebarEntries(allEntries, query, sidebarMemory);
         visibleEntries = entries;
@@ -1118,10 +1208,18 @@ export function renderSidebar(
               } else {
                 sidebarMemory.collapsedSectionKinds.add(section);
               }
+              if (section === "settled") olderSettledShelf?.setExpanded(sectionExpanded("settled"));
               frame.redraw();
             },
             onShowMoreSettled: () => {
+              if (olderSettledShelf?.loading === true) return;
+              if (olderSettledShelf?.failed === true) {
+                olderSettledShelf.retry();
+                frame.redraw();
+                return;
+              }
               sidebarMemory.settledLimit += T3State.ThreadListState.THREAD_LIST_SETTLED_PAGE_COUNT;
+              olderSettledShelf?.setVisibleCount(sidebarMemory.settledLimit);
               frame.redraw();
             },
             onToggleSidebarMode: () => {

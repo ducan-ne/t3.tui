@@ -330,10 +330,10 @@ describe("command palette, settings, connect, and diff overlays", () => {
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     app.press("right");
     app.press("right");
-    expect(screenText(app)).toContain("Diff layout");
-    app.press("tab");
-    app.press("down");
-    app.press("enter");
+    expect(screenText(app)).toContain("Unified diff");
+    const split = app.find("Split diff");
+    expect(split).not.toBeNull();
+    app.click(split!.x, split!.y);
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
   });
 

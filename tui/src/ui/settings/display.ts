@@ -20,6 +20,9 @@ const SEND_SHORTCUTS: readonly ClientSettings["sendShortcut"][] = [
   "mod-enter-multiline",
   "mod-enter",
 ];
+const THEME_POLARITIES = ["system", "light", "dark"] as const;
+
+type ThemePolarity = (typeof THEME_POLARITIES)[number];
 
 function patchBooleanSetting(
   actions: TuiAppActions,
@@ -27,6 +30,11 @@ function patchBooleanSetting(
   current: boolean,
 ): void {
   updateClientSettings(actions, { [key]: !current });
+}
+
+function themePolarityOf(state: TuiAppState): ThemePolarity {
+  const configured = (state.clientSettings as unknown as Record<string, unknown> | null)?.theme;
+  return configured === "light" || configured === "dark" || configured === "system" ? configured : "system";
 }
 
 export function renderSettingsDisplay(
@@ -40,16 +48,16 @@ export function renderSettingsDisplay(
     state.sidebarWidth ?? Math.max(24, Math.min(32, Math.floor(frame.rect.columns * 0.24)));
   const terminalVisible = state.terminalDrawerVisible === true;
   const clientSettings = clientSettingsOf(state);
-  text(frame, rect.x, rect.y, `Theme: ${state.settings.themeName}`, styles.text, rect);
+  const themePolarity = themePolarityOf(state);
+  text(frame, rect.x, rect.y, `Theme: ${themePolarity} · palette ${state.settings.themeName}`, styles.text, rect);
   text(
     frame,
     rect.x,
     rect.y + 1,
-    `Sidebar width: ${sidebarWidth} · Terminal drawer: ${terminalVisible ? "shown" : "hidden"}`,
+    `Diff layout: ${state.settings.diffLayout} · Sidebar width: ${sidebarWidth} · Terminal drawer: ${terminalVisible ? "shown" : "hidden"}`,
     styles.text,
     rect,
   );
-  text(frame, rect.x, rect.y + 2, "Diff layout & workspace display", styles.muted, rect);
 
   const applyDiffLayout = (layout: "unified" | "split") => {
     actions.updateDiffLayout(layout);
@@ -57,6 +65,11 @@ export function renderSettingsDisplay(
   };
 
   const rows: Array<{ readonly value: string; readonly label: string; run(): void }> = [
+    {
+      value: "theme-polarity",
+      label: `Theme Polarity: ${themePolarity}`,
+      run: () => updateClientSettings(actions, { theme: cycleValue(THEME_POLARITIES, themePolarity) }),
+    },
     {
       value: "unified",
       label: "Unified diff",
@@ -155,6 +168,11 @@ export function renderSettingsDisplay(
       label: `Confirm Thread Archive: ${onOff(clientSettings.confirmThreadArchive)}`,
       run: () => patchBooleanSetting(actions, "confirmThreadArchive", clientSettings.confirmThreadArchive),
     },
+    {
+      value: "confirm-thread-unpin",
+      label: `Confirm Thread Unpin: ${onOff(clientSettings.confirmThreadUnpin)}`,
+      run: () => patchBooleanSetting(actions, "confirmThreadUnpin", clientSettings.confirmThreadUnpin),
+    },
   ];
 
   Listbox.Root(
@@ -164,6 +182,7 @@ export function renderSettingsDisplay(
       label: "Display options",
       items: rows.map(({ value, label }) => ({ value, label })),
       value: state.settings.diffLayout,
+      defaultHighlighted: state.settings.diffLayout,
       onValueChange: (value) => {
         rows.find((row) => row.value === value)?.run();
       },
@@ -171,9 +190,9 @@ export function renderSettingsDisplay(
     (list) =>
       Listbox.Content(list, {
         x: rect.x,
-        y: rect.y + 3,
+        y: rect.y + 2,
         columns: rect.columns,
-        rows: Math.max(0, rect.rows - 3),
+        rows: Math.max(0, rect.rows - 2),
       }),
   );
 }

@@ -22,6 +22,8 @@ export interface SidebarProjectionOptions {
   readonly snoozedShelfExpanded?: boolean;
   readonly settledShelfExpanded?: boolean;
   readonly settledLimit?: number;
+  readonly isListedSettled?: (thread: SidebarRawThread) => boolean;
+  readonly unloadedSettledCount?: number | ((threads: readonly SidebarRawThread[]) => number);
   readonly inboxReturnTracker?: ReturnType<typeof T3State.ThreadInboxState.createInboxReturnTracker>;
 }
 
@@ -65,6 +67,7 @@ export interface SidebarInboxModel {
   readonly workingThreads: readonly SidebarRawThread[];
   readonly snoozedThreads: readonly SidebarRawThread[];
   readonly settledThreads: readonly SidebarRawThread[];
+  readonly listedSettledThreads: readonly SidebarRawThread[];
   readonly sections: Readonly<Record<SidebarSectionKind, SidebarSectionModel>>;
   readonly orderedThreads: readonly SidebarRawThread[];
   readonly orderedRows: readonly SidebarThreadRow[];
@@ -412,6 +415,15 @@ export function deriveSidebarModel(
     workingRouteThreadKey: routeThreadKey,
     parkedRouteThreadKey,
     settledLimit,
+    ...(options.isListedSettled === undefined ? {} : { isListedSettled: options.isListedSettled }),
+    ...(options.unloadedSettledCount === undefined
+      ? {}
+      : {
+          unloadedSettledCount:
+            typeof options.unloadedSettledCount === "function"
+              ? options.unloadedSettledCount(partition.visibleThreads)
+              : options.unloadedSettledCount,
+        }),
   });
 
   const rowInput = {
@@ -509,6 +521,7 @@ export function deriveSidebarModel(
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
+    listedSettledThreads: shelves.listedSettledThreads,
     sections,
     orderedThreads,
     orderedRows,

@@ -22,7 +22,7 @@ import {
   T3Composer,
   type T3ComposerAutocompleteInput,
   type T3ComposerAutocompleteSuggestion,
-} from "../composer/widget.ts";
+} from "../composer/T3Composer.ts";
 import {
   renderComposerControlsBar,
   } from "../composer/controlsBar.ts";
@@ -551,7 +551,6 @@ export function projectPromptSuggestion(input: {
 }
 
 export interface ComposerProjectionState extends Omit<TuiAppState, "clientSettings"> {
-  readonly rawServerConfig?: ServerConfig | null;
   readonly clientSettings?: {
     readonly sendShortcut?: ComposerSendShortcut;
     readonly followUpBehavior?: "steer" | "queue";
@@ -589,7 +588,7 @@ export function projectComposerState(
     activeThreadId: state.activeThreadId,
     rawThreadShells: (state.rawThreadShells ?? []) as never,
     activeThreadProjection: state.activeThreadProjection,
-    serverConfig: state.rawServerConfig,
+    serverConfig: state.serverConfig,
     composerControls: state.composerControls,
   });
   const suggestions = buildUnifiedComposerSuggestions({
@@ -602,7 +601,7 @@ export function projectComposerState(
     workspaceEntries: state.workspaceEntries,
     workspaceFiles: state.workspaceFiles,
     diffFiles: state.diffFiles,
-    serverConfig: state.rawServerConfig,
+    serverConfig: state.serverConfig,
     selectedProvider: modelSelection.provider,
     showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
     pullRequestEntries: (state.pullRequestEntries ?? []) as readonly ComposerPullRequestEntry[],

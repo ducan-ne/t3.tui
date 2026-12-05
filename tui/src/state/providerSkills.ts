@@ -1,0 +1,336 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { Atom } from "effect/reactivity";
+import {
+  isProviderWorkspaceSnapshotPending,
+  T3Features,
+  T3Shared,
+  type ServerConfig,
+  type ServerProvider,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
+} from "../t3-bridge/index.ts";
+
+export interface TuiProviderSkill {
+  readonly name: string;
+  readonly description?: string;
+  readonly provider: string;
+  readonly scope?: string;
+  readonly path: string;
+  readonly displayName?: string;
+  readonly shortDescription?: string;
+  readonly source: "server" | "workspace" | "local";
+  readonly raw?: ServerProviderSkill;
+}
+
+export interface TuiProviderSlashCommand {
+  readonly name: string;
+  readonly description?: string;
+  readonly provider: string;
+  readonly inputHint?: string;
+  readonly raw?: ServerProviderSlashCommand;
+}
+
+export interface ProviderSkillsProjectionInput {
+  readonly serverConfig?: ServerConfig | null;
+  readonly workspaceCwd?: string | null;
+  readonly selectedProvider?: string | null;
+  readonly activeProjectRoot?: string | null;
+  readonly activeThreadWorktreePath?: string | null;
+  readonly includeLocalFallback?: boolean;
+  readonly localSkillDirectories?: readonly string[];
+  readonly showSkillsInSlashMenu?: boolean;
+}
+
+export interface ProviderSkillsProjection {
+  readonly workspaceCwd: string | null;
+  readonly skills: readonly TuiProviderSkill[];
+  readonly providerSlashCommands: readonly TuiProviderSlashCommand[];
+  readonly providers: readonly ServerProvider[];
+  readonly scanning: boolean;
+}
+
+function displaySkillName(skill: Pick<ServerProviderSkill, "name"> & { readonly displayName?: string }): string {
+  return skill.displayName?.trim() || skill.name;
+}
+
+function providerLabel(provider: ServerProvider): string {
+  return provider.displayName ?? provider.instanceId;
+}
+
+function providerIsUsable(provider: ServerProvider): boolean {
+  return provider.enabled && provider.installed;
+}
+
+function workspaceCwd(input: ProviderSkillsProjectionInput): string | null {
+  return (
+    input.workspaceCwd ??
+    input.activeThreadWorktreePath ??
+    input.activeProjectRoot ??
+    input.serverConfig?.cwd ??
+    null
+  );
+}
+
+function serverSkills(provider: ServerProvider, cwd: string | null): readonly ServerProviderSkill[] {
+  return T3Features.ProviderSkills.resolveProviderSkillsForCwd(provider, cwd) ?? [];
+}
+
+function serverSlashCommands(
+  provider: ServerProvider,
+  cwd: string | null,
+): readonly ServerProviderSlashCommand[] {
+  return T3Features.ProviderSkills.resolveProviderSlashCommandsForCwd(provider, cwd) ?? [];
+}
+
+function skillFromServer(
+  skill: ServerProviderSkill,
+  provider: ServerProvider,
+  source: TuiProviderSkill["source"],
+): TuiProviderSkill {
+  return {
+    name: skill.name,
+    ...(skill.description === undefined ? {} : { description: skill.description }),
+    provider: provider.instanceId,
+    ...(skill.scope === undefined ? {} : { scope: skill.scope }),
+    path: skill.path,
+    ...(skill.displayName === undefined ? {} : { displayName: skill.displayName }),
+    ...(skill.shortDescription === undefined ? {} : { shortDescription: skill.shortDescription }),
+    source,
+    raw: skill,
+  };
+}
+
+function commandFromServer(
+  command: ServerProviderSlashCommand,
+  provider: ServerProvider,
+): TuiProviderSlashCommand {
+  return {
+    name: command.name,
+    ...(command.description === undefined ? {} : { description: command.description }),
+    provider: provider.instanceId,
+    ...(command.input?.hint === undefined ? {} : { inputHint: command.input.hint }),
+    raw: command,
+  };
+}
+
+function parseSkillMarkdown(markdown: string, fallbackName: string): {
+  readonly name: string;
+  readonly description?: string;
+  readonly displayName?: string;
+} {
+  const frontmatter = /^---\s*\r?\n([\s\S]*?)\r?\n---/u.exec(markdown)?.[1];
+  let name = fallbackName;
+  let description: string | undefined;
+  let displayName: string | undefined;
+  if (frontmatter) {
+    for (const line of frontmatter.split(/\r?\n/u)) {
+      const match = /^([A-Za-z0-9_-]+):\s*(.*)$/u.exec(line.trim());
+      if (!match) continue;
+      const key = match[1]?.toLowerCase();
+      const value = (match[2] ?? "").trim().replace(/^['"]|['"]$/gu, "");
+      if (!value) continue;
+      if (key === "name") name = value;
+      else if (key === "description") description = value;
+      else if (key === "displayname" || key === "display-name" || key === "title") displayName = value;
+    }
+  }
+  if (!description) {
+    description = markdown
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0 && !line.startsWith("---") && !line.startsWith("#"));
+  }
+  return {
+    name,
+    ...(description === undefined ? {} : { description }),
+    ...(displayName === undefined ? {} : { displayName }),
+  };
+}
+
+function scanSkillDirectory(directory: string, provider: string, scope: string): TuiProviderSkill[] {
+  if (!existsSync(directory)) return [];
+  let entries: readonly import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(directory, { withFileTypes: true, encoding: "utf8" });
+  } catch {
+    return [];
+  }
+  const skills: TuiProviderSkill[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const path = join(directory, entry.name, "SKILL.md");
+    if (!existsSync(path)) continue;
+    try {
+      const parsed = parseSkillMarkdown(readFileSync(path, "utf8"), entry.name);
+      skills.push({
+        name: parsed.name,
+        ...(parsed.description === undefined ? {} : { description: parsed.description }),
+        provider,
+        scope,
+        path,
+        ...(parsed.displayName === undefined ? {} : { displayName: parsed.displayName }),
+        source: "local",
+      });
+    } catch {}
+  }
+  return skills;
+}
+
+export function discoverLocalProviderSkills(
+  cwd: string | null,
+  options: {
+    readonly provider?: string;
+    readonly directories?: readonly string[];
+    readonly includeHome?: boolean;
+  } = {},
+): TuiProviderSkill[] {
+  const provider = options.provider ?? "local";
+  const directories = [...(options.directories ?? [])];
+  if (cwd) {
+    directories.push(join(cwd, ".agents", "skills"), join(cwd, ".claude", "skills"));
+  }
+  if (options.includeHome !== false) {
+    const home = homedir();
+    directories.push(join(home, ".agents", "skills"), join(home, ".claude", "skills"));
+  }
+  const seen = new Set<string>();
+  return directories.flatMap((directory) => scanSkillDirectory(directory, provider, "project")).filter((skill) => {
+    const key = skill.name.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function collectProviderSkillsAndCommands(
+  input: ProviderSkillsProjectionInput,
+): ProviderSkillsProjection {
+  const cwd = workspaceCwd(input);
+  const providers = (input.serverConfig?.providers ?? []).filter((provider) => {
+    if (!providerIsUsable(provider)) return false;
+    return input.selectedProvider == null || provider.instanceId === input.selectedProvider || provider.driver === input.selectedProvider;
+  });
+  const rawSkills = providers.flatMap((provider) =>
+    serverSkills(provider, cwd).map((skill) => ({ provider, skill })),
+  );
+  const invocable = rawSkills.filter(({ skill }) => T3Features.ProviderSkills.isProviderSkillUserInvocable(skill));
+  const seen = new Set<string>();
+  const skills = invocable.flatMap(({ provider, skill }) => {
+    const key = skill.name.trim().toLowerCase();
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const workspace = provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd && snapshot.skills.includes(skill)) === true;
+    return [skillFromServer(skill, provider, workspace ? "workspace" : "server")];
+  });
+  const skillNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
+  const providerSlashCommands = providers.flatMap((provider) =>
+    serverSlashCommands(provider, cwd)
+      .filter((command) => !skillNames.has(command.name.trim().toLowerCase()))
+      .map((command) => commandFromServer(command, provider)),
+  );
+  const localSkills = input.includeLocalFallback === false || input.serverConfig != null
+    ? []
+    : discoverLocalProviderSkills(cwd, { directories: input.localSkillDirectories ?? [] });
+  const mergedSkills = [...skills];
+  const mergedNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
+  for (const skill of localSkills) {
+    const key = skill.name.trim().toLowerCase();
+    if (mergedNames.has(key)) continue;
+    mergedNames.add(key);
+    mergedSkills.push(skill);
+  }
+  return {
+    workspaceCwd: cwd,
+    skills: mergedSkills,
+    providerSlashCommands,
+    providers,
+    scanning: providers.some((provider) =>
+      provider.workspaceSnapshots?.some(
+        (snapshot) => snapshot.cwd === cwd && isProviderWorkspaceSnapshotPending(snapshot),
+      ) === true,
+    ),
+  };
+}
+
+function toServerSkill(skill: TuiProviderSkill): ServerProviderSkill {
+  return skill.raw ?? {
+    name: skill.name,
+    ...(skill.description === undefined ? {} : { description: skill.description }),
+    path: skill.path,
+    ...(skill.scope === undefined ? {} : { scope: skill.scope }),
+    enabled: true,
+    ...(skill.displayName === undefined ? {} : { displayName: skill.displayName }),
+    ...(skill.shortDescription === undefined ? {} : { shortDescription: skill.shortDescription }),
+  } as ServerProviderSkill;
+}
+
+export function scoreProviderSkill(skill: TuiProviderSkill, query: string): number | null {
+  const asServer = toServerSkill(skill);
+  const normalizedName = asServer.name.toLowerCase();
+  const normalizedLabel = displaySkillName(asServer).toLowerCase();
+  const normalizedShortDescription = asServer.shortDescription?.toLowerCase() ?? "";
+  const normalizedDescription = asServer.description?.toLowerCase() ?? "";
+  const normalizedScope = asServer.scope?.toLowerCase() ?? "";
+  const score = (input: Parameters<typeof T3Shared.SearchRanking.scoreQueryMatch>[0]) =>
+    T3Shared.SearchRanking.scoreQueryMatch(input);
+  const scores = [
+    score({ value: normalizedName, query, exactBase: 0, prefixBase: 2, boundaryBase: 4, includesBase: 6, fuzzyBase: 100, boundaryMarkers: ["-", "_", "/"] }),
+    score({ value: normalizedLabel, query, exactBase: 1, prefixBase: 3, boundaryBase: 5, includesBase: 7, fuzzyBase: 110 }),
+    score({ value: normalizedShortDescription, query, exactBase: 20, prefixBase: 22, boundaryBase: 24, includesBase: 26 }),
+    score({ value: normalizedDescription, query, exactBase: 30, prefixBase: 32, boundaryBase: 34, includesBase: 36 }),
+    score({ value: normalizedScope, query, exactBase: 40, prefixBase: 42, includesBase: 44 }),
+  ].filter((value): value is number => value !== null);
+  return scores.length === 0 ? null : Math.min(...scores);
+}
+
+export function searchProviderSkills(
+  skills: readonly TuiProviderSkill[],
+  queryInput: string,
+  limit = Number.POSITIVE_INFINITY,
+): TuiProviderSkill[] {
+  const query = T3Shared.SearchRanking.normalizeSearchQuery(queryInput, { trimLeadingPattern: /^\p{Sc}+/u });
+  if (!query) return [...skills];
+  const ranked: { item: TuiProviderSkill; score: number; tieBreaker: string }[] = [];
+  for (const skill of skills) {
+    const score = scoreProviderSkill(skill, query);
+    if (score === null) continue;
+    T3Shared.SearchRanking.insertRankedSearchResult(
+      ranked,
+      {
+        item: skill,
+        score,
+        tieBreaker: `${displaySkillName(toServerSkill(skill)).toLowerCase()}\u0000${skill.name}`,
+      },
+      limit,
+    );
+  }
+  return ranked.map((entry) => entry.item);
+}
+
+export function filterProviderSlashCommands(
+  commands: readonly TuiProviderSlashCommand[],
+  queryInput: string,
+): TuiProviderSlashCommand[] {
+  const query = T3Shared.SearchRanking.normalizeSearchQuery(queryInput, { trimLeadingPattern: /^\/+/u });
+  if (!query) return [...commands];
+  return commands.filter((command) =>
+    command.name.toLowerCase().includes(query) || (command.description ?? "").toLowerCase().includes(query),
+  );
+}
+
+/** Derives one atom from an app-state atom and a small selector. */
+export function createProviderSkillsProjection<State>(input: {
+  readonly stateAtom: Atom.Atom<State>;
+  readonly select: (state: State) => ProviderSkillsProjectionInput;
+}): Atom.Atom<ProviderSkillsProjection> {
+  return Atom.make((get) => collectProviderSkillsAndCommands(input.select(get(input.stateAtom))));
+}
+
+export function createProviderSkillsProjectionValue(
+  input: ProviderSkillsProjectionInput,
+): ProviderSkillsProjection {
+  return collectProviderSkillsAndCommands(input);
+}

@@ -136,8 +136,9 @@ describe("T3Composer primitive", () => {
       ],
     });
     host.app.type("@s");
-    expect(host.app.screen()[8]).toContain("src/a.ts");
-    expect(host.app.screen()[9]).toContain("src/b.ts");
+    const popupText = host.app.screen().slice(0, 10).join("\n");
+    expect(popupText).toContain("src/a.ts");
+    expect(popupText).toContain("src/b.ts");
     host.app.press("down");
     host.app.press("tab");
     expect(host.value).toBe("@src/b.ts ");
@@ -154,10 +155,10 @@ describe("T3Composer primitive", () => {
     const host = composerTestApp({ suggestions: [{ value: "src/a.ts", replacement: "@src/a.ts " }] });
     host.app.type("@s");
     host.app.press("escape");
-    expect(host.app.screen()[9]).not.toContain("src/a.ts");
+    expect(host.app.screen().slice(0, 10).join("\n")).not.toContain("src/a.ts");
     host.app.type(" ");
     host.app.type("@s");
-    expect(host.app.screen()[9]).toContain("src/a.ts");
+    expect(host.app.screen().slice(0, 10).join("\n")).toContain("src/a.ts");
     host.app.press("tab");
     expect(host.value).toBe("@s @src/a.ts ");
   });

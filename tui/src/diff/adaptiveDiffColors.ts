@@ -1,7 +1,9 @@
 import type { Color, StyleInput, Styles } from "tui";
+import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
 import { T3Shared } from "../t3-bridge/index.ts";
 
 export type AdaptiveDiffColorMode = "light" | "dark" | "ansi-adaptive";
+export type AdaptiveDiffColorModeInput = AdaptiveDiffColorMode | "system";
 export type AdaptiveDiffFileBadge = "M" | "A" | "D" | "R";
 export type AdaptiveDiffCheckpointStatus = "ready" | "missing" | "error" | "stale";
 
@@ -157,12 +159,13 @@ function ansiPalette(): AdaptiveDiffPalette {
   };
 }
 
-export function resolveAdaptiveDiffPalette(mode?: AdaptiveDiffColorMode): AdaptiveDiffPalette;
-export function resolveAdaptiveDiffPalette(options: { readonly mode?: AdaptiveDiffColorMode }): AdaptiveDiffPalette;
+export function resolveAdaptiveDiffPalette(mode?: AdaptiveDiffColorModeInput): AdaptiveDiffPalette;
+export function resolveAdaptiveDiffPalette(options: { readonly mode?: AdaptiveDiffColorModeInput }): AdaptiveDiffPalette;
 export function resolveAdaptiveDiffPalette(
-  input: AdaptiveDiffColorMode | { readonly mode?: AdaptiveDiffColorMode } = "ansi-adaptive",
+  input: AdaptiveDiffColorModeInput | { readonly mode?: AdaptiveDiffColorModeInput } = "ansi-adaptive",
 ): AdaptiveDiffPalette {
   const mode = typeof input === "string" ? input : input.mode ?? "ansi-adaptive";
+  if (mode === "system") return themedPalette(resolveTerminalPolarity("system"));
   if (mode === "light" || mode === "dark") return themedPalette(mode);
   return ansiPalette();
 }

@@ -97,6 +97,8 @@ export interface WorkspaceWorkflowAgent {
 export interface WorkspaceUsageProjection {
   readonly status: WorkspaceProjectionStatus;
   readonly summary: unknown;
+  readonly normalized: NormalizedUsageSummary;
+  readonly rateLimits: readonly UsageRateLimitWindow[];
   readonly modelFilter?: unknown;
   readonly loading: boolean;
   readonly disconnected: boolean;
@@ -502,6 +504,8 @@ export function projectWorkspaceState(state: TuiAppState): WorkspaceStateProject
     usage: {
       status: connection.status !== "connected" ? (connection.status === "error" ? "error" : "disconnected") : state.usageSummary == null ? "empty" : "ready",
       summary: state.usageSummary ?? null,
+      normalized: normalizeUsageSummary(state.usageSummary),
+      rateLimits: normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []),
       loading: false,
       disconnected: connection.status === "disconnected",
       ...(connection.error === undefined ? {} : { error: connection.error }),
@@ -615,6 +619,7 @@ export interface WorkspaceLiveProjectionInput {
   readonly environmentIds: readonly string[];
   readonly environments?: readonly TuiEnvironmentSummary[];
   readonly usageInput?: { readonly sinceDay: string; readonly untilDay: string; readonly timeZone: string };
+  readonly usageRange?: UsageRangePreset;
   readonly listInput?: unknown;
   readonly workflowRunsAtom?: AtomValue<unknown>;
   readonly workflowEntries?: readonly unknown[];
@@ -632,6 +637,8 @@ export interface WorkspaceLiveProjection {
   loadIssueComments(target: { readonly environmentId: string; readonly input: unknown }): Promise<unknown>;
   stopWorkflow(input: { readonly threadId: string; readonly subagentId: string }, environmentId?: string): Promise<unknown>;
   workflowScriptAtom(target: { readonly environmentId: string; readonly input: unknown }): AtomValue<unknown> | null;
+  usageRange(): UsageRangePreset;
+  setUsageRange(range: UsageRangePreset): void;
   dispose(): void;
 }
 
@@ -660,7 +667,8 @@ function usageWindow(): { readonly sinceDay: string; readonly untilDay: string; 
 export function createWorkspaceLiveProjection(input: WorkspaceLiveProjectionInput): WorkspaceLiveProjection {
   const registry = input.registry ?? AtomRegistry.make();
   const ownsRegistry = input.registry === undefined;
-  const usageInput = input.usageInput ?? usageWindow();
+  const initialUsageRange = input.usageRange ?? "30d";
+  const usageRangeAtom = Atom.make<UsageRangePreset>(initialUsageRange);
   const listInput = input.listInput ?? { state: "open", limit: 100 };
   const atom = Atom.make((get): WorkspaceStateProjection => {
     const pullSlices: WorkspaceProjectionSlice<WorkspacePullRequestEntry>[] = [];
@@ -708,9 +716,10 @@ export function createWorkspaceLiveProjection(input: WorkspaceLiveProjectionInpu
       }
       if (input.services.server?.usageSummary) {
         usageFilter = input.services.server.usageModelFilterAtom === undefined ? undefined : get(input.services.server.usageModelFilterAtom(environmentId));
+        const selectedUsageInput = input.usageInput ?? usageWindowForRange(get(usageRangeAtom));
         const result = resultStatus(get(input.services.server.usageSummary({
           environmentId,
-          input: { ...usageInput, ...(usageFilter === undefined ? {} : { modelFilter: usageFilter }) },
+          input: { ...selectedUsageInput, ...(usageFilter === undefined ? {} : { modelFilter: usageFilter }) },
         })));
         usageSummary = result.value ?? usageSummary;
         usageLoading ||= result.loading;
@@ -744,6 +753,11 @@ export function createWorkspaceLiveProjection(input: WorkspaceLiveProjectionInpu
       usage: {
         status: usageDisconnected ? "disconnected" : usageError !== undefined ? "error" : usageLoading ? "loading" : usageSummary == null ? "empty" : "ready",
         summary: usageSummary,
+        normalized: normalizeUsageSummary(usageSummary),
+        rateLimits: normalizeUsageRateLimits(
+          usageSummary,
+          input.environments?.flatMap((environment) => environment.serverConfig?.providers ?? []) ?? [],
+        ),
         ...(usageFilter === undefined ? {} : { modelFilter: usageFilter }),
         loading: usageLoading,
         disconnected: usageDisconnected,
@@ -793,8 +807,536 @@ export function createWorkspaceLiveProjection(input: WorkspaceLiveProjectionInpu
     workflowScriptAtom(target) {
       return input.services.orchestration?.workflowScript?.(target) ?? null;
     },
+    usageRange() {
+      return registry.get(usageRangeAtom);
+    },
+    setUsageRange(range) {
+      registry.set(usageRangeAtom, range);
+    },
     dispose() {
       if (ownsRegistry) registry.dispose();
     },
   };
 }
+
+export type UsageRangePreset = "7d" | "30d" | "90d" | "all";
+
+export interface UsageTotalsSummary {
+  readonly costUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly totalTokens: number;
+  readonly cacheHitRatio: number;
+  readonly activeDays: number;
+  readonly activeRuns: number;
+  readonly records: number;
+  readonly sessions: number;
+}
+
+export interface UsageProviderTotal {
+  readonly provider: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly share: number;
+  readonly tokenShare: number;
+  readonly records: number;
+  readonly sessions: number;
+}
+
+export interface UsageModelTotal {
+  readonly key: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly costUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly totalTokens: number;
+  readonly cacheHitRatio: number;
+  readonly share: number;
+  readonly tokenShare: number;
+  readonly records: number;
+}
+
+export interface UsageDailyTotal {
+  readonly date: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly byProvider: readonly UsageProviderTotal[];
+}
+
+export interface UsageProjectTotal {
+  readonly key: string;
+  readonly projectId?: string;
+  readonly name: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly share: number;
+}
+
+export type UsageRateLimitStatus = "ok" | "warning" | "limited";
+
+export interface UsageRateLimitWindow {
+  readonly key: string;
+  readonly provider: string;
+  readonly account?: string;
+  readonly environmentId?: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly usedPercent: number;
+  readonly remainingPercent: number;
+  readonly resetsAt?: string;
+  readonly resetInMs?: number;
+  readonly status: UsageRateLimitStatus;
+}
+
+export interface NormalizedUsageSummary {
+  readonly valid: boolean;
+  readonly sinceDay?: string;
+  readonly untilDay?: string;
+  readonly timeZone?: string;
+  readonly totals: UsageTotalsSummary;
+  readonly daily: readonly UsageDailyTotal[];
+  readonly providers: readonly UsageProviderTotal[];
+  readonly models: readonly UsageModelTotal[];
+  readonly projects: readonly UsageProjectTotal[];
+  readonly rateLimits: readonly UsageRateLimitWindow[];
+  readonly sourceMessages: readonly string[];
+  readonly accessRequestCount: number;
+  readonly raw: unknown;
+}
+
+function finiteNumber(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function stringValue(...values: readonly unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string" && value.length > 0);
+}
+
+function entriesArray(record: UnknownRecord | null, ...keys: readonly string[]): readonly unknown[] {
+  for (const key of keys) {
+    const value = record?.[key];
+    if (Array.isArray(value)) return value;
+  }
+  return [];
+}
+
+function zeroUsageTotals(): UsageTotalsSummary {
+  return {
+    costUsd: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens: 0,
+    cacheHitRatio: 0,
+    activeDays: 0,
+    activeRuns: 0,
+    records: 0,
+    sessions: 0,
+  };
+}
+
+function shareOf(value: number, total: number): number {
+  return total === 0 ? 0 : value / total;
+}
+
+function usageProviderSort<T extends { readonly costUsd: number; readonly totalTokens: number }>(left: T, right: T): number {
+  return right.costUsd - left.costUsd || right.totalTokens - left.totalTokens;
+}
+
+export function normalizeUsageRateLimits(
+  summary: unknown,
+  providersInput: readonly unknown[] = [],
+  now = Date.now(),
+): readonly UsageRateLimitWindow[] {
+  const out: UsageRateLimitWindow[] = [];
+  const pushWindow = (input: {
+    readonly provider: string;
+    readonly account?: string;
+    readonly environmentId?: string;
+    readonly window: UnknownRecord;
+    readonly ordinal: number;
+  }) => {
+    const used = Math.max(0, Math.min(100, finiteNumber(input.window.usedPercent, finiteNumber(input.window.used, 0))));
+    const label = stringValue(input.window.label, input.window.id, input.window.kind) ?? "Usage window";
+    const kind = stringValue(input.window.kind, input.window.id) ?? "other";
+    const resetsAt = stringValue(input.window.resetsAt, input.window.resetAt);
+    const resetMs = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
+    const resetInMs = Number.isFinite(resetMs) ? Math.max(0, resetMs - now) : undefined;
+    out.push({
+      key: `${input.provider}:${input.account ?? "account"}:${stringValue(input.window.id) ?? `${kind}:${input.ordinal}`}`,
+      provider: input.provider,
+      ...(input.account === undefined ? {} : { account: input.account }),
+      ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
+      label,
+      kind,
+      usedPercent: used,
+      remainingPercent: Math.max(0, 100 - used),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(resetInMs === undefined ? {} : { resetInMs }),
+      status: used >= 100 ? "limited" : used >= 80 ? "warning" : "ok",
+    });
+  };
+
+  const providers = providersInput.length > 0
+    ? providersInput
+    : entriesArray(asRecord(summary), "providers");
+  for (const providerValue of providers) {
+    const provider = asRecord(providerValue);
+    if (!provider) continue;
+    const providerName = stringValue(provider.displayName, provider.instanceId, provider.provider, provider.driver) ?? "Provider";
+    const environmentId = stringValue(provider.environmentId);
+    const usageLimits = asRecord(provider.usageLimits);
+    entriesArray(usageLimits, "windows").forEach((windowValue, ordinal) => {
+      const window = asRecord(windowValue);
+      if (window) pushWindow({ provider: providerName, ...(environmentId === undefined ? {} : { environmentId }), window, ordinal });
+    });
+  }
+
+  const summaryRecord = asRecord(summary);
+  for (const direct of entriesArray(summaryRecord, "rateLimits", "usageLimits", "limits")) {
+    const record = asRecord(direct);
+    if (!record) continue;
+    if (asRecord(record.window)) {
+      const nested = asRecord(record.window);
+      if (nested) {
+        pushWindow({
+          provider: stringValue(record.provider, record.account, record.displayName) ?? "Provider",
+          ...(stringValue(record.account, record.email, record.displayName) === undefined ? {} : { account: stringValue(record.account, record.email, record.displayName) }),
+          window: nested,
+          ordinal: out.length,
+        });
+      }
+    } else if (record.usedPercent !== undefined || record.used !== undefined) {
+      pushWindow({
+        provider: stringValue(record.provider, record.account, record.displayName) ?? "Provider",
+        ...(stringValue(record.account, record.email, record.displayName) === undefined ? {} : { account: stringValue(record.account, record.email, record.displayName) }),
+        window: record,
+        ordinal: out.length,
+      });
+    }
+  }
+
+  for (const sourceValue of entriesArray(summaryRecord, "usageLimitSources", "limitSources")) {
+    const source = asRecord(sourceValue);
+    if (!source) continue;
+    for (const accountValue of entriesArray(source, "accounts", "quotaAccounts")) {
+      const account = asRecord(accountValue);
+      if (!account) continue;
+      const provider = stringValue(account.driver, account.provider, account.id, source.label) ?? "Provider";
+      const accountName = stringValue(account.email, account.label, account.id);
+      const usageLimits = asRecord(account.usageLimits);
+      const windows = entriesArray(usageLimits, "windows");
+      const directWindows = entriesArray(account, "windows");
+      [...windows, ...directWindows].forEach((windowValue, ordinal) => {
+        const window = asRecord(windowValue);
+        if (window) {
+          pushWindow({
+            provider,
+            ...(accountName === undefined ? {} : { account: accountName }),
+            window,
+            ordinal,
+          });
+        }
+      });
+    }
+  }
+  return uniqueBy(out, (entry) => entry.key);
+}
+
+export function normalizeUsageSummary(input: unknown, now = Date.now()): NormalizedUsageSummary {
+  const record = asRecord(input);
+  const totalsMutable = { ...zeroUsageTotals() };
+  const providers = new Map<string, { costUsd: number; totalTokens: number; records: number; sessions: number }>();
+  const models = new Map<string, {
+    provider: string;
+    model: string;
+    costUsd: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+    records: number;
+  }>();
+  const days = new Map<string, { costUsd: number; totalTokens: number; byProvider: Map<string, { costUsd: number; totalTokens: number }> }>();
+  const projects = new Map<string, { projectId?: string; name: string; costUsd: number; totalTokens: number }>();
+  const buckets = entriesArray(record, "buckets");
+  let valid = record !== null;
+
+  const addUsage = (usage: {
+    readonly provider: string;
+    readonly model: string;
+    readonly day: string;
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+    readonly cost: number;
+    readonly records: number;
+    readonly sessions: number;
+    readonly projectId?: string;
+    readonly projectName?: string;
+  }) => {
+    const totalTokens = usage.input + usage.cacheRead + usage.cacheWrite + usage.output;
+    totalsMutable.costUsd += usage.cost;
+    totalsMutable.inputTokens += usage.input;
+    totalsMutable.outputTokens += usage.output;
+    totalsMutable.cacheReadTokens += usage.cacheRead;
+    totalsMutable.cacheWriteTokens += usage.cacheWrite;
+    totalsMutable.totalTokens += totalTokens;
+    totalsMutable.records += usage.records;
+    totalsMutable.sessions += usage.sessions;
+
+    const provider = providers.get(usage.provider) ?? { costUsd: 0, totalTokens: 0, records: 0, sessions: 0 };
+    provider.costUsd += usage.cost;
+    provider.totalTokens += totalTokens;
+    provider.records += usage.records;
+    provider.sessions += usage.sessions;
+    providers.set(usage.provider, provider);
+
+    const modelKey = `${usage.provider}:${usage.model}`;
+    const model = models.get(modelKey) ?? {
+      provider: usage.provider,
+      model: usage.model,
+      costUsd: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 0,
+      records: 0,
+    };
+    model.costUsd += usage.cost;
+    model.inputTokens += usage.input;
+    model.outputTokens += usage.output;
+    model.cacheReadTokens += usage.cacheRead;
+    model.cacheWriteTokens += usage.cacheWrite;
+    model.totalTokens += totalTokens;
+    model.records += usage.records;
+    models.set(modelKey, model);
+
+    const day = days.get(usage.day) ?? { costUsd: 0, totalTokens: 0, byProvider: new Map<string, { costUsd: number; totalTokens: number }>() };
+    day.costUsd += usage.cost;
+    day.totalTokens += totalTokens;
+    const dayProvider = day.byProvider.get(usage.provider) ?? { costUsd: 0, totalTokens: 0 };
+    dayProvider.costUsd += usage.cost;
+    dayProvider.totalTokens += totalTokens;
+    day.byProvider.set(usage.provider, dayProvider);
+    days.set(usage.day, day);
+
+    const projectName = usage.projectName ?? usage.projectId;
+    if (projectName !== undefined) {
+      const key = usage.projectId ?? projectName;
+      const project = projects.get(key) ?? { ...(usage.projectId === undefined ? {} : { projectId: usage.projectId }), name: projectName, costUsd: 0, totalTokens: 0 };
+      project.costUsd += usage.cost;
+      project.totalTokens += totalTokens;
+      projects.set(key, project);
+    }
+  };
+
+  for (const bucketValue of buckets) {
+    const bucket = asRecord(bucketValue);
+    if (!bucket) {
+      valid = false;
+      continue;
+    }
+    const tokenTotals = asRecord(bucket.totals) ?? bucket;
+    const input = finiteNumber(tokenTotals.uncachedInputTokens, finiteNumber(tokenTotals.inputTokens));
+    const cacheRead = finiteNumber(tokenTotals.cachedInputTokens, finiteNumber(tokenTotals.cacheReadTokens));
+    const cacheWrite = finiteNumber(tokenTotals.cacheCreationTokens, finiteNumber(tokenTotals.cacheWriteTokens));
+    const output = finiteNumber(tokenTotals.outputTokens);
+    const project = asRecord(bucket.project);
+    addUsage({
+      provider: stringValue(bucket.provider) ?? "unknown",
+      model: stringValue(bucket.model) ?? "unknown",
+      day: stringValue(bucket.day, bucket.date, record?.sinceDay) ?? "unknown",
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      cost: finiteNumber(bucket.costUsd, finiteNumber(bucket.cost)),
+      records: finiteNumber(bucket.records, 1),
+      sessions: finiteNumber(bucket.sessions, 0),
+      ...(stringValue(bucket.projectId, project?.id) === undefined ? {} : { projectId: stringValue(bucket.projectId, project?.id) }),
+      ...(stringValue(bucket.projectName, project?.name, project?.title) === undefined ? {} : { projectName: stringValue(bucket.projectName, project?.name, project?.title) }),
+    });
+  }
+
+  if (buckets.length === 0) {
+    const preTotals = asRecord(record?.totals);
+    if (preTotals) {
+      const cacheRead = finiteNumber(preTotals.cacheReadTokens, finiteNumber(preTotals.cachedInputTokens));
+      const cacheWrite = finiteNumber(preTotals.cacheWriteTokens, finiteNumber(preTotals.cacheCreationTokens));
+      totalsMutable.costUsd = finiteNumber(preTotals.costUsd, finiteNumber(preTotals.cost));
+      totalsMutable.inputTokens = finiteNumber(preTotals.inputTokens, finiteNumber(preTotals.uncachedInputTokens));
+      totalsMutable.outputTokens = finiteNumber(preTotals.outputTokens);
+      totalsMutable.cacheReadTokens = cacheRead;
+      totalsMutable.cacheWriteTokens = cacheWrite;
+      totalsMutable.totalTokens = finiteNumber(preTotals.totalTokens, totalsMutable.inputTokens + totalsMutable.outputTokens + cacheRead + cacheWrite);
+      totalsMutable.records = finiteNumber(preTotals.records, finiteNumber(preTotals.activeRuns));
+      totalsMutable.sessions = finiteNumber(preTotals.sessions);
+    }
+    for (const providerValue of entriesArray(record, "byProvider", "providers")) {
+      const provider = asRecord(providerValue);
+      if (!provider) continue;
+      const name = stringValue(provider.provider, provider.name, provider.id) ?? "unknown";
+      providers.set(name, {
+        costUsd: finiteNumber(provider.costUsd, finiteNumber(provider.cost)),
+        totalTokens: finiteNumber(provider.totalTokens, finiteNumber(provider.tokens)),
+        records: finiteNumber(provider.records),
+        sessions: finiteNumber(provider.sessions),
+      });
+    }
+    for (const modelValue of entriesArray(record, "byModel", "models")) {
+      const modelRecord = asRecord(modelValue);
+      if (!modelRecord) continue;
+      const provider = stringValue(modelRecord.provider) ?? "unknown";
+      const model = stringValue(modelRecord.model, modelRecord.name, modelRecord.id) ?? "unknown";
+      const inputTokens = finiteNumber(modelRecord.inputTokens);
+      const outputTokens = finiteNumber(modelRecord.outputTokens);
+      const cacheReadTokens = finiteNumber(modelRecord.cacheReadTokens, finiteNumber(modelRecord.cachedInputTokens));
+      const cacheWriteTokens = finiteNumber(modelRecord.cacheWriteTokens, finiteNumber(modelRecord.cacheCreationTokens));
+      models.set(`${provider}:${model}`, {
+        provider,
+        model,
+        costUsd: finiteNumber(modelRecord.costUsd, finiteNumber(modelRecord.cost)),
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        totalTokens: finiteNumber(modelRecord.totalTokens, inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens),
+        records: finiteNumber(modelRecord.records),
+      });
+    }
+    for (const dayValue of entriesArray(record, "byDay", "daily")) {
+      const dayRecord = asRecord(dayValue);
+      if (!dayRecord) continue;
+      const date = stringValue(dayRecord.date, dayRecord.day) ?? "unknown";
+      const holder = { costUsd: finiteNumber(dayRecord.costUsd, finiteNumber(dayRecord.cost)), totalTokens: finiteNumber(dayRecord.totalTokens, finiteNumber(dayRecord.tokens)), byProvider: new Map<string, { costUsd: number; totalTokens: number }>() };
+      for (const providerValue of entriesArray(dayRecord, "byProvider", "providers")) {
+        const provider = asRecord(providerValue);
+        if (!provider) continue;
+        holder.byProvider.set(stringValue(provider.provider, provider.name, provider.id) ?? "unknown", {
+          costUsd: finiteNumber(provider.costUsd, finiteNumber(provider.cost)),
+          totalTokens: finiteNumber(provider.totalTokens, finiteNumber(provider.tokens)),
+        });
+      }
+      days.set(date, holder);
+    }
+    for (const projectValue of entriesArray(record, "byProject", "projects")) {
+      const projectRecord = asRecord(projectValue);
+      if (!projectRecord) continue;
+      const projectId = stringValue(projectRecord.projectId, projectRecord.id);
+      const name = stringValue(projectRecord.name, projectRecord.title, projectId) ?? "Project";
+      projects.set(projectId ?? name, {
+        ...(projectId === undefined ? {} : { projectId }),
+        name,
+        costUsd: finiteNumber(projectRecord.costUsd, finiteNumber(projectRecord.cost)),
+        totalTokens: finiteNumber(projectRecord.totalTokens, finiteNumber(projectRecord.tokens)),
+      });
+    }
+  }
+
+  if (totalsMutable.totalTokens === 0) {
+    totalsMutable.totalTokens = totalsMutable.inputTokens + totalsMutable.outputTokens + totalsMutable.cacheReadTokens + totalsMutable.cacheWriteTokens;
+  }
+  totalsMutable.cacheHitRatio = totalsMutable.totalTokens === 0 ? 0 : totalsMutable.cacheReadTokens / totalsMutable.totalTokens;
+  totalsMutable.activeDays = days.size;
+  totalsMutable.activeRuns = totalsMutable.records;
+
+  const providerRows = [...providers.entries()].map(([provider, value]) => ({
+    provider,
+    costUsd: value.costUsd,
+    totalTokens: value.totalTokens,
+    share: shareOf(value.costUsd, totalsMutable.costUsd),
+    tokenShare: shareOf(value.totalTokens, totalsMutable.totalTokens),
+    records: value.records,
+    sessions: value.sessions,
+  })).sort(usageProviderSort);
+  const modelRows = [...models.entries()].map(([key, value]) => {
+    const inputWithCache = value.inputTokens + value.cacheReadTokens + value.cacheWriteTokens;
+    return {
+      key,
+      provider: value.provider,
+      model: value.model,
+      costUsd: value.costUsd,
+      inputTokens: value.inputTokens,
+      outputTokens: value.outputTokens,
+      cacheReadTokens: value.cacheReadTokens,
+      cacheWriteTokens: value.cacheWriteTokens,
+      totalTokens: value.totalTokens,
+      cacheHitRatio: inputWithCache === 0 ? 0 : value.cacheReadTokens / inputWithCache,
+      share: shareOf(value.costUsd, totalsMutable.costUsd),
+      tokenShare: shareOf(value.totalTokens, totalsMutable.totalTokens),
+      records: value.records,
+    };
+  }).sort(usageProviderSort);
+  const dailyRows = [...days.entries()].map(([date, value]) => ({
+    date,
+    costUsd: value.costUsd,
+    totalTokens: value.totalTokens,
+    byProvider: [...value.byProvider.entries()].map(([provider, providerValue]) => ({
+      provider,
+      costUsd: providerValue.costUsd,
+      totalTokens: providerValue.totalTokens,
+      share: shareOf(providerValue.costUsd, value.costUsd),
+      tokenShare: shareOf(providerValue.totalTokens, value.totalTokens),
+      records: 0,
+      sessions: 0,
+    })).sort(usageProviderSort),
+  })).sort((left, right) => left.date.localeCompare(right.date));
+  const projectRows = [...projects.entries()].map(([key, value]) => ({
+    key,
+    ...(value.projectId === undefined ? {} : { projectId: value.projectId }),
+    name: value.name,
+    costUsd: value.costUsd,
+    totalTokens: value.totalTokens,
+    share: shareOf(value.costUsd, totalsMutable.costUsd),
+  })).sort(usageProviderSort);
+  const sourceMessages = entriesArray(record, "sources").flatMap((sourceValue) => {
+    const source = asRecord(sourceValue);
+    const message = stringValue(source?.message);
+    return message === undefined ? [] : [message];
+  });
+
+  return {
+    valid,
+    ...(stringValue(record?.sinceDay) === undefined ? {} : { sinceDay: stringValue(record?.sinceDay) }),
+    ...(stringValue(record?.untilDay) === undefined ? {} : { untilDay: stringValue(record?.untilDay) }),
+    ...(stringValue(record?.timeZone) === undefined ? {} : { timeZone: stringValue(record?.timeZone) }),
+    totals: totalsMutable,
+    daily: dailyRows,
+    providers: providerRows,
+    models: modelRows,
+    projects: projectRows,
+    rateLimits: normalizeUsageRateLimits(input, [], now),
+    sourceMessages,
+    accessRequestCount: entriesArray(record, "accessRequests").length,
+    raw: input,
+  };
+}
+
+function isoDayInTimeZone(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+export function usageWindowForRange(range: UsageRangePreset, now = new Date()): { readonly sinceDay: string; readonly untilDay: string; readonly timeZone: string } {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const untilDay = isoDayInTimeZone(now, timeZone);
+  if (range === "all") return { sinceDay: "2000-01-01", untilDay, timeZone };
+  const days = range === "7d" ? 7 : range === "90d" ? 90 : 30;
+  const [year = 0, month = 1, dayOfMonth = 1] = untilDay.split("-").map((part) => Number.parseInt(part, 10));
+  const start = new Date(Date.UTC(year, month - 1, dayOfMonth - (days - 1)));
+  return { sinceDay: start.toISOString().slice(0, 10), untilDay, timeZone };
+}
+

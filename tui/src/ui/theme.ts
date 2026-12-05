@@ -1,4 +1,9 @@
-import { defaultTheme, type Frame, type Theme } from "tui";
+import { defaultTheme, type Frame, type StyleInput, type Theme } from "tui";
+import {
+  resolveTerminalPolarity,
+  type T3ThemeModeInput,
+  type TerminalPolarity,
+} from "../platform/terminalTheme.ts";
 import type { ThreadActivityStatus } from "./types.ts";
 
 /**
@@ -38,6 +43,12 @@ export interface T3Styles {
   modalScrim: number;
   modalFrame: number;
   modalTitle: number;
+  popoverSurface: number;
+  popoverSelected: number;
+  codeBlockBg: number;
+  codeBlockHeader: number;
+  pillSurface: number;
+  polarity: TerminalPolarity;
   approval: number;
   inputPrompt: number;
   status: Record<ThreadActivityStatus, number>;
@@ -61,6 +72,36 @@ export function createT3Theme(): Theme {
   };
 }
 
+export interface T3ElevatedSurfaceInputs {
+  readonly modalFrame: StyleInput;
+  readonly popoverSurface: StyleInput;
+  readonly popoverSelected: StyleInput;
+  readonly codeBlockBg: StyleInput;
+  readonly codeBlockHeader: StyleInput;
+  readonly pillSurface: StyleInput;
+}
+
+export function createT3ElevatedSurfaceInputs(polarity: TerminalPolarity): T3ElevatedSurfaceInputs {
+  if (polarity === "light") {
+    return {
+      modalFrame: { bg: "#f4f5f7", fg: "#1f2328" },
+      popoverSurface: { bg: "#f4f5f7", fg: "#1f2328" },
+      popoverSelected: { bg: "#dbeafe", fg: "#1e3a8a", bold: true },
+      codeBlockBg: { bg: "#f6f8fa", fg: "#1f2328" },
+      codeBlockHeader: { bg: "#eaeef2", fg: "#57606a" },
+      pillSurface: { bg: "#e8ecf0", fg: "#1f2328" },
+    };
+  }
+  return {
+    modalFrame: { bg: "#1c1f26", fg: "#e6edf3" },
+    popoverSurface: { bg: "#1c1f26", fg: "#e6edf3" },
+    popoverSelected: { bg: "#2d4a7a", fg: "#ffffff", bold: true },
+    codeBlockBg: { bg: "#161920", fg: "#e6edf3" },
+    codeBlockHeader: { bg: "#222732", fg: "#9da7b3" },
+    pillSurface: { bg: "#262b36", fg: "#e6edf3" },
+  };
+}
+
 const t3Theme = createT3Theme();
 
 export function ensureT3Theme(frame: Frame): Theme {
@@ -70,8 +111,14 @@ export function ensureT3Theme(frame: Frame): Theme {
   return frame.theme;
 }
 
-export function createT3Styles(frame: Frame): T3Styles {
+export interface T3StyleHost {
+  readonly styles: Pick<Frame["styles"], "style">;
+}
+
+export function createT3Styles(frame: T3StyleHost, mode?: T3ThemeModeInput): T3Styles {
   const style = frame.styles.style;
+  const polarity = resolveTerminalPolarity(mode);
+  const surfaces = createT3ElevatedSurfaceInputs(polarity);
   return {
     background: style({}),
     header: style({}),
@@ -102,8 +149,14 @@ export function createT3Styles(frame: Frame): T3Styles {
     diffDeletion: style({ fg: 1 }),
     diffHunk: style({ fg: 6 }),
     modalScrim: style({ dim: true }),
-    modalFrame: style({}),
+    modalFrame: style(surfaces.modalFrame),
     modalTitle: style({ bold: true }),
+    popoverSurface: style(surfaces.popoverSurface),
+    popoverSelected: style(surfaces.popoverSelected),
+    codeBlockBg: style(surfaces.codeBlockBg),
+    codeBlockHeader: style(surfaces.codeBlockHeader),
+    pillSurface: style(surfaces.pillSurface),
+    polarity,
     approval: style({ fg: 3, bold: true }),
     inputPrompt: style({ fg: 6, bold: true }),
     status: {

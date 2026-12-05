@@ -198,24 +198,28 @@ describe("live server settings and keybindings parity v3", () => {
     expect(screen).toContain("live server keybindings");
     expect(screen).toContain("Ctrl+X");
     expect(screen).toContain("Command palette");
-    expect(screen).toContain("[Add/Reset Override: Reset]");
+    expect(screen).toContain("custom override");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-keybindings-list/content");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["removeKeybinding", "commandPalette.toggle"]);
+    app.press("ctrl+alt+j");
+    const call = harness.calls.find(([name]) => name === "upsertKeybinding");
+    expect(call?.[1]).toMatchObject({ key: "ctrl+alt+j", command: "commandPalette.toggle" });
   });
 
-  test("default keybinding rows add an override through upsertKeybinding", () => {
+  test("default keybinding rows enter capture and save a replacement shortcut", () => {
     const harness = createSettingsHarness();
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     for (let index = 0; index < 3; index++) app.press("right");
-    expect(screenText(app)).toContain("[Add/Reset Override: Add]");
+    expect(screenText(app)).toContain("[Rebind · Enter]");
     app.press("tab");
     app.press("enter");
+    expect(screenText(app)).toContain("Press new shortcut");
+    app.press("ctrl+alt+j");
     const call = harness.calls.find(([name]) => name === "upsertKeybinding");
     expect(call).toBeDefined();
     expect(call?.[1]).toMatchObject({
-      key: "mod+k",
+      key: "ctrl+alt+j",
       command: "commandPalette.toggle",
       when: "!terminalFocus",
       replace: { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus" },
@@ -246,14 +250,33 @@ describe("settings overlay structure v3", () => {
     expect(tabsLine.indexOf("Projects")).toBeLessThan(tabsLine.indexOf("Diagnostics"));
   });
 
-  test("remains a floating transparent overlay over the sidebar, thread, and header", () => {
+  test("remains a floating opaque overlay over the sidebar, thread, and header", () => {
     const harness = createSettingsHarness();
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    const screen = screenText(app);
+    const lines = app.screen();
+    const screen = lines.join("\n");
     expect(screen).toContain("◆ t3.tui");
     expect(screen).toContain("Projects & Threads");
     expect(screen).toContain("Implement TUI shell");
-    expect(screen).toContain("Settings");
-    expect(screen).toContain("Status: connected");
+    expect(screen).toContain("❯ Ask T3 Code anything");
+
+    const topIndex = lines.findIndex((line) => line.includes("╭ Settings"));
+    expect(topIndex).toBeGreaterThan(0);
+    const top = lines[topIndex] ?? "";
+    const left = top.indexOf("╭");
+    const right = top.indexOf("╮", left);
+    const bottomIndex = lines.findIndex((line, index) => index > topIndex && line.slice(left, right + 1).includes("╰"));
+    expect(right).toBeGreaterThan(left);
+    expect(bottomIndex).toBeGreaterThan(topIndex);
+
+    const interior = lines
+      .slice(topIndex + 1, bottomIndex)
+      .map((line) => line.slice(left + 2, Math.max(left + 2, right - 1)))
+      .join("\n");
+    expect(interior).toContain("Connection");
+    expect(interior).toContain("Status: connected");
+    for (const underlying of ["Projects & Threads", "Implement TUI shell", "❯ Ask T3 Code anything"]) {
+      expect(interior).not.toContain(underlying);
+    }
   });
 });

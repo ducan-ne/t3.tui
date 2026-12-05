@@ -152,8 +152,8 @@ describe("native Rust Markdown backend", () => {
 
     const plain = markdown.lines("```not-a-real-language\nplain <code>\n```", 70);
     expect(renderedText(plain)).toContain("plain <code>");
-    const plainForegrounds = flattened(plain).map((span) => styles.foregrounds[span.style]);
-    expect(plainForegrounds.some((fg) => fg !== undefined && fg >= 0x1000000)).toBe(false);
+    const plainBodyLine = plain.find((line) => line.map((span) => span.text).join("").includes("plain <code>"));
+    expect(new Set((plainBodyLine ?? []).map((span) => span.style)).size).toBe(1);
   });
 
   test("wraps narrow CJK and emoji text by terminal display width", () => {

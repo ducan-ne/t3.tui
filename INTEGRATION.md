@@ -62,6 +62,10 @@ bun run t3:remote local
 | `@t3tools/shared/composerContextReferences` | `tui/src/t3-bridge/shared.ts` | Context file/PR references |
 | `@t3tools/shared/composerPullRequestMatches` | `tui/src/t3-bridge/shared.ts` | PR match helpers for `#` triggers |
 | `@t3tools/shared/assistantCitations` | `tui/src/t3-bridge/shared.ts` | Citation serialization & comment helpers |
+| `@t3tools/shared/fileLinks` | `tui/src/t3-bridge/shared.ts` | File link target resolution & labels |
+| `@t3tools/shared/markdownLinks` | `tui/src/t3-bridge/shared.ts` | Markdown destination/file-link parsing helpers |
+| `@t3tools/shared/threadLinks` | `tui/src/t3-bridge/shared.ts` | Thread link parsing helpers |
+| `@t3tools/shared/markdownFrontmatter` | `tui/src/t3-bridge/shared.ts` | YAML frontmatter masking |
 | `@t3tools/shared/keybindings` | `tui/src/t3-bridge/shared.ts` | Keybinding resolution & defaults |
 | `@t3tools/shared/keybindingMatching` | `tui/src/t3-bridge/shared.ts` | Shortcut matching logic |
 | `@t3tools/shared/toolActivity` | `tui/src/t3-bridge/shared.ts` | Tool classification & file path collection |

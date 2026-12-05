@@ -144,7 +144,7 @@ impl InlineState {
     }
 }
 
-fn parser_options() -> Options {
+pub(crate) fn parser_options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
@@ -166,7 +166,7 @@ fn push_piece(pieces: &mut Vec<Piece>, text: impl Into<String>, style: SpanStyle
     pieces.push(Piece::new(text, style));
 }
 
-fn is_loose_inline(event: &Event<'_>) -> bool {
+pub(crate) fn is_loose_inline(event: &Event<'_>) -> bool {
     matches!(
         event,
         Event::Text(_)
@@ -580,7 +580,7 @@ fn valid_autolink_domain(after_prefix: &str, is_www: bool) -> bool {
     true
 }
 
-fn scan_bare_urls(text: &str, out: &mut Vec<(usize, usize)>) {
+pub(crate) fn scan_bare_urls(text: &str, out: &mut Vec<(usize, usize)>) {
     let mut i = 0;
     while i < text.len() {
         let rest = &text[i..];
@@ -1046,7 +1046,7 @@ fn inline_tail_start(source: &str) -> usize {
     start
 }
 
-fn stabilize_streaming_source(source: &str) -> String {
+pub(crate) fn stabilize_streaming_source(source: &str) -> String {
     if inside_unclosed_fence(source) {
         return source.to_owned();
     }

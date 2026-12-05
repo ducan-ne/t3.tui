@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { resolve, sep } from "node:path";
 import {
   runApp,
@@ -19,6 +20,7 @@ import {
   T3Composer,
   detectComposerTrigger,
   renderComposerControlsBar,
+  buildProviderAutocompleteSuggestions,
   type T3ComposerAutocompleteSuggestion,
 } from "./composer/index.ts";
 import {
@@ -26,6 +28,7 @@ import {
   createCachedHighlighter,
   createHighlightedMarkdown,
   createNativeHighlightedMarkdown,
+  createNativeMarkdownBackend,
   createRuneHighlightBackend,
   renderRightPanel,
   type CachedHighlighter,
@@ -38,7 +41,14 @@ import {
   parseCliConnectionArgs,
   type CliConnectionArgs,
 } from "./platform/index.ts";
+import { createLiveTtyOutput, resolveTtyWinsizeLibPath, type LiveTtyOutput } from "./platform/liveTtyOutput.ts";
+import { getNodeFfi } from "./platform/nodeFfi.ts";
+import { probeTerminalBackgroundOsc11 } from "./platform/terminalTheme.ts";
 import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
+import { createOlderSettledShelfController, type OlderSettledShelfSnapshot } from "./state/olderSettledShelf.ts";
+import { projectComposerState } from "./state/composerProjection.ts";
+import { createProviderSkillsProjectionValue } from "./state/providerSkills.ts";
+import { createGhosttyVtTerminalEmulator } from "./terminal/ghosttyBackend.ts";
 import {
   createInitialAppState,
   createLiveTerminalController,
@@ -63,6 +73,7 @@ import type {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./t3-bridge/index.ts";
+import { createT3ElevatedSurfaceInputs } from "./ui/theme.ts";
 import {
   createT3Styles,
   createNewThreadDialogController,
@@ -104,6 +115,8 @@ export interface IntegratedRenderOptionsConfig {
   readonly promptHistory?: ComposerPromptHistory;
   readonly stashStore?: ComposerStashStore;
   readonly terminalController?: LiveTerminalController;
+  readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+  readonly onOpenExternalUrl?: (url: string) => void;
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
   readonly submitShortcut?: "enter" | "mod+enter";
@@ -119,6 +132,10 @@ export interface ProbeConnectReport {
   readonly threadCount: number;
   readonly availableModelCount: number;
   readonly diffLayout: "unified" | "split";
+  readonly nativeHighlighter: boolean;
+  readonly nativeMarkdownAst: boolean;
+  readonly nativeTerminal: boolean;
+  readonly nativeWinsize: boolean;
   readonly errorMessage?: string;
 }
 
@@ -212,28 +229,41 @@ function buildComposerSuggestions(state: TuiAppState): readonly T3ComposerAutoco
   if (!trigger) return [];
   const query = trigger.query.trim().toLowerCase();
 
-  if (trigger.kind === "slash-command") {
-    const all: T3ComposerAutocompleteSuggestion[] = [
-      ...LOCAL_SLASH_COMMANDS,
-      ...state.settings.availableModels.map((model) => ({
-        value: `model ${model}`,
-        label: `/model ${model}`,
-        replacement: `/model ${model} `,
-        description: "Switch model",
-      })),
-    ];
-    const matches = all.filter(
-      (item) =>
-        query.length === 0 ||
-        item.value.toLowerCase().includes(query) ||
-        (item.label?.toLowerCase().includes(query) ?? false),
-    );
-    // If the user already typed an exact local slash command (e.g. "/diff" or "/connect"),
-    // suppress autocomplete so Enter executes it immediately even when another command contains it.
-    if (LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query)) {
+  if (trigger.kind === "slash-command" || trigger.kind === "skill") {
+    if (
+      trigger.kind === "slash-command" &&
+      LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query)
+    ) {
       return [];
     }
-    return matches;
+    const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
+    const activeProject = state.projects.find((project) => project.id === (activeThread?.projectId ?? state.activeProjectId));
+    const providerProjection = createProviderSkillsProjectionValue({
+      serverConfig: state.serverConfig ?? null,
+      workspaceCwd: activeThread?.worktreePath ?? activeProject?.workspaceRoot ?? null,
+      activeProjectRoot: activeProject?.workspaceRoot ?? null,
+      activeThreadWorktreePath: activeThread?.worktreePath ?? null,
+      selectedProvider: state.composerControls?.provider ?? null,
+      showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
+    });
+    const modelCommands = state.settings.availableModels.map((model) => ({
+      value: `model ${model}`,
+      label: `/model ${model}`,
+      replacement: `/model ${model} `,
+      description: "Switch model",
+    }));
+    return buildProviderAutocompleteSuggestions({
+      trigger,
+      skills: providerProjection.skills,
+      providerSlashCommands: providerProjection.providerSlashCommands,
+      localSlashCommands: [...LOCAL_SLASH_COMMANDS, ...modelCommands],
+      showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
+    });
+  }
+
+  if (trigger.kind === "path" || trigger.kind === "pull-request") {
+    const unified = projectComposerState(state, { localSlashCommands: LOCAL_SLASH_COMMANDS }).suggestions;
+    if (unified.length > 0) return unified;
   }
 
   if (trigger.kind === "path") {
@@ -536,6 +566,8 @@ export function createIntegratedRenderOptions(
   };
 
   return {
+    ...(config.olderSettledShelf === undefined ? {} : { olderSettledShelf: config.olderSettledShelf }),
+    ...(config.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: config.onOpenExternalUrl }),
     highlighter,
     renderMarkdownLines: (source, columns, frame, activeHighlighter, markdownOptions) =>
       (markdownFor(frame, activeHighlighter ?? highlighter) as {
@@ -581,6 +613,7 @@ export function createIntegratedRenderOptions(
         rows: Math.max(1, rect.rows - (hasControlsRow ? 2 : 1)),
       };
 
+      const surfaces = createT3ElevatedSurfaceInputs(styles.polarity);
       T3Composer.Root(
         frame,
         {
@@ -591,6 +624,8 @@ export function createIntegratedRenderOptions(
           submitShortcut: config.submitShortcut ?? "enter",
           suggestions: buildComposerSuggestions(state),
           maxAutocompleteRows: 5,
+          autocompleteStyle: surfaces.popoverSurface,
+          autocompleteHighlightStyle: surfaces.popoverSelected,
           onValueChange: (value, details) => {
             const cause =
               details.reason === "paste"
@@ -737,7 +772,7 @@ export function createIntegratedRenderOptions(
       terminal.setDrawerHeight(Math.max(1, rect.rows));
       const becameOpen = open && !terminalWasOpen;
       terminalWasOpen = open;
-      if (becameOpen) frame.focused = "t3-terminal-drawer/viewport";
+      void becameOpen;
       TerminalDrawer.Root(
         frame,
         {
@@ -932,6 +967,69 @@ function createFastBootStore(flags: TuiCliFlags, onQuit: () => void): TuiStore {
   };
 }
 
+function probeNativeCapabilities(): Pick<ProbeConnectReport, "nativeHighlighter" | "nativeMarkdownAst" | "nativeTerminal" | "nativeWinsize"> {
+  const highlight = createRuneHighlightBackend();
+  const nativeHighlighter = highlight?.tokenizeToLines("const value: number = 1;", "typescript") != null;
+  const markdown = createNativeHighlightedMarkdownProbe();
+  let nativeTerminal = false;
+  try {
+    const emulator = createGhosttyVtTerminalEmulator({ cols: 1, rows: 1 });
+    nativeTerminal = emulator !== null;
+    emulator?.dispose();
+  } catch {
+    nativeTerminal = false;
+  }
+  return {
+    nativeHighlighter,
+    nativeMarkdownAst: markdown,
+    nativeTerminal,
+    nativeWinsize: nativeWinsizeSymbolLoaded(),
+  };
+}
+
+function createNativeHighlightedMarkdownProbe(): boolean {
+  try {
+    const backend = createNativeMarkdownBackendProbe();
+    return backend?.renderAst?.("# probe", 40) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function createNativeMarkdownBackendProbe() {
+  return createNativeMarkdownBackend({ cacheScope: `probe-${process.pid}` });
+}
+
+function nativeWinsizeSymbolLoaded(): boolean {
+  const libraryPath = resolveTtyWinsizeLibPath();
+  if (!libraryPath) return false;
+  const bunFfi = (globalThis as { readonly Bun?: { readonly FFI?: unknown } }).Bun?.FFI;
+  if (typeof bunFfi === "object" && bunFfi !== null && "dlopen" in bunFfi) {
+    try {
+      const dlopen = bunFfi.dlopen as (path: string, definitions: Record<string, { args: readonly string[]; returns: string }>) => unknown;
+      dlopen(libraryPath, { t3_tty_winsize: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
+      return true;
+    } catch {}
+  }
+  const nodeFfi = getNodeFfi();
+  if (nodeFfi) {
+    try {
+      nodeFfi.dlopen(libraryPath, { t3_tty_winsize: { arguments: ["int32", "buffer", "buffer"], return: "int32" } });
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
+function openExternalUrl(url: string): void {
+  if (process.env.NODE_ENV === "test" || process.env.BUN_TEST === "1" || process.stdout.isTTY !== true) return;
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  try {
+    spawn(command, args, { detached: true, stdio: "ignore" }).unref();
+  } catch {}
+}
+
 /**
  * Headless live-connection probe used to verify discovery, local token auto-issue,
  * WebSocket RPC handshake, and shell snapshot loading in both Bun and Porffor native binaries.
@@ -963,6 +1061,7 @@ export async function runProbeConnect(
       threadCount: state.threads.length,
       availableModelCount: state.settings.availableModels.length,
       diffLayout: state.settings.diffLayout,
+      ...probeNativeCapabilities(),
       ...(state.connection.errorMessage === undefined
         ? {}
         : { errorMessage: state.connection.errorMessage }),
@@ -1031,7 +1130,10 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     if (disposed) return;
     disposed = true;
     unsubscribeActive();
+    olderSettledShelf?.dispose();
+    terminalController.dispose();
     activeStore.dispose();
+    liveTtyOutput.dispose();
     process.exit(0);
   };
 
@@ -1042,13 +1144,17 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   });
 
   let terminalController: LiveTerminalController = createOfflineTerminalController();
-  let renderOptions = createIntegratedRenderOptions({ terminalController });
+  let olderSettledShelf: OlderSettledShelfSnapshot | null = null;
+  let renderOptions = createIntegratedRenderOptions({ terminalController, onOpenExternalUrl: openExternalUrl });
+  void probeTerminalBackgroundOsc11({ timeoutMs: 60, redraw: () => scheduleRedraw?.() });
   const handleKey = createGlobalKeyHandler(
     () => activeStore.getState(),
     () => activeStore.actions,
   );
 
+  const liveTtyOutput: LiveTtyOutput = createLiveTtyOutput();
   const handle = runApp({
+    output: liveTtyOutput,
     mouse: true,
     view: (frame) => {
       scheduleRedraw = frame.redraw;
@@ -1089,8 +1195,16 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         canOperate: () => liveStore.getState().connection.phase === "connected",
         onRedraw: () => scheduleRedraw?.(),
       });
+      olderSettledShelf = createOlderSettledShelfController({
+        registry: liveStore.registry,
+        threadsService: liveStore.liveServices!.threads,
+        upstream: liveStore.liveServices!.olderSettledUpstream,
+        environmentIds: [],
+      });
       renderOptions = createIntegratedRenderOptions({
         terminalController,
+        olderSettledShelf,
+        onOpenExternalUrl: openExternalUrl,
         registry: liveStore.registry,
         threadSearch:
           liveStore.liveServices?.orchestration?.threadSearch === undefined
@@ -1119,6 +1233,9 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     if (disposed) return;
     disposed = true;
     unsubscribeActive();
+    olderSettledShelf?.dispose();
+    terminalController.dispose();
     activeStore.dispose();
+    liveTtyOutput.dispose();
   });
 }
