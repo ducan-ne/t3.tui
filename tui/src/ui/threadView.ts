@@ -1921,15 +1921,16 @@ function drawOverlays(
 const MAX_CHAT_COLUMNS = 108;
 const DETAILS_CARD_CLEARANCE = 2;
 
-/** The centered chat lane, pushed left of the Thread Details card when they would meet. */
+/** The centered chat lane, centered in the area left of the Thread Details card when they would meet. */
 function chatLane(inner: Rect, card: Rect | null): { readonly x: number; readonly columns: number } {
   const columns = Math.min(inner.columns, MAX_CHAT_COLUMNS);
   const centered = inner.x + Math.floor((inner.columns - columns) / 2);
   if (card === null) return { x: centered, columns };
   const right = card.x - DETAILS_CARD_CLEARANCE;
   if (centered + columns <= right) return { x: centered, columns };
-  const width = Math.max(20, Math.min(columns, right - inner.x));
-  return { x: Math.max(inner.x, Math.min(centered, right - width)), columns: width };
+  const available = Math.max(20, right - inner.x);
+  const width = Math.min(columns, available);
+  return { x: inner.x + Math.floor((available - width) / 2), columns: width };
 }
 
 export function renderThreadView(
@@ -1992,13 +1993,9 @@ export function renderThreadView(
           const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
           return clamp(desiredRows, minimumComposerRows, maximumComposerRows);
         };
-        // The composer keeps the full lane when it sits below the card, and narrows only if it would meet it.
-        let composerLane = fullLane;
-        let composerRows = composerRowsFor(composerLane.columns);
-        if (laneAt(inner.y + inner.rows - composerRows) !== fullLane) {
-          composerLane = cardLane;
-          composerRows = composerRowsFor(composerLane.columns);
-        }
+        // Keep the composer aligned and centered with the active chat lane so it never shifts off-axis from the feed.
+        const composerLane = cardLane;
+        const composerRows = composerRowsFor(composerLane.columns);
         const queuedRuns = feedProjection.queueWorkflow
           ? feedProjection.queueWorkflow.queuedRuns
           : [];

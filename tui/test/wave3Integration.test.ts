@@ -358,10 +358,8 @@ describe("Wave 3 integrated app shell", () => {
     });
 
     const screen = screenText(app);
-    // Tabs carry icons and [×] close buttons: inactive tabs truncate to "File…" / "Turn…".
-    expect(screen).toContain("Diff (2)");
-    expect(screen).toContain("File…");
-    expect(screen).toContain("Turn…");
+    // Tabs carry horizontal padding, icons, and " ×" close buttons.
+    expect(screen).toContain(" Diff (2) ×");
     expect(screen).toContain("[dock]");
 
     const threadKey = rightPanelThreadKeyFor(harness.state);

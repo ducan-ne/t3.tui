@@ -17,6 +17,11 @@ export interface UiIcons {
   readonly snooze: string;
   readonly check: string;
   readonly close: string;
+  readonly copy: string;
+  readonly fork: string;
+  readonly reply: string;
+  readonly edit: string;
+  readonly link: string;
   readonly tip: string;
   readonly more: string;
   readonly categoryGeneral: string;
@@ -58,6 +63,11 @@ export const UNICODE_UI_ICONS: UiIcons = Object.freeze({
   snooze: "◷",
   check: "✓",
   close: "×",
+  copy: "⧉",
+  fork: "⑂",
+  reply: "↩",
+  edit: "✎",
+  link: "∞",
   tip: "✦",
   more: "…",
   categoryGeneral: "⚙",
@@ -95,6 +105,11 @@ export const NERD_UI_ICONS: UiIcons = Object.freeze({
   snooze: "\uF43A",
   check: "\uEAB2",
   close: "\uEA76",
+  copy: "\uEBCC",
+  fork: "\uF418",
+  reply: "\uEA7E",
+  edit: "\uEA73",
+  link: "\uEA82",
   tip: "\uEA61",
   more: "\uEA7C",
   categoryGeneral: "\uEB51",

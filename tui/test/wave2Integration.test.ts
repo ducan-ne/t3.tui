@@ -140,18 +140,15 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 150, rows: 28 });
 
-    // Tabs carry icons and [×] close buttons: only the active tab keeps its full "Label (count)" text.
-    expect(screenText(app)).toContain("Diff (2)");
-    expect(screenText(app)).toContain("File…");
-    expect(screenText(app)).toContain("Turn…");
-    expect(screenText(app)).toMatch(/Diff \(2\)×/);
-    clickText(app, "File…");
-    expect(screenText(app)).toContain("Files (2)");
+    // Tabs carry horizontal padding, icons, and " ×" close buttons.
+    expect(screenText(app)).toContain(" Diff (2) ×");
+    clickText(app, "▸");
+    expect(screenText(app)).toContain(" Files (2) ×");
     expect(screenText(app)).toContain("Changed (2)");
-    clickText(app, "Turn…");
-    expect(screenText(app)).toContain("Turns (0)");
+    clickText(app, "◷");
+    expect(screenText(app)).toContain(" Turns (0) ×");
     expect(screenText(app)).toContain("No checkpoints");
-    clickText(app, "Diff…");
+    clickText(app, "⊞");
     clickDiffViewport(app);
     app.press("]");
     expect(screenText(app)).toContain("[2/2] lib/answer.py");

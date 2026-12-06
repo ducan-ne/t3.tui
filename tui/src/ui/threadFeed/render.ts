@@ -429,7 +429,8 @@ function appendInlineActions(
 }
 
 function copyLabel(frame: Frame, key: string): string {
-  return isMessageCopied(frame, key) ? "[Copied]" : "[Copy]";
+  const icons = uiIcons();
+  return isMessageCopied(frame, key) ? `[${icons.check}]` : `[${icons.copy}]`;
 }
 
 type FeedMessage = Extract<FeedEntry, { readonly type: "message" }>["message"];
@@ -563,12 +564,13 @@ function messageInlineActions(
   if (message.role === "user") {
     const revert = context.revertTargets.get(messageId);
     const link = promptLinkFor(message.text);
+    const icons = uiIcons();
     return [
       { label: copyLabel(frame, `copy:${messageId}`), action: { kind: "copy-message", text: message.text, messageId } },
       ...(revert !== undefined && context.canEdit
         ? [
             {
-              label: "[Edit]",
+              label: `[${icons.edit}]`,
               action: {
                 kind: "edit-from-here",
                 messageId,
@@ -584,7 +586,7 @@ function messageInlineActions(
         ? []
         : [
             {
-              label: isMessageCopied(frame, `link:${messageId}`) ? "[Copied link]" : "[Link]",
+              label: isMessageCopied(frame, `link:${messageId}`) ? `[${icons.check}]` : `[${icons.link}]`,
               action: { kind: "copy-prompt-link", text: link, messageId },
             } satisfies InlineAction,
           ]),
@@ -592,13 +594,14 @@ function messageInlineActions(
   }
   if (message.role !== "assistant" || message.streaming) return [];
   const runId = message.runId === null || message.runId === undefined ? undefined : String(message.runId);
+  const icons = uiIcons();
   return [
     { label: copyLabel(frame, `copy:${messageId}`), action: { kind: "copy-message", text: message.text, messageId } },
     ...(runId !== undefined && context.canFork
-      ? [{ label: "[Fork]", action: { kind: "fork-from-response", runId, messageId } } satisfies InlineAction]
+      ? [{ label: `[${icons.fork}]`, action: { kind: "fork-from-response", runId, messageId } } satisfies InlineAction]
       : []),
     ...(context.canReply
-      ? [{ label: "[Reply]", action: { kind: "reply-to-response", messageId, text: message.text } } satisfies InlineAction]
+      ? [{ label: `[${icons.reply}]`, action: { kind: "reply-to-response", messageId, text: message.text } } satisfies InlineAction]
       : []),
   ];
 }

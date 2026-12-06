@@ -664,23 +664,24 @@ const T3Composer = definePrimitive({
      * that on the next draw, put the focus back where traversal moved it from, and accept (a row-less status
      * popup just swallows the Tab).
      */
-    function observeTabTraversal(frame: Frame, focusId: string, focused: boolean): void {
-      if (state.tabGeneration === frame.generation) return;
+    function observeTabTraversal(frame: Frame, focusId: string, focused: boolean): boolean {
+      if (state.tabGeneration === frame.generation) return false;
       state.tabGeneration = frame.generation;
       const wasFocused = state.tabWasFocused;
       const wasHeld = state.tabHeld;
       state.tabWasFocused = focused;
       state.tabHeld = frame.held("tab");
-      if (!wasFocused || wasHeld || !state.tabHeld) return;
+      if (!wasFocused || !state.tabHeld || (wasHeld && focused)) return false;
       const active = autocompleteState();
       const popup = active.open && !state.popupHidden;
       const ghost = (context.props().promptSuggestion ?? "") !== "" && currentValue() === "";
-      if (!popup && !ghost) return;
+      if (!popup && !ghost) return false;
       frame.focused = focusId;
       state.tabWasFocused = true;
       if (popup && active.items.length > 0) acceptAutocomplete(null);
       else if (!popup) acceptPromptSuggestion(null);
       context.redraw();
+      return true;
     }
 
     function acceptPromptSuggestion(key: Key | null): boolean {
@@ -695,6 +696,7 @@ const T3Composer = definePrimitive({
       if (key.alt && !key.ctrl && key.name === "char" && /^[1-5]$/.test(key.text)) return false;
       const ghost = context.props().promptSuggestion;
       if (ghost && currentValue() === "" && !key.ctrl && !key.alt) {
+        if (key.name === "tab" && !key.shift) return acceptPromptSuggestion(key);
         if (key.name === "escape") {
           context.props().onPromptSuggestionDismiss?.();
           context.redraw();
@@ -710,6 +712,7 @@ const T3Composer = definePrimitive({
         }
         const plainEnter =
           key.name === "enter" && !key.shift && !key.alt && !key.ctrl && key.alone;
+        const plainTab = key.name === "tab" && !key.shift && !key.alt && !key.ctrl;
         // A status row ("Loading…", "No matching command.") has no items: plain Enter falls through to submit (matching web).
         if (active.items.length > 0) {
           if (key.name === "up" || key.name === "down") {
@@ -719,8 +722,10 @@ const T3Composer = definePrimitive({
             context.redraw();
             return true;
           }
-          // ArrowRight keeps moving the caret: only plain Enter (and Tab, see `observeTabTraversal`) accepts a suggestion.
-          if (plainEnter) return acceptAutocomplete(key);
+          // ArrowRight keeps moving the caret: plain Enter or Tab accepts a suggestion.
+          if (plainEnter || plainTab) return acceptAutocomplete(key);
+        } else if (plainTab) {
+          return true;
         }
       }
 
@@ -1074,16 +1079,18 @@ const T3Composer = definePrimitive({
       },
       draw: (field) => {
         field.api.bindFrameCopy(field.frame.copy);
-        field.api.observeTabTraversal(field.frame, `${field.core.id}/field`, field.focused);
+        const tabAccepted = field.api.observeTabTraversal(field.frame, `${field.core.id}/field`, field.focused);
         const { x, y, columns } = field.rect;
         const value = field.state.value.get();
         const cursor = clampIndex(value, field.state.cursor);
-        if (cursor !== field.state.cursor) {
-          // The text shrank under the caret (external edit): keep listeners on the real position.
-          field.state.cursor = cursor;
-          field.props.onCursorChange?.(cursor);
-        } else {
-          field.state.cursor = cursor;
+        if (!tabAccepted) {
+          if (cursor !== field.state.cursor) {
+            // The text shrank under the caret (external edit): keep listeners on the real position.
+            field.state.cursor = cursor;
+            field.props.onCursorChange?.(cursor);
+          } else {
+            field.state.cursor = cursor;
+          }
         }
         field.state.columns = Math.max(1, columns);
         const placeholder = field.props.placeholder ?? "";

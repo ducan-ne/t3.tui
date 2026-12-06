@@ -2053,7 +2053,9 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
   const tabEnd = rect.x + Math.max(0, rect.columns - controlsWidth);
   const counts = {
     diff: part.props.state.diffFiles.length,
-    files: part.props.state.diffFiles.length,
+    files: part.props.state.diffFiles.length > 0
+      ? part.props.state.diffFiles.length
+      : (part.props.state.workspaceFiles?.length ?? part.props.state.workspaceEntries?.length ?? 0),
     checkpoints: part.props.state.checkpoints?.length ?? 0,
   };
   const allSurfaces = part.api.surfaces();
@@ -2064,9 +2066,10 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
   const meta = allSurfaces.map((surface) => {
     const count = surface.kind === "diff" ? counts.diff : surface.kind === "files" ? counts.files : surface.kind === "checkpoints" ? counts.checkpoints : null;
     const title = `${surfaceTabIcon(surface)} ${rightPanelSurfaceTitle(surface)}${count === null ? "" : ` (${count})`}`;
-    const closeWidth = 1;
+    const closeWidth = 2;
     const active = activeSurfaceId === surface.id;
-    return { surface, title, closeWidth, active, fullWidth: widthOf(title) + closeWidth };
+    // 1-space left padding + title + " ×" (2 cols).
+    return { surface, title, closeWidth, active, fullWidth: widthOf(title) + 1 + closeWidth };
   });
 
   // Compute a horizontal window that ALWAYS includes the active tab so it never clips off-screen.
@@ -2130,28 +2133,34 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
     if (remaining <= 0) break;
     if (remaining <= 3 && !item.active) break;
     const width = Math.min(desiredWidths[i] ?? item.fullWidth, remaining);
-    const labelWidth = Math.max(1, width - item.closeWidth);
+    const closeCols = width >= 5 ? Math.min(item.closeWidth, width - 3) : width >= 3 ? 1 : 0;
+    const labelWidth = Math.max(1, width - closeCols);
+    const tabStyle = item.active ? styles.tabActive : styles.tabInactive;
     RightPanel.Tab(
       part,
       { x, y: rect.y, columns: labelWidth, rows: 1 },
       (tabPart) => {
+        paint(tabPart.frame, tabPart.rect, tabStyle);
+        const padLeft = tabPart.rect.columns >= 4 ? 1 : 0;
+        const innerCols = Math.max(1, tabPart.rect.columns - padLeft);
         text(
           tabPart.frame,
-          tabPart.rect.x,
+          tabPart.rect.x + padLeft,
           tabPart.rect.y,
-          truncate(item.title, tabPart.rect.columns),
-          item.active ? styles.tabActive : styles.tabInactive,
+          truncate(item.title, innerCols),
+          tabStyle,
           tabPart.rect,
         );
       },
       { value: item.surface.id, label: item.title },
     );
-    if (item.closeWidth > 0 && width > labelWidth) {
+    if (closeCols > 0 && width > labelWidth) {
       RightPanel.CloseButton(
         part,
-        { x: x + labelWidth, y: rect.y, columns: Math.min(item.closeWidth, width - labelWidth), rows: 1 },
+        { x: x + labelWidth, y: rect.y, columns: closeCols, rows: 1 },
         (closePart) => {
-          text(closePart.frame, closePart.rect.x, closePart.rect.y, "×", item.active ? styles.tabActive : styles.tabInactive, closePart.rect);
+          paint(closePart.frame, closePart.rect, tabStyle);
+          text(closePart.frame, closePart.rect.x, closePart.rect.y, closeCols >= 2 ? " ×" : "×", tabStyle, closePart.rect);
         },
         { value: item.surface.id, label: `Close ${item.title}` },
       );
@@ -2757,22 +2766,27 @@ export const RightPanel = definePrimitive({
       const changedList = orderedFiles().filter((file) => matches(file.path));
       const changedPathsSet = new Set(orderedFiles().map((file) => file.path));
       const allPaths = new Set<string>();
+      const dirPaths = new Set<string>();
+      const addPathEntry = (rawPath: string, isDir: boolean): void => {
+        const cleaned = rawPath.replace(/\/+$/u, "");
+        if (!cleaned || cleaned === ".") return;
+        if (!matches(cleaned)) return;
+        if (isDir) dirPaths.add(cleaned);
+        else if (!changedPathsSet.has(cleaned)) allPaths.add(cleaned);
+      };
       for (const path of props().state.workspaceFiles ?? []) {
-        if (!changedPathsSet.has(path) && matches(path)) allPaths.add(path);
+        addPathEntry(path, path.endsWith("/"));
       }
       for (const entry of props().state.workspaceEntries ?? []) {
-        if (entry.kind !== "directory" && !changedPathsSet.has(entry.path) && matches(entry.path)) allPaths.add(entry.path);
+        addPathEntry(entry.path, entry.kind === "directory" || entry.path.endsWith("/"));
       }
 
       const root: FileTreeDirNode = { path: "", name: "", dirs: new Map(), files: [] };
-      const sortedPaths = [...allPaths].sort((a, b) => a.localeCompare(b));
-      for (const fullPath of sortedPaths) {
-        const parts = fullPath.split("/").filter(Boolean);
-        if (parts.length === 0) continue;
+      const ensureDir = (dirPath: string): FileTreeDirNode => {
+        const parts = dirPath.split("/").filter(Boolean);
         let node = root;
         let running = "";
-        for (let i = 0; i < parts.length - 1; i += 1) {
-          const seg = parts[i] ?? "";
+        for (const seg of parts) {
           running = running ? `${running}/${seg}` : seg;
           let child = node.dirs.get(seg);
           if (!child) {
@@ -2781,8 +2795,18 @@ export const RightPanel = definePrimitive({
           }
           node = child;
         }
+        return node;
+      };
+      for (const dirPath of [...dirPaths].sort((a, b) => a.localeCompare(b))) {
+        ensureDir(dirPath);
+      }
+      const sortedPaths = [...allPaths].sort((a, b) => a.localeCompare(b));
+      for (const fullPath of sortedPaths) {
+        const parts = fullPath.split("/").filter(Boolean);
+        if (parts.length === 0) continue;
+        const parentNode = parts.length > 1 ? ensureDir(parts.slice(0, -1).join("/")) : root;
         const fileName = parts[parts.length - 1] ?? fullPath;
-        node.files.push({
+        parentNode.files.push({
           path: fullPath,
           name: fileName,
         });
@@ -2793,8 +2817,9 @@ export const RightPanel = definePrimitive({
         rows.push({ kind: "header", label: `Changed (${changedList.length})` });
         for (const file of changedList) rows.push({ kind: "changed", file });
       }
-      if (allPaths.size > 0) {
-        rows.push({ kind: "header", label: `Workspace (${allPaths.size})` });
+      const workspaceTotalCount = allPaths.size > 0 ? allPaths.size : dirPaths.size;
+      if (workspaceTotalCount > 0) {
+        rows.push({ kind: "header", label: `Workspace (${workspaceTotalCount})` });
         const countDescendants = (dir: FileTreeDirNode): number => {
           let count = dir.files.length;
           for (const sub of dir.dirs.values()) count += countDescendants(sub);

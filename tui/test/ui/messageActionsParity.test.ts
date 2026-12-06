@@ -93,23 +93,23 @@ function wired(harness: UiHarness): void {
 }
 
 describe("user message actions", () => {
-  test("[Copy] copies the raw prompt and reads Copied afterwards", () => {
+  test("copy icon copies the raw prompt and reads check icon afterwards", () => {
     const harness = createHarness(twoTurns());
     wired(harness);
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(positions(app, "[Copy]")).toHaveLength(4);
-    clickLabel(app, "[Copy]", 0);
+    expect(positions(app, "[⧉]")).toHaveLength(4);
+    clickLabel(app, "[⧉]", 0);
     expect(app.copied().at(-1)).toBe("first prompt");
-    expect(screenText(app)).toContain("[Copied]");
+    expect(screenText(app)).toContain("[✓]");
   });
 
-  test("[Edit] appears only where a rewind target exists and opens the revert-confirm modal", () => {
+  test("edit icon appears only where a rewind target exists and opens the revert-confirm modal", () => {
     const harness = createHarness(twoTurns());
     wired(harness);
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
     // The first prompt has no checkpoint before it (thread start is unavailable); the second rewinds to turn 1.
-    expect(positions(app, "[Edit]")).toHaveLength(1);
-    clickLabel(app, "[Edit]");
+    expect(positions(app, "[✎]")).toHaveLength(1);
+    clickLabel(app, "[✎]");
     expect(harness.calls).toContainEqual([
       "setModal",
       {
@@ -124,55 +124,55 @@ describe("user message actions", () => {
     ]);
   });
 
-  test("[Edit] is hidden while a run is working", () => {
+  test("edit icon is hidden while a run is working", () => {
     const harness = createHarness({ ...twoTurns(), activeRunActive: true });
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(positions(app, "[Edit]")).toHaveLength(0);
-    expect(positions(app, "[Copy]").length).toBeGreaterThan(0);
+    expect(positions(app, "[✎]")).toHaveLength(0);
+    expect(positions(app, "[⧉]").length).toBeGreaterThan(0);
   });
 
-  test("[Link] copies a shareable new-thread prompt link", () => {
+  test("link icon copies a shareable new-thread prompt link", () => {
     const harness = createHarness(twoTurns());
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    clickLabel(app, "[Link]", 0);
+    clickLabel(app, "[∞]", 0);
     const copied = app.copied().at(-1) ?? "";
     expect(copied).toContain("/new?");
     expect(new URL(copied).searchParams.get("prompt")).toBe("first prompt");
-    expect(screenText(app)).toContain("[Copied link]");
+    expect(screenText(app)).toContain("[✓]");
   });
 });
 
 describe("assistant message actions", () => {
-  test("[Copy] copies the response, [Fork] forks from its run, [Reply] replies to it", () => {
+  test("copy icon copies the response, fork icon forks from its run, reply icon replies to it", () => {
     const harness = createHarness(twoTurns());
     wired(harness);
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(positions(app, "[Fork]")).toHaveLength(2);
-    expect(positions(app, "[Reply]")).toHaveLength(2);
+    expect(positions(app, "[⑂]")).toHaveLength(2);
+    expect(positions(app, "[↩]")).toHaveLength(2);
 
     // Rows run top to bottom: u1 copy, a1 copy, u2 copy, a2 copy.
-    clickLabel(app, "[Copy]", 1);
+    clickLabel(app, "[⧉]", 1);
     expect(app.copied().at(-1)).toBe("first answer");
 
-    clickLabel(app, "[Fork]", 0);
+    clickLabel(app, "[⑂]", 0);
     expect(harness.calls).toContainEqual(["forkFromRun", { sourceThreadId: "t1", runId: "run-1" }]);
 
-    clickLabel(app, "[Reply]", 1);
+    clickLabel(app, "[↩]", 1);
     expect(harness.calls).toContainEqual([
       "replyToResponse",
       { threadId: "t1", messageId: "a2", text: "second answer" },
     ]);
   });
 
-  test("[Reply] falls back to quoting into the composer and [Fork] is absent when unwired", () => {
+  test("reply icon falls back to quoting into the composer and fork icon is absent when unwired", () => {
     const harness = createHarness(twoTurns());
     const inserted: string[] = [];
     harness.actions.insertComposerText = (text) => {
       inserted.push(text);
     };
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(positions(app, "[Fork]")).toHaveLength(0);
-    clickLabel(app, "[Reply]", 0);
+    expect(positions(app, "[⑂]")).toHaveLength(0);
+    clickLabel(app, "[↩]", 0);
     expect(inserted).toEqual(["> first answer\n\n"]);
   });
 
@@ -187,8 +187,8 @@ describe("assistant message actions", () => {
     });
     wired(harness);
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(positions(app, "[Fork]")).toHaveLength(0);
-    expect(positions(app, "[Reply]")).toHaveLength(0);
+    expect(positions(app, "[⑂]")).toHaveLength(0);
+    expect(positions(app, "[↩]")).toHaveLength(0);
   });
 });
 

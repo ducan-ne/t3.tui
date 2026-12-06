@@ -474,7 +474,7 @@ function fileNameOf(source: string): string {
 }
 
 function iconPrefix(context: RenderContext, glyph: string): string {
-  return context.graphics ? "  " : `${glyph} `;
+  return context.graphics ? "   " : `${glyph} `;
 }
 
 function filePiece(target: Extract<T3MarkdownLinkTarget, { readonly kind: "workspace-file" }>, input: StyleInput, href: string | undefined, context: RenderContext): InlinePiece {
@@ -482,7 +482,7 @@ function filePiece(target: Extract<T3MarkdownLinkTarget, { readonly kind: "works
     text: `${iconPrefix(context, uiIcons().file)}${target.label}`,
     input: targetInput(input, target, href),
     target,
-    glue: 2,
+    glue: context.graphics ? 3 : 2,
     ...(context.graphics ? { overlay: { kind: "file", path: target.path } as const } : {}),
   };
 }
@@ -569,12 +569,12 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
     const provider = resolved?.driver?.trim() || resolved?.providerInstanceId?.trim() || "";
     const status = resolved?.status?.trim();
     const hasAvatar = context.graphics && provider.length > 0;
-    const prefix = hasAvatar ? "  " : `${uiIcons().thread} `;
+    const prefix = hasAvatar ? "   " : `${uiIcons().thread} `;
     return [{
       text: `${prefix}${title}`,
       input: targetInput({ ...base, bold: true }, target, span.href),
       target,
-      glue: 2,
+      glue: hasAvatar ? 3 : 2,
       ...(hasAvatar
         ? {
             overlay: {

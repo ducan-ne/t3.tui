@@ -1191,54 +1191,94 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         serverConfig,
       }) ?? undefined;
     let workspaceFiles: readonly string[] = [];
-    if (firstEnvironmentId !== undefined && activeProject !== undefined && activeWorkspaceCwd) {
+    const workspaceEnvId = (
+      activeProject?.environmentId ??
+      activeThreadSummary?.environmentId ??
+      firstEnvironmentId
+    ) as EnvironmentId | undefined;
+    if (workspaceEnvId !== undefined && activeWorkspaceCwd) {
       const browseQuery = ui.workspaceBrowseQuery.trim();
-      const searchResult =
-        browseQuery.length > 0
-          ? AsyncResult.getOrElse(
-              get(
-                projectCommands.searchEntries({
-                  environmentId: activeProject.environmentId as EnvironmentId,
-                  input: {
-                    cwd: activeWorkspaceCwd,
-                    query: browseQuery,
-                    limit: 120,
-                  } as never,
-                }),
-              ),
-              () => null,
-            )
-          : null;
-      if (searchResult && Array.isArray((searchResult as { readonly entries?: unknown }).entries)) {
-        const entries = (searchResult as { readonly entries: readonly { readonly path?: string; readonly kind?: string }[] }).entries;
-        workspaceFiles = entries
-          .slice(0, 120)
+      const searchResult = AsyncResult.getOrElse(
+        get(
+          projectCommands.searchEntries({
+            environmentId: workspaceEnvId,
+            input: {
+              cwd: activeWorkspaceCwd,
+              query: browseQuery,
+              limit: 256,
+            } as never,
+          }),
+        ),
+        () => null,
+      );
+      const searchEntries =
+        searchResult && Array.isArray((searchResult as { readonly entries?: unknown }).entries)
+          ? (searchResult as { readonly entries: readonly { readonly path?: string; readonly kind?: string }[] }).entries
+          : [];
+      if (searchEntries.length > 0) {
+        workspaceFiles = searchEntries
+          .slice(0, 256)
           .map((entry) => {
             const path = typeof entry.path === "string" ? entry.path : "";
-            return entry.kind === "directory" && !path.endsWith("/") ? `${path}/` : path;
+            return entry.kind === "directory" && path.length > 0 && !path.endsWith("/") ? `${path}/` : path;
           })
-          .filter((path) => path.length > 0);
+          .filter((path) => path.length > 0 && path !== ".");
       } else {
-        const browseResult = AsyncResult.getOrElse(
-          get(
-            filesystem.browse({
-              environmentId: activeProject.environmentId as EnvironmentId,
-              input: {
-                partialPath: browseQuery || ".",
-                cwd: activeWorkspaceCwd,
-              } as never,
-            }),
-          ),
-          () => null,
-        );
-        if (browseResult && Array.isArray(browseResult.entries)) {
-          const root = activeWorkspaceCwd.replace(/[\/]$/, "");
-          workspaceFiles = browseResult.entries.slice(0, 256).map((entry) => {
-            const fullPath = typeof entry.fullPath === "string" && entry.fullPath.length > 0 ? entry.fullPath : entry.name;
-            if (fullPath === root) return ".";
-            if (fullPath.startsWith(`${root}/`) || fullPath.startsWith(root + "\\")) return fullPath.slice(root.length + 1);
-            return fullPath;
-          });
+        const listFn = (projectCommands as {
+          readonly listEntries?: (args: {
+            readonly environmentId: EnvironmentId;
+            readonly input: { readonly cwd: string };
+          }) => unknown;
+        }).listEntries;
+        const listResult =
+          typeof listFn === "function"
+            ? AsyncResult.getOrElse(
+                get(
+                  listFn({
+                    environmentId: workspaceEnvId,
+                    input: { cwd: activeWorkspaceCwd },
+                  }) as never,
+                ) as AsyncResult.AsyncResult<unknown, unknown>,
+                () => null,
+              )
+            : null;
+        const listedEntries =
+          listResult && Array.isArray((listResult as { readonly entries?: unknown }).entries)
+            ? (listResult as { readonly entries: readonly { readonly path?: string; readonly kind?: string }[] }).entries
+            : [];
+        if (listedEntries.length > 0) {
+          workspaceFiles = listedEntries
+            .slice(0, 256)
+            .map((entry) => {
+              const path = typeof entry.path === "string" ? entry.path : "";
+              return entry.kind === "directory" && path.length > 0 && !path.endsWith("/") ? `${path}/` : path;
+            })
+            .filter((path) => path.length > 0 && path !== ".");
+        } else {
+          const root = activeWorkspaceCwd.replace(/[\/]+$/, "");
+          const browseResult = AsyncResult.getOrElse(
+            get(
+              filesystem.browse({
+                environmentId: workspaceEnvId,
+                input: {
+                  partialPath: browseQuery || `${root}/`,
+                  cwd: activeWorkspaceCwd,
+                } as never,
+              }),
+            ),
+            () => null,
+          );
+          if (browseResult && Array.isArray(browseResult.entries)) {
+            workspaceFiles = browseResult.entries
+              .slice(0, 256)
+              .map((entry) => {
+                const fullPath = typeof entry.fullPath === "string" && entry.fullPath.length > 0 ? entry.fullPath : entry.name;
+                if (fullPath === root) return "";
+                if (fullPath.startsWith(`${root}/`) || fullPath.startsWith(root + "\\")) return fullPath.slice(root.length + 1);
+                return fullPath;
+              })
+              .filter((path) => path.length > 0 && path !== ".");
+          }
         }
       }
     }
