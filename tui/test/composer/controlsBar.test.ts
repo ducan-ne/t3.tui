@@ -11,7 +11,7 @@ import {
 } from "../../src/composer/controlsBar.ts";
 import { ComposerStashStore } from "../../src/composer/stashStore.ts";
 import { createHarness, type UiHarness } from "../ui/testUtils.ts";
-import type { ComposerInteractionMode, ComposerRuntimeMode, ProviderModelOption } from "../../src/ui/types.ts";
+import type { ComposerRuntimeMode, ProviderModelOption } from "../../src/ui/types.ts";
 
 const MODELS: readonly ProviderModelOption[] = [
   {
@@ -19,6 +19,10 @@ const MODELS: readonly ProviderModelOption[] = [
     providerLabel: "Claude",
     model: "claude-sonnet-4",
     label: "claude-sonnet-4",
+    providerOptions: [
+      { id: "effort", label: "Effort", role: "effort", kind: "select", values: ["low", "medium", "high", "max"], defaultValue: "medium" },
+      { id: "fastMode", label: "Fast mode", kind: "boolean", values: [] },
+    ],
   },
   {
     provider: "claude",
@@ -70,10 +74,6 @@ function installWave2Actions(harness: UiHarness): void {
     harness.calls.push(["setEffort", effort]);
     updateControls(harness, { effort });
   };
-  harness.actions.setInteractionMode = (mode: ComposerInteractionMode) => {
-    harness.calls.push(["setInteractionMode", mode]);
-    updateControls(harness, { interactionMode: mode });
-  };
   harness.actions.setRuntimeMode = (mode: ComposerRuntimeMode) => {
     harness.calls.push(["setRuntimeMode", mode]);
     updateControls(harness, { runtimeMode: mode });
@@ -116,6 +116,8 @@ function createControlsApp(
     readonly rows?: number;
     readonly withComposer?: boolean;
     readonly extra?: RenderComposerControlsBarOptions;
+    /** Row of the controls bar; overlays open upward from it. */
+    readonly barY?: number;
   } = {},
 ): ReturnType<typeof createTestApp> {
   const columns = options.columns ?? 100;
@@ -140,7 +142,7 @@ function createControlsApp(
       }
       renderComposerControlsBar(
         frame,
-        { x: 0, y: 10, columns, rows: 1 },
+        { x: 0, y: options.barY ?? 10, columns, rows: 1 },
         harness.state,
         harness.actions,
         options.extra,
@@ -177,45 +179,111 @@ describe("provider/model fuzzy filtering", () => {
   });
 });
 
+describe("narrow control layout", () => {
+  const pills = [
+    { kind: "model" as const, label: "[claude-sonnet-4 ▾]", priority: 90 },
+    { kind: "effort" as const, label: "[effort: medium]", priority: 50 },
+    { kind: "runtime-mode" as const, label: "[⚿ Supervised]", compactLabel: "[⚿]", essential: true, priority: 70 },
+    { kind: "stash" as const, label: "[stash: 2]", compactLabel: "[⎘2]", priority: 60 },
+    { kind: "stop" as const, label: "[■ stop]", priority: 100 },
+  ];
 
-  test("narrow layouts truncate the elastic model pill before dropping controls", () => {
-    const pills = [
-      { kind: "model" as const, label: "[claude-sonnet-4 ▾]", priority: 90 },
-      { kind: "effort" as const, label: "[effort: medium]", priority: 50 },
-      { kind: "interaction-mode" as const, label: "[default]", priority: 80 },
-      { kind: "runtime-mode" as const, label: "[auto]", priority: 70 },
-      { kind: "stop" as const, label: "[■ stop]", priority: 100 },
-    ];
-    const laidOut = layoutComposerControlPills(pills, 32);
+  test("truncates the elastic model pill before dropping controls", () => {
+    const laidOut = layoutComposerControlPills(pills, 40);
     expect(laidOut.at(-1)?.kind).toBe("stop");
     expect(laidOut.some((pill) => pill.kind === "model")).toBe(true);
-    expect(Math.max(...laidOut.map((pill) => pill.x + pill.columns))).toBeLessThanOrEqual(32);
+    expect(Math.max(...laidOut.map((pill) => pill.x + pill.columns))).toBeLessThanOrEqual(40);
   });
 
+  test("compacts the permissions chip to its icon and never drops it while other pills remain", () => {
+    for (let columns = 14; columns <= 90; columns += 1) {
+      const laidOut = layoutComposerControlPills(pills, columns);
+      expect(laidOut.some((pill) => pill.kind === "runtime-mode")).toBe(true);
+      expect(Math.max(...laidOut.map((pill) => pill.x + pill.columns))).toBeLessThanOrEqual(columns);
+    }
+    const tight = layoutComposerControlPills(pills, 30);
+    expect(tight.find((pill) => pill.kind === "runtime-mode")?.label).toBe("[⚿]");
+    // Roomy rows keep the full name.
+    expect(layoutComposerControlPills(pills, 120).find((pill) => pill.kind === "runtime-mode")?.label).toBe("[⚿ Supervised]");
+  });
+
+  test("drops non-essential pills (stash, effort) before compacting nothing else is left", () => {
+    const tight = layoutComposerControlPills(pills, 36);
+    expect(tight.some((pill) => pill.kind === "effort")).toBe(false);
+    expect(tight.some((pill) => pill.kind === "runtime-mode")).toBe(true);
+  });
+});
+
 describe("ComposerControlsBar", () => {
-  test("renders all pills on one adaptive ANSI row", () => {
+  test("renders the model trigger with its real effort, the permissions chip, and the stop pill", () => {
     const harness = createControlsHarness();
     const app = createControlsApp(harness);
     const row = app.screen()[10] ?? "";
 
     expect(row).toContain("[claude-sonnet-4 ▾] · medium");
-    expect(row).toContain("[default]");
-    expect(row).toContain("[auto]");
+    expect(row).toContain("[◈ Auto]");
     expect(row).toContain("[■ stop]");
+    expect(row).not.toContain("[Plan]");
+    expect(row).not.toContain("[default]");
 
     const stop = app.find("[■ stop]");
     expect(stop).not.toBeNull();
     expect(app.cell(stop!.x, stop!.y).fg).toBe(1);
   });
 
-  test("clicking the model pill opens a searchable grouped picker and Escape closes it", () => {
+  test("a model without an effort control never shows a made-up medium", () => {
+    const harness = createControlsHarness();
+    updateControls(harness, { provider: "codex", model: "gpt-5", effort: undefined });
+    const app = createControlsApp(harness);
+    const row = app.screen()[10] ?? "";
+    expect(row).toContain("[gpt-5 ▾]");
+    expect(row).not.toContain("medium");
+    expect(row).not.toContain("effort:");
+  });
+
+  test("fast mode shows a bolt and the effortDisplay setting switches the word to bars", () => {
+    const harness = createControlsHarness();
+    const fast: ProviderModelOption = {
+      ...MODELS[0]!,
+      providerOptionValues: { fastMode: true },
+    };
+    harness.state = {
+      ...harness.state,
+      settings: { ...harness.state.settings, providerModels: [fast, ...MODELS.slice(1)] },
+    };
+    expect(createControlsApp(harness).screen()[10]).toContain("[claude-sonnet-4 ▾] · medium ⚡");
+    harness.state = { ...harness.state, clientSettings: { ...harness.state.clientSettings, effortDisplay: "bars" } as never };
+    const row = createControlsApp(harness).screen()[10] ?? "";
+    expect(row).toContain("▰");
+    expect(row).toContain("⚡");
+    expect(row).not.toContain("medium");
+  });
+
+  test("with no models and no selection the trigger is a muted `No model` without a fake effort", () => {
+    const harness = createHarness();
+    harness.state = {
+      ...harness.state,
+      settings: { ...harness.state.settings, defaultProvider: undefined, defaultModel: "", availableModels: [], providerModels: [] },
+      composerControls: undefined,
+    } as never;
+    const app = createControlsApp(harness);
+    const row = app.screen()[10] ?? "";
+    expect(row).toContain("No model");
+    expect(row).not.toContain("medium");
+    expect(row).not.toContain("▾");
+    const point = app.find("No model");
+    expect(app.cell(point!.x, point!.y).fg).not.toBe(4);
+  });
+
+  test("clicking the model pill opens a searchable grouped picker with no TUI-only title or counter and Escape closes it", () => {
     const harness = createControlsHarness();
     const app = createControlsApp(harness);
 
     clickText(app, "[claude-sonnet-4 ▾]");
     expect(app.focused()).toBe("t3-composer-controls/picker");
     const opened = app.screen().join("\n");
-    expect(opened).toContain("Provider / Model");
+    expect(opened).not.toContain("Provider / Model");
+    expect(opened).not.toMatch(/\d+ \/ \d+ models/);
     expect(opened).toContain("filter provider or model…");
     expect(opened).toContain("Claude");
     expect(opened).toContain("Codex");
@@ -224,7 +292,7 @@ describe("ComposerControlsBar", () => {
 
     app.press("escape");
     expect(app.focused()).toBe("t3-composer-controls/model-pill");
-    expect(app.screen().join("\n")).not.toContain("Provider / Model");
+    expect(app.screen().join("\n")).not.toContain("Providers");
   });
 
   test("fuzzy filtering and Enter select a provider/model pair", () => {
@@ -235,11 +303,12 @@ describe("ComposerControlsBar", () => {
     app.type("cdx5");
     expect(app.screen().join("\n")).toContain("gpt-5");
     expect(app.screen().join("\n")).not.toContain("claude-opus-4");
+    // The provider rail steps aside while searching.
+    expect(app.screen().join("\n")).not.toContain("Providers");
     app.press("enter");
 
     expect(harness.calls).toContainEqual(["selectProviderModel", "codex", "gpt-5"]);
     expect(harness.state.composerControls).toMatchObject({ provider: "codex", model: "gpt-5" });
-    expect(app.screen().join("\n")).not.toContain("Provider / Model");
     expect(app.screen()[10]).toContain("[gpt-5 ▾]");
   });
 
@@ -257,7 +326,6 @@ describe("ComposerControlsBar", () => {
     expect(harness.calls).toContainEqual(["selectProviderModel", "codex", "gpt-5"]);
   });
 
-
   test("falls back to selectModel when selectProviderModel is unavailable", () => {
     const harness = createControlsHarness();
     delete harness.actions.selectProviderModel;
@@ -269,33 +337,43 @@ describe("ComposerControlsBar", () => {
     expect(harness.calls.some(([name]) => name === "selectProviderModel")).toBe(false);
   });
 
-  test("clicking model picker effort, interaction mode, and runtime pills cycles their values", () => {
+  test("non-web pickers step effort with Left/Right through setEffort", () => {
     const harness = createControlsHarness();
-    const app = createControlsApp(harness);
-
+    const app = createControlsApp(harness, { rows: 34, barY: 30 });
     clickText(app, "[claude-sonnet-4 ▾]");
     app.press("right");
     app.press("right");
-    app.press("right");
-    app.press("escape");
     expect(harness.calls).toContainEqual(["setEffort", "high"]);
     expect(harness.calls).toContainEqual(["setEffort", "max"]);
-    expect(harness.calls).toContainEqual(["setEffort", "low"]);
-    expect(app.screen()[10]).toContain("[claude-sonnet-4 ▾] · low");
-
-    clickText(app, "[default]");
-    expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
-    expect(app.screen()[10]).toContain("[plan]");
-
-    clickText(app, "[auto]");
-    expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
-    expect(app.screen()[10]).toContain("[full-access]");
-    clickText(app, "[full-access]");
-    expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
-    expect(app.screen()[10]).toContain("[supervised]");
   });
 
-  test("Tab moves from the composer into the pills and Enter activates them", () => {
+  test("web footer rows list every model option control and call setModelOption", () => {
+    const modern = createControlsHarness();
+    modern.actions.setModelOption = (id, value) => {
+      modern.calls.push(["setModelOption", id, value]);
+    };
+    const app = createControlsApp(modern, { rows: 34, barY: 30, extra: { webComposer: true } });
+    clickText(app, "claude-sonnet-4 · medium");
+    const screen = app.screen().join("\n");
+    expect(screen).toContain("Effort");
+    expect(screen).toContain("Fast mode");
+    app.press("right"); // models -> first footer row (Effort)
+    app.press("right"); // step effort
+    expect(modern.calls).toContainEqual(["setModelOption", "effort", "high"]);
+    app.press("down"); // Fast mode
+    app.press("enter");
+    expect(modern.calls).toContainEqual(["setModelOption", "fastMode", true]);
+    expect(modern.calls.some(([name]) => name === "setEffort")).toBe(false);
+  });
+
+  test("the picker has no Plan mode row", () => {
+    const harness = createControlsHarness();
+    const app = createControlsApp(harness);
+    clickText(app, "[claude-sonnet-4 ▾]");
+    expect(app.screen().join("\n")).not.toContain("Plan mode");
+  });
+
+  test("Tab moves from the composer into the pills and Enter opens the picker and the Permissions menu", () => {
     const harness = createControlsHarness();
     const app = createControlsApp(harness, { withComposer: true });
 
@@ -304,36 +382,97 @@ describe("ComposerControlsBar", () => {
     expect(app.focused()).toBe("t3-composer-controls/model-pill");
     app.press("enter");
     expect(app.focused()).toBe("t3-composer-controls/picker");
-    app.press("right");
-    expect(harness.calls).toContainEqual(["setEffort", "high"]);
     app.press("escape");
     expect(app.focused()).toBe("test-composer/field");
 
     app.press("tab");
     expect(app.focused()).toBe("t3-composer-controls/model-pill");
     app.press("tab");
-    expect(app.focused()).toBe("t3-composer-controls/interaction-mode-pill");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
-
-    app.press("tab");
     expect(app.focused()).toBe("t3-composer-controls/runtime-mode-pill");
+    app.press("enter");
+    expect(app.focused()).toBe("t3-composer-controls/menu");
+    // Opening the menu never cycles the mode.
+    expect(harness.calls.some(([name]) => name === "setRuntimeMode")).toBe(false);
+  });
+
+  test("the permissions chip opens a menu listing all four modes with name and description; picking one sets it", () => {
+    const harness = createControlsHarness();
+    const app = createControlsApp(harness, { rows: 24 });
+
+    clickText(app, "[◈ Auto]");
+    expect(harness.calls.some(([name]) => name === "setRuntimeMode")).toBe(false);
+    const screen = app.screen().join("\n");
+    expect(screen).toContain("Permissions");
+    for (const label of ["Supervised", "Auto-accept edits", "Auto", "Full access"]) expect(screen).toContain(label);
+    expect(screen).toContain("Ask before commands and file changes.");
+    expect(screen).toContain("Allow commands and edits without prompts.");
+
+    clickText(app, "Full access");
+    expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
+    expect(app.screen().join("\n")).not.toContain("Ask before commands and file changes.");
+  });
+
+  test("Escape closes the Permissions menu and Down plus Enter picks a mode", () => {
+    const harness = createControlsHarness();
+    const app = createControlsApp(harness, { rows: 24, withComposer: true });
+    clickText(app, "[◈ Auto]");
+    app.press("escape");
+    expect(app.screen().join("\n")).not.toContain("Allow commands and edits without prompts.");
+    expect(app.focused()).toBe("test-composer/field");
+
+    clickText(app, "[◈ Auto]");
+    app.press("down");
     app.press("enter");
     expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
   });
 
-  test("clicking the stash badge pops the latest entry back into the composer draft", () => {
+  test("the chip hides while the thread matches the user's default mode, which is configurable", () => {
+    const harness = createControlsHarness();
+    updateControls(harness, { runtimeMode: "approval-required" });
+    expect(createControlsApp(harness, { extra: { defaultRuntimeMode: "approval-required" } }).screen()[10]).not.toContain("Supervised");
+    expect(createControlsApp(harness, { extra: { defaultRuntimeMode: "full-access" } }).screen()[10]).toContain("[⚿ Supervised]");
+    updateControls(harness, { runtimeMode: "full-access" });
+    expect(createControlsApp(harness).screen()[10]).not.toContain("Full access");
+  });
+
+  test("controlled permissionsMenuOpen opens the menu without a click (composer.mode)", () => {
+    const harness = createControlsHarness();
+    const app = createControlsApp(harness, { rows: 24, extra: { permissionsMenuOpen: true } });
+    expect(app.screen().join("\n")).toContain("Allow commands and edits without prompts.");
+  });
+
+  test("clicking the stash badge lists entries; restore and delete act per entry", () => {
     const harness = createControlsHarness();
     const stashStore = new ComposerStashStore({ now: () => "2026-12-05T00:00:00.000Z" });
     stashStore.stash("t1", "older prompt");
     stashStore.stash("t1", "newer prompt");
-    const app = createControlsApp(harness, { extra: { stashStore } });
+    stashStore.stash("t1", "newest prompt");
+    const app = createControlsApp(harness, { rows: 24, extra: { stashStore } });
 
-    expect(app.screen()[10]).toContain("[stash: 2]");
-    clickText(app, "[stash: 2]");
+    expect(app.screen()[10]).toContain("[stash: 3]");
+    clickText(app, "[stash: 3]");
+    const screen = app.screen().join("\n");
+    expect(screen).toContain("Stashed prompts");
+    expect(screen).toContain("newest prompt");
+    expect(screen).toContain("newer prompt");
+    expect(screen).toContain("older prompt");
+    // Opening the popover restores nothing.
+    expect(harness.state.composerDraft).toBe("");
+    expect(stashStore.count("t1")).toBe(3);
 
-    expect(harness.state.composerDraft).toBe("newer prompt");
-    expect(stashStore.list("t1").map((entry) => entry.text)).toEqual(["older prompt"]);
+    // Delete the middle entry via its ×.
+    const row = app.find("newer prompt");
+    expect(row).not.toBeNull();
+    const line = app.screen()[row!.y] ?? "";
+    const deleteColumn = line.lastIndexOf("×");
+    expect(deleteColumn).toBeGreaterThan(row!.x);
+    app.click(deleteColumn, row!.y);
+    expect(stashStore.list("t1").map((entry) => entry.text)).toEqual(["newest prompt", "older prompt"]);
+
+    // Restore the oldest entry (not just the newest).
+    clickText(app, "older prompt");
+    expect(harness.state.composerDraft).toBe("older prompt");
+    expect(stashStore.list("t1").map((entry) => entry.text)).toEqual(["newest prompt"]);
     expect(app.screen()[10]).toContain("[stash: 1]");
   });
 
@@ -345,5 +484,67 @@ describe("ComposerControlsBar", () => {
     expect(harness.calls).toContainEqual(["stopActiveRun"]);
     expect(harness.state.canStopRun).toBe(false);
     expect(app.screen()[10]).not.toContain("[■ stop]");
+  });
+});
+
+describe("primary action pill", () => {
+  function webApp(harness: UiHarness, extra: RenderComposerControlsBarOptions = {}) {
+    return createControlsApp(harness, { extra: { webComposer: true, ...extra } });
+  }
+
+  test("an idle composer shows Send, muted until there is something to send", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, canStopRun: false, composerRunning: false, activeRunActive: false, activeThreadId: "t1" };
+    expect(webApp(harness).screen()[10]).toContain("[↑ Send]");
+  });
+
+  test("a running turn with text shows Steer by default, and Queue when followUpBehavior is queue", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "next", composerRunning: true, canStopRun: true, activeThreadId: "t1" };
+    const steer = webApp(harness).screen()[10] ?? "";
+    expect(steer).toContain("[↗ Steer]");
+    expect(steer).not.toContain("[■ Stop]");
+
+    harness.state = { ...harness.state, clientSettings: { ...harness.state.clientSettings, followUpBehavior: "queue" } as never };
+    const queue = webApp(harness).screen()[10] ?? "";
+    expect(queue).toContain("[⏎ Queue]");
+    expect(queue).not.toContain("[■ Stop]");
+  });
+
+  test("steering falls back to Queue while compaction blocks it", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "next", composerRunning: true, canStopRun: true, composerCanSteer: false, activeThreadId: "t1" };
+    expect(webApp(harness).screen()[10]).toContain("[⏎ Queue]");
+  });
+
+  test("attachment-only content counts as sendable: Queue/Steer instead of Stop", () => {
+    const harness = createControlsHarness();
+    harness.state = {
+      ...harness.state,
+      composerDraft: "",
+      composerRunning: true,
+      canStopRun: true,
+      activeThreadId: "t1",
+      composerAttachments: [{ type: "image", id: "a1", name: "shot.png", mimeType: "image/png", sizeBytes: 1 }] as never,
+    };
+    const row = webApp(harness).screen()[10] ?? "";
+    expect(row).toContain("[↗ Steer]");
+    expect(row).not.toContain("[■ Stop]");
+  });
+
+  test("a running turn with nothing to send shows Stop", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "", composerRunning: true, canStopRun: true, activeThreadId: "t1" };
+    const row = webApp(harness).screen()[10] ?? "";
+    expect(row).toContain("[■ Stop]");
+    expect(row).not.toContain("[↗ Steer]");
+  });
+
+  test("clicking Steer sends the draft", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "next", composerRunning: true, canStopRun: true, activeThreadId: "t1" };
+    const app = webApp(harness);
+    clickText(app, "[↗ Steer]");
+    expect(harness.calls).toContainEqual(["submitComposer", "next"]);
   });
 });

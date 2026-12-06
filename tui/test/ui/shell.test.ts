@@ -62,7 +62,7 @@ describe("T3 shell responsive layout", () => {
     expect(screen).not.toContain("settled");
     const rows = app.screen();
     // Row 0 is the top bar; the first thread row is already transcript content, not a header.
-    expect(rows[1] ?? "").toContain("user");
+    expect(rows[1] ?? "").toContain("Please implement the shell.");
     expect(rows[2] ?? "").not.toContain("─────");
   });
 });
@@ -351,10 +351,12 @@ describe("command palette, settings, connect, and diff overlays", () => {
     expect(screenText(app)).toContain("Models (3)");
     app.press("right");
     expect(app.focused()).toBe("t3-settings-model-list/content");
+    // Web parity: model rows are informational (no invented [Set default] action).
+    expect(screenText(app)).not.toContain("Set default");
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet"]);
-    expect(harness.state.settings.defaultModel).toBe("claude-sonnet");
+    expect(harness.calls).not.toContainEqual(["selectModel", "claude-sonnet"]);
+    expect(harness.state.settings.defaultModel).toBe("gpt-5");
   });
 
   test("toggles diff layout from the Diffs settings category", () => {
@@ -362,7 +364,7 @@ describe("command palette, settings, connect, and diff overlays", () => {
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     for (let index = 0; index < 3; index += 1) app.press("down");
     expect(screenText(app)).toContain("Settings / Diffs & pull requests");
-    expect(screenText(app)).toContain("Diff Layout");
+    expect(screenText(app)).toContain("Diff layout");
     const layout = app.find("‹ Stacked ›");
     expect(layout).not.toBeNull();
     app.click(layout!.x + 3, layout!.y);

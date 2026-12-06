@@ -145,9 +145,9 @@ describe("editable client settings parity v3", () => {
     expect(screenText(app)).toContain("Settings / Appearance");
     const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
     const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
-      ["Chat Width", { chatWidth: "wide" }],
-      ["Word Wrap", { wordWrap: defaults.wordWrap !== true }],
-      ["Math Rendering", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
+      ["Chat width", { chatWidth: "wide" }],
+      ["Word wrap", { wordWrap: defaults.wordWrap !== true }],
+      ["Math rendering", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
     ];
     for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
@@ -159,11 +159,11 @@ describe("editable client settings parity v3", () => {
     expect(screenText(app)).toContain("Settings / Chat");
     const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
     const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
-      ["Send Shortcut", { sendShortcut: "mod-enter-multiline" }],
-      ["Follow-Up Behavior", { followUpBehavior: "queue" }],
-      ["Show Skills in / Menu", { showSkillsInSlashMenu: defaults.showSkillsInSlashMenu !== true }],
-      ["Rich Text Composer", { composerRichTextEnabled: defaults.composerRichTextEnabled !== true }],
-      ["Tool Call Visibility", { toolCallVisibility: "hideSuccessful" }],
+      ["Send shortcut", { sendShortcut: "mod-enter-multiline" }],
+      ["Follow-up behavior", { followUpBehavior: "queue" }],
+      ["Show skills in slash menu", { showSkillsInSlashMenu: defaults.showSkillsInSlashMenu !== true }],
+      ["Rich text composer", { composerRichTextEnabled: defaults.composerRichTextEnabled !== true }],
+      ["Tool calls in chat", { toolCallVisibility: "hideSuccessful" }],
     ];
     for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
@@ -186,13 +186,13 @@ describe("editable client settings parity v3", () => {
   test("boolean rows are live-editable in both directions", () => {
     const harness = createSettingsHarness();
     const app = openCategory(harness, "labs");
-    expect(screenText(app)).toContain("Boring Sidebar (Projects)");
-    expect(screenText(app)).not.toContain("Two-line Folder Rows");
-    activateSetting(app, "Boring Sidebar (Projects)");
+    expect(screenText(app)).toContain("Boring sidebar (group by project)");
+    expect(screenText(app)).not.toContain("Two-line folder rows");
+    activateSetting(app, "Boring sidebar (group by project)");
     expect(clientPatches(harness)).toContainEqual({ boringSidebarEnabled: true });
     for (let count = 0; count < 12; count++) app.wheel(80, 15, "down");
-    expect(screenText(app)).toContain("Two-line Folder Rows");
-    activateSetting(app, "Boring Sidebar (Projects)");
+    expect(screenText(app)).toContain("Two-line folder rows");
+    activateSetting(app, "Boring sidebar (group by project)");
     expect(clientPatches(harness)).toContainEqual({ boringSidebarEnabled: false });
   });
 
@@ -224,7 +224,7 @@ describe("live server settings and keybindings parity v3", () => {
     expect(screenText(app)).not.toContain("Preview Tunnel");
     activateSetting(app, "Workflows");
     expect(serverPatches(harness)).toContainEqual({ workflowsEnabled: false });
-    activateSetting(app, "Suggest Next Prompt");
+    activateSetting(app, "Suggest next prompt");
     expect(serverPatches(harness)).toContainEqual({ promptSuggestionsEnabled: true });
   });
 
@@ -292,7 +292,8 @@ describe("live server settings and keybindings parity v3", () => {
     expect(screen).toContain("Command palette");
     for (let count = 0; count < 120; count++) app.wheel(80, 15, "down");
     expect(screenText(app)).toContain("usage.period.quarter");
-    expect(screenText(app)).toMatch(/\b(\d+)\/\1\b/);
+    // No invented footer: the scrollbar alone marks position.
+    expect(screenText(app)).not.toMatch(/\b(\d+)\/\1\b/);
   });
 });
 
@@ -339,10 +340,10 @@ describe("settings overlay structure v3", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     const lines = app.screen();
     const screen = lines.join("\n");
-    expect(screen).toContain("◆ t3.tui");
+    expect(screen).toContain("T3 Code");
     expect(screen).toContain("Projects & Threads");
     expect(screen).toContain("Implement TUI shell");
-    expect(screen).toContain("❯ Ask anything...");
+    expect(screen).toContain("Ask anything");
 
     const topIndex = lines.findIndex((line) => line.includes("╭ Settings"));
     expect(topIndex).toBeGreaterThan(0);

@@ -31,11 +31,31 @@ import type { ProjectSummary } from "./types.ts";
 export interface NewThreadProjectOption {
   readonly projectId: ProjectId | string;
   readonly environmentId: EnvironmentId | string;
+  readonly environmentLabel?: string;
   readonly title: string;
   readonly workspaceRoot?: string;
+  readonly pinned?: boolean;
+  readonly sortOrder?: number;
   readonly faviconPath?: string | null;
   readonly projectIcon?: ProjectSummary["projectIcon"];
   readonly iconUrl?: string | null;
+}
+
+export function sortNewThreadProjects(
+  projects: readonly NewThreadProjectOption[],
+  sortOrder: "alphabetical" | "manual" | "recent" = "alphabetical",
+): readonly NewThreadProjectOption[] {
+  return [...projects].sort((a, b) => {
+    const pinnedDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinnedDiff !== 0) return pinnedDiff;
+    if (sortOrder === "manual" && a.sortOrder !== undefined && b.sortOrder !== undefined) {
+      const orderDiff = a.sortOrder - b.sortOrder;
+      if (orderDiff !== 0) return orderDiff;
+    }
+    const titleDiff = a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    if (titleDiff !== 0) return titleDiff;
+    return String(a.environmentId).localeCompare(String(b.environmentId));
+  });
 }
 
 export interface NewThreadModelOption {
@@ -183,7 +203,7 @@ export function createNewThreadDialogController(
   options: CreateNewThreadDialogControllerOptions,
 ): NewThreadDialogController {
   const registry = options.registry;
-  let projects = options.projects;
+  let projects = sortNewThreadProjects(options.projects);
   let models = options.models;
   let initialProjectId = options.initialProjectId;
   let openSelectProjectOverride: ((projectId: string) => void) | undefined;
@@ -379,7 +399,7 @@ export function createNewThreadDialogController(
       const current = state();
       const currentProject = projects[current.projectIndex];
       const currentModel = models[current.modelIndex];
-      projects = next.projects;
+      projects = sortNewThreadProjects(next.projects);
       models = next.models;
       initialProjectId = next.initialProjectId;
       const targetProjectId = current.open
@@ -522,10 +542,26 @@ const NewThreadHit = definePrimitive({
 export interface RenderNewThreadDialogOptions {
   readonly retargetDraftId?: string;
   readonly onSelectProject?: (projectId: string) => void;
+  readonly sortOrder?: "alphabetical" | "manual" | "recent";
 }
 
 export function newThreadDialogRect(boundary: Rect): Rect {
   return center(boundary, Math.max(38, Math.min(64, boundary.columns - 4)), Math.max(8, Math.min(16, boundary.rows - 4)));
+}
+
+function duplicateProjectTitles(projects: readonly NewThreadProjectOption[]): ReadonlySet<string> {
+  const envsByTitle = new Map<string, Set<string>>();
+  for (const project of projects) {
+    const key = project.title.trim().toLowerCase();
+    const envs = envsByTitle.get(key) ?? new Set<string>();
+    envs.add(String(project.environmentId));
+    envsByTitle.set(key, envs);
+  }
+  const duplicates = new Set<string>();
+  for (const [key, envs] of envsByTitle) {
+    if (envs.size > 1) duplicates.add(key);
+  }
+  return duplicates;
 }
 
 export function renderNewThreadDialog(
@@ -533,13 +569,15 @@ export function renderNewThreadDialog(
   boundary: Rect,
   controller: NewThreadDialogController,
   registry: AtomRegistry.AtomRegistry,
-  projects: readonly NewThreadProjectOption[],
+  rawProjects: readonly NewThreadProjectOption[],
   _models: readonly NewThreadModelOption[],
   styles: T3Styles,
   renderOptions: RenderNewThreadDialogOptions = {},
 ): void {
   const state = registry.get(controller.stateAtom);
   if (!state.open) return;
+  const projects = sortNewThreadProjects(rawProjects, renderOptions.sortOrder);
+  const duplicates = duplicateProjectTitles(projects);
   const retargetDraftId = renderOptions.retargetDraftId ?? state.retargetDraftId ?? null;
   const title = retargetDraftId ? "Switch project" : "New thread in…";
   const rect = newThreadDialogRect(boundary);
@@ -574,9 +612,9 @@ export function renderNewThreadDialog(
         const hit = (id: string, area: Rect, label: string, onPress: () => void) =>
           NewThreadHit.Root(frame, { id, onPress }, (node) => NewThreadHit.Area(node, area, null, { value: id, label }));
 
-        // Row 0: project search (`❯ Search projects…`). Typing anywhere filters the list.
+        // Row 0: project search (`❯ Search projects...`). Typing anywhere filters the list.
         text(frame, body.x + 1, body.y, "❯", styles.surfaces.modal.accent, body);
-        const queryText = state.query.length > 0 ? `${state.query}▏` : "Search projects…";
+        const queryText = state.query.length > 0 ? `${state.query}▏` : "Search projects...";
         text(
           frame,
           body.x + 3,
@@ -586,7 +624,7 @@ export function renderNewThreadDialog(
           body,
         );
 
-        // Filtered project list + pinned `[+ Add project]` row at bottom.
+        // Filtered project list + pinned `Add project` row at bottom.
         const footerRows = body.rows >= 3 ? 1 : 0;
         const listRows = Math.max(1, body.rows - 1 - footerRows);
         const matches = filterNewThreadProjects(projects, state.query);
@@ -595,7 +633,7 @@ export function renderNewThreadDialog(
         if (projects.length === 0) {
           text(frame, body.x + 1, body.y + 1, truncate("No projects yet", body.columns - 2), styles.surfaces.modal.muted, body);
         } else if (matches.length === 0) {
-          text(frame, body.x + 1, body.y + 1, truncate("No projects match", body.columns - 2), styles.surfaces.modal.muted, body);
+          text(frame, body.x + 1, body.y + 1, truncate("No matching projects.", body.columns - 2), styles.surfaces.modal.muted, body);
         }
         matches.slice(first, first + listRows).forEach((projectIndex, offset) => {
           const option = projects[projectIndex];
@@ -626,16 +664,24 @@ export function renderNewThreadDialog(
           const titleX = body.x + 2 + Math.max(2, iconWidth);
           const projectTitle = truncate(option.title, Math.max(1, Math.min(widthOf(option.title), Math.floor((right - titleX) / 2))));
           text(frame, titleX, y, projectTitle, selected ? styles.popoverSelected : styles.surfaces.modal.text, body);
-          const pathX = titleX + widthOf(projectTitle) + 2;
-          if (option.workspaceRoot !== undefined && pathX < right) {
-            text(frame, pathX, y, truncate(option.workspaceRoot, right - pathX), palette.muted, body);
+          let nextX = titleX + widthOf(projectTitle) + 1;
+          if (duplicates.has(option.title.trim().toLowerCase()) && nextX < right) {
+            const envBadge = `[${truncate(option.environmentLabel ?? String(option.environmentId), 14)}]`;
+            const badgeText = truncate(envBadge, right - nextX);
+            text(frame, nextX, y, badgeText, palette.accent, body);
+            nextX += widthOf(badgeText) + 1;
+          } else {
+            nextX += 1;
+          }
+          if (option.workspaceRoot !== undefined && nextX < right) {
+            text(frame, nextX, y, truncate(option.workspaceRoot, right - nextX), palette.muted, body);
           }
         });
 
-        // Pinned `[+ Add project]` row at the bottom (always visible even when projects.length > 0).
+        // Pinned `Add project` row at the bottom (always visible even when projects.length > 0).
         if (footerRows > 0) {
           const addY = body.y + body.rows - 1;
-          const addLabel = "[+ Add project]";
+          const addLabel = "Add project";
           const addRect = { x: body.x + 1, y: addY, columns: Math.min(widthOf(addLabel), body.columns - 2), rows: 1 };
           hit("t3-new-thread-add-project", addRect, "Add project", () => controller.addProject(frame));
           text(frame, addRect.x, addRect.y, truncate(addLabel, addRect.columns), styles.surfaces.modal.accent, body);

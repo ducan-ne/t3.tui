@@ -18,7 +18,9 @@ describe("thread canvas v2 header actions and history", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
     expect(app.find("[■ Stop]")).toBeNull();
-    expect(app.screen()[1] ?? "").toContain("user");
+    // Web parity: no invented "❯ user" role header; the first transcript row is the user bubble.
+    expect(app.screen()[1] ?? "").toContain("▌ Please implement the shell.");
+    expect(app.screen()[1] ?? "").not.toContain("user");
   });
 
   test("clicking the diff stats pill toggles the diff drawer", () => {
@@ -53,12 +55,12 @@ describe("thread canvas v2 header actions and history", () => {
     expect(header).not.toContain("gpt-5");
   });
 
-  test("clicking Load previous turns invokes the history action", () => {
+  test("clicking Load earlier turns invokes the history action", () => {
     const harness = createHarness({ sidebarVisible: false, hasEarlierHistory: true });
     wave2Actions(harness);
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
-    const banner = app.find("↑ Load previous turns");
+    const banner = app.find("↑ Load earlier turns");
     expect(banner).not.toBeNull();
     app.click(banner!.x, banner!.y);
     expect(harness.calls).toContainEqual(["loadEarlierHistory"]);
@@ -71,7 +73,7 @@ describe("thread canvas v2 header actions and history", () => {
 });
 
 describe("thread canvas v2 scrollable history banner", () => {
-  test("Load previous turns scrolls with the transcript: hidden at the bottom, visible and clickable at the top", () => {
+  test("Load earlier turns scrolls with the transcript: hidden at the bottom, visible and clickable at the top", () => {
     const feedEntries = Array.from({ length: 30 }, (_, index) => ({
       type: "message",
       id: `u-${index}`,
@@ -83,9 +85,9 @@ describe("thread canvas v2 scrollable history banner", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
     expect(screenText(app)).toContain("question 29");
-    expect(screenText(app)).not.toContain("↑ Load previous turns");
+    expect(screenText(app)).not.toContain("↑ Load earlier turns");
     for (let step = 0; step < 50; step += 1) app.wheel(40, 8, "up");
-    const banner = app.find("↑ Load previous turns");
+    const banner = app.find("↑ Load earlier turns");
     expect(banner).not.toBeNull();
     app.click(banner!.x, banner!.y);
     expect(harness.calls).toContainEqual(["loadEarlierHistory"]);

@@ -1,6 +1,6 @@
 import { text, truncate, type Color, type Frame, type Rect, type StyleInput } from "tui";
 import { resolveTerminalPolarity, type TerminalPolarity } from "../../platform/terminalTheme.ts";
-import { isHexColor6 } from "./brandAssets.ts";
+import { resolveSurfaceBgHex } from "./brandAssets.ts";
 
 export interface IconSlotLayout {
   readonly iconWidth: number;
@@ -61,12 +61,18 @@ export function drawIconLabel(
 }
 
 /**
- * Repaints the background of the cells a Kitty image occupies with `surfaceBg`, keeping each
- * cell's foreground (which carries the image placeholder). No-op for non-`#rrggbb` surfaces.
+ * Repaints the background of the cells a Kitty image occupies with `surfaceBg` (falling back to
+ * polarity defaults for non-`#rrggbb` surfaces), keeping each cell's foreground (which carries
+ * the image placeholder).
  */
-export function applyImageSurfaceBg(frame: Frame, rect: Rect, surfaceBg: string | number | undefined): void {
-  if (!isHexColor6(surfaceBg)) return;
-  const bg = Number.parseInt(surfaceBg.slice(1), 16);
+export function applyImageSurfaceBg(
+  frame: Frame,
+  rect: Rect,
+  surfaceBg: string | number | undefined,
+  polarity?: TerminalPolarity,
+): void {
+  const resolvedHex = resolveSurfaceBgHex(surfaceBg, polarity ?? resolveTerminalPolarity());
+  const bg = Number.parseInt(resolvedHex.slice(1), 16);
   for (let row = 0; row < rect.rows; row += 1) {
     const y = rect.y + row;
     if (y < 0 || y >= frame.cells.rows) continue;

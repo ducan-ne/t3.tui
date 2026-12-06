@@ -381,7 +381,7 @@ describe("web composer card and Kitty provider icons", () => {
     expect(joined).toContain("╭");
     expect(joined).toContain("╰");
     expect(joined).toContain("├");
-    expect(joined).toContain("Ask anything...");
+    expect(joined).toContain("Ask anything. @ files, $ skills, / commands");
     expect(joined).toContain("Sonnet 4 · medium ▾");
     expect(joined).toContain("[↑ Send]");
     expect(joined).not.toContain("[default]");
@@ -397,7 +397,7 @@ describe("web composer card and Kitty provider icons", () => {
     expect(graphics).toContain("c=2,r=1");
   });
 
-  test("shows compact Plan and non-default permission indicators only when active", () => {
+  test("shows a non-default permission chip with its icon and name, and never a Plan pill", () => {
     const harness = webHarness({
       composerControls: {
         provider: "claude",
@@ -409,14 +409,14 @@ describe("web composer card and Kitty provider icons", () => {
     });
     const app = webCardApp(harness);
     const footer = app.screen()[22] ?? "";
-    expect(footer).toContain("[Plan]");
-    expect(footer).toContain("[Supervised]");
+    expect(footer).not.toContain("[Plan]");
+    expect(footer).toContain("[⚿ Supervised]");
     expect(footer).not.toContain("[default]");
     expect(footer).not.toContain("[sandbox]");
 
     updateControls(harness, { runtimeMode: "auto-accept-edits" });
     redraw(app);
-    expect(app.screen()[22] ?? "").toContain("[Auto-accept edits]");
+    expect(app.screen()[22] ?? "").toContain("[✎ Auto-accept edits]");
 
     // Full access is the upstream default, so it earns no compact indicator.
     updateControls(harness, { runtimeMode: "full-access" });
@@ -454,7 +454,7 @@ describe("web composer card and Kitty provider icons", () => {
     expect(screen).toContain("200k reasoning");
     expect(screen).toContain("Effort");
     expect(screen).toContain("Permissions");
-    expect(screen).toContain("Plan mode");
+    expect(screen).not.toContain("Plan mode");
     const graphics = app.graphics();
     expect(kittySequenceCount(graphics)).toBeGreaterThanOrEqual(footerGraphicsCount + 2);
     expect(graphics).toContain("a=t,f=32");
@@ -467,7 +467,9 @@ describe("web composer card and Kitty provider icons", () => {
     const app = webCardApp(harness);
     openPicker(app);
     app.type("gpt");
-    expect(app.screen().join("\n")).toContain("1 / 4 models");
+    expect(app.screen().join("\n")).not.toMatch(/\d+ \/ \d+ models/);
+    // The rail steps aside while searching.
+    expect(app.screen().join("\n")).not.toContain("Providers");
     expect(app.screen().join("\n")).toContain("GPT-5.4");
     expect(app.screen().join("\n")).not.toContain("Opus 4");
     app.press("enter");
@@ -483,9 +485,11 @@ describe("web composer card and Kitty provider icons", () => {
     const harness = webHarness();
     const app = webCardApp(harness);
     openPicker(app);
+    // Opens on Favorites (Opus 4 is pinned): other providers' models are not listed yet.
     expect(app.screen().join("\n")).not.toContain("GPT-5.4");
     app.press("left");
-    app.press("down");
+    app.press("down"); // Claude
+    app.press("down"); // Codex / OpenAI
     expect(app.screen().join("\n")).toContain("GPT-5.4");
     app.press("right");
     app.press("enter");
@@ -497,7 +501,8 @@ describe("web composer card and Kitty provider icons", () => {
     const app = webCardApp(harness);
     openPicker(app);
     app.press("left");
-    app.press("down");
+    app.press("down"); // Claude
+    app.press("down"); // Codex / OpenAI
     expect(app.screen().join("\n")).toContain("GPT-5.4");
     app.press("up");
     expect(app.screen().join("\n")).toContain("Opus 4");
@@ -507,7 +512,7 @@ describe("web composer card and Kitty provider icons", () => {
     expect(harness.calls).toContainEqual(["selectProviderModel", "claude", "claude-opus-4"]);
   });
 
-  test("docked footer keyboard controls adjust effort, permissions, and plan mode", () => {
+  test("docked footer keyboard controls adjust effort and permissions, with no plan row", () => {
     const harness = webHarness();
     const app = webCardApp(harness);
     openPicker(app);
@@ -517,14 +522,12 @@ describe("web composer card and Kitty provider icons", () => {
     app.press("down");
     app.press("right");
     expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
-    app.press("down");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
+    expect(harness.calls.some(([name]) => name === "setInteractionMode")).toBe(false);
     app.press("escape");
     const footer = app.screen()[22] ?? "";
     expect(footer).toContain("Sonnet 4 · high ▾");
     expect(footer).not.toContain("[Full access]");
-    expect(footer).toContain("[Plan]");
+    expect(footer).not.toContain("[Plan]");
   });
 
   test("mouse clicks select rail providers, model rows, footer toggles, and favorite stars", () => {
@@ -545,14 +548,6 @@ describe("web composer card and Kitty provider icons", () => {
     expect(permission).not.toBeNull();
     app.click(permission!.x, permission!.y);
     expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
-
-    const linesBeforePlan = app.screen();
-    const planY = linesBeforePlan.findIndex((line) => line.includes("Plan mode"));
-    expect(planY).toBeGreaterThanOrEqual(0);
-    const planX = linesBeforePlan[planY]?.lastIndexOf("on") ?? -1;
-    expect(planX).toBeGreaterThanOrEqual(0);
-    app.click(planX, planY);
-    expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
 
     const gpt = app.find("GPT-5.4");
     expect(gpt).not.toBeNull();
@@ -868,7 +863,10 @@ describe("wave 6B composer autocomplete without a modal trap", () => {
     const app = autocompleteApp(harness);
     app.type("/");
     app.press("down");
+    // ArrowRight only moves the caret; Enter accepts the highlighted row.
     app.press("right");
+    expect(harness.state.composerDraft).toBe("/");
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("/sidebar ");
 
     app.press("backspace");
@@ -951,7 +949,7 @@ describe("wave 6B composer card and picker surfaces", () => {
     const app = webCardApp(harness);
     openPicker(app);
     const lines = app.screen();
-    const top = lines.findIndex((line) => line.includes("Provider / Model"));
+    const top = lines.findIndex((line) => line.includes("╭") && line.includes("×"));
     const bottom = lines.findIndex((line, index) => index > top && line.includes("╰"));
     const left = (lines[top] ?? "").indexOf("╭");
     const right = (lines[top] ?? "").lastIndexOf("╮");
@@ -969,6 +967,7 @@ describe("wave 6B composer card and picker surfaces", () => {
     const app = webCardApp(harness);
     openPicker(app);
     app.press("left");
+    app.press("down"); // Favorites -> Claude
     const lines = app.screen();
     const y = lines.findIndex((line) => line.includes("Claude") && line.includes("●"));
     expect(y).toBeGreaterThan(0);
@@ -1031,12 +1030,13 @@ describe("wave 6B composer card and picker surfaces", () => {
     const app = webCardApp(harness);
     openPicker(app, "model-00");
     const lines = app.screen();
-    const rows = lines.filter((line) => line.includes("model-") && line.includes("☆"));
+    const rows = lines.filter((line) => line.includes("model-"));
     expect(rows.length).toBeGreaterThan(3);
-    for (const row of rows) expect(row).toMatch(/☆[▼▲ ]│/);
-    expect(rows.some((row) => row.includes("☆▼"))).toBe(true);
+    // The star column sits left of the arrow column; ☆ shows only on the selected/hovered row, never ★.
+    for (const row of rows) expect(row).toMatch(/[☆ ][▼▲ ]│/);
+    expect(rows.some((row) => /[☆ ]▼│/.test(row))).toBe(true);
 
-    const bottomY = lines.findIndex((line) => line.includes("☆▼"));
+    const bottomY = lines.findIndex((line) => /[☆ ]▼│/.test(line));
     const arrowX = (lines[bottomY] ?? "").indexOf("▼");
     const before = app.screen()[bottomY];
     app.click(arrowX, bottomY);
@@ -1067,28 +1067,31 @@ describe("wave 6B composer card and picker surfaces", () => {
     const clear = app.find("[×]");
     expect(clear).not.toBeNull();
     app.click(clear!.x, clear!.y);
-    expect(app.screen().join("\n")).toContain("60 / 60 models");
+    expect(app.screen().join("\n")).not.toMatch(/\d+ \/ \d+ models/);
+    expect(app.screen().join("\n")).toContain("Providers");
     app.press("enter");
     expect(harness.calls.at(-1)).toEqual(["selectProviderModel", "claude", "model-00"]);
 
     openPicker(app, "model-00");
-    const low = app.find("low");
-    expect(low).not.toBeNull();
-    app.wheel(low!.x, low!.y, "down");
-    app.wheel(low!.x, low!.y, "down");
+    // These models report no effort control, so the docked controls are just Permissions.
+    const control = app.find("Supervised");
+    expect(control).not.toBeNull();
+    app.wheel(control!.x, control!.y, "down");
+    app.wheel(control!.x, control!.y, "down");
     app.press("enter");
     expect(harness.calls.at(-1)).toEqual(["selectProviderModel", "claude", "model-00"]);
   });
 
-  test("the match count is reserved before the query so a long query never runs under it", () => {
+  test("a long query is clipped before the clear button and no match counter is drawn", () => {
     const harness = webHarness();
     const app = webCardApp(harness);
     openPicker(app);
     app.type("claude-sonnet-4-extra-long-query-that-keeps-going-and-going-and-going-and-going-on-and-on");
-    const line = app.screen().find((entry) => entry.includes("models│")) ?? "";
-    expect(line).toMatch(/\d+ \/ \d+ models│/);
+    const line = app.screen().find((entry) => entry.includes("[×]")) ?? "";
     expect(line).toContain("[×]");
-    expect(line.indexOf("[×]")).toBeLessThan(line.indexOf("models") - 8);
+    expect(line).not.toMatch(/\d+ \/ \d+ models/);
+    expect(line.trimEnd().endsWith("│")).toBe(true);
+    expect(line.indexOf("[×]")).toBeLessThan(line.lastIndexOf("│"));
   });
 
   test("short terminals keep the picker above the composer card", () => {

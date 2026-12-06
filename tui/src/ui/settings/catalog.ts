@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   resolveProviderInstanceEnabled,
   T3Features,
   T3Shared,
@@ -22,7 +24,9 @@ import { resolveUiIconStyle, setActiveUiIconStyle, uiIcons, type UiIconStyle, ty
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import {
   clientSettingsOf,
+  onOff,
   serverSettingsOf,
+  serverSettingsReadOnly,
   settingsEnvironmentId,
   unknownRecord,
   updateClientSettings,
@@ -141,6 +145,12 @@ export interface SettingRow {
   readonly collapsed?: boolean;
   /** Single-line row (no description line); keeps a 15-provider / 60-model catalog scannable. */
   readonly dense?: boolean;
+  /** Written through the server; unavailable while the environment is not connected. */
+  readonly serverScoped?: boolean;
+  /** Shown but not changeable (offline server settings). */
+  readonly readOnly?: boolean;
+  /** Non-default rows can be reset with `r`. */
+  reset?(): void;
   readonly provider?: {
     readonly instanceId: string;
     readonly driver: string;
@@ -184,6 +194,9 @@ interface RowInput {
   readonly keybinding?: TuiKeybindingTableRow;
   readonly collapsed?: boolean;
   readonly dense?: boolean;
+  readonly serverScoped?: boolean;
+  readonly readOnly?: boolean;
+  readonly reset?: () => void;
   readonly provider?: SettingRow["provider"];
   readonly model?: SettingRow["model"];
   readonly run?: (direction: 1 | -1) => void;
@@ -248,6 +261,23 @@ function action(
   });
 }
 
+function clientResetFor(actions: TuiAppActions, key: string, current: unknown): { readonly reset?: () => void } {
+  const fallback = (DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>)[key];
+  if (fallback === undefined || Object.is(fallback, current)) return {};
+  return { reset: () => updateClientSettings(actions, { [key]: fallback }) };
+}
+
+function serverResetFor(
+  state: TuiAppState,
+  actions: TuiAppActions,
+  key: string,
+  current: unknown,
+): { readonly reset?: () => void } {
+  const fallback = (DEFAULT_SERVER_SETTINGS as unknown as Record<string, unknown>)[key];
+  if (fallback === undefined || Object.is(fallback, current)) return {};
+  return { reset: () => updateServerSettings(actions, { [key]: fallback }, settingsEnvironmentId(state)) };
+}
+
 function clientBoolean(
   clientSettings: ClientSettings,
   actions: TuiAppActions,
@@ -266,6 +296,7 @@ function clientBoolean(
     description,
     searchTerms: [label, key, description],
     run: () => updateClientSettings(actions, { [key]: !current }),
+    ...clientResetFor(actions, key, current),
   });
 }
 
@@ -287,6 +318,7 @@ function serverBoolean(
     description,
     searchTerms: [label, key, description],
     run: () => updateServerSettings(actions, { [key]: !current }, settingsEnvironmentId(state)),
+    ...serverResetFor(state, actions, key, current),
   });
 }
 
@@ -317,6 +349,7 @@ function clientChoice(
       const next = values[(index + direction + values.length) % values.length] ?? current;
       updateClientSettings(actions, { [key]: next });
     },
+    ...clientResetFor(actions, key, current),
   });
 }
 
@@ -348,6 +381,7 @@ function serverChoice(
       const next = values[(index + direction + values.length) % values.length] ?? current;
       updateServerSettings(actions, { [key]: next }, settingsEnvironmentId(state));
     },
+    ...serverResetFor(state, actions, key, current),
   });
 }
 
@@ -373,33 +407,56 @@ function serverText(
     textValue: current,
     ...(validateText === undefined ? {} : { validateText }),
     saveText: (value) => updateServerSettings(actions, { [key]: value.trim() }, settingsEnvironmentId(state)),
+    ...serverResetFor(state, actions, key, current),
   });
 }
 
 const TIMESTAMP_FORMATS = ["locale", "12-hour", "24-hour"] as const;
-const TIMESTAMP_LABELS = ["System", "12-hour", "24-hour"] as const;
+const TIMESTAMP_LABELS = ["System default", "12-hour", "24-hour"] as const;
 const NOTIFICATION_MODES = ["off", "notifications", "sound", "notifications-and-sound"] as const;
-const NOTIFICATION_LABELS = ["Off", "Notifications", "Sound", "Notifications & Sound"] as const;
+const NOTIFICATION_LABELS = ["Off", "Notifications only", "Sound only", "Notifications with sound"] as const;
 const TOOL_CALL_VISIBILITIES = ["showAll", "hideSuccessful", "hideAll", "zen"] as const;
 const TOOL_CALL_LABELS = ["Show all", "Hide successful", "Hide all", "Zen"] as const;
 const SEND_SHORTCUTS = ["enter", "mod-enter-multiline", "mod-enter"] as const;
-const SEND_SHORTCUT_LABELS = ["Enter", "Mod+Enter multiline", "Mod+Enter"] as const;
+const SEND_SHORTCUT_MODIFIER = process.platform === "darwin" ? "⌘" : "Ctrl";
+const SEND_SHORTCUT_LABELS = [
+  "Enter",
+  `${SEND_SHORTCUT_MODIFIER} + Enter for multiline prompts`,
+  `${SEND_SHORTCUT_MODIFIER} + Enter always`,
+] as const;
 const SCREEN_READER_ANNOUNCEMENTS = ["status", "messages", "everything"] as const;
+const SCREEN_READER_LABELS = ["Status only", "Status and messages", "Everything"] as const;
+const SIDE_THREAD_OPEN_TARGETS = ["panel", "main"] as const;
+const SIDE_THREAD_OPEN_LABELS = ["Side panel", "Main view"] as const;
+const PROJECT_SORT_ORDERS = ["updated_at", "created_at", "manual"] as const;
+const PROJECT_SORT_LABELS = ["Last user message", "Created at", "Manual"] as const;
 const THREAD_ENV_MODES = ["local", "worktree"] as const;
+const THREAD_ENV_LABELS = ["Current checkout", "New worktree"] as const;
+const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
+const RUNTIME_MODE_LABELS = ["Supervised", "Auto-accept edits", "Auto", "Full access"] as const;
+const RESPONSE_STREAMING_MODES = ["turn", "paragraph"] as const;
+const RESPONSE_STREAMING_LABELS = ["Wait for the full response", "Show finished paragraphs"] as const;
+const RESPONSE_STREAMING_DESCRIPTIONS = [
+  "Text appears once the agent finishes its turn.",
+  "Each paragraph or code block appears as soon as it is complete.",
+] as const;
 const WORKTREE_SUBMODULES = ["recursive", "top-level", "none"] as const;
+const WORKTREE_SUBMODULE_LABELS = ["Recursive", "Top level only", "Skip"] as const;
 const BRANCH_NAMING_MODES = ["static", "semantic", "custom"] as const;
-const BRANCH_NAMING_LABELS = ["Static", "Semantic", "Custom"] as const;
-const MERGE_METHODS = ["merge", "squash", "rebase", "fast-forward"] as const;
-const MERGE_METHOD_LABELS = ["Merge", "Squash", "Rebase", "Fast-forward"] as const;
+const BRANCH_NAMING_LABELS = ["Static prefix", "Semantic prefix", "Custom instructions"] as const;
+const MERGE_METHODS = ["last-selected", "merge", "squash", "rebase", "fast-forward"] as const;
+const MERGE_METHOD_LABELS = ["Last selected", "Merge commit", "Squash and merge", "Rebase and merge", "Fast-forward"] as const;
 const BACKGROUND_ACTIVITY_PROFILES = ["balanced", "performance", "battery-saver"] as const;
 const IDLE_COMPACTION_MODES = ["onReturn", "beforeCacheExpires", "off"] as const;
-const IDLE_COMPACTION_LABELS = ["On return", "Before cache expires", "Off"] as const;
+const IDLE_COMPACTION_LABELS = ["When you return", "Before the cache expires (beta)", "Never"] as const;
 const DIFF_COLOR_SCHEMES = ["red-green", "blue-orange"] as const;
-const DIFF_COLOR_LABELS = ["Red / green", "Blue / orange"] as const;
+const DIFF_COLOR_LABELS = ["Red & green (default)", "Blue & orange"] as const;
 const CHAT_WIDTHS = ["comfortable", "wide", "full"] as const;
 const PROJECT_GROUPING_MODES = ["repository", "repository_path", "separate"] as const;
-const PROJECT_GROUPING_LABELS = ["Repository", "Repository + path", "Separate"] as const;
 const DEFAULT_AUTO_SETTLE_DAYS = 7;
+
+/** Last non-`separate` project grouping, so flipping the switch off and on restores the previous mode. */
+const lastEnabledProjectGroupingModes = new WeakMap<TuiAppActions, "repository" | "repository_path">();
 const THEME_POLARITIES = ["system", "light", "dark"] as const;
 
 const themePolarityOverrides = new WeakMap<TuiAppActions, "system" | "light" | "dark">();
@@ -476,7 +533,7 @@ function diffLayoutRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
     id: "client.diffLayout",
     category: "diffs",
     kind: "choice",
-    label: "Diff Layout",
+    label: "Diff layout",
     valueText: current === "split" ? "Split" : "Stacked",
     description: "Unified inline diffs or a split side-by-side comparison.",
     searchTerms: ["diff layout unified split side by side stacked inline"],
@@ -516,11 +573,12 @@ function sidebarRowLayoutRows(clientSettings: ClientSettings, actions: TuiAppAct
   return [
     row({
       id: "client.sidebarRowLayout",
-      category: "appearance",
+      category: "tui",
       kind: "choice",
-      label: "Sidebar Row Layout",
+      label: "Sidebar row layout",
       valueText: preset,
-      description: "Preset arrangement of project, branch, pull request, and provider row items.",
+      choiceLabels: presets,
+      description: "Preset arrangement of project, branch, pull request, and provider row items. Saved on this device only.",
       searchTerms: ["sidebar row layout thread rows preset branch project pull request"],
       run: (direction = 1) => {
         const index = Math.max(0, presets.indexOf(preset as (typeof presets)[number]));
@@ -530,9 +588,9 @@ function sidebarRowLayoutRows(clientSettings: ClientSettings, actions: TuiAppAct
     }),
     row({
       id: "client.sidebarBranchRow",
-      category: "appearance",
+      category: "tui",
       kind: "boolean",
-      label: "Sidebar Branch Row",
+      label: "Sidebar branch row",
       valueText: branchHidden ? "Off" : "On",
       description: "Show branch and worktree information on sidebar thread rows.",
       searchTerms: ["sidebar branch worktree row layout hide show"],
@@ -589,6 +647,7 @@ function numberTextRow(
       if (validate(trimmed) !== null) return;
       updateServerSettings(actions, { [input.key]: Number.parseInt(trimmed, 10) }, settingsEnvironmentId(state));
     },
+    ...serverResetFor(state, actions, input.key, typeof raw === "number" ? raw : undefined),
   });
 }
 
@@ -606,6 +665,7 @@ function providerAndModelRows(
   actions: TuiAppActions,
   modelFilter: string,
   providerExpansion: ReadonlyMap<string, boolean>,
+  serverReadOnly: boolean,
 ): SettingRow[] {
   const rows: SettingRow[] = [];
   const providers = state.serverConfig?.providers ?? [];
@@ -615,6 +675,11 @@ function providerAndModelRows(
   const clientFavorites = Array.isArray(clientSettings.favorites) ? clientSettings.favorites : [];
   const favorites = state.serverConfig ? serverFavorites : clientFavorites;
   const useServerDeltas = state.serverConfig != null;
+  // Models are only marked Default when the server's persisted selection (or, offline, the client's) says so.
+  const defaultSelection = unknownRecord(serverSettings.defaultModelSelection);
+  const defaultInstanceId = typeof defaultSelection?.instanceId === "string" ? defaultSelection.instanceId : state.settings.defaultProvider;
+  const defaultModelSlug = typeof defaultSelection?.model === "string" ? defaultSelection.model : state.settings.defaultModel;
+  const locked = useServerDeltas && serverReadOnly;
   const favoriteFor = (provider: string, model: string) =>
     favorites.some((favorite) => String(favorite.provider) === provider && favorite.model === model);
   const hiddenFor = (provider: string, model: string) => {
@@ -704,8 +769,8 @@ function providerAndModelRows(
       const { provider, displayName } = entry;
       const favorite = favoriteFor(provider.instanceId, model.slug);
       const hidden = hiddenFor(provider.instanceId, model.slug);
-      const isDefault = state.settings.defaultModel === model.slug &&
-        (state.settings.defaultProvider === provider.instanceId || state.settings.defaultProvider === provider.driver || state.settings.defaultProvider === undefined);
+      const isDefault = defaultModelSlug === model.slug &&
+        (defaultInstanceId === provider.instanceId || defaultInstanceId === provider.driver || defaultInstanceId === undefined);
       return row({
         id: `${idPrefix}.${provider.instanceId}.${model.slug}`,
         category: "providers",
@@ -724,12 +789,12 @@ function providerAndModelRows(
           favorite,
           hidden,
           ...(isDefault ? { isDefault: true } : {}),
-          toggleFavorite: () => setFavorite(provider.instanceId, model.slug, !favorite),
-          toggleHidden: () => setHidden(provider.instanceId, model.slug, !hidden),
-        },
-        run: () => {
-          if (actions.selectProviderModel) actions.selectProviderModel(provider.instanceId, model.slug);
-          else actions.selectModel(model.slug);
+          ...(locked
+            ? {}
+            : {
+                toggleFavorite: () => setFavorite(provider.instanceId, model.slug, !favorite),
+                toggleHidden: () => setHidden(provider.instanceId, model.slug, !hidden),
+              }),
         },
       });
     };
@@ -790,15 +855,19 @@ function providerAndModelRows(
           favoriteCount,
           hiddenCount,
         },
-        run: () => actions.upsertProviderInstance?.(
-          provider.instanceId,
-          {
-            ...(instance ?? { driver: provider.driver }),
-            enabled: !enabled,
-            ...(config !== null && typeof config.enabled === "boolean" ? { config: { ...config, enabled: !enabled } } : {}),
-          },
-          settingsEnvironmentId(state),
-        ),
+        ...(serverReadOnly
+          ? { readOnly: true, serverScoped: true }
+          : {
+              run: () => actions.upsertProviderInstance?.(
+                provider.instanceId,
+                {
+                  ...(instance ?? { driver: provider.driver }),
+                  enabled: !enabled,
+                  ...(config !== null && typeof config.enabled === "boolean" ? { config: { ...config, enabled: !enabled } } : {}),
+                },
+                settingsEnvironmentId(state),
+              ),
+            }),
       }));
       if (expanded && provider.models.length === 0) {
         rows.push(info("providers", `empty.${provider.instanceId}`, "No models reported by this provider yet."));
@@ -847,16 +916,12 @@ function providerAndModelRows(
         favorite,
         hidden,
         ...(isDefault ? { isDefault: true } : {}),
-        ...(state.serverConfig || providerOptions.length > 0
+        ...((state.serverConfig || providerOptions.length > 0) && !locked
           ? {
               toggleFavorite: () => setFavorite(option.provider, option.slug, !favorite),
               toggleHidden: () => setHidden(option.provider, option.slug, !hidden),
             }
           : {}),
-      },
-      run: () => {
-        if (providerOptions.length > 0 && actions.selectProviderModel) actions.selectProviderModel(option.provider, option.slug);
-        else actions.selectModel(option.slug);
       },
     }));
   }
@@ -984,8 +1049,21 @@ function environmentRows(state: TuiAppState, actions: TuiAppActions): SettingRow
 function maintenanceRows(state: TuiAppState, actions: TuiAppActions): SettingRow[] {
   return [
     section("maintenance", "background-activity", "Background activity"),
-    serverChoice(state, actions, "maintenance", "backgroundActivityProfile", "Background Activity Profile", BACKGROUND_ACTIVITY_PROFILES, "Balance battery use and refresh frequency for background provider work.", "balanced", ["Balanced", "Performance", "Battery saver"]),
+    serverChoice(state, actions, "maintenance", "backgroundActivityProfile", "Background activity profile", BACKGROUND_ACTIVITY_PROFILES, "Balance battery use and refresh frequency for background provider work.", "balanced", ["Balanced", "Performance", "Battery saver"]),
+    serverBoolean(state, actions, "maintenance", "keepAwakeWhileAgentsWork", "Keep awake while agents work", "Hold an OS sleep inhibitor while any run is active. Closing a laptop lid still sleeps the machine."),
   ];
+}
+
+/** Names the JavaScript runtime; a Porffor native binary reports itself instead of a stand-in Node version. */
+function runtimeLabel(): string {
+  const versions = process.versions as unknown as Record<string, string | undefined> | undefined;
+  const porfforVersion = versions?.porffor;
+  if (porfforVersion !== undefined) return `Porffor native ${porfforVersion}`;
+  if (typeof Bun !== "undefined") return `Bun ${Bun.version}`;
+  const executable = typeof process.execPath === "string" ? basename(process.execPath) : "";
+  // The only non-Bun, non-Node way t3.tui runs is the compiled Porffor binary.
+  if (executable.length > 0 && !/^(?:node|nodejs)(?:\.exe)?$/i.test(executable)) return `Porffor native binary (${process.platform}-${process.arch})`;
+  return `Node ${process.version}`;
 }
 
 /** Every terminal-only item lives in the single TUI category; none of it exists in T3 Code web. */
@@ -996,9 +1074,10 @@ function tuiRows(state: TuiAppState, actions: TuiAppActions): SettingRow[] {
     section("tui", "interface", "Interface"),
     themePolarityRow(state, actions),
     iconStyleRow(),
+    ...sidebarRowLayoutRows(clientSettingsOf(state), actions),
     section("tui", "runtime", "Runtime"),
     info("tui", "version", "TUI version", TUI_VERSION, "Terminal interface for T3 Code."),
-    info("tui", "runtime", "Runtime", typeof Bun !== "undefined" ? `Bun ${Bun.version}` : `Node ${process.version}`),
+    info("tui", "runtime", "Runtime", runtimeLabel()),
     info("tui", "ffi", "Native backends", undefined, `rune-highlights ${resolveRuneHighlightsLibPath() ? "native" : "fallback"} · ghostty-vt ${resolveGhosttyVtLibPath() ? "native" : "fallback"}`),
     info("tui", "kitty", "Kitty graphics", undefined, `${kitty.probeStatus} — ${kitty.reason}`),
     section("tui", "storage", "Storage"),
@@ -1018,6 +1097,127 @@ const NO_PROVIDER_EXPANSION: ReadonlyMap<string, boolean> = new Map();
 /** Read once at module load; never touched per render frame. */
 const TUI_VERSION: string = tuiPackage.version;
 
+/** Server-written rows are unusable (not silently applied to defaults) while the environment is offline. */
+function lockServerRow(row: SettingRow): SettingRow {
+  const { run: _run, saveText: _saveText, reset: _reset, ...rest } = row;
+  return { ...rest, readOnly: true, serverScoped: true } as SettingRow;
+}
+
+interface DefaultModelCandidate {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly label: string;
+}
+
+function defaultModelCandidates(state: TuiAppState): readonly DefaultModelCandidate[] {
+  const providers = state.serverConfig?.providers ?? [];
+  const serverSettings = serverSettingsOf(state);
+  if (providers.length > 0) {
+    return providers.flatMap((provider) => {
+      const instance = serverSettings.providerInstances?.[provider.instanceId];
+      if (!resolveProviderInstanceEnabled(instance ?? { driver: provider.driver })) return [];
+      const providerName = provider.displayName ?? provider.instanceId;
+      return provider.models.map((model) => ({
+        instanceId: provider.instanceId,
+        model: model.slug,
+        label: `${model.name} · ${providerName}`,
+      }));
+    });
+  }
+  return (state.settings.providerModels ?? []).map((option) => ({
+    instanceId: option.instanceId ?? option.provider,
+    model: option.model,
+    label: `${option.label} · ${option.providerLabel}`,
+  }));
+}
+
+function defaultModelRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
+  const candidates = defaultModelCandidates(state);
+  const selection = unknownRecord(serverSettingsOf(state).defaultModelSelection);
+  const selectedInstance = typeof selection?.instanceId === "string" ? selection.instanceId : state.settings.defaultProvider;
+  const selectedModel = typeof selection?.model === "string" ? selection.model : state.settings.defaultModel;
+  const index = candidates.findIndex((candidate) =>
+    candidate.model === selectedModel && (selectedInstance === undefined || candidate.instanceId === selectedInstance));
+  const current = index >= 0 ? candidates[index] : undefined;
+  return row({
+    id: "server.defaultModelSelection",
+    category: "threads",
+    kind: "choice",
+    label: "Default model",
+    valueText: current?.label ?? selectedModel ?? "Not selected",
+    description: "Default model for new threads. Projects can override it.",
+    searchTerms: ["default model new threads provider selection", ...candidates.map((candidate) => candidate.label)],
+    run: (direction = 1) => {
+      if (candidates.length === 0) return;
+      const next = candidates[(Math.max(0, index) + (index < 0 ? 0 : direction) + candidates.length) % candidates.length];
+      if (!next) return;
+      // A single structured key: the whole selection is replaced, never a provider map.
+      updateServerSettings(actions, { defaultModelSelection: { instanceId: next.instanceId, model: next.model } }, settingsEnvironmentId(state));
+    },
+    ...(selection === null
+      ? {}
+      : { reset: () => updateServerSettings(actions, { defaultModelSelection: null }, settingsEnvironmentId(state)) }),
+  });
+}
+
+function mergeMethodRow(state: TuiAppState, actions: TuiAppActions, raw: unknown): SettingRow {
+  const current = typeof raw === "string" && (MERGE_METHODS as readonly string[]).includes(raw) && raw !== "last-selected" ? raw : "last-selected";
+  const index = Math.max(0, (MERGE_METHODS as readonly string[]).indexOf(current));
+  return row({
+    id: "server.pullRequestMergeMethod",
+    category: "source-control",
+    kind: "choice",
+    label: "Default merge method",
+    valueText: MERGE_METHOD_LABELS[index] ?? "Last selected",
+    choiceLabels: MERGE_METHOD_LABELS,
+    description: "Method used when merging pull requests. Last selected remembers your previous choice.",
+    searchTerms: ["default merge method pull request squash rebase merge commit last selected", ...MERGE_METHOD_LABELS],
+    run: (direction = 1) => {
+      const next = MERGE_METHODS[(index + direction + MERGE_METHODS.length) % MERGE_METHODS.length] ?? "last-selected";
+      updateServerSettings(actions, { pullRequestMergeMethod: next === "last-selected" ? null : next }, settingsEnvironmentId(state));
+    },
+    ...(current === "last-selected"
+      ? {}
+      : { reset: () => updateServerSettings(actions, { pullRequestMergeMethod: null }, settingsEnvironmentId(state)) }),
+  });
+}
+
+function projectGroupingRow(clientSettings: ClientSettings, actions: TuiAppActions): SettingRow {
+  const stored = clientSettings.sidebarProjectGroupingMode;
+  const mode = (PROJECT_GROUPING_MODES as readonly string[]).includes(stored) ? stored : "repository";
+  const grouped = mode !== "separate";
+  if (grouped) lastEnabledProjectGroupingModes.set(actions, mode as "repository" | "repository_path");
+  return row({
+    id: "client.sidebarProjectGroupingMode",
+    category: "general",
+    kind: "boolean",
+    label: "Project grouping",
+    valueText: onOff(grouped),
+    description: "Combine matching repositories across environments.",
+    searchTerms: ["project grouping repository sidebar combine environments", "sidebarProjectGroupingMode"],
+    run: () => updateClientSettings(actions, {
+      sidebarProjectGroupingMode: grouped ? "separate" : lastEnabledProjectGroupingModes.get(actions) ?? "repository",
+    }),
+    ...clientResetFor(actions, "sidebarProjectGroupingMode", mode),
+  });
+}
+
+function diffFileStateRow(clientSettings: ClientSettings, actions: TuiAppActions): SettingRow {
+  const collapsed = clientSettings.diffFilesCollapsed === true;
+  return row({
+    id: "client.diffFilesCollapsed",
+    category: "diffs",
+    kind: "choice",
+    label: "Default diff file state",
+    valueText: collapsed ? "Collapsed" : "Expanded",
+    choiceLabels: ["Expanded", "Collapsed"],
+    description: "Whether file sections start expanded or collapsed when a diff opens.",
+    searchTerms: ["default diff file state expanded collapsed", "diffFilesCollapsed"],
+    run: () => updateClientSettings(actions, { diffFilesCollapsed: !collapsed }),
+    ...clientResetFor(actions, "diffFilesCollapsed", collapsed),
+  });
+}
+
 export function buildSettingsRows(
   state: TuiAppState,
   actions: TuiAppActions,
@@ -1029,15 +1229,17 @@ export function buildSettingsRows(
   }
   const clientSettings = clientSettingsOf(state);
   const serverSettings = serverSettingsOf(state);
+  const serverReadOnly = serverSettingsReadOnly(state);
   const rows: SettingRow[] = [];
 
   rows.push(
     section("general", "notifications", "Notifications"),
     clientBoolean(clientSettings, actions, "general", "inAppNotificationsEnabled", "In-app notifications", "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus."),
-    clientChoice(clientSettings, actions, "general", "notificationMode", "Thread Notifications", NOTIFICATION_MODES, "Choose which thread events can notify you.", NOTIFICATION_LABELS),
+    clientChoice(clientSettings, actions, "general", "notificationMode", "Thread notifications", NOTIFICATION_MODES, "Choose which thread events can notify you.", NOTIFICATION_LABELS),
     section("general", "sidebar", "Sidebar"),
-    clientChoice(clientSettings, actions, "general", "sidebarProjectGroupingMode", "Project grouping", PROJECT_GROUPING_MODES, "Combine matching repositories across environments.", PROJECT_GROUPING_LABELS),
-    clientBoolean(clientSettings, actions, "general", "sidebarWorkingShelfEnabled", "Working section", "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you."),
+    projectGroupingRow(clientSettings, actions),
+    clientChoice(clientSettings, actions, "general", "sidebarProjectSortOrder", "Project order", PROJECT_SORT_ORDERS, "Choose how projects are ordered in the sidebar.", PROJECT_SORT_LABELS),
+    clientBoolean(clientSettings, actions, "general", "sidebarWorkingShelfEnabled", "Working section", "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section."),
     section("general", "confirmations", "Confirmations"),
     clientBoolean(clientSettings, actions, "general", "confirmThreadUnpin", "Unpin confirmation", "Ask before unpinning a thread from the pinned section."),
     clientBoolean(clientSettings, actions, "general", "confirmThreadArchive", "Archive confirmation", "Require a second click on the inline archive action before a thread is archived."),
@@ -1049,59 +1251,66 @@ export function buildSettingsRows(
 
   rows.push(
     section("appearance", "interface", "Interface"),
-    clientChoice(clientSettings, actions, "appearance", "chatWidth", "Chat Width", CHAT_WIDTHS, "Set how wide messages and the composer can grow on large screens.", ["Comfortable", "Wide", "Full"]),
-    clientBoolean(clientSettings, actions, "appearance", "wordWrap", "Word Wrap", "Wrap long lines in chat, code, and diffs."),
-    clientBoolean(clientSettings, actions, "appearance", "mathRenderingEnabled", "Math Rendering", "Typeset LaTeX math in messages and Markdown previews where the terminal renderer supports it."),
-    ...sidebarRowLayoutRows(clientSettings, actions),
+    clientChoice(clientSettings, actions, "appearance", "chatWidth", "Chat width", CHAT_WIDTHS, "Set how wide messages and the composer can grow on large screens.", ["Comfortable", "Wide", "Full"]),
+    clientBoolean(clientSettings, actions, "appearance", "wordWrap", "Word wrap", "Wrap long lines in chat, code, and diffs."),
+    clientBoolean(clientSettings, actions, "appearance", "mathRenderingEnabled", "Math rendering", "Typeset LaTeX math in messages and Markdown previews where the terminal renderer supports it."),
   );
 
   rows.push(
     section("chat", "composer", "Composer"),
-    clientBoolean(clientSettings, actions, "chat", "composerRichTextEnabled", "Rich Text Composer", "Render formatted composer input where supported."),
-    clientChoice(clientSettings, actions, "chat", "sendShortcut", "Send Shortcut", SEND_SHORTCUTS, "Choose whether Enter sends or inserts a newline.", SEND_SHORTCUT_LABELS),
-    clientBoolean(clientSettings, actions, "chat", "showSkillsInSlashMenu", "Show Skills in / Menu", "Include installed skills in the slash command menu."),
+    clientBoolean(clientSettings, actions, "chat", "composerRichTextEnabled", "Rich text composer", "Show formatted Markdown as you type."),
+    clientChoice(clientSettings, actions, "chat", "sendShortcut", "Send shortcut", SEND_SHORTCUTS, "Choose whether Enter sends or inserts a newline.", SEND_SHORTCUT_LABELS),
+    clientBoolean(clientSettings, actions, "chat", "showSkillsInSlashMenu", "Show skills in slash menu", "Include installed skills in the slash command menu."),
     section("chat", "follow-ups", "Follow-ups"),
-    clientChoice(clientSettings, actions, "chat", "followUpBehavior", "Follow-Up Behavior", ["steer", "queue"], "Choose whether a message steers the active turn or queues.", ["Steer", "Queue"]),
+    clientChoice(clientSettings, actions, "chat", "followUpBehavior", "Follow-up behavior", ["steer", "queue"], "Choose whether a message steers the active turn or queues.", ["Steer", "Queue"]),
+    section("chat", "side-chats", "Subagents and side chats"),
+    clientChoice(clientSettings, actions, "chat", "sideThreadOpenTarget", "Open subagents and side chats in", SIDE_THREAD_OPEN_TARGETS, "Choose where subagent and side-chat threads open.", SIDE_THREAD_OPEN_LABELS),
     section("chat", "activity", "Activity"),
-    clientChoice(clientSettings, actions, "chat", "toolCallVisibility", "Tool Call Visibility", TOOL_CALL_VISIBILITIES, "Choose how much tool activity appears in chat.", TOOL_CALL_LABELS),
+    clientChoice(clientSettings, actions, "chat", "toolCallVisibility", "Tool calls in chat", TOOL_CALL_VISIBILITIES, "Choose how much tool activity appears in chat.", TOOL_CALL_LABELS),
     section("chat", "screen-reader", "Screen reader"),
-    clientChoice(clientSettings, actions, "chat", "screenReaderAnnouncements", "Screen Reader Announcements", SCREEN_READER_ANNOUNCEMENTS, "Choose how much activity is announced to assistive technology.", ["Status", "Messages", "Everything"]),
-    clientBoolean(clientSettings, actions, "chat", "screenReaderWindowTitle", "Screen Reader Window Title", "Include thread status in the window title."),
+    clientChoice(clientSettings, actions, "chat", "screenReaderAnnouncements", "Screen reader announcements", SCREEN_READER_ANNOUNCEMENTS, "Choose how much activity is announced to assistive technology.", SCREEN_READER_LABELS),
+    clientBoolean(clientSettings, actions, "chat", "screenReaderWindowTitle", "Screen reader window title", "Include thread status in the window title."),
   );
 
-  rows.push(...providerAndModelRows(state, actions, options.modelFilter ?? "", options.providerExpansion ?? NO_PROVIDER_EXPANSION));
+  rows.push(...providerAndModelRows(state, actions, options.modelFilter ?? "", options.providerExpansion ?? NO_PROVIDER_EXPANSION, serverReadOnly));
+  if ((options.modelFilter ?? "").trim().length === 0) {
+    const compactIdleThreads = (serverSettings as unknown as Record<string, unknown>).compactIdleThreads;
+    const idleCompactionFallback = typeof compactIdleThreads === "string"
+      ? compactIdleThreads
+      : compactIdleThreads === true ? "beforeCacheExpires" : "onReturn";
+    rows.push(
+      section("providers", "context", "Context"),
+      serverChoice(state, actions, "providers", "idleCompaction", "Compact idle threads", IDLE_COMPACTION_MODES, "Choose when idle threads compact their context.", idleCompactionFallback, IDLE_COMPACTION_LABELS),
+    );
+  }
   rows.push(...keybindingRows(state));
 
   rows.push(
     section("diffs", "diffs", "Diffs"),
     diffLayoutRow(state, actions),
-    clientBoolean(clientSettings, actions, "diffs", "diffIgnoreWhitespace", "Diff Ignore Whitespace", "Hide whitespace-only changes by default."),
-    clientBoolean(clientSettings, actions, "diffs", "diffFilesCollapsed", "Collapse Diff Files", "Collapse unchanged file sections by default."),
-    clientChoice(clientSettings, actions, "diffs", "diffColorScheme", "Diff Color Scheme", DIFF_COLOR_SCHEMES, "Choose red-green or blue-orange diff colors.", DIFF_COLOR_LABELS),
+    clientBoolean(clientSettings, actions, "diffs", "diffIgnoreWhitespace", "Hide whitespace changes", "Hide whitespace-only changes by default."),
+    diffFileStateRow(clientSettings, actions),
+    clientChoice(clientSettings, actions, "diffs", "diffColorScheme", "Diff colors", DIFF_COLOR_SCHEMES, "Choose red-green or blue-orange diff colors.", DIFF_COLOR_LABELS),
     section("diffs", "pull-requests", "Pull requests"),
-    clientBoolean(clientSettings, actions, "diffs", "proactivePanelsEnabled", "Open Panels Proactively", "Open pull request and changes panels when agents complete relevant work."),
-    clientBoolean(clientSettings, actions, "diffs", "pullRequestLinksOpenInApp", "Open PR Links In App", "Open pull request links in T3 instead of the system browser when possible."),
+    clientBoolean(clientSettings, actions, "diffs", "proactivePanelsEnabled", "Open pull requests and changes panels proactively", "Open pull request and changes panels when agents complete relevant work."),
+    clientBoolean(clientSettings, actions, "diffs", "pullRequestLinksOpenInApp", "Open pull requests in T3 Code", "Open pull request links in T3 Code instead of the system browser when possible."),
   );
 
   rows.push(
     section("worktrees", "creation", "Creation"),
-    serverText(state, actions, "worktrees", "worktreesDirectory", "Worktrees Directory", "Base directory where new agent worktrees are created."),
-    serverBoolean(state, actions, "worktrees", "newWorktreesStartFromOrigin", "Start From Remote Origin", "Use the latest commit of the base branch’s tracked remote branch when creating worktrees."),
-    serverChoice(state, actions, "worktrees", "worktreeSubmodules", "Worktree Submodules", WORKTREE_SUBMODULES, "Choose how git submodules are initialized in new worktrees.", "recursive", ["Recursive", "Top-level", "None"]),
+    serverText(state, actions, "worktrees", "worktreesDirectory", "Worktree location", "Base directory where new agent worktrees are created."),
+    serverBoolean(state, actions, "worktrees", "newWorktreesStartFromOrigin", "Start from remote", "Use the latest commit of the base branch’s tracked remote branch when creating worktrees."),
+    serverChoice(state, actions, "worktrees", "worktreeSubmodules", "Submodules", WORKTREE_SUBMODULES, "Choose how git submodules are initialized in new worktrees.", "recursive", WORKTREE_SUBMODULE_LABELS),
     section("worktrees", "branches", "Branches"),
     serverChoice(state, actions, "worktrees", "branchNamingMode", "Worktree branch naming", BRANCH_NAMING_MODES, "Choose static prefixes, model-generated semantic names, or custom instructions.", "static", BRANCH_NAMING_LABELS),
     ...(serverSettings.branchNamingMode === "static"
-      ? [serverText(state, actions, "worktrees", "branchNamePrefix", "Branch Name Prefix", "Prefix used for statically generated worktree branches.")]
+      ? [serverText(state, actions, "worktrees", "branchNamePrefix", "Branch prefix", "Prefix used for statically generated worktree branches.")]
       : []),
     ...(serverSettings.branchNamingMode === "custom"
-      ? [serverText(state, actions, "worktrees", "branchNameInstructions", "Branch Naming Instructions", "Custom instructions for model-generated branch names. Paste preserves newlines; they appear as ⏎ in the terminal editor.")]
+      ? [serverText(state, actions, "worktrees", "branchNameInstructions", "Branch naming instructions", "Custom instructions for model-generated branch names. Paste preserves newlines; they appear as ⏎ in the terminal editor.")]
       : []),
   );
 
-  const compactIdleThreads = (serverSettings as unknown as Record<string, unknown>).compactIdleThreads;
-  const idleCompactionFallback = typeof compactIdleThreads === "string"
-    ? compactIdleThreads
-    : compactIdleThreads === true ? "beforeCacheExpires" : "onReturn";
   const writingStyle = unknownRecord(serverSettings.sourceControlWritingStyle) ?? {};
   const WRITING_MODES = ["repo_conventions", "conventional_commits", "custom"] as const;
   const writingMode = WRITING_MODES.find((mode) => mode === writingStyle.mode) ?? "repo_conventions";
@@ -1118,20 +1327,22 @@ export function buildSettingsRows(
         ...patch,
       },
     }, settingsEnvironmentId(state));
+  const WRITING_LABELS = ["Repository conventions", "Conventional Commits", "Custom instructions"] as const;
   rows.push(
-    section("source-control", "server-environment", "Server environment"),
-    serverChoice(state, actions, "source-control", "pullRequestMergeMethod", "Default merge method", MERGE_METHODS, "Default method used when merging pull requests.", "merge", MERGE_METHOD_LABELS),
-    serverBoolean(state, actions, "source-control", "removeAgentCreditsOnMerge", "Remove Agent Credits on Merge", "Strip agent attribution when composing merge commit content."),
+    section("source-control", "repositories", "Repositories"),
     serverBoolean(state, actions, "source-control", "defaultAutoPull", "Automatically pull", "Pull the base branch before creating new worktrees."),
-    section("source-control", "providers", "Source control providers"),
+    section("source-control", "commits-and-pull-requests", "Commits & pull requests"),
+    mergeMethodRow(state, actions, serverSettings.pullRequestMergeMethod),
+    serverBoolean(state, actions, "source-control", "removeAgentCreditsOnMerge", "Remove agent credits when merging", "Strip agent attribution when composing merge commit content."),
     row({
       id: "server.sourceControlWritingStyle",
       category: "source-control",
       kind: "choice",
-      label: "Writing Style",
-      valueText: ["Repo conventions", "Conventional Commits", "Custom"][writingModeIndex] ?? "Repo conventions",
+      label: "Commit and pull request writing",
+      valueText: WRITING_LABELS[writingModeIndex] ?? "Repository conventions",
+      choiceLabels: WRITING_LABELS,
       description: "How commit messages and pull-request text are written.",
-      searchTerms: ["writing style commit message pull request conventional commits repo conventions custom"],
+      searchTerms: ["commit and pull request writing style conventional commits repository conventions custom instructions"],
       run: (direction = 1) => writeWritingStyle({
         mode: WRITING_MODES[(writingModeIndex + direction + WRITING_MODES.length) % WRITING_MODES.length] ?? "repo_conventions",
       }),
@@ -1141,7 +1352,7 @@ export function buildSettingsRows(
           id: "server.sourceControlWritingStyle.customInstructions",
           category: "source-control",
           kind: "text",
-          label: "Writing Instructions",
+          label: "Custom instructions",
           valueText: customInstructions.length > 0 ? customInstructions : "empty",
           description: "Custom instructions for commit and pull-request text.",
           searchTerms: ["writing instructions custom commit pull request"],
@@ -1153,15 +1364,15 @@ export function buildSettingsRows(
       id: "server.sourceControlWritingStyle.followChangeRequestTemplates",
       category: "source-control",
       kind: "boolean",
-      label: "Follow PR Templates",
+      label: "Follow pull request templates",
       valueText: followTemplates ? "On" : "Off",
       description: "Fill repository pull-request templates when they exist.",
       searchTerms: ["pull request template follow change request"],
       run: () => writeWritingStyle({ followChangeRequestTemplates: !followTemplates }),
     }),
-    serverBoolean(state, actions, "source-control", "reviewGuidesEnabled", "Review Guides", "Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review."),
+    serverBoolean(state, actions, "source-control", "reviewGuidesEnabled", "Review guides", "Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review."),
     ...(serverSettings.reviewGuidesEnabled
-      ? [serverText(state, actions, "source-control", "reviewGuideInstructions", "Review Guide Instructions", "Custom instructions used when generating review guides.")]
+      ? [serverText(state, actions, "source-control", "reviewGuideInstructions", "Review guide instructions", "Custom instructions used when generating review guides.")]
       : []),
   );
 
@@ -1176,18 +1387,31 @@ export function buildSettingsRows(
   );
 
   const autoSettleDays = typeof serverSettings.sidebarAutoSettleAfterDays === "number" ? serverSettings.sidebarAutoSettleAfterDays : null;
+  const streamingIndex = Math.max(0, RESPONSE_STREAMING_MODES.indexOf(serverSettings.responseStreamingMode as (typeof RESPONSE_STREAMING_MODES)[number]));
   rows.push(
-    info("threads", "default-model", "Default model", state.settings.defaultModel ?? "not selected"),
+    section("threads", "new-threads", "New threads"),
+    defaultModelRow(state, actions),
+    serverChoice(state, actions, "threads", "defaultRuntimeMode", "Permissions", RUNTIME_MODES, "Permissions for new threads. Projects can override it.", "full-access", RUNTIME_MODE_LABELS),
+    serverChoice(state, actions, "threads", "defaultThreadEnvMode", "Default workspace", THREAD_ENV_MODES, "Where new threads start. Projects and their t3.json can override it.", "local", THREAD_ENV_LABELS),
+    serverChoice(
+      state,
+      actions,
+      "threads",
+      "responseStreamingMode",
+      "Response streaming",
+      RESPONSE_STREAMING_MODES,
+      RESPONSE_STREAMING_DESCRIPTIONS[streamingIndex] ?? RESPONSE_STREAMING_DESCRIPTIONS[1],
+      "paragraph",
+      RESPONSE_STREAMING_LABELS,
+    ),
     section("threads", "new-projects", "New projects"),
-    serverChoice(state, actions, "threads", "defaultThreadEnvMode", "Default Thread Environment", THREAD_ENV_MODES, "Choose whether new threads start locally or in a worktree.", "local", ["Local", "Worktree"]),
-    serverText(state, actions, "threads", "addProjectBaseDirectory", "Add Project Base Directory", "Directory where the project picker starts when adding a project."),
-    serverBoolean(state, actions, "threads", "ghqCloneLayout", "GHQ Clone Layout", "Clone repositories into host/owner/repository folders."),
+    serverText(state, actions, "threads", "addProjectBaseDirectory", "Add project base directory", "Directory where the project picker starts when adding a project."),
+    serverBoolean(state, actions, "threads", "ghqCloneLayout", "Clone into host folders", "Clones go to github.com/owner/repo under the folder above, like ghq."),
     section("threads", "text-generation", "Text generation"),
-    serverText(state, actions, "threads", "threadTitleInstructions", "Thread Title Instructions", "Custom instructions used when generating thread titles. Paste preserves newlines; they appear as ⏎ in the terminal editor."),
-    serverChoice(state, actions, "threads", "idleCompaction", "Idle Compaction Mode", IDLE_COMPACTION_MODES, "Choose when idle threads compact their context.", idleCompactionFallback, IDLE_COMPACTION_LABELS),
+    serverText(state, actions, "threads", "threadTitleInstructions", "Thread title instructions", "Custom instructions used when generating thread titles. Paste preserves newlines; they appear as ⏎ in the terminal editor."),
     section("threads", "usage-limits", "Usage limits"),
-    serverBoolean(state, actions, "threads", "autoResumeLimitedThreads", "Auto-resume Limited Threads", "Resume threads automatically when usage capacity returns."),
-    serverBoolean(state, actions, "threads", "snoozeLimitedThreads", "Snooze Limited Threads", "Snooze threads that hit provider usage limits."),
+    serverBoolean(state, actions, "threads", "autoResumeLimitedThreads", "Auto-resume limited threads", "Resume threads automatically when usage capacity returns."),
+    serverBoolean(state, actions, "threads", "snoozeLimitedThreads", "Snooze limited threads", "Snooze threads that hit provider usage limits."),
     section("threads", "auto-settle", "Auto-settle"),
     serverBoolean(state, actions, "threads", "sidebarAutoSettleOnMerge", "Auto-settle merged threads", "Settle a thread when its pull request merges. Closed pull requests still settle automatically."),
     row({
@@ -1224,13 +1448,13 @@ export function buildSettingsRows(
   rows.push(
     section("labs", "beta", "Beta"),
     serverBoolean(state, actions, "labs", "workflowsEnabled", "Workflows", "Enable durable workflow runs and automation."),
-    serverBoolean(state, actions, "labs", "promptSuggestionsEnabled", "Suggest Next Prompt", "Show model-generated next prompt suggestions."),
-    serverBoolean(state, actions, "labs", "mcpGatewayEnabled", "MCP Gateway", "Expose MCP tools through the T3 gateway."),
-    serverBoolean(state, actions, "labs", "guestSharingEnabled", "Guest Links", "Allow guest links for this machine's threads."),
-    serverBoolean(state, actions, "labs", "linkedEnvironmentsEnabled", "Linked Environments", "Allow links and tasks across this user's other machines."),
-    clientBoolean(clientSettings, actions, "labs", "boringSidebarEnabled", "Boring Sidebar (Projects)", "Group the sidebar by project instead of the inbox layout."),
+    serverBoolean(state, actions, "labs", "promptSuggestionsEnabled", "Suggest next prompt", "Show model-generated next prompt suggestions."),
+    serverBoolean(state, actions, "labs", "mcpGatewayEnabled", "MCP gateway", "Expose MCP tools through the T3 gateway."),
+    serverBoolean(state, actions, "labs", "guestSharingEnabled", "Guest links", "Allow guest links for this machine's threads."),
+    serverBoolean(state, actions, "labs", "linkedEnvironmentsEnabled", "Linked environments", "Allow links and tasks across this user's other machines."),
+    clientBoolean(clientSettings, actions, "labs", "boringSidebarEnabled", "Boring sidebar (group by project)", "Group the sidebar by project instead of the inbox layout."),
     ...(clientSettings.boringSidebarEnabled
-      ? [clientBoolean(clientSettings, actions, "labs", "boringSidebarMultilineRows", "Two-line Folder Rows", "Show branch and pull request details on a second folder row.")]
+      ? [clientBoolean(clientSettings, actions, "labs", "boringSidebarMultilineRows", "Two-line folder rows", "Show branch and pull request details on a second folder row.")]
       : []),
   );
 
@@ -1245,7 +1469,9 @@ export function buildSettingsRows(
 
   rows.push(...tuiRows(state, actions));
 
-  return rows;
+  if (!serverReadOnly) return rows;
+  return rows.map((candidate) =>
+    candidate.id.startsWith("server.") || candidate.serverScoped === true ? lockServerRow(candidate) : candidate);
 }
 
 function normalizeSearchText(value: string): string {
@@ -1303,7 +1529,6 @@ export function searchSettingsRows(
     }
   }
   for (const setting of rows) {
-    if (setting.kind === "section" || setting.kind === "info") continue;
     if (setting.id === PROVIDERS_FILTER_ROW_ID || setting.id.startsWith("favorite.")) continue;
     const score = searchScore(trimmed, setting);
     if (score === null) continue;

@@ -34,6 +34,10 @@ export const SAFE_SERVER_SETTINGS_SCALAR_PATCH_KEYS = new Set<string>([
   "reviewGuidesEnabled",
   "addProjectBaseDirectory",
   "worktreesDirectory",
+  // Single structured keys (one selection / one enum): the patch replaces only that key.
+  "defaultModelSelection",
+  "defaultRuntimeMode",
+  "responseStreamingMode",
   "defaultThreadEnvMode",
   "worktreeSubmodules",
   "threadTitleInstructions",

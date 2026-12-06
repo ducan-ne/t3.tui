@@ -134,6 +134,66 @@ const copyCallbackIds = new WeakMap<(code: string) => void, number>();
 let nextRendererId = 1;
 const artifactDirectivePattern = /^::(?:artifact|artifact-template)\s*\{([\s\S]*)\}\s*$/;
 
+// ── Code block actions: [Wrap] and [Run] ────────────────────────────────────
+// Fenced code blocks wrap long lines by default; `[Wrap]` toggles that per block. `[Run]` appears on shell
+// blocks while the app has registered a runner (the thread view hands it `actions.runShellCommandInTerminal`).
+
+const unwrappedCodeBlocks = new Set<string>();
+let shellRunner: ((command: string) => void) | null = null;
+const SHELL_LANGUAGES = new Set(["sh", "bash", "zsh", "shell", "console"]);
+
+/** Registers where `[Run]` sends a shell block's code; null hides the button. */
+export function registerMarkdownShellRunner(runner: ((command: string) => void) | null): void {
+  shellRunner = runner;
+}
+
+export function markdownShellRunnerRegistered(): boolean {
+  return shellRunner !== null;
+}
+
+export function isMarkdownShellLanguage(language: string): boolean {
+  return SHELL_LANGUAGES.has(language.toLowerCase());
+}
+
+export interface MarkdownCodeActionButton {
+  readonly label: string;
+  /** Column and width inside the code block's header row. */
+  readonly column: number;
+  readonly width: number;
+  readonly activate: () => void;
+}
+
+const codeActionButtonsByKey = new Map<string, readonly MarkdownCodeActionButton[]>();
+const CODE_ACTION_BUTTON_CAPACITY = 4000;
+
+function registerCodeActionButtons(key: string, buttons: readonly MarkdownCodeActionButton[]): void {
+  codeActionButtonsByKey.delete(key);
+  codeActionButtonsByKey.set(key, buttons);
+  if (codeActionButtonsByKey.size > CODE_ACTION_BUTTON_CAPACITY) {
+    const oldest = codeActionButtonsByKey.keys().next();
+    if (!oldest.done) codeActionButtonsByKey.delete(oldest.value);
+  }
+}
+
+/** `[Run]` / `[Wrap]` hit targets of a code block's header, with columns relative to its copy target's line. */
+export function markdownCodeActionLineTargets(hit: {
+  readonly target: { readonly key: string; readonly column: number };
+  readonly column: number;
+}): readonly MarkdownCodeActionButton[] {
+  const offset = hit.column - hit.target.column;
+  return (codeActionButtonsByKey.get(hit.target.key) ?? []).map((button) => ({ ...button, column: button.column + offset }));
+}
+
+function toggleCodeBlockWrap(key: string): void {
+  if (unwrappedCodeBlocks.has(key)) unwrappedCodeBlocks.delete(key);
+  else unwrappedCodeBlocks.add(key);
+}
+
+/** Changes whenever a block's wrap state or the runner's presence does, so cached renders invalidate. */
+function codeActionSignature(): string {
+  return `${shellRunner === null ? 0 : 1}:${[...unwrappedCodeBlocks].sort().join(",")}`;
+}
+
 function appendSpan(line: Line, text: string, style: number): void {
   if (!text) return;
   const last = line[line.length - 1];
@@ -711,6 +771,12 @@ function renderInlineSpans(spans: readonly T3MarkdownSpan[], width: number, cont
   return renderInlinePieces(adjusted, width, context);
 }
 
+interface HeaderButton {
+  readonly label: string;
+  readonly column: number;
+  readonly width: number;
+}
+
 function headerLine(
   width: number,
   language: string,
@@ -719,7 +785,14 @@ function headerLine(
   copied: boolean,
   styles: Styles,
   headerInput: StyleInput,
-): { readonly line: Line; readonly copyColumn: number; readonly copyWidth: number; readonly label: string } {
+  extraLabels: readonly string[] = [],
+): {
+  readonly line: Line;
+  readonly copyColumn: number;
+  readonly copyWidth: number;
+  readonly label: string;
+  readonly extras: readonly HeaderButton[];
+} {
   const headerStyle = styles.style(headerInput);
   const copyStyle = styles.style(mergeStyles(headerInput, { bold: true }));
   const copyLabel = copied ? "[copied]" : "[copy]";
@@ -729,20 +802,39 @@ function headerLine(
   const copyWidth = Math.min(widthOf(copyLabel), Math.max(0, innerWidth - 4));
   const copyText = truncate(copyLabel, copyWidth, "");
   const visibleCopyWidth = widthOf(copyText);
-  const rightWidth = visibleCopyWidth > 0 ? visibleCopyWidth + 2 : 0;
+  // Extra buttons sit left of [copy] and only when the language badge keeps room to read.
+  const shownExtras = extraLabels.filter(() => visibleCopyWidth === widthOf(copyLabel));
+  const extrasWidth = shownExtras.reduce((sum, label) => sum + widthOf(label) + 1, 0);
+  const useExtras = shownExtras.length > 0 && innerWidth - (visibleCopyWidth + 2 + extrasWidth) >= 14;
+  const extraTexts = useExtras ? shownExtras : [];
+  const rightWidth = visibleCopyWidth > 0 ? visibleCopyWidth + 2 + (useExtras ? extrasWidth : 0) : 0;
   const remainder = Math.max(0, innerWidth - rightWidth);
   const leftCapacity = Math.max(0, remainder - 1);
   const badge = truncate(badges, Math.max(0, leftCapacity - 3), "…");
   const left = badge ? `─ ${badge} ` : "─";
   const filler = Math.max(1, remainder - widthOf(left));
-  const copyColumn = visibleCopyWidth > 0 ? 1 + widthOf(left) + filler + 1 : 0;
+  const firstButtonColumn = 1 + widthOf(left) + filler + 1;
   const line: Line = [];
   appendSpan(line, "╭", headerStyle);
   appendSpan(line, left, headerStyle);
   appendSpan(line, "─".repeat(filler), headerStyle);
-  if (visibleCopyWidth > 0) appendSpan(line, ` ${copyText} `, copyStyle);
+  const extras: HeaderButton[] = [];
+  if (visibleCopyWidth > 0) {
+    appendSpan(line, " ", headerStyle);
+    let column = firstButtonColumn;
+    for (const label of extraTexts) {
+      appendSpan(line, label, copyStyle);
+      appendSpan(line, " ", headerStyle);
+      extras.push({ label, column, width: widthOf(label) });
+      column += widthOf(label) + 1;
+    }
+    appendSpan(line, copyText, copyStyle);
+    appendSpan(line, " ", headerStyle);
+    appendSpan(line, "╮", headerStyle);
+    return { line, copyColumn: column, copyWidth: visibleCopyWidth, label: copyText, extras };
+  }
   appendSpan(line, "╮", headerStyle);
-  return { line, copyColumn, copyWidth: visibleCopyWidth, label: copyText };
+  return { line, copyColumn: 0, copyWidth: 0, label: copyText, extras };
 }
 
 function plainTokenLines(code: string): readonly (readonly HighlightedTokenSpan[])[] {
@@ -765,7 +857,18 @@ function renderCodeBlock(
   const language = block.lang ?? "code";
   const key = `${context.copyScopePrefix}:${blockPath}:${language}:${hashText(block.rawCode)}`;
   const copied = markdownCodeCopyTargetCopied(key);
-  const header = headerLine(width, language, block.title ?? null, block.closed !== false, copied, context.styles, surfaces.codeBlockHeader);
+  const wrapped = !unwrappedCodeBlocks.has(key);
+  const runnable = shellRunner !== null && block.closed !== false && isMarkdownShellLanguage(language);
+  const header = headerLine(
+    width,
+    language,
+    block.title ?? null,
+    block.closed !== false,
+    copied,
+    context.styles,
+    surfaces.codeBlockHeader,
+    [...(runnable ? ["[Run]"] : []), wrapped ? "[Wrap]" : "[No wrap]"],
+  );
   const nativeTokens = block.highlightedLines.map((line) =>
     line.map((token) => ({
       text: token.text,
@@ -787,11 +890,13 @@ function renderCodeBlock(
   const contentWidth = Math.max(1, width - widthOf(left) - widthOf(right));
   const lines: Line[] = [fitLineToWidth(header.line, width, bodyStyle)];
   for (const highlightedLine of highlighted) {
-    for (const wrapped of wrapHighlightedLine(highlightedLine, contentWidth)) {
+    const segments = wrapHighlightedLine(highlightedLine, contentWidth);
+    // Without wrapping, each source line shows its first screen row and is clipped there.
+    for (const segment of wrapped ? segments : segments.slice(0, 1)) {
       const row: Line = [];
       appendSpan(row, left, bodyStyle);
-      for (const span of wrapped) appendSpan(row, span.text, span.style);
-      appendSpan(row, `${" ".repeat(Math.max(0, contentWidth - lineWidth(wrapped)))}${right}`, bodyStyle);
+      for (const span of segment) appendSpan(row, span.text, span.style);
+      appendSpan(row, `${" ".repeat(Math.max(0, contentWidth - lineWidth(segment)))}${right}`, bodyStyle);
       lines.push(fitLineToWidth(row, width, bodyStyle));
     }
   }
@@ -811,6 +916,16 @@ function renderCodeBlock(
       activateMarkdownCodeCopyTarget(this, clipboard);
     },
   };
+  // The header's extra buttons hang off the block's copy target (one target per block), found again by key.
+  registerCodeActionButtons(
+    key,
+    header.extras.map((button) => ({
+      label: button.label,
+      column: button.column,
+      width: button.width,
+      activate: button.label === "[Run]" ? () => shellRunner?.(block.rawCode) : () => toggleCodeBlockWrap(key),
+    })),
+  );
   return { lines, copyTargets: [target], links: [] };
 }
 
@@ -1250,7 +1365,7 @@ export function createNativeHighlightedMarkdown(
       const detailsKey = JSON.stringify(renderOptions.detailsOpenState ?? {});
       const graphicsKey = renderOptions.graphics === true ? 1 : 0;
       const threadLinkVersion = renderOptions.threadLinkVersion ?? "";
-      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${graphicsKey}\0${threadLinkVersion}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
+      const key = `${codeActionSignature()}\0${width}\0${streaming ? 1 : 0}\0${polarity}\0${graphicsKey}\0${threadLinkVersion}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;

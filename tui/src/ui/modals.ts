@@ -149,13 +149,43 @@ function renderDialogCloseButton(frame: Frame, rect: Rect, id: string, onClose: 
   );
 }
 
+export type CommandPaletteGroup = "actions" | "recent-threads" | "projects" | "settings";
+
 export interface CommandPaletteAction {
   readonly value: string;
   readonly label: string;
   readonly detail?: string;
   readonly keywords?: readonly string[];
   readonly closeModal?: boolean;
+  readonly group?: CommandPaletteGroup;
   run(): void;
+}
+
+const PALETTE_GROUP_ORDER: readonly CommandPaletteGroup[] = ["actions", "recent-threads", "projects", "settings"];
+const PALETTE_GROUP_TITLES: Readonly<Record<CommandPaletteGroup, string>> = {
+  actions: "Actions",
+  "recent-threads": "Recent threads",
+  projects: "Projects",
+  settings: "Settings",
+};
+const PALETTE_RECENT_THREAD_LIMIT = 6;
+const PALETTE_FOOTER = "↑↓ Navigate · Enter Run · Esc Close";
+
+function paletteGroupOf(action: CommandPaletteAction): CommandPaletteGroup {
+  if (action.group !== undefined) return action.group;
+  if (action.value.startsWith("thread:")) return "recent-threads";
+  if (action.value.startsWith("project:")) return "projects";
+  return "actions";
+}
+
+/** Stable group ordering: score order is kept inside each group. */
+function groupPaletteActions(ranked: readonly CommandPaletteAction[], limitRecent: boolean): CommandPaletteAction[] {
+  const grouped: CommandPaletteAction[] = [];
+  for (const group of PALETTE_GROUP_ORDER) {
+    const members = ranked.filter((action) => paletteGroupOf(action) === group);
+    grouped.push(...(group === "recent-threads" && limitRecent ? members.slice(0, PALETTE_RECENT_THREAD_LIMIT) : members));
+  }
+  return grouped;
 }
 
 function paletteSearchTerms(action: CommandPaletteAction): readonly string[] {
@@ -223,6 +253,18 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       keywords: ["settings preferences configure tui"],
       closeModal: false,
       run: () => actions.setModal({ kind: "settings" }),
+    },
+    {
+      value: "command:change-theme",
+      label: "Change theme",
+      detail: "theme polarity, icon style",
+      keywords: ["theme appearance color scheme light dark polarity icons"],
+      closeModal: false,
+      group: "settings",
+      run: () => {
+        if (actions.openSettingsCategory) actions.openSettingsCategory("tui");
+        else actions.setModal({ kind: "settings" });
+      },
     },
     {
       value: "command:connect",
@@ -396,24 +438,27 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       });
     }
   }
-  if (actions.setInteractionMode) {
-    const mode = state.composerControls?.interactionMode ?? "default";
-    commands.push(
-      {
-        value: "command:mode:plan",
-        label: "Switch mode: Plan",
-        detail: mode === "plan" ? "current" : "interaction mode",
-        keywords: ["plan planning mode"],
-        run: () => actions.setInteractionMode?.("plan"),
-      },
-      {
-        value: "command:mode:default",
-        label: "Switch mode: Default",
-        detail: mode === "default" ? "current" : "interaction mode",
-        keywords: ["default mode"],
-        run: () => actions.setInteractionMode?.("default"),
-      },
-    );
+  if (state.activeProjectId && actions.openProjectSettings) {
+    const projectId = state.activeProjectId;
+    const project = state.projects.find((candidate) => candidate.id === projectId);
+    commands.push({
+      value: "command:project-settings",
+      label: "Project settings",
+      detail: project?.title ?? "active project",
+      keywords: ["project settings scripts worktrees configure", project?.title ?? ""],
+      closeModal: false,
+      group: "settings",
+      run: () => actions.openProjectSettings?.(projectId),
+    });
+  }
+  if (activeThread && actions.restartSession) {
+    commands.push({
+      value: "command:restart-agent-session",
+      label: "Restart agent session",
+      detail: activeThread.title,
+      keywords: ["restart agent session provider reset reconnect"],
+      run: () => actions.restartSession?.(),
+    });
   }
 
   for (const project of state.projects) {
@@ -598,20 +643,55 @@ export function renderCommandPalette(
               viewState.offset = 0;
             }
             const allActions = buildCommandPaletteActions(state, actions);
-            visibleActions = rankPaletteActions(allActions, query);
+            const trimmedQuery = query.trimStart();
+            const actionsOnly = trimmedQuery.startsWith(">");
+            const searchQuery = actionsOnly ? trimmedQuery.slice(1).trimStart() : query;
+            const pool = actionsOnly
+              ? allActions.filter((action) => {
+                  const group = paletteGroupOf(action);
+                  return group !== "recent-threads" && group !== "projects";
+                })
+              : allActions;
+            visibleActions = groupPaletteActions(
+              rankPaletteActions(pool, searchQuery),
+              !actionsOnly && searchQuery.trim().length === 0,
+            );
             viewState.highlightedIndex = highlightedIndex();
             text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.surfaces.modal.rule, content);
+            const footerY = content.y + content.rows - 1;
             const listRect = {
               x: content.x,
               y: content.y + 2,
               columns: content.columns,
-              rows: Math.max(0, content.rows - 2),
+              rows: Math.max(0, content.rows - 3),
             };
+            text(frame, content.x + 1, footerY, truncate(PALETTE_FOOTER, Math.max(0, content.columns - 2)), styles.surfaces.modal.muted, content);
             viewportRows = Math.max(1, listRect.rows);
             if (visibleActions.length === 0) {
-              text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.surfaces.modal.muted, listRect);
+              text(
+                frame,
+                listRect.x + 1,
+                listRect.y + 1,
+                actionsOnly ? "No matching actions." : "No matching commands, projects, or threads.",
+                styles.surfaces.modal.muted,
+                listRect,
+              );
               return;
             }
+            // One visual entry per group heading and per action; only actions can be highlighted.
+            type PaletteEntry =
+              | { readonly kind: "header"; readonly title: string }
+              | { readonly kind: "action"; readonly actionIndex: number; readonly action: CommandPaletteAction };
+            const entries: PaletteEntry[] = [];
+            let lastGroup: CommandPaletteGroup | null = null;
+            visibleActions.forEach((action, actionIndex) => {
+              const group = paletteGroupOf(action);
+              if (group !== lastGroup) {
+                entries.push({ kind: "header", title: PALETTE_GROUP_TITLES[group] });
+                lastGroup = group;
+              }
+              entries.push({ kind: "action", actionIndex, action });
+            });
             Listbox.Root(
               frame,
               {
@@ -627,22 +707,30 @@ export function renderCommandPalette(
               (list) =>
                 Listbox.Content(list, listRect, (contentPart) => {
                   const index = highlightedIndex();
-                  const offset = scrollIntoView(viewState.offset, index, contentPart.rect.rows, visibleActions.length);
+                  const entryIndex = Math.max(0, entries.findIndex((entry) => entry.kind === "action" && entry.actionIndex === index));
+                  // Keep the group heading in view when the first action of a group is highlighted.
+                  const target = entries[entryIndex - 1]?.kind === "header" ? entryIndex - 1 : entryIndex;
+                  const offset = scrollIntoView(viewState.offset, target, contentPart.rect.rows, entries.length);
                   viewState.offset = offset;
                   contentPart.state.offset = offset;
-                  for (let row = 0; row < contentPart.rect.rows && offset + row < visibleActions.length; row++) {
-                    const actionIndex = offset + row;
-                    const action = visibleActions[actionIndex];
-                    if (!action) continue;
+                  for (let row = 0; row < contentPart.rect.rows && offset + row < entries.length; row++) {
+                    const entry = entries[offset + row];
+                    if (!entry) continue;
+                    const rowRect = {
+                      x: contentPart.rect.x,
+                      y: contentPart.rect.y + row,
+                      columns: contentPart.rect.columns,
+                      rows: 1,
+                    };
+                    if (entry.kind === "header") {
+                      text(frame, rowRect.x + 1, rowRect.y, truncate(entry.title, Math.max(0, rowRect.columns - 2)), styles.surfaces.modal.subtle, rowRect);
+                      continue;
+                    }
+                    const { action, actionIndex } = entry;
                     const item = { value: action.value, label: action.label };
                     Listbox.Item(
                       contentPart,
-                      {
-                        x: contentPart.rect.x,
-                        y: contentPart.rect.y + row,
-                        columns: contentPart.rect.columns,
-                        rows: 1,
-                      },
+                      rowRect,
                       (itemPart) => {
                         const highlighted = actionIndex === index;
                         paint(itemPart.frame, itemPart.rect, highlighted ? styles.surfaces.modal.selected : styles.surfaces.modal.base);
@@ -653,7 +741,7 @@ export function renderCommandPalette(
                           itemPart.rect.x + 1,
                           itemPart.rect.y,
                           truncate(itemPart.label, Math.max(0, itemPart.rect.columns - 2)),
-                          query,
+                          searchQuery,
                           baseStyle,
                           itemPart.rect,
                           highlighted ? styles.surfaces.popoverSelected.match : styles.surfaces.modal.match,
@@ -1030,21 +1118,35 @@ export function renderDiffModal(
   );
 }
 
+const confirmThreadFocusIndex = new WeakMap<Frame, { key: string; index: number }>();
+
 export function renderConfirmThreadOperationDialog(
   frame: Frame,
   state: TuiAppState,
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  if (state.modal.kind !== "confirm-thread-operation") return;
+  if (state.modal.kind !== "confirm-thread-operation") {
+    confirmThreadFocusIndex.delete(frame);
+    return;
+  }
   const modal = state.modal;
+  // Button 0 is Cancel, button 1 the operation. Destructive deletes start on Cancel so a stray Enter is safe.
+  const confirmKey = `${modal.threadId}:${modal.operation}`;
+  let confirmFocus = confirmThreadFocusIndex.get(frame);
+  if (!confirmFocus || confirmFocus.key !== confirmKey) {
+    confirmFocus = { key: confirmKey, index: modal.operation === "delete" ? 0 : 1 };
+    confirmThreadFocusIndex.set(frame, confirmFocus);
+  }
   const run = () => {
+    confirmThreadFocusIndex.delete(frame);
     if (modal.operation === "delete") actions.deleteThread?.(modal.threadId);
     else if (modal.operation === "archive") actions.archiveThread?.(modal.threadId, true);
     else actions.pinThread?.(modal.threadId, false);
     closeModal(actions);
   };
   const cancel = () => {
+    confirmThreadFocusIndex.delete(frame);
     if (actions.cancelThreadOperation) actions.cancelThreadOperation();
     else closeModal(actions);
   };
@@ -1054,7 +1156,7 @@ export function renderConfirmThreadOperationDialog(
       id: "t3-confirm-thread-operation",
       label: modal.title,
       title: modal.title,
-      defaultOpen: true,
+      open: true,
       onOpenChange: (open) => {
         if (!open) cancel();
       },
@@ -1074,13 +1176,23 @@ export function renderConfirmThreadOperationDialog(
           {
             id: "t3-confirm-thread-operation-trap",
             onKey: (key) => {
-              if (!key.alone || key.ctrl || key.alt) return false;
+              if (key.event === "release" || key.ctrl || key.alt) return false;
+              if (key.name === "tab" || key.name === "left" || key.name === "right") {
+                confirmFocus.index = confirmFocus.index === 0 ? 1 : 0;
+                return true;
+              }
+              if (!key.alone) return false;
               if (key.name === "escape" || (key.name === "char" && key.text.toLowerCase() === "n")) {
                 cancel();
                 return true;
               }
-              if (key.name === "enter" || (key.name === "char" && key.text.toLowerCase() === "y")) {
+              if (key.name === "char" && key.text.toLowerCase() === "y") {
                 run();
+                return true;
+              }
+              if (key.name === "enter") {
+                if (confirmFocus.index === 0) cancel();
+                else run();
                 return true;
               }
               return false;
@@ -1094,25 +1206,19 @@ export function renderConfirmThreadOperationDialog(
         }
         const footerY = rect.y + rect.rows - 2;
         const actionLabel = modal.operation === "delete" ? "Delete" : modal.operation === "archive" ? "Archive" : "Unpin";
-        const confirmLabel = `[${actionLabel}]`;
-        const confirmWidth = widthOf(confirmLabel) + 1;
-        renderModalPressButton(
-          frame,
-          { x: content.x, y: footerY, columns: confirmWidth, rows: 1 },
-          "t3-confirm-thread-operation-confirm",
-          confirmLabel,
-          run,
-          styles.surfaces.modal.danger,
-        );
-        const cancelLabel = "[Cancel]";
-        renderModalPressButton(
-          frame,
-          { x: content.x + confirmWidth + 2, y: footerY, columns: widthOf(cancelLabel) + 1, rows: 1 },
-          "t3-confirm-thread-operation-cancel",
-          cancelLabel,
-          cancel,
-          styles.surfaces.modal.muted,
-        );
+        const buttons = [
+          { id: "t3-confirm-thread-operation-cancel", label: "[Cancel]", run: cancel, style: styles.surfaces.modal.muted },
+          { id: "t3-confirm-thread-operation-confirm", label: `[${actionLabel}]`, run, style: styles.surfaces.modal.danger },
+        ] as const;
+        let buttonX = content.x;
+        buttons.forEach((button, index) => {
+          const width = widthOf(button.label) + 1;
+          const buttonRect = { x: buttonX, y: footerY, columns: width, rows: 1 };
+          const focused = confirmFocus.index === index;
+          if (focused) paint(frame, buttonRect, styles.popoverSelected);
+          renderModalPressButton(frame, buttonRect, button.id, button.label, button.run, focused ? styles.popoverSelected : button.style);
+          buttonX += width + 1;
+        });
       });
     },
   );
@@ -1126,16 +1232,21 @@ export function renderRevertConfirmDialog(
   actions: TuiAppActions,
   styles: T3Styles,
 ): void {
-  if (state.modal.kind !== "revert-confirm") return;
+  if (state.modal.kind !== "revert-confirm") {
+    revertConfirmFocusIndex.delete(frame);
+    return;
+  }
   const modal = state.modal;
   const modalKey = `${modal.threadId}:${modal.messageId}:${modal.turnCount}`;
   let focusEntry = revertConfirmFocusIndex.get(frame);
   if (!focusEntry || focusEntry.key !== modalKey) {
-    focusEntry = { key: modalKey, index: 0 };
+    // Safe default: "Revert and keep changes" never touches the user's files.
+    focusEntry = { key: modalKey, index: 2 };
     revertConfirmFocusIndex.set(frame, focusEntry);
   }
 
   const revert = (restoreFiles: boolean) => {
+    revertConfirmFocusIndex.delete(frame);
     actions.revertCheckpoint?.({
       threadId: modal.threadId,
       turnCount: modal.turnCount,
@@ -1146,12 +1257,15 @@ export function renderRevertConfirmDialog(
     });
     closeModal(actions);
   };
-  const cancel = () => closeModal(actions);
+  const cancel = () => {
+    revertConfirmFocusIndex.delete(frame);
+    closeModal(actions);
+  };
 
   const actionsList = [
+    { id: "t3-revert-confirm-cancel", label: "[Cancel]", run: cancel, style: styles.surfaces.modal.muted },
     { id: "t3-revert-confirm-files", label: "[Revert files too]", run: () => revert(true), style: styles.surfaces.modal.danger },
     { id: "t3-revert-confirm-keep", label: "[Revert and keep changes]", run: () => revert(false), style: styles.surfaces.modal.accent },
-    { id: "t3-revert-confirm-cancel", label: "[Cancel]", run: cancel, style: styles.surfaces.modal.muted },
   ] as const;
 
   Dialog.Root(
@@ -1160,7 +1274,7 @@ export function renderRevertConfirmDialog(
       id: "t3-revert-confirm",
       label: "Edit from here?",
       title: "Edit from here?",
-      defaultOpen: true,
+      open: true,
       onOpenChange: (open) => {
         if (!open) cancel();
       },
@@ -1168,8 +1282,8 @@ export function renderRevertConfirmDialog(
     (dialog) => {
       const rect = center(
         frame.rect,
-        Math.min(frame.rect.columns, Math.max(58, Math.min(74, frame.rect.columns - 4))),
-        Math.min(frame.rect.rows, Math.max(10, Math.min(13, frame.rect.rows - 4))),
+        Math.min(frame.rect.columns, Math.max(62, Math.min(76, frame.rect.columns - 4))),
+        Math.min(frame.rect.rows, Math.max(12, Math.min(15, frame.rect.rows - 4))),
       );
       renderDialogBackdrop(frame, rect, "t3-revert-confirm-backdrop", cancel, "Dismiss revert confirmation");
       Dialog.Content(dialog, rect, () => {
@@ -1205,8 +1319,8 @@ export function renderRevertConfirmDialog(
         );
 
         const content = { x: rect.x + 2, y: rect.y + 2, columns: Math.max(8, rect.columns - 4), rows: Math.max(1, rect.rows - 4) };
-        const description = "Rewind thread to this message and restore it into the composer.";
-        const descLines = wrap(description, content.columns).slice(0, 2);
+        const description = "Rewind thread to this message and restore it into the composer. “Revert files too” also undoes your own edits.";
+        const descLines = wrap(description, content.columns).slice(0, 4);
         let y = content.y;
         for (const line of descLines) {
           if (y >= rect.y + rect.rows - 3) break;
@@ -1216,7 +1330,7 @@ export function renderRevertConfirmDialog(
         const previewText = modal.promptText.trim();
         if (previewText.length > 0 && y < rect.y + rect.rows - 2) {
           y += 1;
-          const previewLines = wrap(previewText, Math.max(8, content.columns - 2)).slice(0, 3);
+          const previewLines = wrap(previewText, Math.max(8, content.columns - 2)).slice(0, 2);
           for (const line of previewLines) {
             if (y >= rect.y + rect.rows - 2) break;
             text(frame, content.x, y, "│", styles.surfaces.modal.border, content);
@@ -1255,6 +1369,8 @@ export function renderActiveModal(
   styles: T3Styles,
   options: T3AppRenderOptions = {},
 ): void {
+  if (state.modal.kind !== "confirm-thread-operation") confirmThreadFocusIndex.delete(frame);
+  if (state.modal.kind !== "revert-confirm") revertConfirmFocusIndex.delete(frame);
   if (state.modal.kind === "command-palette") renderCommandPalette(frame, state, actions, styles);
   else if (state.modal.kind === "settings") renderSettingsDialog(frame, state, actions, styles);
   else if (state.modal.kind === "connect") renderConnectDialog(frame, state, actions, styles);

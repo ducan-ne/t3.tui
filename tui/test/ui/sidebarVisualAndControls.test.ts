@@ -1,3 +1,4 @@
+import { uiIcons } from "../../src/ui/icons.ts";
 import { describe, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
@@ -289,22 +290,29 @@ describe("sidebar visual and controls", () => {
     expect(rows[1]).toContain("[◫]");
     expect(rows[1]).toContain("[+]");
     expect(rows[19]).toContain("─");
-    expect(rows[20]).toContain("[⚙]");
-    expect(rows[20]).toContain("[⎇]");
-    expect(rows[20]).toContain("[◎]");
+    const icons = uiIcons();
+    expect(rows[20]).toContain(`[${icons.settings}]`);
+    expect(rows[20]).toContain(`[${icons.pullRequest}]`);
+    expect(rows[20]).toContain(`[${icons.issue}]`);
     expect(rows[20]).toContain("[▤]");
-    expect(rows[20]).toContain("[◈]");
+    // The web footer has four icons: no invented Workflows button.
+    expect(rows[20]).not.toContain(`[${icons.thread}]`);
 
-    // Clicking [⎇] switches to pull-requests and shows [← Back].
-    const prBtn = app.find("[⎇]");
+    // Clicking the PR icon switches to pull-requests and the footer becomes one full-width [← Back].
+    const prBtn = app.find(`[${icons.pullRequest}]`);
     expect(prBtn).not.toBeNull();
     app.click(prBtn!.x, prBtn!.y);
     expect(views).toEqual(["pull-requests"]);
-    expect(app.screen()[20]).toContain("[← Back]");
+    const backRow = app.screen()[20] ?? "";
+    expect(backRow).toContain("[← Back]");
+    expect(backRow).not.toContain(`[${icons.pullRequest}]`);
+    expect(backRow).not.toContain(`[${icons.issue}]`);
+    expect(backRow).not.toContain("[▤]");
 
+    // The Back button spans the whole footer row, not just its label.
     const backBtn = app.find("[← Back]");
     expect(backBtn).not.toBeNull();
-    app.click(backBtn!.x, backBtn!.y);
+    app.click(backBtn!.x + 20, backBtn!.y);
     expect(views).toEqual(["pull-requests", "threads"]);
 
     // Clicking [◫] opens the Projects Filter Combobox popover.
@@ -367,13 +375,11 @@ describe("sidebar visual and controls", () => {
       },
     });
 
-    // At 24 columns (22 inner), utility view footer uses compact [←] so all 5 icons fit.
+    // In a utility view the footer is a single full-width [← Back], even at 24 columns (22 inner).
+    const icons = uiIcons();
     const footerRow = app.screen()[18] ?? "";
-    expect(footerRow).toContain("[←]");
-    expect(footerRow).toContain("[⎇]");
-    expect(footerRow).toContain("[◎]");
-    expect(footerRow).toContain("[▤]");
-    expect(footerRow).toContain("[◈]");
+    expect(footerRow).toContain("[← Back]");
+    expect(footerRow).not.toContain(`[${icons.pullRequest}]`);
 
     // Open Projects filter combobox, type "beta", press Enter -> selects Beta Target (not All projects).
     const scopeBtn = app.find("[◫]");

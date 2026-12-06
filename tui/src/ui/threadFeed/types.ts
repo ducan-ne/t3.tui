@@ -6,6 +6,12 @@ import type { OverlaySource } from "../graphics/fileIcons.ts";
 export type ThreadFeedAction =
   | { readonly kind: "toggle-work-group"; readonly groupId: string }
   | { readonly kind: "toggle-run-fold"; readonly runId: RunId }
+  | { readonly kind: "toggle-work-entry"; readonly workEntryId: string }
+  | { readonly kind: "toggle-user-message"; readonly messageId: string }
+  /** Plan cards, subagent groups and folded automation prompts: `plan:<id>` / `subagents:<id>` / `automation:<id>`. */
+  | { readonly kind: "toggle-disclosure"; readonly disclosureId: string }
+  | { readonly kind: "open-diff" }
+  | { readonly kind: "retry-prompt"; readonly prompt: string }
   | { readonly kind: "implement-plan"; readonly prompt: string }
   | { readonly kind: "open-child-thread"; readonly threadId: ThreadId }
   | { readonly kind: "stop-subagent"; readonly itemId: TurnItemId }

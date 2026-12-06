@@ -12,6 +12,9 @@ import {
   FILE_ICON_SIZE,
   getFileIconImage,
 } from "../../src/ui/graphics/index.ts";
+import { fileIconGlyph, fileIconKind } from "../../src/ui/graphics/fileIcons.ts";
+import { getProviderIconImage, resolveProviderIconKind } from "../../src/ui/graphics/providerIcons.ts";
+import { uiIcons } from "../../src/ui/icons.ts";
 import { padSquareRgbaForSlot } from "../../src/ui/graphics/iconSlot.ts";
 import { resetProjectIconCache } from "../../src/ui/graphics/projectIcons.ts";
 import { resetProviderIconCache } from "../../src/ui/graphics/providerIcons.ts";
@@ -152,5 +155,77 @@ describe("file, provider, and project icon aspect ratio & surface compositing", 
     if (!process.stdout?.isTTY) {
       expect(ratio).toBe(DEFAULT_TERMINAL_CELL_ASPECT_RATIO);
     }
+  });
+
+  test("Wave 10: muse/acp/gemini-driver provider icons, expanded file icons, 1-col fallback, and non-hex surfaceBg compositing", () => {
+    expect(resolveProviderIconKind("muse")).toBe("muse");
+    expect(resolveProviderIconKind("acp")).toBe("acp");
+    expect(resolveProviderIconKind({ driver: "gemini" })).toBe("antigravity");
+    expect(resolveProviderIconKind({ driver: "google" })).toBe("antigravity");
+    expect(getProviderIconImage("muse", "dark").pixels.length).toBe(32 * 32 * 4);
+    expect(getProviderIconImage("acp", "light").pixels.length).toBe(32 * 32 * 4);
+
+    for (const [path, expectedKind] of [
+      ["main.go", "go"],
+      ["app.rb", "rb"],
+      ["Main.java", "java"],
+      ["App.kt", "kt"],
+      ["App.swift", "swift"],
+      ["lib.c", "c"],
+      ["lib.cpp", "cpp"],
+      ["lib.h", "h"],
+      ["Program.cs", "cs"],
+      ["index.php", "php"],
+      ["schema.sql", "sql"],
+      ["pom.xml", "xml"],
+      ["logo.svg", "svg"],
+      ["App.vue", "vue"],
+      ["App.svelte", "svelte"],
+      ["build.zig", "zig"],
+      ["init.lua", "lua"],
+      ["bun.lock", "lock"],
+      [".env", "env"],
+      ["Dockerfile", "docker"],
+      ["Makefile", "make"],
+    ] as const) {
+      expect(fileIconKind(path)).toBe(expectedKind);
+      expect(getFileIconImage(expectedKind).pixels.length).toBe(32 * 32 * 4);
+      expect(fileIconGlyph(path).glyph.length).toBe(1);
+    }
+
+    // 1-column fallback renders glyph instead of nothing
+    const oneColApp = createTestApp({
+      columns: 8,
+      rows: 2,
+      graphics: true,
+      view: (frame) => {
+        drawFileIcon(frame, { x: 0, y: 0, columns: 1, rows: 1 }, "main.go");
+      },
+    });
+    expect(oneColApp.screen()[0]?.slice(0, 1)).toBe("G");
+
+    // Non-hex surfaceBg ("default") composites onto polarity fallback (#18181b dark / #ffffff light)
+    const darkDefaultImg = captureFirstDrawnImage(true, (frame) => {
+      drawFileIcon(frame, { x: 0, y: 0, columns: 2, rows: 1 }, "src/index.ts", { surfaceBg: "default", polarity: "dark" });
+    });
+    expect(darkDefaultImg).not.toBeNull();
+    expect(darkDefaultImg!.pixels[0]).toBe(0x18);
+    expect(darkDefaultImg!.pixels[1]).toBe(0x18);
+    expect(darkDefaultImg!.pixels[2]).toBe(0x1b);
+    expect(darkDefaultImg!.pixels[3]).toBe(255);
+
+    const lightDefaultImg = captureFirstDrawnImage(true, (frame) => {
+      drawFileIcon(frame, { x: 0, y: 0, columns: 2, rows: 1 }, "src/index.ts", { surfaceBg: "default", polarity: "light" });
+    });
+    expect(lightDefaultImg).not.toBeNull();
+    expect(lightDefaultImg!.pixels[0]).toBe(255);
+    expect(lightDefaultImg!.pixels[1]).toBe(255);
+    expect(lightDefaultImg!.pixels[2]).toBe(255);
+    expect(lightDefaultImg!.pixels[3]).toBe(255);
+
+    // Unicode icons: branch matches categoryWorktrees and pullRequest matches categorySourceControl
+    const unicode = uiIcons("unicode");
+    expect(unicode.branch).toBe(unicode.categoryWorktrees);
+    expect(unicode.pullRequest).toBe(unicode.categorySourceControl);
   });
 });

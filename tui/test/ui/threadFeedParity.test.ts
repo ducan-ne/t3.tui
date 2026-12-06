@@ -130,8 +130,11 @@ describe("upstream thread feed parity", () => {
     harness.actions.promoteQueuedRun = (runId) => harness.calls.push(["promoteQueuedRun", runId]);
     harness.actions.cancelQueuedRun = (runId) => harness.calls.push(["cancelQueuedRun", runId]);
     const app = createUiTestApp(harness, { columns: 130, rows: 24 });
-    expect(screenText(app)).toContain("1 queued prompt");
-    const steer = app.find("[Steer now]");
+    // Web parity: the queued prompt sits above the composer with [Send now] [Edit] [Cancel].
+    expect(screenText(app)).toContain("queued prompt");
+    expect(screenText(app)).not.toContain("[Steer now]");
+    expect(app.find("[Edit]")).not.toBeNull();
+    const steer = app.find("[Send now]");
     const cancel = app.find("[Cancel]");
     app.click(steer!.x + 1, steer!.y);
     app.click(cancel!.x + 1, cancel!.y);

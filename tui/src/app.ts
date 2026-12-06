@@ -148,6 +148,7 @@ export interface IntegratedRenderOptionsConfig {
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
   readonly submitShortcut?: "enter" | "mod+enter";
+  readonly composerPopovers?: { modelPickerOpen: boolean; permissionsMenuOpen: boolean };
 }
 
 export interface ProbeConnectReport {
@@ -168,14 +169,16 @@ export interface ProbeConnectReport {
 }
 
 const LOCAL_SLASH_COMMANDS: readonly T3ComposerAutocompleteSuggestion[] = [
+  { value: "model", label: "/model", replacement: "/model ", description: "Switch response model for this thread" },
+  { value: "side", label: "/side", replacement: "/side ", description: "Send as a side chat" },
+  { value: "btw", label: "/btw", replacement: "/btw ", description: "Ask a quick side question" },
+  { value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session; earlier messages stay visible" },
   { value: "diff", label: "/diff", replacement: "/diff ", description: "Toggle diff drawer" },
   { value: "settings", label: "/settings", replacement: "/settings ", description: "Open settings" },
   { value: "connect", label: "/connect", replacement: "/connect ", description: "Server connection status" },
   { value: "reconnect", label: "/reconnect", replacement: "/reconnect ", description: "Reconnect to T3 server" },
   { value: "sidebar", label: "/sidebar", replacement: "/sidebar ", description: "Toggle sidebar" },
   { value: "new", label: "/new", replacement: "/new ", description: "Create a new thread" },
-  { value: "model", label: "/model", replacement: "/model ", description: "Select active model" },
-  { value: "clear", label: "/clear", replacement: "/clear ", description: "Clear composer draft" },
   { value: "stash", label: "/stash", replacement: "/stash ", description: "Stash prompt text instead of sending" },
   { value: "pop", label: "/pop", replacement: "/pop ", description: "Restore the newest stashed prompt" },
   { value: "terminal", label: "/terminal", replacement: "/terminal ", description: "Toggle embedded terminal" },
@@ -339,22 +342,29 @@ function buildComposerSuggestions(
     for (const file of state.diffFiles) {
       if (query.length > 0 && !file.path.toLowerCase().includes(query)) continue;
       seen.add(file.path);
+      const slash = file.path.lastIndexOf("/");
+      const base = slash >= 0 ? file.path.slice(slash + 1) : file.path;
+      const parent = slash >= 0 ? file.path.slice(0, slash) : "";
       results.push({
         value: file.path,
-        label: `@${file.path}`,
+        label: base,
         replacement: `@${file.path} `,
-        description: `+${file.additions} -${file.deletions}`,
+        description: parent || `+${file.additions} -${file.deletions}`,
       });
     }
     for (const filePath of state.workspaceFiles ?? []) {
       if (seen.has(filePath)) continue;
       if (query.length > 0 && !filePath.toLowerCase().includes(query)) continue;
       seen.add(filePath);
+      const trimmedPath = filePath.endsWith("/") ? filePath.slice(0, -1) : filePath;
+      const slash = trimmedPath.lastIndexOf("/");
+      const base = slash >= 0 ? trimmedPath.slice(slash + 1) : trimmedPath;
+      const parent = slash >= 0 ? trimmedPath.slice(0, slash) : "";
       results.push({
         value: filePath,
-        label: `@${filePath}`,
+        label: filePath.endsWith("/") ? `${base}/` : base,
         replacement: `@${filePath} `,
-        description: "workspace",
+        ...(parent ? { description: parent } : {}),
       });
     }
     return {
@@ -370,6 +380,7 @@ interface LocalSlashCommandContext {
   readonly threadKey: string;
   readonly draftStore: ComposerDraftStore;
   readonly stashStore: ComposerStashStore;
+  readonly openModelPicker?: () => void;
 }
 
 function tryHandleLocalSlashCommand(
@@ -408,6 +419,7 @@ function tryHandleLocalSlashCommand(
       if (state.activeProjectId) actions.createThread(state.activeProjectId);
       return clearComposer();
     case "/clear":
+      actions.clearSession?.();
       return clearComposer();
     case "/quit":
     case "/exit":
@@ -418,7 +430,13 @@ function tryHandleLocalSlashCommand(
         actions.selectModel(argument);
         return clearComposer();
       }
-      actions.setModal({ kind: "settings" });
+      if (context.openModelPicker) {
+        context.openModelPicker();
+      } else if (actions.openModelPicker) {
+        actions.openModelPicker();
+      } else {
+        actions.setModal({ kind: "settings" });
+      }
       return clearComposer();
     case "/stash": {
       const fallbackDraft = state.composerDraft.trim() === trimmed ? "" : state.composerDraft;
@@ -530,6 +548,7 @@ export function createIntegratedRenderOptions(
   let draftArmedThreadKey: string | null = null;
   let lastDraftViewId: string | null = null;
   let pendingFocusComposer = false;
+  const popovers = config.composerPopovers ?? { modelPickerOpen: false, permissionsMenuOpen: false };
   const draftViewOf = (session: DraftThreadSession, state: TuiAppState | null): ActiveDraftViewState => {
     const projectTitle = state?.projects.find(
       (project) => project.id === String(session.projectId) && project.environmentId === String(session.environmentId),
@@ -850,22 +869,28 @@ export function createIntegratedRenderOptions(
         );
         actions.updateComposerDraft(entry.text);
       };
-      const submitComposerValue = (value: string, key: Key | null) => {
+      const submitComposerValue = (value: string, key: Key | null, intent?: unknown) => {
         if (
           tryHandleLocalSlashCommand(value, state, actions, {
             threadKey,
             draftStore,
             stashStore,
+            openModelPicker: () => {
+              popovers.modelPickerOpen = true;
+              popovers.permissionsMenuOpen = false;
+            },
           })
         ) {
           return;
         }
-        if (value.trim().length === 0) return;
+        const hasAttachments = (state.composerAttachments?.length ?? 0) > 0;
+        if (value.trim().length === 0 && !hasAttachments) return;
         if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
         const resolution = resolveComposerSubmission({
           prompt: value,
           sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
           key,
+          alternateModifier: intent === "submit-alternate",
           running: state.composerRunning ?? state.activeRunActive,
           activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
           canSteer: state.composerCanSteer ?? true,
@@ -916,15 +941,16 @@ export function createIntegratedRenderOptions(
       };
       const activeCursor = composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length;
       const composerAutocomplete = buildComposerSuggestions(state, activeCursor);
+      const fallbackShortcut = config.submitShortcut === "mod+enter" ? "mod-enter" : config.submitShortcut;
       const composerProps: T3ComposerProps = {
         id: "t3-composer",
         label: "Composer",
         value: state.composerDraft,
-        placeholder: "Ask anything...",
-        submitShortcut: config.submitShortcut ?? "enter",
+        sendShortcut: state.clientSettings?.sendShortcut ?? fallbackShortcut ?? "enter",
+        promptHistory,
+        promptHistoryThreadId: threadKey,
         suggestions: composerAutocomplete.suggestions,
         autocompleteStatus: composerAutocomplete.status,
-        maxAutocompleteRows: 5,
         autocompleteStyle: surfaces.popoverSurface,
         autocompleteHighlightStyle: surfaces.popoverSelected,
         onCursorChange: (cursor) => {
@@ -963,11 +989,24 @@ export function createIntegratedRenderOptions(
       const controlOptions = {
         webComposer: true,
         deferPopover: true,
+        modelPickerOpen: popovers.modelPickerOpen,
+        onModelPickerOpenChange: (open: boolean) => {
+          popovers.modelPickerOpen = open;
+          if (open) popovers.permissionsMenuOpen = false;
+        },
+        permissionsMenuOpen: popovers.permissionsMenuOpen,
+        onPermissionsMenuOpenChange: (open: boolean) => {
+          popovers.permissionsMenuOpen = open;
+          if (open) popovers.modelPickerOpen = false;
+        },
         stashStore,
         stashThreadId: threadKey,
         onRestoreStash: restoreStash,
         onSend: () => {
-          if (state.composerDraft.trim().length > 0) submitComposerValue(state.composerDraft, null);
+          const hasAttachments = (state.composerAttachments?.length ?? 0) > 0;
+          if (state.composerDraft.trim().length > 0 || hasAttachments) {
+            submitComposerValue(state.composerDraft, null);
+          }
         },
       };
 
@@ -1022,6 +1061,10 @@ export function createIntegratedRenderOptions(
         renderRightPanel(frame, rect, state, actions, {
           id: "t3",
           highlighter,
+          renderMarkdownLines: (source, columns, panelFrame, activeHighlighter, markdownOptions) =>
+            (markdownFor(panelFrame, activeHighlighter ?? highlighter) as {
+              lines(source: string, columns: number, options?: RenderMarkdownLineOptions): Line[];
+            }).lines(source, columns, markdownOptions),
           ...(configuredRightPanelStore === undefined ? {} : { rightPanelStore: configuredRightPanelStore }),
           ...(config.readFile === undefined ? {} : { readFile: config.readFile }),
           onOpenFile: (path, line) =>
@@ -1107,6 +1150,7 @@ export function createIntegratedRenderOptions(
             onSelectTab: (tabId) => terminal.selectTab(tabId),
             onClear: (tabId) => terminal.clearTab(tabId),
             onToggleDrawer: () => actions.toggleTerminalDrawer?.(),
+            onSetHeight: (rows) => actions.setTerminalDrawerHeight?.(rows),
           },
         },
         (drawer) => {
@@ -1115,7 +1159,14 @@ export function createIntegratedRenderOptions(
       );
     },
     renderWorkspaceView: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
-      renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame));
+      renderWorkspaceView(
+        frame,
+        rect,
+        state,
+        actions,
+        createT3Styles(frame),
+        config.onOpenExternalUrl === undefined ? undefined : { onOpenExternalUrl: config.onOpenExternalUrl },
+      );
     },
     renderFloatingPopover: (frame: Frame) => renderPendingComposerPopover(frame),
     renderOverlays: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => {
@@ -1163,14 +1214,17 @@ export function createIntegratedRenderOptions(
               ? {}
               : { snoozePresets: state.serverConfig.settings.snoozePresets }),
           },
+          ...(state.clientSettings?.timestampFormat === undefined
+            ? {}
+            : { timestampFormat: state.clientSettings.timestampFormat }),
           styles,
           onSnooze: (threadId, untilIso) => {
             actions.snoozeThread?.(threadId, untilIso);
             actions.setModal({ kind: "none" });
           },
-          onUnsnooze: (threadId) => {
-            actions.unsnoozeThread?.(threadId);
+          onEditSnoozeOptions: () => {
             actions.setModal({ kind: "none" });
+            actions.openSettingsCategory?.("threads");
           },
         },
         (api) => {
@@ -1599,10 +1653,12 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
 
   let terminalController: LiveTerminalController = createOfflineTerminalController();
   let olderSettledShelf: OlderSettledShelfSnapshot | null = null;
+  const composerPopovers = { modelPickerOpen: false, permissionsMenuOpen: false };
   let renderOptions = createIntegratedRenderOptions({
     terminalController,
     onOpenExternalUrl: openExternalUrl,
     tuiThemePolarity: readPersistedTuiThemePolarity(),
+    composerPopovers,
   });
 
   const installThemePolarityAction = (store: TuiStore) => {
@@ -1611,6 +1667,16 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       saveTuiThemePolarity(polarity);
       upstream?.(polarity);
       renderOptions = { ...renderOptions, tuiThemePolarity: polarity };
+      scheduleRedraw?.();
+    };
+    store.actions.openModelPicker = () => {
+      composerPopovers.modelPickerOpen = !composerPopovers.modelPickerOpen;
+      if (composerPopovers.modelPickerOpen) composerPopovers.permissionsMenuOpen = false;
+      scheduleRedraw?.();
+    };
+    store.actions.openPermissionsMenu = () => {
+      composerPopovers.permissionsMenuOpen = !composerPopovers.permissionsMenuOpen;
+      if (composerPopovers.permissionsMenuOpen) composerPopovers.modelPickerOpen = false;
       scheduleRedraw?.();
     };
   };
@@ -1695,6 +1761,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         terminalController,
         olderSettledShelf,
         onOpenExternalUrl: openExternalUrl,
+        composerPopovers,
         registry: liveStore.registry,
         threadSearch:
           liveStore.liveServices?.orchestration?.threadSearch === undefined

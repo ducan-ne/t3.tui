@@ -105,26 +105,29 @@ describe("grouped searchable model picker parity", () => {
     openPicker(app);
     expect(app.focused()).toBe("t3-composer-controls/picker");
     const screen = app.screen().join("\n");
-    expect(screen).toContain("Provider / Model");
-    expect(screen).toContain("Pinned");
+    // Web has no title row, and the picker opens on Favorites when any favorite is pickable.
+    expect(screen).not.toContain("Provider / Model");
+    expect(screen).not.toMatch(/\d+ \/ \d+ models/);
+    expect(screen).toContain("Favorites");
     expect(screen).toContain("Claude");
     expect(screen).toContain("Codex / OpenAI");
     expect(screen).toContain("Gemini");
     // Without Kitty graphics the icon slot is a monogram glyph; the label still starts after a clean gap.
     expect(screen).toMatch(/✓\S{0,2}\s+Sonnet 4/);
     expect(screen).toContain("200k reasoning");
-    expect(screen).toContain("unavailable");
+    expect(screen).toContain("Unavailable");
     const rowInsidePicker = app.screen()[5] ?? "";
     expect(rowInsidePicker.slice(1, 55)).not.toContain("xxx");
   });
 
-  test("live fuzzy search shows a match count and narrows across providers", () => {
+  test("live fuzzy search narrows across providers, hides the rail, and shows no match counter", () => {
     const harness = controlsHarness();
     const app = controlsApp(harness);
     openPicker(app);
     app.type("gpt");
     const screen = app.screen().join("\n");
-    expect(screen).toContain("1 / 4 models");
+    expect(screen).not.toMatch(/\d+ \/ \d+ models/);
+    expect(screen).not.toContain("Providers");
     expect(screen).toContain("GPT-5.4");
     expect(screen).not.toContain("Opus 4");
   });

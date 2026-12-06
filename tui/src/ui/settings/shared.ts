@@ -39,6 +39,22 @@ export function serverSettingsFailure(actions: TuiAppActions): string | undefine
   return serverSettingsFailures.get(actions);
 }
 
+export const SERVER_SETTINGS_OFFLINE_NOTICE = "Reconnect to change server settings";
+
+/** Server-scoped settings are read-only until the environment is connected. */
+export function serverSettingsReadOnly(state: TuiAppState): boolean {
+  return state.connection.phase !== "connected";
+}
+
+/** Persisted failures from the client and server settings stores, ready for the settings status line. */
+export function settingsErrorLines(state: TuiAppState, actions: TuiAppActions): readonly string[] {
+  const lines: string[] = [];
+  if (state.clientSettingsError) lines.push(`Client settings update failed: ${state.clientSettingsError}`);
+  const serverFailure = state.serverSettingsError ?? serverSettingsFailure(actions);
+  if (serverFailure) lines.push(`Server settings update failed: ${serverFailure}`);
+  return lines;
+}
+
 export function settingsEnvironmentId(state: TuiAppState): string {
   return state.activeEnvironmentId ?? activeEnvironmentId(state) ?? "local";
 }

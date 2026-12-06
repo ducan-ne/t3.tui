@@ -19,11 +19,16 @@ import {
   type StyleInput,
 } from "tui";
 import {
+  composerSubmissionIntentForKey,
   detectComposerTrigger,
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
+  type ComposerSubmissionIntent,
   type ComposerTrigger,
 } from "./logic.ts";
+import { defaultShortcutPlatform, shortcutEventFromTuiKey } from "./keybindings.ts";
+import type { ComposerPromptHistory } from "./promptHistory.ts";
+import { T3Shared, type ClientSettings, type ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
 import { collectComposerPromptInlineTokens } from "./mentions.ts";
 import { ComposerUndoHistory, type ComposerEditCause } from "./undo.ts";
 import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
@@ -38,6 +43,14 @@ export interface T3ComposerAutocompleteSuggestion {
   readonly replacement?: string;
   readonly description?: string;
   readonly iconProvider?: ProviderIconIdentity;
+  /** A one-cell glyph drawn before the label (file / folder / pull-request state) when there is no provider icon. */
+  readonly icon?: string;
+  /** Semantic tone for `icon`. */
+  readonly iconTone?: "default" | "accent" | "success" | "warning" | "danger" | "muted";
+  /** Drawn muted before the rest of `label` when `label` starts with it, e.g. `/skill:`. */
+  readonly labelPrefix?: string;
+  /** Right-aligned muted source badge, e.g. `Repo` or `Personal`. */
+  readonly badge?: string;
 }
 
 export type T3ComposerAutocompleteInput = string | T3ComposerAutocompleteSuggestion;
@@ -66,10 +79,37 @@ export interface T3ComposerProps extends RootProps {
   /** Reasons include `typing`, `paste`, `deletion`, `autocomplete`, `undo`, `redo`, `imperative`. */
   onValueChange?: (value: string, details: ChangeDetails) => void;
   placeholder?: string;
-  /** Enter according to `submitShortcut`; `key` is null for programmatic submission. */
-  onSubmit?: (value: string, key: Key | null) => void;
-  /** `"enter"` submits on Enter (Shift+Enter newline); `"mod+enter"` submits on Ctrl+Enter. */
+  /**
+   * Fires for a send chord resolved by `composerSubmissionIntentForKey`; `key` and `intent` are null for
+   * programmatic submission.
+   */
+  onSubmit?: (value: string, key: Key | null, intent?: ComposerSubmissionIntent | null) => void;
+  /** The client `sendShortcut` setting. `"enter"` (default) sends on Enter; the `mod-enter` forms need Ctrl/Cmd+Enter. */
+  sendShortcut?: ClientSettings["sendShortcut"];
+  /**
+   * Transitional alias for hosts (`app.ts`) that still pass the pre-Wave-10 value; `"mod+enter"` means
+   * `sendShortcut: "mod-enter"`. Remove once every host passes `sendShortcut`.
+   */
   submitShortcut?: "enter" | "mod+enter";
+  /** Keybindings consulted for the send chord (`composer.sendAlternate` etc.); defaults to T3's defaults. */
+  keybindings?: ResolvedKeybindingsConfig;
+  /** True on a draft thread route: Mod+Enter sends in the background. */
+  isDraftThread?: boolean;
+  /** True while a turn runs: Mod+Enter becomes the alternate (queue/steer) send. */
+  isRunning?: boolean;
+  /** Shortcut platform override (tests); defaults to the host platform. */
+  platform?: string;
+  /** Prompt history recalled with ArrowUp/ArrowDown from the first/last visual line of an empty or recalled draft. */
+  promptHistory?: ComposerPromptHistory;
+  promptHistoryThreadId?: string;
+  /** Ghost next-prompt suggestion shown on an empty draft with a `⇥ Tab` hint; Tab accepts, Esc dismisses. */
+  promptSuggestion?: string | null;
+  onPromptSuggestionDismiss?: () => void;
+  /**
+   * The rectangle of the box that frames the field (the composer card). The popup's bottom border is
+   * pinned one row above the top of this rectangle so it never overlaps the card border. Defaults to the field.
+   */
+  autocompleteAnchorRect?: Rect;
   /** Suggestions shown while an `@`, `/`, `$`, or `#` trigger is active. */
   suggestions?: readonly T3ComposerAutocompleteInput[];
   /** Alias for `suggestions`, explicit at call sites that also use composer suggestions elsewhere. */
@@ -125,6 +165,8 @@ const DEFAULT_MODEL_STYLE: StyleInput = { fg: "#56b6c2" };
 const DEFAULT_CITATION_STYLE: StyleInput = { fg: "#61afef", italic: true };
 const DEFAULT_CONTEXT_REFERENCE_STYLE: StyleInput = { fg: "#4ec9b0" };
 const DEFAULT_SELECTION_STYLE: StyleInput = { inverse: true };
+/** Visible suggestion rows before the popup scrolls (T3 Code web shows about nine). */
+export const DEFAULT_MAX_AUTOCOMPLETE_ROWS = 9;
 const DEFAULT_AUTOCOMPLETE_STYLE: StyleInput = { fg: "default" };
 const DEFAULT_AUTOCOMPLETE_HIGHLIGHT_STYLE: StyleInput = { bold: true };
 
@@ -372,6 +414,9 @@ const T3Composer = definePrimitive({
       popupRect: null as Rect | null,
       /** True when the last draw found no room for the popup: an invisible popup must never take keys. */
       popupHidden: false,
+      tabGeneration: -1,
+      tabWasFocused: false,
+      tabHeld: false,
     };
   },
   api: (context, state) => {
@@ -535,13 +580,33 @@ const T3Composer = definePrimitive({
       return true;
     }
 
+    /** ArrowUp/ArrowDown past the first/last visual row walks prompt history while the draft is empty or recalled. */
+    function navigateHistory(key: Key): boolean {
+      const props = context.props();
+      const history = props.promptHistory;
+      const threadId = props.promptHistoryThreadId;
+      if (!history || threadId === undefined || key.shift) return false;
+      const value = currentValue();
+      const recalled = history.position(threadId)?.recalled;
+      const next =
+        key.name === "up"
+          ? value === "" || recalled === value
+            ? history.navigateUp(threadId, value)
+            : null
+          : recalled === value
+            ? history.navigateDown(threadId, { currentDraft: value })
+            : null;
+      if (next === null) return false;
+      return commit(next, next.length, null, "history", key, "rewrite");
+    }
+
     function vertical(key: Key): boolean {
       const value = currentValue();
       const cursor = clampIndex(value, state.cursor);
       const rows = layout(value, state.columns);
       const at = rowOf(rows, cursor);
       const target = key.name === "up" ? at - 1 : at + 1;
-      if (target < 0 || target >= rows.length) return false;
+      if (target < 0 || target >= rows.length) return navigateHistory(key);
       if (state.goal < 0) state.goal = widthOf(value.slice(rows[at]?.start ?? 0, cursor));
       const next = indexAt(value, rows[target] ?? { start: 0, end: 0 }, state.goal);
       const extend = key.shift;
@@ -577,8 +642,65 @@ const T3Composer = definePrimitive({
       latestFrameCopy = copy;
     }
 
+    function submissionIntent(key: Key, prompt: string): ComposerSubmissionIntent | null {
+      const props = context.props();
+      const platform = props.platform ?? defaultShortcutPlatform();
+      return composerSubmissionIntentForKey({
+        event: shortcutEventFromTuiKey(key, { platform, treatCtrlAsModOnMac: true }),
+        keybindings: props.keybindings ?? T3Shared.Keybindings.DEFAULT_RESOLVED_KEYBINDINGS,
+        context: {},
+        platform,
+        isSoftwareKeyboardOpen: false,
+        isDraftThread: props.isDraftThread === true,
+        isRunning: props.isRunning === true,
+        sendShortcut: props.sendShortcut ?? (props.submitShortcut === "mod+enter" ? "mod-enter" : "enter"),
+        prompt,
+      });
+    }
+
+    /**
+     * The app routes Tab to focus traversal before any field sees it, so a Tab that should accept the open
+     * popup row or the ghost suggestion is visible only as Tab becoming held while the field had focus. Detect
+     * that on the next draw, put the focus back where traversal moved it from, and accept (a row-less status
+     * popup just swallows the Tab).
+     */
+    function observeTabTraversal(frame: Frame, focusId: string, focused: boolean): void {
+      if (state.tabGeneration === frame.generation) return;
+      state.tabGeneration = frame.generation;
+      const wasFocused = state.tabWasFocused;
+      const wasHeld = state.tabHeld;
+      state.tabWasFocused = focused;
+      state.tabHeld = frame.held("tab");
+      if (!wasFocused || wasHeld || !state.tabHeld) return;
+      const active = autocompleteState();
+      const popup = active.open && !state.popupHidden;
+      const ghost = (context.props().promptSuggestion ?? "") !== "" && currentValue() === "";
+      if (!popup && !ghost) return;
+      frame.focused = focusId;
+      state.tabWasFocused = true;
+      if (popup && active.items.length > 0) acceptAutocomplete(null);
+      else if (!popup) acceptPromptSuggestion(null);
+      context.redraw();
+    }
+
+    function acceptPromptSuggestion(key: Key | null): boolean {
+      const suggestion = context.props().promptSuggestion;
+      if (!suggestion || currentValue() !== "") return false;
+      return commit(suggestion, suggestion.length, null, "suggestion", key, "autocomplete");
+    }
+
     function edit(key: Key): boolean {
       if (key.event === "release") return false;
+      // Alt+1..5 switch workspace views globally: the field never swallows them as text.
+      if (key.alt && !key.ctrl && key.name === "char" && /^[1-5]$/.test(key.text)) return false;
+      const ghost = context.props().promptSuggestion;
+      if (ghost && currentValue() === "" && !key.ctrl && !key.alt) {
+        if (key.name === "escape") {
+          context.props().onPromptSuggestionDismiss?.();
+          context.redraw();
+          return true;
+        }
+      }
       const active = autocompleteState();
       if (active.open && !state.popupHidden) {
         if (key.name === "escape") {
@@ -588,10 +710,8 @@ const T3Composer = definePrimitive({
         }
         const plainEnter =
           key.name === "enter" && !key.shift && !key.alt && !key.ctrl && key.alone;
-        if (active.items.length === 0) {
-          // Status row ("Loading…", "No matching command."): Tab is a no-op, while plain Enter falls through to submit (matching web).
-          if (key.name === "tab" && !key.shift) return true;
-        } else {
+        // A status row ("Loading…", "No matching command.") has no items: plain Enter falls through to submit (matching web).
+        if (active.items.length > 0) {
           if (key.name === "up" || key.name === "down") {
             const count = active.items.length;
             state.autocompleteIndex =
@@ -599,13 +719,8 @@ const T3Composer = definePrimitive({
             context.redraw();
             return true;
           }
-          if (
-            (key.name === "tab" && !key.shift) ||
-            (key.name === "right" && !key.shift && !key.alt && !key.ctrl) ||
-            plainEnter
-          ) {
-            return acceptAutocomplete(key);
-          }
+          // ArrowRight keeps moving the caret: only plain Enter (and Tab, see `observeTabTraversal`) accepts a suggestion.
+          if (plainEnter) return acceptAutocomplete(key);
         }
       }
 
@@ -628,15 +743,12 @@ const T3Composer = definePrimitive({
       const value = currentValue();
       const cursor = clampIndex(value, state.cursor);
       const submit = context.props().onSubmit;
-      const shortcut = context.props().submitShortcut ?? "enter";
-      const plain = !key.ctrl && !key.alt && !key.shift;
-      const submits =
-        shortcut === "mod+enter"
-          ? key.name === "enter" && key.ctrl && !key.alt && !key.shift && key.alone
-          : key.name === "enter" && plain && key.alone;
-      if (submits && submit) {
-        submit(value, key);
-        return true;
+      if (key.name === "enter" && key.alone && submit) {
+        const intent = submissionIntent(key, value);
+        if (intent !== null) {
+          submit(value, key, intent);
+          return true;
+        }
       }
 
       if (key.name === "paste") {
@@ -645,6 +757,8 @@ const T3Composer = definePrimitive({
       }
 
       if (key.name === "enter" || key.name === "newline") {
+        // Mod+Enter is a send chord (resolved above), never a newline.
+        if (key.name === "enter" && key.ctrl && !key.alt && !key.shift) return false;
         return replaceSelectionOrInsert("\n", "typing", key, "newline");
       }
 
@@ -672,8 +786,10 @@ const T3Composer = definePrimitive({
       const found = value.indexOf("\n", cursor);
       const lineEnd = found < 0 ? value.length : found;
       if (ctrlLetter("u")) {
+        // Clears the line: the text before the caret, or the whole line when the caret already sits at its start.
         if (selection) return deleteRange(selection.start, selection.end, key, "delete");
         if (cursor > lineStart) return deleteRange(lineStart, cursor, key, "delete");
+        if (cursor < lineEnd) return deleteRange(lineStart, lineEnd, key, "delete");
         return cursor > 0 ? deleteRange(cursor - 1, cursor, key, "delete") : false;
       }
       if (ctrlLetter("k")) {
@@ -751,6 +867,7 @@ const T3Composer = definePrimitive({
         state.history.restore(serialized);
       },
       bindFrameCopy,
+      observeTabTraversal,
     };
   },
   agent: (root) => ({
@@ -861,12 +978,47 @@ const T3Composer = definePrimitive({
             { polarity, surfaceBg: highlighted ? selectedBg : bg },
           );
           cursorX = layout.textX;
+        } else if (suggestion.icon) {
+          const tone = suggestion.iconTone ?? "default";
+          const toneStyle =
+            tone === "accent" ? palette.accent
+            : tone === "success" ? palette.success
+            : tone === "warning" ? palette.warning
+            : tone === "danger" ? palette.danger
+            : tone === "muted" ? palette.muted
+            : palette.text;
+          drawText(item.frame, cursorX, item.rect.y, suggestion.icon, toneStyle, item.rect);
+          cursorX += Math.max(1, widthOf(suggestion.icon)) + 1;
         } else {
           cursorX += 1;
         }
-        const width = Math.max(0, item.rect.x + item.rect.columns - cursorX);
-        const label = truncate(labelOf(suggestion), width);
-        drawText(item.frame, cursorX, item.rect.y, label, highlighted ? palette.bold : palette.text, item.rect);
+        const badge = suggestion.badge ?? "";
+        const badgeColumns = badge && item.rect.columns > 24 ? widthOf(badge) + 1 : 0;
+        const rightEdge = item.rect.x + item.rect.columns - 1;
+        if (badgeColumns > 0) {
+          drawText(item.frame, rightEdge - badgeColumns + 1, item.rect.y, badge, palette.muted, item.rect);
+        }
+        const width = Math.max(0, item.rect.x + item.rect.columns - cursorX - badgeColumns - (badgeColumns > 0 ? 1 : 0));
+        const fullLabel = labelOf(suggestion);
+        const prefix =
+          suggestion.labelPrefix !== undefined && suggestion.labelPrefix.length > 0 && fullLabel.startsWith(suggestion.labelPrefix)
+            ? suggestion.labelPrefix
+            : "";
+        const label = truncate(fullLabel, width);
+        const mutedPrefix = truncate(prefix, widthOf(label));
+        if (mutedPrefix.length > 0) {
+          drawText(item.frame, cursorX, item.rect.y, mutedPrefix, palette.muted, item.rect);
+          drawText(
+            item.frame,
+            cursorX + widthOf(mutedPrefix),
+            item.rect.y,
+            label.slice(mutedPrefix.length),
+            highlighted ? palette.bold : palette.text,
+            item.rect,
+          );
+        } else {
+          drawText(item.frame, cursorX, item.rect.y, label, highlighted ? palette.bold : palette.text, item.rect);
+        }
         const used = widthOf(label);
         const description = suggestion.description ?? "";
         if (description && used + 2 < width) {
@@ -882,20 +1034,24 @@ const T3Composer = definePrimitive({
       },
     });
 
-    function autocompleteLayout(frame: Frame, fieldRect: Rect, count: number, maxRows: number, wantColumns = 0) {
+    /**
+     * Places the popup against `anchor` (the composer card, or the field itself): its bottom border sits on
+     * `anchor.y - 1` when opening upward, so it never touches the card's top border.
+     */
+    function autocompleteLayout(frame: Frame, anchor: Rect, count: number, maxRows: number, wantColumns = 0) {
       const frameRect = frame.rect;
       if (count <= 0 || maxRows <= 0) return null;
       const widthGuess = Math.max(42, wantColumns);
-      const columns = Math.max(18, Math.min(widthGuess, frameRect.columns - 2, Math.max(18, fieldRect.columns + 10)));
-      const x = Math.max(frameRect.x, Math.min(fieldRect.x, frameRect.x + frameRect.columns - columns));
+      const columns = Math.max(18, Math.min(widthGuess, frameRect.columns - 2, Math.max(18, anchor.columns + 10)));
+      const x = Math.max(frameRect.x, Math.min(anchor.x, frameRect.x + frameRect.columns - columns));
       const borderRows = 2;
-      const aboveRoom = Math.max(0, fieldRect.y - frameRect.y - borderRows);
-      const belowRoom = Math.max(0, frameRect.y + frameRect.rows - (fieldRect.y + fieldRect.rows) - borderRows);
+      const aboveRoom = Math.max(0, anchor.y - frameRect.y - borderRows);
+      const belowRoom = Math.max(0, frameRect.y + frameRect.rows - (anchor.y + anchor.rows) - borderRows);
       const desired = Math.min(count, maxRows);
       const useAbove = aboveRoom >= Math.min(3, desired) || aboveRoom >= belowRoom;
       const rows = Math.max(0, Math.min(desired, useAbove ? aboveRoom : belowRoom));
       if (rows <= 0) return null;
-      const y = useAbove ? fieldRect.y - rows - borderRows : fieldRect.y + fieldRect.rows;
+      const y = useAbove ? anchor.y - rows - borderRows : anchor.y + anchor.rows;
       return { x, y, columns, rows: rows + borderRows, itemRows: rows };
     }
 
@@ -918,6 +1074,7 @@ const T3Composer = definePrimitive({
       },
       draw: (field) => {
         field.api.bindFrameCopy(field.frame.copy);
+        field.api.observeTabTraversal(field.frame, `${field.core.id}/field`, field.focused);
         const { x, y, columns } = field.rect;
         const value = field.state.value.get();
         const cursor = clampIndex(value, field.state.cursor);
@@ -934,7 +1091,18 @@ const T3Composer = definePrimitive({
         const surface = surfaceBg === undefined ? null : createSurfacePalette(field.frame, surfaceBg, resolveTerminalPolarity());
         if (surface) paint(field.frame, field.rect, surface.base);
         const textStyle = surface?.text ?? field.style;
-        if (!value && placeholder) {
+        const ghost = field.props.promptSuggestion ?? "";
+        if (!value && ghost) {
+          // Web shows the suggestion as the placeholder with a `⇥ Tab` hint; Tab accepts, Esc dismisses.
+          const hint = "⇥ Tab";
+          const room = Math.max(0, columns - widthOf(hint) - 2);
+          const shown = truncate(ghost, room);
+          drawText(field.frame, x, y, shown, surface?.muted ?? field.frame.theme.muted, field.rect);
+          const hintX = x + widthOf(shown) + 2;
+          if (hintX + widthOf(hint) <= x + columns) {
+            drawText(field.frame, hintX, y, hint, surface?.accent ?? field.frame.theme.muted, field.rect);
+          }
+        } else if (!value && placeholder) {
           drawText(field.frame, x, y, placeholder, surface?.muted ?? field.frame.theme.muted, field.rect);
         }
 
@@ -1008,9 +1176,9 @@ const T3Composer = definePrimitive({
         if (!field.focused || !autocomplete.open) return;
         const popup = autocompleteLayout(
           field.frame,
-          field.rect,
+          field.props.autocompleteAnchorRect ?? field.rect,
           Math.max(1, autocomplete.items.length),
-          Math.max(1, field.props.maxAutocompleteRows ?? 5),
+          Math.max(1, field.props.maxAutocompleteRows ?? DEFAULT_MAX_AUTOCOMPLETE_ROWS),
           autocomplete.items.length === 0 ? widthOf(autocomplete.status ?? "") + 4 : 0,
         );
         if (!popup) {

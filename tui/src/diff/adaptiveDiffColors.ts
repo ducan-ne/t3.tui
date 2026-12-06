@@ -4,6 +4,7 @@ import { T3Shared } from "../t3-bridge/index.ts";
 
 export type AdaptiveDiffColorMode = "light" | "dark" | "ansi-adaptive";
 export type AdaptiveDiffColorModeInput = AdaptiveDiffColorMode | "system";
+export type DiffColorScheme = "red-green" | "blue-orange";
 export type AdaptiveDiffFileBadge = "M" | "A" | "D" | "R";
 export type AdaptiveDiffCheckpointStatus = "ready" | "missing" | "error" | "stale";
 
@@ -16,6 +17,8 @@ export interface AdaptiveDiffPalette {
   readonly accent: Color;
   readonly selectedForeground: Color;
   readonly selectedBackground?: Color;
+  readonly headerBackground?: Color;
+  readonly hunkBackground?: Color;
   readonly addition: Color;
   readonly deletion: Color;
   readonly hunk: Color;
@@ -57,6 +60,10 @@ const ANSI_BLUE = 4;
 const ANSI_CYAN = 6;
 const LIGHT_ADDITION = "#1a7f37";
 const DARK_ADDITION = "#3fb950";
+const LIGHT_BLUE_ADDITION = "#0969da";
+const DARK_BLUE_ADDITION = "#58a6ff";
+const LIGHT_ORANGE_DELETION = "#bc4c00";
+const DARK_ORANGE_DELETION = "#f0883e";
 const LIGHT_RENAME = "#8250df";
 const DARK_RENAME = "#d2a8ff";
 
@@ -97,13 +104,17 @@ export function inferAdaptiveDiffColorMode(themeName: string | undefined): Adapt
   return "ansi-adaptive";
 }
 
-function themedPalette(mode: "light" | "dark"): AdaptiveDiffPalette {
+function themedPalette(mode: "light" | "dark", colorScheme: DiffColorScheme = "red-green"): AdaptiveDiffPalette {
   const colors =
     mode === "light"
       ? T3Shared.ThemePalettes.T3_CODE_LIGHT_THEME_COLORS
       : T3Shared.ThemePalettes.T3_CODE_DARK_THEME_COLORS;
-  const addition = mode === "light" ? LIGHT_ADDITION : DARK_ADDITION;
-  const deletion = colors.errorForeground as `#${string}`;
+  const addition = colorScheme === "blue-orange"
+    ? (mode === "light" ? LIGHT_BLUE_ADDITION : DARK_BLUE_ADDITION)
+    : (mode === "light" ? LIGHT_ADDITION : DARK_ADDITION);
+  const deletion = (colorScheme === "blue-orange"
+    ? (mode === "light" ? LIGHT_ORANGE_DELETION : DARK_ORANGE_DELETION)
+    : colors.errorForeground) as `#${string}`;
   const renamed = mode === "light" ? LIGHT_RENAME : DARK_RENAME;
   const modified = (mode === "light" ? colors.warningForeground : colors.warning) as `#${string}`;
   const surface = colors.surface as `#${string}`;
@@ -118,13 +129,15 @@ function themedPalette(mode: "light" | "dark"): AdaptiveDiffPalette {
     accent: colors.accent as `#${string}`,
     selectedForeground: colors.text as `#${string}`,
     selectedBackground: mixHexColors(colors.accent as `#${string}`, surface, mode === "light" ? 0.14 : 0.3),
+    headerBackground: mixHexColors(colors.border as `#${string}`, surface, mode === "light" ? 0.25 : 0.35),
+    hunkBackground: mixHexColors(colors.accent as `#${string}`, surface, mode === "light" ? 0.12 : 0.18),
     addition,
     deletion,
     hunk: colors.accent as `#${string}`,
     additionBackground: mixHexColors(addition, surface, additionWeight),
-    deletionBackground: mixHexColors(deletion as `#${string}`, surface, additionWeight),
+    deletionBackground: mixHexColors(deletion, surface, additionWeight),
     additionEmphasisBackground: mixHexColors(addition, surface, emphasisWeight),
-    deletionEmphasisBackground: mixHexColors(deletion as `#${string}`, surface, emphasisWeight),
+    deletionEmphasisBackground: mixHexColors(deletion, surface, emphasisWeight),
     modified,
     added: addition,
     deleted: deletion,
@@ -136,7 +149,9 @@ function themedPalette(mode: "light" | "dark"): AdaptiveDiffPalette {
   };
 }
 
-function ansiPalette(): AdaptiveDiffPalette {
+function ansiPalette(colorScheme: DiffColorScheme = "red-green"): AdaptiveDiffPalette {
+  const addition = colorScheme === "blue-orange" ? ANSI_BLUE : ANSI_GREEN;
+  const deletion = colorScheme === "blue-orange" ? ANSI_YELLOW : ANSI_RED;
   return {
     mode: "ansi-adaptive",
     text: "default",
@@ -145,29 +160,33 @@ function ansiPalette(): AdaptiveDiffPalette {
     border: "default",
     accent: ANSI_BLUE,
     selectedForeground: "default",
-    addition: ANSI_GREEN,
-    deletion: ANSI_RED,
+    addition,
+    deletion,
     hunk: ANSI_CYAN,
     modified: ANSI_YELLOW,
-    added: ANSI_GREEN,
-    deleted: ANSI_RED,
+    added: addition,
+    deleted: deletion,
     renamed: ANSI_BLUE,
-    checkpointReady: ANSI_GREEN,
-    checkpointMissing: ANSI_RED,
-    checkpointError: ANSI_RED,
+    checkpointReady: addition,
+    checkpointMissing: deletion,
+    checkpointError: deletion,
     checkpointStale: ANSI_YELLOW,
   };
 }
 
 export function resolveAdaptiveDiffPalette(mode?: AdaptiveDiffColorModeInput): AdaptiveDiffPalette;
-export function resolveAdaptiveDiffPalette(options: { readonly mode?: AdaptiveDiffColorModeInput }): AdaptiveDiffPalette;
+export function resolveAdaptiveDiffPalette(options: {
+  readonly mode?: AdaptiveDiffColorModeInput;
+  readonly colorScheme?: DiffColorScheme;
+}): AdaptiveDiffPalette;
 export function resolveAdaptiveDiffPalette(
-  input: AdaptiveDiffColorModeInput | { readonly mode?: AdaptiveDiffColorModeInput } = "ansi-adaptive",
+  input: AdaptiveDiffColorModeInput | { readonly mode?: AdaptiveDiffColorModeInput; readonly colorScheme?: DiffColorScheme } = "ansi-adaptive",
 ): AdaptiveDiffPalette {
   const mode = typeof input === "string" ? input : input.mode ?? "ansi-adaptive";
-  if (mode === "system") return themedPalette(resolveTerminalPolarity("system"));
-  if (mode === "light" || mode === "dark") return themedPalette(mode);
-  return ansiPalette();
+  const colorScheme = typeof input === "string" ? "red-green" : input.colorScheme ?? "red-green";
+  if (mode === "system") return themedPalette(resolveTerminalPolarity("system"), colorScheme);
+  if (mode === "light" || mode === "dark") return themedPalette(mode, colorScheme);
+  return ansiPalette(colorScheme);
 }
 
 export function adaptiveDiffStyleInputs(

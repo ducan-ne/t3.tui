@@ -5,6 +5,9 @@ import {
   createPlainHighlighter,
   DiffView,
   parsePatch,
+  resolveAdaptiveDiffPalette,
+  type AdaptiveDiffColorModeInput,
+  type DiffColorScheme,
   type DiffLayoutMode,
   type DiffViewInputFile,
   type ParsedDiffFile,
@@ -39,7 +42,13 @@ function manyHunksFile(): ParsedDiffFile {
 
 function renderDiff(
   files: readonly DiffViewInputFile[],
-  options: { columns?: number; rows?: number; layout?: DiffLayoutMode } = {},
+  options: {
+    columns?: number;
+    rows?: number;
+    layout?: DiffLayoutMode;
+    colorMode?: AdaptiveDiffColorModeInput;
+    colorScheme?: DiffColorScheme;
+  } = {},
 ) {
   return createTestApp({
     columns: options.columns ?? 100,
@@ -51,6 +60,8 @@ function renderDiff(
         {
           files,
           defaultLayout: options.layout ?? "unified",
+          colorMode: options.colorMode ?? "dark",
+          colorScheme: options.colorScheme ?? "red-green",
           highlighter: createPlainHighlighter(),
         },
         (root) => DiffView.Viewport(root, frame.rect),
@@ -61,7 +72,8 @@ function renderDiff(
 
 describe("DiffView", () => {
   test("renders a unified diff with gutters, hunk headers, tinted rows, and intraline emphasis", () => {
-    const app = renderDiff([simpleFile()]);
+    const dark = resolveAdaptiveDiffPalette("dark");
+    const app = renderDiff([simpleFile()], { colorMode: "dark" });
     const screen = app.screen().join("\n");
     expect(screen).toContain("src/a.ts");
     expect(screen).toContain("+1 -1");
@@ -76,14 +88,15 @@ describe("DiffView", () => {
     expect(newPos).not.toBeNull();
     expect(oldPos!.y).toBe(3);
     expect(newPos!.y).toBe(4);
-    expect(app.cell(oldPos!.x, oldPos!.y).bg).toBe("#8e2f3c");
-    expect(app.cell(newPos!.x, newPos!.y).bg).toBe("#1f6f43");
-    expect(app.cell(oldPos!.x + 4, oldPos!.y).bg).toBe("#3a2026");
-    expect(app.cell(newPos!.x + 4, newPos!.y).bg).toBe("#123626");
+    expect(app.cell(oldPos!.x, oldPos!.y).bg).toBe(dark.deletionEmphasisBackground!);
+    expect(app.cell(newPos!.x, newPos!.y).bg).toBe(dark.additionEmphasisBackground!);
+    expect(app.cell(oldPos!.x + 4, oldPos!.y).bg).toBe(dark.deletionBackground!);
+    expect(app.cell(newPos!.x + 4, newPos!.y).bg).toBe(dark.additionBackground!);
   });
 
   test("renders split side-by-side rows on wide terminals", () => {
-    const app = renderDiff([simpleFile()], { columns: 120, layout: "split" });
+    const dark = resolveAdaptiveDiffPalette("dark");
+    const app = renderDiff([simpleFile()], { columns: 120, layout: "split", colorMode: "dark" });
     expect(app.screen()[0]).toContain("split");
     const oldPos = app.find("old value");
     const newPos = app.find("new value");
@@ -91,8 +104,19 @@ describe("DiffView", () => {
     expect(newPos).not.toBeNull();
     expect(oldPos!.y).toBe(newPos!.y);
     expect(newPos!.x).toBeGreaterThan(oldPos!.x + 40);
-    expect(app.cell(oldPos!.x, oldPos!.y).bg).toBe("#8e2f3c");
-    expect(app.cell(newPos!.x, newPos!.y).bg).toBe("#1f6f43");
+    expect(app.cell(oldPos!.x, oldPos!.y).bg).toBe(dark.deletionEmphasisBackground!);
+    expect(app.cell(newPos!.x, newPos!.y).bg).toBe(dark.additionEmphasisBackground!);
+  });
+
+  test("renders light theme and blue-orange color scheme using adaptive palette", () => {
+    const light = resolveAdaptiveDiffPalette({ mode: "light", colorScheme: "blue-orange" });
+    const app = renderDiff([simpleFile()], { colorMode: "light", colorScheme: "blue-orange" });
+    const oldPos = app.find("old value");
+    const newPos = app.find("new value");
+    expect(oldPos).not.toBeNull();
+    expect(newPos).not.toBeNull();
+    expect(app.cell(oldPos!.x, oldPos!.y).bg).toBe(light.deletionEmphasisBackground!);
+    expect(app.cell(newPos!.x, newPos!.y).bg).toBe(light.additionEmphasisBackground!);
   });
 
   test("falls back to unified layout when narrower than 100 columns and recovers after resize", () => {

@@ -62,11 +62,12 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 130, rows: 28 });
 
-    expect(screenText(app)).toContain("gpt-5.3 · medium ▾");
+    expect(screenText(app)).toContain("gpt-5.3 ▾");
+    expect(screenText(app)).not.toContain("medium");
     expect(screenText(app)).toContain("[↑ Send]");
     expect(screenText(app)).not.toContain("[effort:");
     expect(screenText(app)).not.toContain("[sandbox]");
-    clickText(app, "Ask anything...");
+    clickText(app, "Ask anything. @ files");
     app.type("remember this draft");
     app.press("enter");
     expect(harness.promptHistory.entries("thread-working").map((entry) => entry.prompt)).toContain("remember this draft");
@@ -114,7 +115,7 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 130, rows: 28 });
 
-    clickText(app, "Ask anything...");
+    clickText(app, "Ask anything. @ files");
     app.type("/prs");
     app.press("enter");
     expect(screenText(app)).toContain("Pull Requests");
@@ -139,14 +140,18 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 150, rows: 28 });
 
+    // Tabs carry icons and [×] close buttons: only the active tab keeps its full "Label (count)" text.
     expect(screenText(app)).toContain("Diff (2)");
+    expect(screenText(app)).toContain("File…");
+    expect(screenText(app)).toContain("Turn…");
+    expect(screenText(app)).toMatch(/Diff \(2\)×/);
+    clickText(app, "File…");
     expect(screenText(app)).toContain("Files (2)");
-    expect(screenText(app)).toContain("Turns (0)");
-    clickText(app, "Files (2)");
     expect(screenText(app)).toContain("Changed (2)");
-    clickText(app, "Turns (0)");
+    clickText(app, "Turn…");
+    expect(screenText(app)).toContain("Turns (0)");
     expect(screenText(app)).toContain("No checkpoints");
-    clickText(app, "Diff (2)");
+    clickText(app, "Diff…");
     clickDiffViewport(app);
     app.press("]");
     expect(screenText(app)).toContain("[2/2] lib/answer.py");

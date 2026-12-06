@@ -47,15 +47,40 @@ export function createTerminalFocusCoordinator(): TerminalFocusCoordinator {
   };
 }
 
+/** Drawer actions plus the optional height hook wired to `TuiAppActions.setTerminalDrawerHeight`. */
+export type TerminalDrawerHostActions = TerminalDrawerActions & {
+  onSetHeight?(rows: number): void;
+};
+
 export interface TerminalDrawerProps extends RootProps {
   readonly state: TerminalDrawerState;
-  readonly actions: TerminalDrawerActions;
+  readonly actions: TerminalDrawerHostActions;
 }
 
+/** Row count requested by `[⤢]`; the host clamps it to the available screen. */
+export const TERMINAL_DRAWER_MAXIMIZED_ROWS = 60;
+const TERMINAL_DRAWER_MIN_ROWS = 6;
+const TERMINAL_DRAWER_HEIGHT_STEP = 2;
+const LATEST_BADGE = "[↑ scrolled · End for latest]";
+const EMPTY_MESSAGE = "No terminal sessions for this thread yet.";
+const NEW_TERMINAL_LABEL = "[New Terminal]";
+
 type Hit = {
+  readonly y: number;
   readonly x0: number;
   readonly x1: number;
-  readonly action: "new" | "close" | "clear" | "select" | "restart" | "drawer-close";
+  readonly action:
+    | "new"
+    | "close"
+    | "clear"
+    | "select"
+    | "restart"
+    | "drawer-close"
+    | "height-down"
+    | "height-up"
+    | "maximize"
+    | "latest"
+    | "resize-border";
   readonly tabId?: string;
 };
 
@@ -63,6 +88,8 @@ type DrawerState = {
   rowsVisible: number;
   columns: number;
   hits: Hit[];
+  dragging: boolean;
+  restoreHeight: number | null;
   scrollOffsets: Map<string, number>;
   resizeByTab: Map<string, string>;
   focusCoordinator: TerminalFocusCoordinator;
@@ -103,6 +130,8 @@ export const TerminalDrawer = definePrimitive({
     rowsVisible: 0,
     columns: 0,
     hits: [],
+    dragging: false,
+    restoreHeight: null,
     scrollOffsets: new Map(),
     resizeByTab: new Map(),
     focusCoordinator: createTerminalFocusCoordinator(),
@@ -124,17 +153,27 @@ export const TerminalDrawer = definePrimitive({
       state.rowsVisible = rows;
       props().actions.onResize(current.id, columns, rows);
     }
+    function scrolledRows(tabId: string): number {
+      const found = props().state.tabs.find((candidate) => candidate.id === tabId);
+      return Math.max(found?.scrollOffset ?? 0, state.scrollOffsets.get(tabId) ?? 0);
+    }
     function scroll(tabId: string, delta: number): boolean {
       const current = props().state.tabs.find((candidate) => candidate.id === tabId);
       if (!current) return false;
-      const scrollable = current.emulator as unknown as { scrollViewport?: (delta: number) => void };
-      if (typeof scrollable.scrollViewport === "function") {
-        scrollable.scrollViewport(delta);
-        return true;
-      }
       const before = state.scrollOffsets.get(tabId) ?? 0;
-      state.scrollOffsets.set(tabId, Math.max(0, before + delta));
+      const limit = Math.max(0, current.emulator.snapshot().scrollbackLines);
+      state.scrollOffsets.set(tabId, Math.max(0, Math.min(limit, before + delta)));
+      const scrollable = current.emulator as unknown as { scrollViewport?: (delta: number) => void };
+      if (typeof scrollable.scrollViewport === "function") scrollable.scrollViewport(delta);
       return true;
+    }
+    function scrollToLatest(tabId: string): void {
+      const rows = scrolledRows(tabId);
+      if (rows > 0) scroll(tabId, -rows);
+      state.scrollOffsets.set(tabId, 0);
+    }
+    function setHeight(rows: number): void {
+      props().actions.onSetHeight?.(Math.max(TERMINAL_DRAWER_MIN_ROWS, Math.round(rows)));
     }
     function handleKey(key: Key, frame: Frame): boolean {
       void frame;
@@ -150,6 +189,10 @@ export const TerminalDrawer = definePrimitive({
         return true;
       }
       if (!current) return false;
+      if (key.name === "end" && !key.ctrl && !key.alt && !key.shift && scrolledRows(current.id) > 0) {
+        scrollToLatest(current.id);
+        return true;
+      }
       if (key.alt && !key.ctrl) {
         const number = digit(key);
         if (number !== null) {
@@ -160,14 +203,16 @@ export const TerminalDrawer = definePrimitive({
       }
       const sequence = encodeKeyToVt(key);
       if (sequence === null) return false;
-      if (sequence.length > 0) actions.onInput(current.id, sequence);
+      if (sequence.length > 0) {
+        scrollToLatest(current.id);
+        actions.onInput(current.id, sequence);
+      }
       return true;
     }
-    function hitAt(x: number, y: number, rect: Rect): Hit | undefined {
-      if (y !== rect.y) return undefined;
+    function hitAt(x: number, y: number): Hit | undefined {
       for (let index = state.hits.length - 1; index >= 0; index -= 1) {
         const hit = state.hits[index];
-        if (hit && x >= hit.x0 && x < hit.x1) return hit;
+        if (hit && y === hit.y && x >= hit.x0 && x < hit.x1) return hit;
       }
       return undefined;
     }
@@ -177,11 +222,38 @@ export const TerminalDrawer = definePrimitive({
       const current = tab();
       if (mouse.action === "scroll-up") return current ? scroll(current.id, 3) : false;
       if (mouse.action === "scroll-down") return current ? scroll(current.id, -3) : false;
+      if (mouse.action === "drag" && state.dragging) {
+        setHeight(rect.y + rect.rows - mouse.y);
+        return true;
+      }
+      if (mouse.action === "release" && state.dragging) {
+        state.dragging = false;
+        return true;
+      }
       if (mouse.action !== "press" || mouse.button !== "left") return false;
-      const hit = hitAt(mouse.x, mouse.y, rect);
+      const hit = hitAt(mouse.x, mouse.y);
       if (!hit) return false;
       const actions = props().actions;
-      if (hit.action === "new") actions.onCreateTab();
+      const height = Math.max(1, Math.min(rect.rows, props().state.heightRows));
+      if (hit.action === "resize-border") {
+        state.dragging = true;
+        state.restoreHeight = null;
+      } else if (hit.action === "height-down") {
+        state.restoreHeight = null;
+        setHeight(height - TERMINAL_DRAWER_HEIGHT_STEP);
+      } else if (hit.action === "height-up") {
+        state.restoreHeight = null;
+        setHeight(height + TERMINAL_DRAWER_HEIGHT_STEP);
+      } else if (hit.action === "maximize") {
+        if (state.restoreHeight !== null) {
+          setHeight(state.restoreHeight);
+          state.restoreHeight = null;
+        } else {
+          state.restoreHeight = height;
+          setHeight(TERMINAL_DRAWER_MAXIMIZED_ROWS);
+        }
+      } else if (hit.action === "latest" && current) scrollToLatest(current.id);
+      else if (hit.action === "new") actions.onCreateTab();
       else if (hit.action === "drawer-close") {
         state.focusCoordinator.restore(frame);
         actions.onToggleDrawer();
@@ -192,7 +264,7 @@ export const TerminalDrawer = definePrimitive({
       else if (hit.action === "select" && hit.tabId) actions.onSelectTab(hit.tabId);
       return true;
     }
-    return { resize, scroll, handleKey, mouse, tab };
+    return { resize, scroll, scrolledRows, handleKey, mouse, tab };
   },
   keys: (key, part) => part.api.handleKey(key, part.frame),
   slots: (slot, Root) => {
@@ -206,7 +278,10 @@ export const TerminalDrawer = definePrimitive({
         if (!props.state.open || rect.rows <= 0 || rect.columns <= 0) return;
         const height = Math.max(1, Math.min(rect.rows, props.state.heightRows));
         const drawerRect: Rect = { x: rect.x, y: rect.y, columns: rect.columns, rows: height };
-        const bodyRect: Rect = { x: rect.x, y: rect.y + 1, columns: rect.columns, rows: Math.max(0, height - 1) };
+        const t3Styles = createT3Styles(frame);
+        const hasBorder = height >= 3;
+        const headerY = drawerRect.y + (hasBorder ? 1 : 0);
+        const bodyRect: Rect = { x: rect.x, y: headerY + 1, columns: rect.columns, rows: Math.max(0, drawerRect.y + height - headerY - 1) };
         const current = viewport.api.tab();
         const errorMessage = current?.error ?? props.state.error ?? null;
         const bannerRows = errorMessage === null || errorMessage.length === 0 ? 0 : 1;
@@ -219,19 +294,44 @@ export const TerminalDrawer = definePrimitive({
         notifyResize(viewport, terminalRect.columns, terminalRect.rows);
         state.hits = [];
 
-        paint(frame, { x: drawerRect.x, y: drawerRect.y, columns: drawerRect.columns, rows: 1 }, {});
+        if (hasBorder) {
+          const focused = frame.focused.startsWith(viewport.core.id);
+          const borderStyle = focused ? t3Styles.paneBorderFocused : t3Styles.paneBorder;
+          const borderRect: Rect = { x: drawerRect.x, y: drawerRect.y, columns: drawerRect.columns, rows: 1 };
+          text(frame, drawerRect.x, drawerRect.y, "─".repeat(Math.max(0, drawerRect.columns)), borderStyle, borderRect);
+          state.hits.push({ action: "resize-border", y: drawerRect.y, x0: drawerRect.x, x1: drawerRect.x + drawerRect.columns });
+          if (props.actions.onSetHeight !== undefined) {
+            const maximized = state.restoreHeight !== null;
+            const controls = [
+              ["[-]", "height-down"],
+              ["[+]", "height-up"],
+              [maximized ? "[⤡]" : "[⤢]", "maximize"],
+            ] as const;
+            const controlsWidth = controls.reduce((total, [label]) => total + widthOf(label) + 1, 0);
+            let controlX = drawerRect.x + drawerRect.columns - controlsWidth - 1;
+            if (controlX > drawerRect.x + 2) {
+              for (const [label, action] of controls) {
+                text(frame, controlX, drawerRect.y, label, focused ? t3Styles.accent : t3Styles.muted, borderRect);
+                state.hits.push({ action, y: drawerRect.y, x0: controlX, x1: controlX + widthOf(label) });
+                controlX += widthOf(label) + 1;
+              }
+            }
+          }
+        }
+
+        paint(frame, { x: drawerRect.x, y: headerY, columns: drawerRect.columns, rows: 1 }, {});
         const closeLabel = "[×]";
         const closeWidth = widthOf(closeLabel);
         // The rightmost columns belong to [×]; tabs and buttons never paint into them.
         const contentRight = drawerRect.x + Math.max(0, drawerRect.columns - closeWidth);
         let x = drawerRect.x;
-        const t3Styles = createT3Styles(frame);
-        const put = (value: string, style: StyleInput | number, hit?: Omit<Hit, "x0" | "x1">) => {
+        const headerRect: Rect = { x: drawerRect.x, y: headerY, columns: drawerRect.columns, rows: 1 };
+        const put = (value: string, style: StyleInput | number, hit?: Omit<Hit, "x0" | "x1" | "y">) => {
           if (x >= contentRight) return;
           const clipped = truncate(value, contentRight - x);
-          text(frame, x, drawerRect.y, clipped, style, drawerRect);
+          text(frame, x, headerY, clipped, style, headerRect);
           const width = widthOf(clipped);
-          if (hit && width > 0) state.hits.push({ ...hit, x0: x, x1: x + width });
+          if (hit && width > 0) state.hits.push({ ...hit, y: headerY, x0: x, x1: x + width });
           x += width;
         };
         put("[+]", { bold: true }, { action: "new" });
@@ -265,15 +365,20 @@ export const TerminalDrawer = definePrimitive({
         const hint = ` ${backend}  Esc/Ctrl+J close `;
         const start = Math.max(x, closeX - widthOf(hint) - 1);
         if (start > x) {
-          text(frame, start, drawerRect.y, truncate(hint, Math.max(0, closeX - start - 1)), { dim: true }, drawerRect);
+          text(frame, start, headerY, truncate(hint, Math.max(0, closeX - start - 1)), { dim: true }, headerRect);
         }
         if (drawerRect.columns >= closeWidth) {
-          text(frame, closeX, drawerRect.y, closeLabel, { dim: true, bold: true }, drawerRect);
-          state.hits.push({ action: "drawer-close", x0: closeX, x1: closeX + closeWidth });
+          text(frame, closeX, headerY, closeLabel, { dim: true, bold: true }, headerRect);
+          state.hits.push({ action: "drawer-close", y: headerY, x0: closeX, x1: closeX + closeWidth });
         }
 
         if (!current) {
-          text(frame, bodyRect.x + 1, bodyRect.y, "(no terminal tabs)", { dim: true }, bodyRect);
+          if (bodyRect.rows > 0) text(frame, bodyRect.x + 1, bodyRect.y, truncate(EMPTY_MESSAGE, Math.max(1, bodyRect.columns - 2)), { dim: true }, bodyRect);
+          if (bodyRect.rows > 1 && bodyRect.columns > widthOf(NEW_TERMINAL_LABEL) + 1) {
+            const buttonY = bodyRect.y + 1;
+            text(frame, bodyRect.x + 1, buttonY, NEW_TERMINAL_LABEL, t3Styles.accent, bodyRect);
+            state.hits.push({ action: "new", y: buttonY, x0: bodyRect.x + 1, x1: bodyRect.x + 1 + widthOf(NEW_TERMINAL_LABEL) });
+          }
           return;
         }
         if (bannerRows > 0 && bodyRect.rows > 0) {
@@ -303,6 +408,12 @@ export const TerminalDrawer = definePrimitive({
         }
         if (snapshot.cursor.visible && snapshot.cursor.y < terminalRect.rows && snapshot.cursor.x < terminalRect.columns) {
           frame.cursor = { x: terminalRect.x + snapshot.cursor.x, y: terminalRect.y + snapshot.cursor.y };
+        }
+        if (viewport.api.scrolledRows(current.id) > 0 && terminalRect.columns > widthOf(LATEST_BADGE) + 1) {
+          const badgeX = terminalRect.x + terminalRect.columns - widthOf(LATEST_BADGE) - 1;
+          const badgeY = terminalRect.y + terminalRect.rows - 1;
+          text(frame, badgeX, badgeY, LATEST_BADGE, t3Styles.accent, terminalRect);
+          state.hits.push({ action: "latest", y: badgeY, x0: badgeX, x1: badgeX + widthOf(LATEST_BADGE) });
         }
       },
     });

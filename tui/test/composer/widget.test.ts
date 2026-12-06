@@ -128,7 +128,7 @@ describe("T3Composer primitive", () => {
     expect(host.app.copied()).toEqual(["ab"]);
   });
 
-  test("opens autocomplete for a path trigger, navigates, accepts with Right, and replaces the range", () => {
+  test("opens autocomplete for a path trigger, navigates, accepts with Tab (never Right), and replaces the range", () => {
     const host = composerTestApp({
       suggestions: [
         { value: "src/a.ts", replacement: "@src/a.ts " },
@@ -140,7 +140,10 @@ describe("T3Composer primitive", () => {
     expect(popupText).toContain("src/a.ts");
     expect(popupText).toContain("src/b.ts");
     host.app.press("down");
+    // ArrowRight moves the caret like in any text field; it must not accept.
     host.app.press("right");
+    expect(host.value).toBe("@s");
+    host.app.press("tab");
     expect(host.value).toBe("@src/b.ts ");
   });
 

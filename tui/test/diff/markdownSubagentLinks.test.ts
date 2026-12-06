@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStyles, defaultTheme, type Line } from "tui";
-import { createNativeHighlightedMarkdown } from "../../src/diff/markdownHighlight.ts";
+import {
+  createNativeHighlightedMarkdown,
+  markdownCodeActionLineTargets,
+  registerMarkdownShellRunner,
+} from "../../src/diff/markdownHighlight.ts";
+import { markdownCodeCopyLineTargets } from "../../src/diff/nativeMarkdown.ts";
 
 function lineText(lines: readonly Line[]): string[] {
   return lines.map((line) => line.map((span) => span.text).join(""));
@@ -127,5 +132,61 @@ describe("markdown subagent and thread links", () => {
       provider: "claude",
       status: "completed",
     });
+  });
+});
+
+describe("markdown code block actions", () => {
+  function render(source: string, columns = 70) {
+    const renderer = createNativeHighlightedMarkdown(createStyles(), defaultTheme);
+    return renderer.render(source, columns, { graphics: false, messageId: "code-actions" });
+  }
+
+  test("a shell block shows [Run] [Wrap] [copy] with hit columns that match the header text", () => {
+    const calls: string[] = [];
+    registerMarkdownShellRunner((command) => calls.push(command));
+    try {
+      const result = render("```bash\necho hi\n```");
+      const rows = lineText(result.lines);
+      const header = rows[0]!;
+      expect(header).toMatch(/\[Run\] \[Wrap\] \[copy\]/);
+      const [hit] = markdownCodeCopyLineTargets(result.lines[0]!);
+      expect(hit).toBeDefined();
+      expect(result.copyTargets).toHaveLength(1);
+      const buttons = markdownCodeActionLineTargets(hit!);
+      expect(buttons.map((button) => button.label)).toEqual(["[Run]", "[Wrap]"]);
+      for (const button of buttons) expect(header.slice(button.column, button.column + button.width)).toBe(button.label);
+      buttons[0]!.activate();
+      expect(calls).toEqual(["echo hi"]);
+    } finally {
+      registerMarkdownShellRunner(null);
+    }
+  });
+
+  test("[Wrap] toggles per block between wrapping and clipping long lines", () => {
+    registerMarkdownShellRunner(null);
+    const source = `\`\`\`text\n${"y".repeat(120)}\n\`\`\``;
+    const wrapped = lineText(render(source).lines);
+    expect(wrapped.filter((row) => row.includes("yyyy")).length).toBeGreaterThan(1);
+    expect(wrapped[0]).toContain("[Wrap]");
+    expect(wrapped[0]).not.toContain("[Run]");
+    const result = render(source);
+    const buttons = markdownCodeActionLineTargets(markdownCodeCopyLineTargets(result.lines[0]!)[0]!);
+    buttons[0]!.activate();
+    const clipped = lineText(render(source).lines);
+    expect(clipped[0]).toContain("[No wrap]");
+    expect(clipped.filter((row) => row.includes("yyyy")).length).toBe(1);
+    markdownCodeActionLineTargets(markdownCodeCopyLineTargets(render(source).lines[0]!)[0]!)[0]!.activate();
+    expect(lineText(render(source).lines)[0]).toContain("[Wrap]");
+  });
+
+  test("narrow blocks keep [copy] and drop the extra buttons", () => {
+    registerMarkdownShellRunner(() => {});
+    try {
+      const header = lineText(render("```sh\necho hi\n```", 22).lines)[0]!;
+      expect(header).toContain("[copy]");
+      expect(header).not.toContain("[Run]");
+    } finally {
+      registerMarkdownShellRunner(null);
+    }
   });
 });

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createTestApp, widthOf } from "tui";
 import { renderRightPanel, type RightPanelRenderOptions } from "../../src/diff/rightPanel.ts";
+import { createFileViewerState, drawFileViewer } from "../../src/diff/fileViewer.ts";
 import { createRightPanelStore, rightPanelThreadKeyFor } from "../../src/state/rightPanelStore.ts";
 import { createParityHarness, createParityState, screenText } from "../parity/harness.ts";
 import type { T3ThreadCheckpointSummary, TuiAppState } from "../../src/ui/types.ts";
@@ -417,6 +418,159 @@ describe("RightPanel full parity", () => {
     expect(screenText(app)).toContain("No right-panel tabs are open");
     app.type("m");
     expect(modalOpened).toBe(false);
+    store.dispose();
+  });
+
+  test("Wave 10: right-anchored sheet, closable built-in tabs, add menu shortcuts, diff scope & c comment, files refresh, binary guard, PR/Issue markdown & actions", () => {
+    const store = createRightPanelStore();
+    const inserted: string[] = [];
+    const refreshed: string[] = [];
+    const startedThreads: string[] = [];
+    let markdownCalls = 0;
+    const baseState = createParityState();
+    const state: TuiAppState = {
+      ...baseState,
+      activeProjectId: "project-a",
+      pullRequestEntries: [{
+        key: "project-a:acme/api:7",
+        projectId: "project-a",
+        repository: "acme/api",
+        number: 7,
+        title: "Fix diff",
+        state: "open",
+        author: "alice",
+        url: "https://example.test/pr/7",
+        raw: { body: "PR **markdown** body" },
+      }],
+      issueEntries: [{
+        key: "API-12",
+        displayKey: "API-12",
+        projectId: "project-a",
+        title: "Issue title",
+        state: "open",
+        url: "https://example.test/issues/12",
+        comments: [],
+        raw: { body: "Issue **markdown** body" },
+      }],
+      checkpoints: [{
+        turnId: "turn-1",
+        checkpointTurnCount: 1,
+        status: "ready",
+        files: [{ path: "src/example.ts", kind: "modified", additions: 3, deletions: 2 }],
+      } as unknown as T3ThreadCheckpointSummary],
+      clientSettings: {
+        ...baseState.clientSettings,
+        diffColorScheme: "blue-orange",
+        diffFilesCollapsed: true,
+      } as TuiAppState["clientSettings"],
+    };
+    const threadKey = rightPanelThreadKeyFor(state);
+    store.setMode(threadKey, "sheet");
+
+    const harness = createParityHarness(state);
+    const actions = {
+      ...harness.actions,
+      insertComposerText: (txt: string) => inserted.push(txt),
+      searchWorkspaceFiles: (q: string) => refreshed.push(q),
+      createThreadFromPr: (num: number, title: string) => startedThreads.push(`pr:${num}:${title}`),
+      createThreadFromIssue: (key: string, title: string) => startedThreads.push(`issue:${key}:${title}`),
+    };
+
+    const app = createTestApp({
+      columns: 160,
+      rows: 30,
+      mouse: true,
+      view: (frame) => {
+        renderRightPanel(
+          frame,
+          { x: 80, y: 0, columns: 80, rows: 30 },
+          harness.state,
+          actions,
+          {
+            rightPanelStore: store,
+            renderMarkdownLines: (src, _cols, f) => {
+              markdownCalls += 1;
+              return src.split("\n").map((line) => [{ text: `MD:${line}`, style: f.styles.style({}) }]);
+            },
+          },
+        );
+      },
+    });
+
+    // Right-anchored sheet: right edge reaches column 159, top border at y=1, left edge > 0 (not centered over left sidebar)
+    const sheetTopLeft = app.find("╭");
+    expect(sheetTopLeft).not.toBeNull();
+    expect(sheetTopLeft!.y).toBe(1);
+    expect(sheetTopLeft!.x).toBeGreaterThan(70);
+
+    store.setMode(threadKey, "inline");
+    app.frame.redraw();
+
+    // Initial diffFilesCollapsed=true shows collapsed file list and [expand-all]
+    expect(screenText(app)).toContain("[expand-all]");
+    expect(screenText(app)).toContain("[Unstaged]");
+    expect(screenText(app)).toContain("[Branch]");
+    expect(screenText(app)).toContain("[Turn 1]");
+
+    // Expand diff, focus body, and type 'c' to draft inline review comment citation
+    clickText(app, "[expand-all]");
+    app.frame.focused = "t3-right-panel/body";
+    app.type("c");
+    expect(inserted.some((txt) => txt.includes("In "))).toBe(true);
+
+    // Switch to Files tab and click [Refresh]
+    clickText(app, "Files (");
+    clickText(app, "[Refresh]");
+    expect(refreshed.length).toBe(1);
+
+    // Built-in tabs have × close buttons; closing Diff removes it
+    expect(store.surfaces(threadKey).some((s) => s.id === "diff")).toBe(true);
+    const tabRow = app.screen()[0] ?? "";
+    expect(tabRow).toContain("×");
+
+    // Open + Add Surface menu and verify shortcut hints [T], [F], [D], [P], [L], [S]
+    clickText(app, "[+]");
+    const menuScreen = screenText(app);
+    for (const hint of ["[D]", "[F]", "[L]", "[T]", "[P]", "[S]"]) {
+      expect(menuScreen).toContain(hint);
+    }
+    app.press("escape");
+
+    // Open PR & Issue surfaces and verify markdown rendering + [Start thread] / [Copy ref]
+    store.openPullRequest(threadKey, { key: "project-a:acme/api:7", number: 7, repository: "acme/api" });
+    app.frame.redraw();
+    expect(screenText(app)).toContain("[Copy ref]");
+    expect(screenText(app)).toContain("[Start thread]");
+    clickText(app, "[Start thread]");
+    expect(startedThreads.some((s) => s.startsWith("pr:7:"))).toBe(true);
+
+    store.openIssue(threadKey, { key: "API-12" });
+    app.frame.redraw();
+    expect(screenText(app)).toContain("[Start thread]");
+    expect(markdownCalls).toBeGreaterThan(0);
+
+    // Binary guard inside drawFileViewer never renders "1 "
+    const binApp = createTestApp({
+      columns: 40,
+      rows: 8,
+      view: (frame) => {
+        drawFileViewer(frame, frame.rect, {
+          content: { path: "img.png", text: "", binary: { sizeBytes: 42 } },
+          state: createFileViewerState(),
+          styles: {
+            background: frame.styles.style({}),
+            text: frame.styles.style({}),
+            muted: frame.styles.style({}),
+            subtle: frame.styles.style({}),
+            accent: frame.styles.style({}),
+            selected: frame.styles.style({}),
+          },
+        });
+      },
+    });
+    expect(screenText(binApp)).toContain("Binary file (42 bytes)");
+    expect(binApp.screen()[2]).not.toContain("1 ");
+
     store.dispose();
   });
 

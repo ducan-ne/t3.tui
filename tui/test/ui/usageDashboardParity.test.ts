@@ -73,9 +73,11 @@ describe("usage dashboard parity", () => {
     const harness = createHarness({ activeView: "usage", usageSummary: summary, usageModelFilter: "claude/sonnet" } as never);
     const app = createUiTestApp(harness, { columns: 110, rows: 34, renderOptions: { renderWorkspaceView: (frame, rect, state, actions) => renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame)) } });
     const screen = screenText(app);
-    for (const expected of ["[7d]", "[30d]", "[90d]", "[all]", "model: claude/sonnet", "[refresh rates]", "Total Cost", "Total Tokens", "Cache Hit %", "Active Window", "Daily cost & tokens", "Pooled rate limits", "Model", "Cache%", "Share", "sonnet", "gpt-5"]) {
+    for (const expected of ["[24h]", "[7d]", "[30d]", "[90d]", "model: claude/sonnet", "[refresh rates]", "Total Cost", "Total Tokens", "Cache Hit %", "Active Window", "Daily cost & tokens", "Pooled rate limits", "Model", "Cache%", "Share", "sonnet", "gpt-5"]) {
       expect(screen).toContain(expected);
     }
+    expect(screen).not.toContain("[all]");
+    expect(screen).not.toContain("Input tokens:");
     expect(screen.indexOf("sonnet")).toBeLessThan(screen.indexOf("gpt-5"));
   });
 });

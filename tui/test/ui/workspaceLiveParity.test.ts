@@ -227,9 +227,13 @@ describe("workspace live parity UI", () => {
     };
     const screen = screenText(app);
     expect(screen).toContain("Model filter: openai/gpt-5");
-    expect(screen).toContain("Input tokens: 2,600");
-    expect(screen).toContain("Output tokens: 800");
-    expect(screen).toContain("Cost: $2.5000");
+    // Web parity: KPI cards carry the totals; the legacy "Input tokens:" / "Cost:" lines are gone.
+    expect(screen).not.toContain("Input tokens:");
+    expect(screen).toContain("Total Cost");
+    expect(screen).toContain("$2.5000");
+    expect(screen).toContain("Total Tokens");
+    expect(screen).toContain("3.30K");
+    expect(screen).toContain("2.00K in · 700 out");
     expect(screen).toContain("openai/gpt-5");
     expect(screen).toContain("[refresh rates]");
     const refresh = app.find("[refresh rates]");

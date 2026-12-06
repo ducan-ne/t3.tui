@@ -11,6 +11,8 @@ import {
   T3Composer,
   type T3ComposerProps,
 } from "./T3Composer.ts";
+import { DEFAULT_MAX_AUTOCOMPLETE_ROWS } from "./widget.ts";
+import { DEFAULT_COMPOSER_PLACEHOLDER, projectPromptSuggestion } from "../state/composerProjection.ts";
 import {
   renderComposerControlsBar,
   type RenderComposerControlsBarOptions,
@@ -18,6 +20,36 @@ import {
 import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
 import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
 import type { TuiAppActions, TuiAppState } from "../ui/types.ts";
+
+/** The composer placeholder for the current state, mirroring web's `ChatComposer` precedence. */
+export function composerPlaceholder(state: TuiAppState): string {
+  const approval = state.pendingApproval;
+  if (approval) {
+    return approval.responseCapability === "feedback"
+      ? "Send feedback to decline this request"
+      : "Send a message to decline and redirect the agent";
+  }
+  const input = state.pendingUserInput;
+  if (input) {
+    const question = input.questions?.[0];
+    const options = question?.options ?? input.choices ?? [];
+    if (options.length === 0) return "Type your answer";
+    return (question?.allowCustomAnswer ?? input.allowCustomAnswer) === false
+      ? "Choose an option above"
+      : "Type your own answer, or leave this blank to use the selected option";
+  }
+  if (state.activeThreadId === null && state.activeDraft == null && state.activeProjectId === null) {
+    return "Choose a project above to start a thread";
+  }
+  const providers = state.serverConfig?.providers;
+  if (providers !== undefined && !providers.some((provider) => provider.enabled)) {
+    return "Enable a provider in Settings to send a message";
+  }
+  return DEFAULT_COMPOSER_PLACEHOLDER;
+}
+
+/** Suggestions the user dismissed with Esc, keyed by run id (or text); they stay hidden until a new one arrives. */
+const dismissedPromptSuggestions = new Set<string>();
 
 export interface T3ComposerCardLayout {
   readonly cardRect: Rect;
@@ -67,7 +99,10 @@ export interface T3ComposerCardOptions {
   readonly composerId?: string;
   readonly controlsId?: string;
   readonly value?: string;
+  /** Overrides the state-derived {@link composerPlaceholder}. */
   readonly placeholder?: string;
+  /** Overrides {@link DEFAULT_MAX_AUTOCOMPLETE_ROWS}. */
+  readonly maxAutocompleteRows?: number;
   readonly composerProps?: Partial<T3ComposerProps>;
   readonly controls?: RenderComposerControlsBarOptions;
   readonly renderFooter?: (frame: Frame, rect: Rect) => void;
@@ -106,25 +141,49 @@ export function renderT3ComposerCard(
   );
 
   const composerProps = options.composerProps ?? {};
+  const draft = options.value ?? options.state.composerDraft;
+  const suggestion = projectPromptSuggestion({ suggestion: options.state.promptSuggestion, draft });
+  const suggestionKey = suggestion === null ? null : (suggestion.runId ?? suggestion.text);
+  const running = options.state.composerRunning ?? options.state.canStopRun === true;
   T3Composer.Root(
     frame,
     {
       ...composerProps,
       id: options.composerId ?? composerProps.id ?? "t3-composer-card",
       label: composerProps.label ?? "Composer",
-      value: options.value ?? options.state.composerDraft,
-      placeholder: options.placeholder ?? composerProps.placeholder ?? "Ask anything...",
+      value: draft,
+      // The card owns the placeholder and the popup row cap so hosts cannot pin stale copy.
+      placeholder: options.placeholder ?? composerPlaceholder(options.state),
       surfaceBg: composerProps.surfaceBg ?? popoverBg,
       ...(options.controls?.deferPopover === undefined ? {} : { deferPopover: composerProps.deferPopover ?? options.controls.deferPopover }),
       autocompleteStyle: composerProps.autocompleteStyle ?? surfaces.popoverSurface,
       autocompleteHighlightStyle: composerProps.autocompleteHighlightStyle ?? surfaces.popoverSelected,
-      maxAutocompleteRows: composerProps.maxAutocompleteRows ?? 5,
+      maxAutocompleteRows: options.maxAutocompleteRows ?? DEFAULT_MAX_AUTOCOMPLETE_ROWS,
+      // The popup's bottom border sits one row above the card's top border, never on it.
+      autocompleteAnchorRect: composerProps.autocompleteAnchorRect ?? layout.cardRect,
+      ...(composerProps.sendShortcut === undefined && options.state.clientSettings?.sendShortcut !== undefined
+        ? { sendShortcut: options.state.clientSettings.sendShortcut }
+        : {}),
+      ...(composerProps.keybindings === undefined && options.state.resolvedKeybindings !== undefined
+        ? { keybindings: options.state.resolvedKeybindings }
+        : {}),
+      isRunning: composerProps.isRunning ?? running,
+      isDraftThread: composerProps.isDraftThread ?? (options.state.activeThreadId === null && options.state.activeDraft != null),
+      promptSuggestion:
+        composerProps.promptSuggestion ??
+        (suggestion?.visible === true && suggestionKey !== null && !dismissedPromptSuggestions.has(suggestionKey)
+          ? suggestion.text
+          : null),
+      onPromptSuggestionDismiss: () => {
+        if (suggestionKey !== null) dismissedPromptSuggestions.add(suggestionKey);
+        composerProps.onPromptSuggestionDismiss?.();
+      },
       onValueChange: (value, details) => {
         if (composerProps.onValueChange) composerProps.onValueChange(value, details);
         else options.actions.updateComposerDraft(value);
       },
-      onSubmit: (value, key) => {
-        if (composerProps.onSubmit) composerProps.onSubmit(value, key);
+      onSubmit: (value, key, intent) => {
+        if (composerProps.onSubmit) composerProps.onSubmit(value, key, intent);
         else options.actions.submitComposer(value);
       },
     },

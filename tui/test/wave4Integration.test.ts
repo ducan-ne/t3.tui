@@ -123,7 +123,7 @@ describe("Wave 4 integrated app shell", () => {
       } as never,
     }));
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    clickText(app, "Ask anything...");
+    clickText(app, "Ask anything. @ files");
     app.type("$rev");
     expect(screenText(app)).toContain("Review");
     app.press("escape");
@@ -146,12 +146,14 @@ describe("Wave 4 integrated app shell", () => {
     }));
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
     expect(screenText(app)).not.toContain("[effort:");
-    clickText(app, "GPT-5.3 · medium ▾");
+    clickText(app, "GPT-5.3 ▾");
     expect(screenText(app)).toContain("Providers");
     expect(screenText(app)).toContain("Search models...");
-    expect(screenText(app)).toContain("1 / 2 models");
+    expect(screenText(app)).toContain("Favorites");
+    expect(screenText(app)).not.toContain("Provider / Model");
     app.type("sonnet");
-    expect(screenText(app)).toContain("1 / 2 models");
+    expect(screenText(app)).toContain("Sonnet 4.5");
+    expect(screenText(app)).not.toContain("GPT-5.3  ");
     app.press("enter");
     expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
   });
@@ -160,7 +162,7 @@ describe("Wave 4 integrated app shell", () => {
     const harness = createParityHarness();
     installWave4Actions(harness);
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    clickText(app, "Ask anything...");
+    clickText(app, "Ask anything. @ files");
     app.press("ctrl+j");
     expect(harness.state.terminalDrawerVisible).toBe(true);
     expect(app.frame.focused).toContain("t3-terminal-drawer");
@@ -276,8 +278,8 @@ describe("Wave 4 integrated app shell", () => {
       rawThreadShells: initialRows,
     }));
     const app = mountParityApp(harness, { columns: 120, rows: 32, integrated: { olderSettledShelf: shelf } });
-    expect(screenText(app)).toContain("Settled (870)");
-    clickText(app, "Settled (870)");
+    expect(screenText(app)).toMatch(/Settled {2}870/);
+    clickText(app, "Settled  870");
     expect(expanded).toBe(true);
     expect(screenText(app)).toContain("Show 25 more");
     clickText(app, "Show 25 more");
@@ -292,7 +294,7 @@ describe("Wave 4 integrated app shell", () => {
     expect(lines.length).toBe(26);
     for (const line of lines) expect(widthOf(line)).toBeLessThanOrEqual(72);
     expect(screenText(app)).toContain("t3code");
-    expect(screenText(app)).toContain("Ask anything...");
+    expect(screenText(app)).toContain("Ask anything");
     expect(screenText(app)).toContain("[↑ Send]");
   });
 

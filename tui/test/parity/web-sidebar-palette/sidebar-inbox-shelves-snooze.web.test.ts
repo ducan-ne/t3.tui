@@ -622,26 +622,20 @@ describe("web sidebar project grouping", () => {
 describe("web sidebar snooze presets and custom input", () => {
   const now = new Date("2026-01-01T12:00:00.000Z");
 
-  test("shows upstream presets plus Custom, and Unsnooze only for an already snoozed thread", () => {
-    const activeItems = buildSnoozeMenuItems({
-      clientSettings: {},
-      now,
-      thread: { id: "t", title: "Active" },
-    });
-    expect(activeItems.at(-1)).toMatchObject({ kind: "custom", id: "custom" });
-    expect(activeItems.some((item) => item.kind === "unsnooze")).toBe(false);
-
-    const snoozedItems = buildSnoozeMenuItems({
-      clientSettings: {},
-      now,
-      thread: { id: "t", title: "Snoozed", snoozedUntil: "2026-01-02T12:00:00.000Z" },
-    });
-    expect(snoozedItems.at(-1)).toMatchObject({ kind: "unsnooze", id: "unsnooze" });
-    const presetIds = snoozedItems.filter((item) => item.kind === "preset").map((item) => item.id);
+  test("shows upstream presets plus Custom, with Wake kept out of the snooze menu", () => {
+    const items = buildSnoozeMenuItems({ clientSettings: {}, now, timestampFormat: "locale" });
+    expect(items.at(-1)).toMatchObject({ kind: "custom", id: "custom" });
+    // Waking a snoozed thread lives in the thread menu, never as an Unsnooze row here.
+    expect(items.filter((item) => item.kind === "custom")).toHaveLength(1);
+    expect(items.map((item) => item.id)).not.toContain("unsnooze");
+    const presetIds = items.filter((item) => item.kind === "preset").map((item) => item.id);
     for (const id of ["after:60", "after:180", "at:tomorrow:09:00", "at:monday:09:00", "indefinite"]) {
       expect(presetIds).toContain(id);
     }
-    expect(snoozedItems.every((item) => item.label.length > 0)).toBe(true);
+    expect(items.every((item) => item.label.length > 0)).toBe(true);
+
+    const twentyFourHour = buildSnoozeMenuItems({ clientSettings: {}, now, timestampFormat: "24-hour" });
+    expect(twentyFourHour.map((item) => item.id)).toEqual(items.map((item) => item.id));
   });
 
   test("parses date-only, date-time, and duration custom snooze input", () => {

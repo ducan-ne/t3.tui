@@ -73,6 +73,19 @@ function renderPromptPressButton(
   );
 }
 
+/** Approvals the provider session can no longer answer live (`message`, `not_resumable`) are shown, not answerable here. */
+function approvalReadOnly(approval: PendingApprovalItem): boolean {
+  const capability = approval.responseCapability;
+  return capability !== undefined && capability !== "" && capability !== "live" && capability !== "feedback" && capability !== "always";
+}
+
+function approvalReadOnlyNotice(approval: PendingApprovalItem): string | null {
+  if (!approvalReadOnly(approval)) return null;
+  return approval.responseCapability === "message"
+    ? "Read-only · reply in the composer to continue"
+    : "Read-only · this request can no longer be answered here";
+}
+
 interface ApprovalProps extends RootProps {
   approval: PendingApprovalItem;
   styles: T3Styles;
@@ -91,7 +104,7 @@ const ApprovalPrompt = definePrimitive({
     }
     function respond(index: number) {
       const option = options()[index];
-      if (!option) return;
+      if (!option || approvalReadOnly(context.props().approval)) return;
       const props = context.props();
       props.onRespond(props.approval.requestId ?? props.approval.id, option.decision ?? option.id);
     }
@@ -103,7 +116,7 @@ const ApprovalPrompt = definePrimitive({
       alt: boolean;
       alone: boolean;
     }) {
-      const count = options().length;
+      const count = approvalReadOnly(context.props().approval) ? 0 : options().length;
       if (!count) return false;
       if (key.name === "char" && !key.ctrl && !key.alt && key.alone) {
         const digit = Number(key.text);
@@ -170,19 +183,25 @@ const ApprovalPrompt = definePrimitive({
         const { x, y, columns, rows } = content.rect;
         if (rows <= 0) return;
         const approval = content.props.approval;
+        const { styles } = content.props;
         let row = y;
         const description = approval.description ?? "T3 Code needs your approval to continue.";
-        for (const line of wrap(description, Math.max(4, columns - 1)).slice(0, 2)) {
-          if (row >= y + rows) break;
-          text(content.frame, x, row, line, content.props.styles.text, content.rect);
+        const line = (value: string, style: number) => {
+          if (row >= y + rows - 1) return;
+          text(content.frame, x, row, truncate(value, Math.max(0, columns - 1)), style, content.rect);
           row++;
-        }
-        if (approval.command && row < y + rows) {
-          const command = truncate(`$ ${approval.command}`, Math.max(0, columns - 1));
-          text(content.frame, x, row, command, content.props.styles.toolDetail, content.rect);
-          row++;
-        }
+        };
+        for (const descriptionLine of wrap(description, Math.max(4, columns - 1)).slice(0, 2)) line(descriptionLine, styles.text);
+        if (approval.command) line(`$ ${approval.command}`, styles.toolDetail);
+        if (approval.reason && approval.reason !== description) line(`Reason: ${approval.reason}`, styles.muted);
+        if (approval.appName) line(`App: ${approval.appName}`, styles.muted);
+        if (approval.warning) line(`⚠ ${approval.warning}`, styles.approval);
         const optionY = y + rows - 1;
+        const notice = approvalReadOnlyNotice(approval);
+        if (notice !== null) {
+          text(content.frame, x, optionY, truncate(notice, Math.max(0, columns - 1)), styles.muted, content.rect);
+          return;
+        }
         let optionX = x;
         approval.options.slice(0, 9).forEach((option, index) => {
           const width = widthOf(` ${index + 1} ${option.label} `) + 1;
@@ -358,6 +377,8 @@ const StructuredUserInput = definePrimitive({
   state: (_context: PrimitiveContext<StructuredUserInputProps>) => ({
     inputId: "",
     answers: {} as StructuredAnswerMap,
+    /** Free-text "Other" answers by question id; they sit beside the options. */
+    customs: {} as Record<string, string>,
     cursor: 0,
     offset: 0,
   }),
@@ -367,6 +388,7 @@ const StructuredUserInput = definePrimitive({
       if (state.inputId === inputId) return;
       state.inputId = inputId;
       state.answers = {};
+      state.customs = {};
       state.cursor = 0;
       state.offset = 0;
     }
@@ -381,6 +403,7 @@ const StructuredUserInput = definePrimitive({
           return [
             ...base,
             ...question.options.map((_, optionIndex): StructuredRow => ({ kind: "option", questionIndex, optionIndex })),
+            ...(question.allowCustomAnswer === false ? [] : [{ kind: "custom", questionIndex } satisfies StructuredRow]),
           ];
         }
         return [...base, { kind: "custom", questionIndex }];
@@ -397,6 +420,20 @@ const StructuredUserInput = definePrimitive({
       state.answers = { ...state.answers, [question.id]: value };
       context.redraw();
     }
+    function custom(questionIndex: number): string {
+      const question = questions()[questionIndex];
+      return question === undefined ? "" : (state.customs[question.id] ?? "");
+    }
+    function setCustom(questionIndex: number, value: string) {
+      const question = questions()[questionIndex];
+      if (!question) return;
+      state.customs = { ...state.customs, [question.id]: value };
+      // A single-choice question has one answer: typing your own replaces the selected option.
+      if (value.trim() && question.multiSelect !== true && question.options?.length) {
+        state.answers = { ...state.answers, [question.id]: "" };
+      }
+      context.redraw();
+    }
     function toggle(questionIndex: number, optionIndex: number) {
       const question = questions()[questionIndex];
       const option = question?.options?.[optionIndex];
@@ -411,6 +448,7 @@ const StructuredUserInput = definePrimitive({
         );
       } else {
         setAnswer(questionIndex, value);
+        if (custom(questionIndex)) state.customs = { ...state.customs, [question.id]: "" };
       }
       return true;
     }
@@ -419,9 +457,12 @@ const StructuredUserInput = definePrimitive({
       const answers: StructuredAnswerMap = {};
       questions().forEach((question, index) => {
         const value = answer(index);
+        const other = custom(index).trim();
         answers[question.id] = question.multiSelect === true
-          ? (Array.isArray(value) ? value : [])
-          : (Array.isArray(value) ? value.join(",") : value);
+          ? [...(Array.isArray(value) ? value : []), ...(other ? [other] : [])]
+          : other
+            ? other
+            : (Array.isArray(value) ? value.join(",") : value);
       });
       context.props().submitAnswers(answers);
       return true;
@@ -443,7 +484,7 @@ const StructuredUserInput = definePrimitive({
       }
       return false;
     }
-    return { questions, rows, answer, setAnswer, toggle, submit, navigate };
+    return { questions, rows, answer, setAnswer, custom, setCustom, toggle, submit, navigate };
   },
   slots: (slot, Root) => {
     const Content = slot("content", {
@@ -480,18 +521,26 @@ const StructuredUserInput = definePrimitive({
             continue;
           }
           if (row.kind === "custom") {
-            const value = content.api.answer(row.questionIndex);
+            const hasOptions = (question.options?.length ?? 0) > 0;
+            const lead = hasOptions ? "Other: " : "";
+            if (hasOptions) text(content.frame, x + 1, yy, lead, content.props.styles.muted, lineRect);
             Input.Root(
               content.frame,
               {
                 id: `${content.core.id}-${question.id}`,
-                label: question.question,
-                value: typeof value === "string" ? value : value.join(","),
-                placeholder: "Type your answer…",
-                onValueChange: (next) => content.api.setAnswer(row.questionIndex, next),
+                label: hasOptions ? `${question.question} (other)` : question.question,
+                value: content.api.custom(row.questionIndex),
+                placeholder: hasOptions ? "Type your own answer…" : "Type your answer…",
+                onValueChange: (next) => content.api.setCustom(row.questionIndex, next),
                 onSubmit: () => content.api.submit(),
               },
-              (input) => Input.Field(input, { x: x + 2, y: yy, columns: Math.max(1, columns - 2), rows: 1 }),
+              (input) =>
+                Input.Field(input, {
+                  x: x + 1 + widthOf(lead) + (hasOptions ? 0 : 1),
+                  y: yy,
+                  columns: Math.max(1, columns - 2 - widthOf(lead)),
+                  rows: 1,
+                }),
             );
             continue;
           }
@@ -503,7 +552,25 @@ const StructuredUserInput = definePrimitive({
           const mark = question.multiSelect === true ? (checked ? "[x]" : "[ ]") : (checked ? "(●)" : "( )");
           const style = highlighted ? content.props.styles.selected : content.props.styles.text;
           text(content.frame, x + 1, yy, mark, style, lineRect);
-          text(content.frame, x + 5, yy, truncate(option.label, Math.max(0, columns - 5)), style, lineRect);
+          const labelText = truncate(option.label, Math.max(0, columns - 5));
+          text(content.frame, x + 5, yy, labelText, style, lineRect);
+          const extra = [
+            option.description?.trim() ? `— ${option.description.trim().replace(/\s+/g, " ")}` : "",
+            option.preview?.trim() ? `⟨${(option.preview.trim().split("\n", 1)[0] ?? "").slice(0, 60)}⟩` : "",
+          ]
+            .filter(Boolean)
+            .join("  ");
+          const extraX = x + 5 + widthOf(labelText) + 1;
+          if (extra && extraX < x + columns - 3) {
+            text(
+              content.frame,
+              extraX,
+              yy,
+              truncate(extra, Math.max(0, x + columns - extraX)),
+              highlighted ? content.props.styles.selected : content.props.styles.muted,
+              lineRect,
+            );
+          }
         }
       },
     });
@@ -511,24 +578,174 @@ const StructuredUserInput = definePrimitive({
   },
 });
 
+// ── Secret requests ─────────────────────────────────────────────────────────
+
+type PendingSecretRequest = NonNullable<TuiAppState["pendingSecretRequest"]>;
+
+const SECRET_MASK = "•";
+
+interface SecretRequestProps extends RootProps {
+  readonly request: PendingSecretRequest;
+  readonly styles: T3Styles;
+  readonly onRespond: (requestId: string, value: string | null) => void;
+}
+
+/** One masked line: typed characters show as `•`, Enter saves the secret, Esc declines. */
+const SecretRequestPrompt = definePrimitive({
+  name: "t3-secret-request",
+  state: (_context: PrimitiveContext<SecretRequestProps>) => ({ requestId: "", value: "" }),
+  api: (context, state) => {
+    function sync() {
+      const requestId = context.props().request.id;
+      if (state.requestId === requestId) return;
+      state.requestId = requestId;
+      state.value = "";
+    }
+    function value() {
+      sync();
+      return state.value;
+    }
+    function submit() {
+      sync();
+      if (state.value.length === 0) return false;
+      const { request, onRespond } = context.props();
+      const secret = state.value;
+      state.value = "";
+      onRespond(request.id, secret);
+      return true;
+    }
+    function cancel() {
+      sync();
+      const { request, onRespond } = context.props();
+      state.value = "";
+      onRespond(request.id, null);
+      return true;
+    }
+    function navigate(key: Key) {
+      sync();
+      if (key.ctrl || key.alt) return false;
+      if (key.name === "paste") {
+        state.value += key.text.replace(/[\r\n]+/g, "");
+        context.redraw();
+        return true;
+      }
+      if (key.name === "char" && key.text.length > 0) {
+        state.value += key.text;
+        context.redraw();
+        return true;
+      }
+      if (key.name === "backspace") {
+        state.value = [...state.value].slice(0, -1).join("");
+        context.redraw();
+        return true;
+      }
+      if (key.name === "enter" && key.alone) return submit();
+      if (key.name === "escape" && key.alone) return cancel();
+      return false;
+    }
+    return { value, submit, cancel, navigate };
+  },
+  slots: (slot, Root) => {
+    const Content = slot("content", {
+      focusable: true,
+      keys: (key, content) => content.api.navigate(key),
+      decorate: (content) =>
+        drawPromptFrame(
+          content.frame,
+          content.rect,
+          "Secret requested",
+          content.props.styles.inputPrompt,
+          content.props.styles.modalTitle,
+          content.props.styles.pane,
+        ),
+      draw: (content) => {
+        const { x, y, columns, rows } = content.rect;
+        if (rows <= 0) return;
+        const { request, styles } = content.props;
+        const heading = request.description ?? request.title;
+        text(content.frame, x, y, truncate(heading, Math.max(0, columns - 1)), styles.text, content.rect);
+        if (rows < 2) return;
+        const name = request.secretName ? `${request.secretName}: ` : "";
+        const masked = SECRET_MASK.repeat([...content.api.value()].length);
+        const field = truncate(`${name}${masked}`, Math.max(0, columns - 2));
+        text(content.frame, x, y + 1, field, styles.inputPrompt, content.rect);
+        if (content.focused) text(content.frame, x + widthOf(field), y + 1, "▌", styles.inputPrompt, content.rect);
+        if (rows < 3) return;
+        text(content.frame, x + 19, y + 2, truncate("Enter saves · Esc declines", Math.max(0, columns - 20)), styles.muted, content.rect);
+      },
+    });
+    return { Root, Content };
+  },
+});
+
+export function secretRequestPromptRows(_request: PendingSecretRequest): number {
+  return 5;
+}
+
+export function renderSecretRequestPrompt(
+  frame: Frame,
+  rect: Rect,
+  request: PendingSecretRequest,
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  if (rect.rows < 3) return;
+  SecretRequestPrompt.Root(
+    frame,
+    {
+      id: "t3-secret-request",
+      label: "Secret request",
+      request,
+      styles,
+      onRespond: (requestId, value) => actions.respondSecretRequest?.(requestId, value),
+    },
+    (prompt) => {
+      SecretRequestPrompt.Content(prompt, rect);
+      const inner = { x: rect.x + 1, y: rect.y + 1, columns: Math.max(0, rect.columns - 2), rows: Math.max(0, rect.rows - 2) };
+      if (inner.rows >= 3) {
+        renderPromptPressButton(
+          frame,
+          { x: inner.x, y: inner.y + 2, columns: Math.min(8, inner.columns), rows: 1 },
+          "t3-secret-request-submit",
+          "[Submit]",
+          () => prompt.api.submit(),
+          styles.inputPrompt,
+        );
+        renderPromptPressButton(
+          frame,
+          { x: inner.x + 9, y: inner.y + 2, columns: Math.min(8, Math.max(0, inner.columns - 9)), rows: 1 },
+          "t3-secret-request-cancel",
+          "[Cancel]",
+          () => prompt.api.cancel(),
+          styles.muted,
+        );
+      }
+    },
+  );
+}
+
 function structuredQuestions(input: PendingUserInputItem): readonly PendingUserInputQuestion[] {
   return input.questions ?? [];
 }
 
 export function approvalPromptRows(approval: PendingApprovalItem): number {
+  // Border (2), the description, and the options row (or the read-only notice) are always there.
   let rows = 4;
-  if (approval.description) rows += Math.min(1, approval.description.length > 0 ? 1 : 0);
   if (approval.command) rows += 1;
-  return Math.min(7, rows);
+  if (approval.reason && approval.reason !== approval.description) rows += 1;
+  if (approval.appName) rows += 1;
+  if (approval.warning) rows += 1;
+  return Math.min(10, rows);
 }
 
 export function userInputPromptRows(input: PendingUserInputItem): number {
   if (input.questions?.length) {
-    const questionRows = input.questions.reduce(
-      (sum, question) => sum + 1 + Math.min(4, Math.max(1, question.options?.length ?? 1)),
-      0,
-    );
-    return Math.min(14, 4 + questionRows);
+    const questionRows = input.questions.reduce((sum, question) => {
+      const options = question.options?.length ?? 0;
+      const custom = options === 0 || question.allowCustomAnswer !== false ? 1 : 0;
+      return sum + 1 + Math.min(5, Math.max(1, options + custom));
+    }, 0);
+    return Math.min(16, 4 + questionRows);
   }
   if (input.choices?.length) {
     return Math.min(8, 4 + Math.min(4, input.choices.length));
@@ -540,6 +757,7 @@ export function pendingPromptRows(state: TuiAppState): number {
   let rows = 0;
   if (state.pendingApproval) rows += approvalPromptRows(state.pendingApproval);
   if (state.pendingUserInput) rows += userInputPromptRows(state.pendingUserInput);
+  if (state.pendingSecretRequest) rows += secretRequestPromptRows(state.pendingSecretRequest);
   return rows;
 }
 
@@ -728,5 +946,10 @@ export function renderPendingPrompts(
       actions,
       styles,
     );
+    y += rows;
+  }
+  if (state.pendingSecretRequest && y < rect.y + rect.rows) {
+    const rows = Math.min(secretRequestPromptRows(state.pendingSecretRequest), rect.y + rect.rows - y);
+    renderSecretRequestPrompt(frame, { x: rect.x, y, columns: rect.columns, rows }, state.pendingSecretRequest, actions, styles);
   }
 }

@@ -200,11 +200,13 @@ describe("Wave 3 integrated app shell", () => {
     }));
     const app = mountParityApp(harness, { columns: 130, rows: 30 });
     const screen = screenText(app);
-    expect(screen).toContain("Pinned");
-    expect(screen).toContain("Active");
-    expect(screen).toContain("Working");
-    expect(screen).toContain("Snoozed");
-    expect(screen).toContain("Settled");
+    // Web parity: pinned and active threads sit under no invented header; counts render as `Label  N`.
+    expect(screen).not.toMatch(/[▾▸] (Pinned|Active)\b/);
+    expect(screen).toContain("Document keyboard");
+    expect(screen).toMatch(/Working {2}1/);
+    expect(screen).toMatch(/Snoozed {2}1/);
+    expect(screen).toMatch(/Settled {2}1/);
+    expect(screen).not.toMatch(/\(\d+\)/);
     expect(harness.state.clientSettings).toMatchObject({ boringSidebarEnabled: false });
 
     clickSidebarText(app, "Fix app");
@@ -356,9 +358,10 @@ describe("Wave 3 integrated app shell", () => {
     });
 
     const screen = screenText(app);
+    // Tabs carry icons and [×] close buttons: inactive tabs truncate to "File…" / "Turn…".
     expect(screen).toContain("Diff (2)");
-    expect(screen).toContain("Files (2)");
-    expect(screen).toContain("Turns (0)");
+    expect(screen).toContain("File…");
+    expect(screen).toContain("Turn…");
     expect(screen).toContain("[dock]");
 
     const threadKey = rightPanelThreadKeyFor(harness.state);

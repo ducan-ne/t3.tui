@@ -42,6 +42,50 @@ export function formatThreadFindCount(index: number, total: number): string {
   return `${Math.max(0, Math.min(Math.trunc(index), total - 1)) + 1}/${total}`;
 }
 
+export interface ThreadFindEntryInput {
+  readonly id?: string;
+  readonly text: string;
+}
+
+export interface ThreadFindEntryMatch {
+  readonly entryIndex: number;
+  readonly entryId?: string;
+  readonly start: number;
+  readonly end: number;
+  readonly index: number;
+}
+
+/** Searches across full logical entry text (normalized whitespace) so wrapped lines never miss matches. */
+export function findThreadEntryMatches(
+  entries: readonly ThreadFindEntryInput[],
+  query: string,
+): readonly ThreadFindEntryMatch[] {
+  const needle = query.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!needle) return [];
+  const matches: ThreadFindEntryMatch[] = [];
+  let index = 0;
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+    const entry = entries[entryIndex];
+    if (!entry) continue;
+    const haystack = entry.text.replace(/\s+/g, " ").toLowerCase();
+    let at = 0;
+    while (at <= haystack.length) {
+      const found = haystack.indexOf(needle, at);
+      if (found < 0) break;
+      matches.push({
+        entryIndex,
+        ...(entry.id === undefined ? {} : { entryId: entry.id }),
+        start: found,
+        end: found + needle.length,
+        index,
+      });
+      index += 1;
+      at = found + Math.max(1, needle.length);
+    }
+  }
+  return matches;
+}
+
 export function findThreadMatches(lines: readonly Line[], query: string): readonly ThreadFindMatch[] {
   const needle = query.toLowerCase();
   if (!needle) return [];
@@ -128,6 +172,8 @@ export interface ThreadFindState {
   navigationId: number;
   pendingScrollRow: number | null;
   returnFocus: string;
+  searching?: boolean;
+  error?: string | null;
 }
 
 export interface ThreadFindApi {
@@ -136,6 +182,8 @@ export interface ThreadFindApi {
   toggle(frame: Frame): void;
   setQuery(query: string): void;
   setMatches(matches: readonly ThreadFindMatch[]): void;
+  setSearching?(searching: boolean): void;
+  setError?(error: string | null): void;
   step(delta: number): boolean;
   takePendingScroll(): number | null;
 }
@@ -163,6 +211,8 @@ export const ThreadFind = definePrimitive({
     navigationId: 0,
     pendingScrollRow: null,
     returnFocus: "",
+    searching: false,
+    error: null,
   }),
   api: (context, state): ThreadFindApi => {
     function open(frame: Frame) {
@@ -212,9 +262,18 @@ export const ThreadFind = definePrimitive({
         }
         state.matchIndex = matches.length === 0 ? 0 : Math.min(state.matchIndex, matches.length - 1);
       },
+      setSearching(searching) {
+        state.searching = searching;
+        context.redraw();
+      },
+      setError(error) {
+        state.error = error;
+        context.redraw();
+      },
       step(delta) {
         if (!state.open) return false;
         const total = state.matches.length;
+        if (total === 0) return false;
         state.matchIndex = stepThreadFindIndex(state.matchIndex, total, delta);
         state.navigationId += 1;
         const match = total > 0 ? state.matches[state.matchIndex] : undefined;
@@ -273,9 +332,21 @@ export function renderThreadFindBar(
 ): void {
   if (!find.state.open || rect.rows <= 0 || rect.columns < 12) return;
   const query = find.state.query;
-  const count = query ? formatThreadFindCount(find.state.matchIndex, find.state.matches.length) : "";
+  const hasError = typeof find.state.error === "string" && find.state.error.length > 0;
+  const searching = find.state.searching === true;
+  const count = hasError
+    ? "Search failed"
+    : searching
+      ? "Searching…"
+      : query
+        ? formatThreadFindCount(find.state.matchIndex, find.state.matches.length)
+        : "";
+  const navigationDisabled = find.state.matches.length === 0;
   const prefix = "Find: ";
-  const hint = "[↑/↓] [Esc]";
+  const prevLabel = "[↑]";
+  const nextLabel = "[↓]";
+  const escLabel = "[Esc]";
+  const hint = `${prevLabel} ${nextLabel} ${escLabel}`;
   const prefixWidth = widthOf(prefix);
   const hintWidth = widthOf(hint);
   const countWidth = count ? widthOf(count) + 2 : 0;
@@ -290,7 +361,7 @@ export function renderThreadFindBar(
       placeholder: "Find in thread",
       onValueChange: (value) => find.api.setQuery(value),
       onSubmit: () => {
-        find.api.step(1);
+        if (!navigationDisabled) find.api.step(1);
       },
     },
     (input) => {
@@ -306,18 +377,26 @@ export function renderThreadFindBar(
   const hintX = rect.x + Math.max(prefixWidth + inputColumns + 1, rect.columns - hintWidth);
   if (count) {
     const countX = Math.max(rect.x + prefixWidth + inputColumns + 1, hintX - countWidth);
-    text(frame, countX, rect.y, count, find.state.matches.length === 0 ? styles.status.error : styles.muted, rect);
+    const countStyle =
+      hasError || (!searching && find.state.matches.length === 0) ? styles.status.error : styles.muted;
+    text(frame, countX, rect.y, count, countStyle, rect);
   }
-  text(frame, hintX, rect.y, hint, styles.muted, rect);
+  const navStyle = navigationDisabled ? styles.subtle : styles.muted;
+  const prevX = hintX;
+  const nextX = hintX + 4;
+  const escX = hintX + 8;
+  text(frame, prevX, rect.y, prevLabel, navStyle, rect);
+  text(frame, nextX, rect.y, nextLabel, navStyle, rect);
+  text(frame, escX, rect.y, escLabel, styles.muted, rect);
   const hitY = rect.y;
   const hitRow = { y: hitY, rows: 1 };
-  renderHitArea(frame, { x: hintX + 1, ...hitRow, columns: 1 }, "t3-thread-find-prev-hit", "Previous match", () => {
-    find.api.step(-1);
+  renderHitArea(frame, { x: prevX, ...hitRow, columns: 3 }, "t3-thread-find-prev-hit", "Previous match", () => {
+    if (!navigationDisabled) find.api.step(-1);
   });
-  renderHitArea(frame, { x: hintX + 3, ...hitRow, columns: 1 }, "t3-thread-find-next-hit", "Next match", () => {
-    find.api.step(1);
+  renderHitArea(frame, { x: nextX, ...hitRow, columns: 3 }, "t3-thread-find-next-hit", "Next match", () => {
+    if (!navigationDisabled) find.api.step(1);
   });
-  renderHitArea(frame, { x: hintX + 6, ...hitRow, columns: 5 }, "t3-thread-find-close-hit", "Close find", () => {
+  renderHitArea(frame, { x: escX, ...hitRow, columns: 5 }, "t3-thread-find-close-hit", "Close find", () => {
     find.api.close(frame);
   });
 }

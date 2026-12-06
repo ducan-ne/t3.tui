@@ -265,15 +265,35 @@ export function renderAddProjectDialog(
     if (result !== undefined && !result.ok) view.error = result.error ?? "Could not add the project.";
     frame.redraw();
   };
+  const cycleEnvironment = (delta: number): boolean => {
+    if (environments.length <= 1) return false;
+    const at = environments.findIndex((environment) => environment.environmentId === view.environmentId);
+    const next = environments[(at + delta + environments.length) % environments.length];
+    if (next === undefined) return false;
+    view.environmentId = next.environmentId;
+    view.fetchedDirectory = null;
+    view.inflightDirectory = null;
+    view.entries = [];
+    view.query = getAddProjectInitialQuery(configFor(state, next.environmentId)?.settings?.addProjectBaseDirectory);
+    if (view.mode === "local") inputSetValue?.(view.query);
+    frame.redraw();
+    return true;
+  };
   const navigate = (key: Key): boolean => {
     if (key.name === "escape" && key.alone) {
       close();
       return true;
     }
+    if (key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === "e") {
+      return cycleEnvironment(1);
+    }
     if (!key.alone || key.ctrl || key.alt) return false;
     if (key.name === "up") return moveHighlight(-1);
     if (key.name === "down") return moveHighlight(1);
     if (view.mode !== "local" || suggestions === null) {
+      if (key.name === "tab") {
+        return cycleEnvironment(1);
+      }
       if (key.name === "enter") {
         void submit();
         return true;
@@ -402,16 +422,7 @@ export function renderAddProjectDialog(
       const label = `[${truncate(current?.label ?? current?.environmentId ?? "environment", 20)} ▾]`;
       const pillX = Math.max(x, right - widthOf(label) + 1);
       hit("t3-add-project-environment", { x: pillX, y: body.y, columns: widthOf(label), rows: 1 }, "Change environment", () => {
-        const at = environments.findIndex((environment) => environment.environmentId === view.environmentId);
-        const next = environments[(at + 1) % environments.length];
-        if (next === undefined) return;
-        view.environmentId = next.environmentId;
-        view.fetchedDirectory = null;
-        view.inflightDirectory = null;
-        view.entries = [];
-        view.query = getAddProjectInitialQuery(configFor(state, next.environmentId)?.settings?.addProjectBaseDirectory);
-        inputSetValue?.(view.query);
-        frame.redraw();
+        cycleEnvironment(1);
       });
       text(frame, pillX, body.y, label, styles.surfaces.modal.accent, body);
     }
@@ -424,11 +435,13 @@ export function renderAddProjectDialog(
     const listTop = dividerY + 1;
     const listRows = Math.max(0, errorY - listTop);
     if (view.mode === "new") {
+      const currentEnv = environments.find((environment) => environment.environmentId === view.environmentId) ?? environments[0];
+      const envLabel = currentEnv?.label ?? currentEnv?.environmentId ?? state.connection.environmentName ?? "This device";
       const preview = newProjectsRoot !== null && view.name.trim().length > 0
         ? getNewProjectPathPreview(newProjectsRoot, view.name)
         : newProjectsRoot ?? "";
       if (listRows > 0) {
-        text(frame, body.x + 1, listTop, truncate(`Creates ${preview}`, body.columns - 2), styles.surfaces.modal.muted, body);
+        text(frame, body.x + 1, listTop, truncate(`Creates ${preview} on ${envLabel}`, body.columns - 2), styles.surfaces.modal.muted, body);
       }
     } else if (suggestions !== null && listRows > 0) {
       const entries = suggestions.visibleEntries;
@@ -475,9 +488,10 @@ export function renderAddProjectDialog(
     const buttonX = right - widthOf(buttonLabel) + 1;
     hit("t3-add-project-submit", { x: buttonX, y: footerY, columns: widthOf(buttonLabel), rows: 1 }, "Add project", () => void submit());
     text(frame, buttonX, footerY, buttonLabel, styles.surfaces.modal.accent, body);
+    const envHint = environments.length > 1 ? " · Ctrl+E env" : "";
     const hint = view.mode === "local"
-      ? "Creates folder if missing · Tab complete · Esc close"
-      : "Creates a folder and project · Esc close";
+      ? `Creates folder if missing · Tab complete${envHint} · Esc close`
+      : `Creates a folder and project${envHint} · Esc close`;
     text(frame, body.x + 1, footerY, truncate(hint, Math.max(0, buttonX - body.x - 2)), styles.surfaces.modal.muted, body);
 
     // Close button: a plain hit area, so it never traps focus.

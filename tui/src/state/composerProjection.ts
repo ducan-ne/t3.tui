@@ -41,13 +41,18 @@ import {
   renderComposerContextStrip,
   type ComposerContextChip,
 } from "../ui/composerContext.ts";
+import { uiIcons } from "../ui/icons.ts";
 import type { ProviderModelOption, TuiAppActions, TuiAppState } from "../ui/types.ts";
+
+/** T3 Code web's default composer placeholder. */
+export const DEFAULT_COMPOSER_PLACEHOLDER = "Ask anything. @ files, $ skills, / commands";
 
 export type ComposerModelSelectionSource = "draft" | "thread" | "reported" | "default";
 export interface EffectiveComposerModelSelection {
   readonly provider: string;
   readonly model: string;
-  readonly effort: string;
+  /** The selected model's reported or chosen effort, or null when none is known: never an invented `medium`. */
+  readonly effort: string | null;
   readonly source: ComposerModelSelectionSource;
   readonly selection: ModelSelection | null;
   readonly reportedSelection: ModelSelection | null;
@@ -143,11 +148,11 @@ export function deriveEffectiveComposerModelSelection(input: {
     const directEffort = rawOptions && typeof rawOptions === "object"
       ? Object.values(rawOptions).find((value): value is string => typeof value === "string" && value.length > 0) ?? null
       : null;
-    const effort = upstreamEffort ?? directEffort ?? manual?.effort ?? "medium";
+    const effort = upstreamEffort ?? directEffort ?? manual?.effort ?? null;
     return {
       provider: configured.instanceId,
       model: normalize(configured.model),
-      effort: effort ?? "medium",
+      effort,
       source: source ?? "default",
       selection: configured,
       reportedSelection,
@@ -157,7 +162,7 @@ export function deriveEffectiveComposerModelSelection(input: {
     return {
       provider: manual.provider,
       model: normalize(manual.model),
-      effort: manual.effort ?? "medium",
+      effort: manual.effort ?? null,
       source: "draft",
       selection: null,
       reportedSelection,
@@ -168,7 +173,7 @@ export function deriveEffectiveComposerModelSelection(input: {
   return {
     provider: firstProvider?.instanceId ?? "",
     model: firstModel ? normalize(firstModel.slug) : "",
-    effort: manual?.effort ?? "medium",
+    effort: manual?.effort ?? null,
     source: "default",
     selection: null,
     reportedSelection,
@@ -289,12 +294,37 @@ function fileReplacement(path: string): string {
   return `${/\s|[()[\]@]/.test(path) ? T3Shared.ComposerTrigger.serializeComposerFileLink(path) : `@${path}`} `;
 }
 
-const DEFAULT_SLASH_BUILTINS: readonly T3ComposerAutocompleteSuggestion[] = [
-  { value: "model", label: "/model", replacement: "/model ", description: "Select model" },
-  { value: "side", label: "/side", replacement: "/side ", description: "Send as side chat" },
-  { value: "btw", label: "/btw", replacement: "/btw ", description: "Send as background side chat" },
-  { value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session" },
-];
+function basenameOf(path: string): string {
+  const normalized = path.replace(/\/+$/u, "");
+  return normalized.slice(normalized.lastIndexOf("/") + 1) || normalized;
+}
+
+function parentDirectoryOf(path: string): string {
+  const normalized = path.replace(/\/+$/u, "");
+  const index = normalized.lastIndexOf("/");
+  return index <= 0 ? "" : normalized.slice(0, index);
+}
+
+type PullRequestRowSource = {
+  readonly number: number;
+  readonly repository: string;
+  readonly title?: string;
+  readonly state?: string;
+  readonly isDraft?: boolean;
+};
+
+function pullRequestIcon(entry: PullRequestRowSource): Pick<T3ComposerAutocompleteSuggestion, "icon" | "iconTone"> {
+  const icon = uiIcons().pullRequest;
+  if (entry.isDraft === true) return { icon, iconTone: "muted" };
+  switch (entry.state?.toLowerCase()) {
+    case "merged":
+      return { icon, iconTone: "accent" };
+    case "closed":
+      return { icon, iconTone: "danger" };
+    default:
+      return { icon, iconTone: "success" };
+  }
+}
 
 export interface UnifiedComposerSuggestionInput {
   readonly trigger: ComposerTrigger | null;
@@ -427,24 +457,27 @@ export function buildUnifiedComposerSuggestions(
       }
     }
     const seenPaths = new Set<string>();
-    const pushPath = (entry: ComposerWorkspacePathEntry, description?: string) => {
+    const pushPath = (entry: ComposerWorkspacePathEntry) => {
       if (seenPaths.has(entry.path) || !includesQuery([entry.path], query)) return;
       seenPaths.add(entry.path);
+      const directory = entry.kind === "directory";
+      const icons = uiIcons();
       out.push({
         id: `path:${entry.path}`,
         type: "path",
         value: entry.path,
-        label: `@${entry.path}`,
+        // Web: the basename is the label and the parent directory is the description.
+        label: basenameOf(entry.path).normalize("NFC"),
         replacement: fileReplacement(entry.path),
-        description,
+        description: parentDirectoryOf(entry.path).normalize("NFC"),
+        icon: directory ? icons.folder : icons.file,
+        iconTone: directory ? "accent" : "muted",
         payload: entry,
       });
     };
-    for (const file of input.diffFiles ?? []) {
-      pushPath({ path: file.path, kind: "file" }, `+${file.additions ?? 0} -${file.deletions ?? 0}`);
-    }
-    for (const entry of input.workspaceEntries ?? []) pushPath(entry, entry.kind ?? "workspace");
-    for (const path of input.workspaceFiles ?? []) pushPath({ path, kind: "file" }, "workspace");
+    for (const file of input.diffFiles ?? []) pushPath({ path: file.path, kind: "file" });
+    for (const entry of input.workspaceEntries ?? []) pushPath(entry);
+    for (const path of input.workspaceFiles ?? []) pushPath({ path, kind: "file" });
     return out.slice(0, 20);
   }
 
@@ -461,7 +494,7 @@ export function buildUnifiedComposerSuggestions(
       trigger,
       skills: providerProjection.skills,
       providerSlashCommands: providerProjection.providerSlashCommands,
-      localSlashCommands: input.localSlashCommands ?? DEFAULT_SLASH_BUILTINS,
+      localSlashCommands: input.localSlashCommands,
       showSkillsInSlashMenu: input.showSkillsInSlashMenu,
     });
   }
@@ -487,15 +520,22 @@ export function buildUnifiedComposerSuggestions(
     limit: 12,
     keyOf,
   });
-  return ranked.map((entry) => ({
-    id: `pull-request:${entry.repository}#${entry.number}`,
-    type: "pull-request",
-    value: String(entry.number),
-    label: `#${entry.number} ${("title" in entry ? entry.title : `#${entry.number}`)}`,
-    replacement: `#${entry.number} `,
-    description: `${entry.repository}${"isDraft" in entry && entry.isDraft ? " · draft" : ""}`,
-    payload: entry,
-  }));
+  const currentRepository = (input.pullRequestRepository ?? "").trim().toLowerCase();
+  return ranked.map((entry) => {
+    const source = entry as PullRequestRowSource;
+    const title = source.title ?? `#${entry.number}`;
+    return {
+      id: `pull-request:${entry.repository}#${entry.number}`,
+      type: "pull-request" as const,
+      value: String(entry.number),
+      // Web: `#N` is the label; the description is the title, prefixed by the repository when it is not this project's.
+      label: `#${entry.number}`,
+      replacement: `#${entry.number} `,
+      description: entry.repository.trim().toLowerCase() === currentRepository ? title : `${entry.repository} · ${title}`,
+      ...pullRequestIcon(source),
+      payload: entry,
+    };
+  });
 }
 
 export interface ComposerPromptSuggestionState {
@@ -623,7 +663,10 @@ export function projectComposerState(
     suggestions,
     autocompleteStatus:
       suggestions.length === 0
-        ? composerAutocompleteStatus(trigger, { scanning: state.providerSkillsScanning === true })
+        ? composerAutocompleteStatus(trigger, {
+            scanning: state.providerSkillsScanning === true,
+            pullRequestsAvailable: pullRequestRepository !== null,
+          })
         : null,
     promptSuggestion,
     contextChips: buildComposerContextChips({
@@ -822,7 +865,7 @@ export function createComposerSurface(options: ComposerSurfaceOptions) {
       composerControls: {
         provider: projected.modelSelection.provider,
         model: projected.modelSelection.model,
-        effort: projected.modelSelection.effort,
+        ...(projected.modelSelection.effort === null ? {} : { effort: projected.modelSelection.effort }),
         runtimeMode: state.composerControls?.runtimeMode ?? DEFAULT_COMPOSER_RUNTIME_MODE,
         interactionMode: state.composerControls?.interactionMode ?? "default",
       },
@@ -843,9 +886,11 @@ export function createComposerSurface(options: ComposerSurfaceOptions) {
         label: "Composer",
         value: state.composerDraft,
         onValueChange: updateDraft,
-        placeholder: ghost !== undefined ? `${state.composerDraft}${ghost}` : (options.placeholder ?? "Ask anything"),
-        onSubmit: submit,
-        submitShortcut: (state.clientSettings?.sendShortcut === "mod-enter" ? "mod+enter" : "enter") as never,
+        placeholder: options.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER,
+        ...(ghost === undefined ? {} : { promptSuggestion: ghost }),
+        onSubmit: () => submit(),
+        sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
+        isRunning: state.composerRunning ?? state.canStopRun === true,
       },
       (composer) => {
         T3Composer.Field(composer, {

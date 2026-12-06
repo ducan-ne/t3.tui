@@ -64,7 +64,7 @@ describe("chat transcript and composer behavior parity", () => {
     expect(harness.state.activeThreadId).toBe("thread-approval");
     expect(harness.state.composerDraft).toBe("");
 
-    clickText(app, "Ask anything...");
+    clickText(app, "Ask anything. @ files");
     app.type("draft for approval");
     expect(harness.draftStore.peek("thread-working")?.text).toBe("draft for working");
     expect(harness.draftStore.peek("thread-approval")?.text).toBe("draft for approval");
@@ -100,7 +100,7 @@ describe("chat transcript and composer behavior parity", () => {
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     app.type("@src/ex");
-    expect(screenText(app)).toContain("src/example.ts");
+    expect(screenText(app)).toContain("example.ts src");
     app.press("enter");
     expect(harness.state.composerDraft).toBe("@src/example.ts ");
     app.type("inspect this diff");

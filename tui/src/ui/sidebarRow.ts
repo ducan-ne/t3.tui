@@ -37,6 +37,27 @@ export interface SidebarThreadCardContext {
   readonly project?: ProjectSummary | null;
   /** Compatibility rows in the pre-inbox project tree keep their legacy status words. */
   readonly legacyStatusPresentation?: boolean;
+  /** Which hover quick actions the host can run; none are drawn when omitted. */
+  readonly quickActions?: SidebarQuickActionAvailability;
+}
+
+export type SidebarQuickActionId = "snooze" | "settle" | "unsettle" | "wake";
+
+export interface SidebarQuickActionAvailability {
+  readonly snooze: boolean;
+  readonly settle: boolean;
+  readonly wake: boolean;
+}
+
+export interface SidebarQuickAction {
+  readonly id: SidebarQuickActionId;
+  readonly label: string;
+  readonly text: string;
+}
+
+export interface SidebarQuickActionRect {
+  readonly id: SidebarQuickActionId;
+  readonly rect: Rect;
 }
 
 export interface SidebarThreadCardPlan {
@@ -127,7 +148,7 @@ export function sidebarStatusPresentation(
       };
     case "working":
       return {
-        label: withDuration("Working", workingDuration),
+        label: withDuration(thread.activeGoal === true ? "Goal" : "Working", workingDuration),
         glyph: "●",
         style: "working",
         ...(workingDuration ? { durationLabel: workingDuration } : {}),
@@ -154,7 +175,9 @@ export function sidebarStatusPresentation(
     case "failed":
       return { label: useLegacyWord ? "Error" : "Failed", glyph: "●", style: "error" };
     case "limited":
-      return { label: useLegacyWord ? "Error" : "Limited", glyph: "●", style: "error" };
+      return useLegacyWord
+        ? { label: "Error", glyph: "●", style: "error" }
+        : { label: "Limited", glyph: "●", style: "waiting_approval" };
     case "ready":
     case "idle":
       if (thread.woke === true) return { label: "Woke", glyph: uiIcons().snooze, style: "waiting_approval" };
@@ -836,6 +859,7 @@ function drawTokenLine(
     readonly titleText?: string;
     readonly rightReserve?: number;
     readonly includePin?: boolean;
+    readonly onTimeRect?: (rect: Rect) => void;
   },
 ): number {
   const laid = layoutTokenLine(
@@ -863,7 +887,9 @@ function drawTokenLine(
       left.index - right.index,
     );
   for (const { segment, index } of drawOrder) {
-    drawSegment(frame, laid.positions[index] ?? x, y, segment, thread, context, { ...input, clip: lineClip });
+    const segmentX = laid.positions[index] ?? x;
+    if (segment.token.id === "time") input.onTimeRect?.({ x: segmentX, y, columns: segment.width, rows: 1 });
+    drawSegment(frame, segmentX, y, segment, thread, context, { ...input, clip: lineClip });
   }
   return laid.titleStartX;
 }
@@ -880,6 +906,8 @@ export interface DrawSidebarThreadCardInput {
   readonly clip?: Rect;
   readonly variant?: SidebarThreadRowVariant;
   readonly disableHover?: boolean;
+  /** Reports where the status/time label was drawn (the host makes `Woke` clickable). */
+  readonly onStatusRect?: (rect: Rect) => void;
 }
 
 function pointerInRect(frame: Frame, rect: Rect, rows: number, clip: Rect, disableHover = false): boolean {
@@ -927,6 +955,82 @@ function paintRowSurface(
 
 function rightStatusLabel(thread: ThreadSummary, context: SidebarThreadCardContext): string {
   return timeText(thread, context);
+}
+
+/** The hover buttons for a row: settle/snooze, un-settle, or wake. `Woke` rows keep their clickable label instead. */
+export function sidebarThreadQuickActions(
+  thread: ThreadSummary,
+  available: SidebarQuickActionAvailability,
+  nowMs = Date.now(),
+): readonly SidebarQuickAction[] {
+  if (thread.woke === true) return [];
+  const icons = uiIcons();
+  const wakeAt = validTimestampMs(thread.snoozedUntil);
+  if (wakeAt !== null && wakeAt > nowMs) {
+    return available.wake ? [{ id: "wake", label: "Wake thread", text: `[${icons.snooze}✕]` }] : [];
+  }
+  if (thread.status === "settled") {
+    return available.settle ? [{ id: "unsettle", label: "Un-settle thread", text: "[↶]" }] : [];
+  }
+  return [
+    ...(available.snooze ? [{ id: "snooze" as const, label: "Snooze…", text: `[${icons.snooze}]` }] : []),
+    ...(available.settle ? [{ id: "settle" as const, label: "Settle thread", text: `[${icons.check}]` }] : []),
+  ];
+}
+
+/** Where each quick action sits: right-aligned in the time slot, just left of the `[⋯]` trigger. */
+export function sidebarThreadQuickActionRects(
+  rect: Rect,
+  thread: ThreadSummary,
+  available: SidebarQuickActionAvailability,
+  nowMs = Date.now(),
+): readonly SidebarQuickActionRect[] {
+  const actions = sidebarThreadQuickActions(thread, available, nowMs);
+  const total = actions.reduce((sum, action) => sum + widthOf(action.text), 0);
+  const startX = rect.x + rect.columns - 4 - total;
+  if (actions.length === 0 || startX < rect.x + 6) return [];
+  let x = startX;
+  return actions.map((action) => {
+    const actionRect = { x, y: rect.y, columns: widthOf(action.text), rows: 1 };
+    x += actionRect.columns;
+    return { id: action.id, rect: actionRect };
+  });
+}
+
+function drawQuickActions(
+  frame: Frame,
+  rect: Rect,
+  input: DrawSidebarThreadCardInput,
+  visible: boolean,
+  surface: T3SurfacePalette | null,
+  clip: Rect,
+): void {
+  if (!visible || input.context.quickActions === undefined) return;
+  if (rect.y < clip.y || rect.y >= clip.y + clip.rows) return;
+  const rects = sidebarThreadQuickActionRects(rect, input.thread, input.context.quickActions, input.context.now);
+  if (rects.length === 0) return;
+  const actions = sidebarThreadQuickActions(input.thread, input.context.quickActions, input.context.now);
+  const first = rects[0]!.rect.x;
+  const last = rects[rects.length - 1]!.rect;
+  // Overdraws the time label (and a one-column gap) so the buttons never reflow the title.
+  paint(
+    frame,
+    { x: first - 1, y: rect.y, columns: last.x + last.columns - first + 1, rows: 1 },
+    surface?.base ?? input.styles.pane,
+  );
+  rects.forEach((entry, index) => {
+    const action = actions[index];
+    if (action === undefined) return;
+    const wake = action.id === "wake";
+    text(
+      frame,
+      entry.rect.x,
+      entry.rect.y,
+      action.text,
+      wake ? (surface?.warning ?? input.styles.status.waiting_approval) : (surface?.accent ?? input.styles.accent),
+      clip,
+    );
+  });
 }
 
 function drawActionTrigger(
@@ -1036,6 +1140,7 @@ function drawSlimOrFolderRow(
         width: widthOf(rightBase),
         truncatable: false,
       };
+      input.onStatusRect?.({ x: statusX, y, columns: Math.min(widthOf(rightBase), Math.max(0, triggerX - statusX - 1)), rows: 1 });
       drawMatches(
         frame,
         statusX,
@@ -1048,6 +1153,7 @@ function drawSlimOrFolderRow(
       );
     }
     drawActionTrigger(frame, rect, y, actionVisible, surface, input.styles, clip);
+    drawQuickActions(frame, rect, input, hovered || selected, surface, clip);
   }
 
   if (variant !== "folder-multiline" || rect.rows < 2) return;
@@ -1125,6 +1231,7 @@ export function drawSidebarThreadCard(
     const statusX = showActionTrigger
       ? rect.x + rect.columns - 4 - statusWidth
       : contentX + contentColumns - statusWidth;
+    input.onStatusRect?.({ x: statusX, y: rect.y, columns: statusWidth, rows: 1 });
     text(
       frame,
       statusX,
@@ -1159,6 +1266,7 @@ export function drawSidebarThreadCard(
           surface,
           clip,
           includePin,
+          ...(input.onStatusRect === undefined ? {} : { onTimeRect: input.onStatusRect }),
           ...(titleText === undefined ? {} : { titleText }),
           ...(lineReserve > 0 ? { rightReserve: lineReserve } : {}),
         },
@@ -1202,4 +1310,5 @@ export function drawSidebarThreadCard(
     }
   }
   drawActionTrigger(frame, rect, rect.y, showActionTrigger, surface, input.styles, clip);
+  drawQuickActions(frame, rect, input, hovered || selected, surface, clip);
 }

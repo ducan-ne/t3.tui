@@ -287,9 +287,10 @@ describe("web right-panel tab surface parity", () => {
     inline.app.frame.redraw();
     const sheetTab = inline.app.find("Diff (2)");
     expect(sheetTab).not.toBeNull();
-    expect(sheetTab!.x).toBeGreaterThanOrEqual(9);
-    expect(sheetTab!.x).toBeLessThan(20);
-    expect(sheetTab!.y).toBeLessThan(5);
+    // The sheet ignores the inline rect and anchors to the right edge: x = frame columns - sheet columns (100 - 48), y = 1.
+    expect(sheetTab!.x).toBeGreaterThanOrEqual(52);
+    expect(sheetTab!.y).toBe(2);
+    expect(inline.app.find("[sheet]")!.x).toBeGreaterThanOrEqual(52);
     inline.dispose();
 
     const clamped = mountPanel({}, {}, store, { x: -20, y: -4, columns: 150, rows: 40 }, 100, 24);
@@ -297,9 +298,9 @@ describe("web right-panel tab surface parity", () => {
     clamped.app.frame.redraw();
     const clampedDock = clamped.app.find("[sheet]");
     expect(clampedDock).not.toBeNull();
-    expect(clampedDock!.x).toBeGreaterThanOrEqual(0);
+    expect(clampedDock!.x).toBeGreaterThanOrEqual(52);
     expect(clampedDock!.x).toBeLessThan(100);
-    expect(clampedDock!.y).toBeGreaterThanOrEqual(0);
+    expect(clampedDock!.y).toBeGreaterThanOrEqual(1);
     expect(clampedDock!.y).toBeLessThan(24);
 
     store.setMode(rightPanelThreadKeyFor(clamped.harness.state), "maximized");

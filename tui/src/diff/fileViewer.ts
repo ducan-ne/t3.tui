@@ -271,6 +271,17 @@ export function drawFileViewer(frame: Frame, rect: Rect, input: FileViewerRender
     text(frame, body.x + 1, body.y + 1, truncate(content.error, Math.max(0, body.columns - 2)), styles.muted, body);
     return;
   }
+  if (content.binary !== undefined) {
+    text(
+      frame,
+      body.x + 1,
+      body.y + 1,
+      truncate(`Binary file (${content.binary.sizeBytes} bytes)`, Math.max(0, body.columns - 2)),
+      styles.muted,
+      body,
+    );
+    return;
+  }
   const lines = highlightedFileLines(frame, content, input.highlighter, state);
   const lineCount = Math.max(1, lines.length);
   state.maxOffset = Math.max(0, lineCount - body.rows);

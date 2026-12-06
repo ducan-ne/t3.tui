@@ -102,7 +102,8 @@ describe("TerminalDrawer", () => {
 
   test("supports mouse clicks for new tab, tab switching, close, and clear", () => {
     const { app, state, calls } = harness();
-    app.click(0, 0);
+    // Row 0 is the top separator border; the tab header sits on row 1.
+    app.click(0, 1);
     expect(calls.some((call) => call[0] === "create")).toBe(true);
 
     const first = app.find("one");
@@ -152,7 +153,8 @@ describe("TerminalDrawer", () => {
     calls.length = 0;
     app.resize(50, 10);
     const resize = calls.find((call) => call[0] === "resize");
-    expect(resize).toEqual(["resize", "one", 50, 6]);
+    // heightRows 7 = 1-row top separator + 1-row header + 5 viewport rows (rows - 2).
+    expect(resize).toEqual(["resize", "one", 50, 5]);
   });
 
   test("close chords toggle the drawer and mouse wheel scrolls without being sent as input", () => {

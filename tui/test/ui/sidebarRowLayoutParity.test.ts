@@ -377,12 +377,12 @@ describe("sidebar row layout parity", () => {
     };
     const app = createUiTestApp(harness, { columns: 100, rows: 22 });
     let sidebar = sidebarText(app);
-    expect(sidebar).toContain("Pinned (1)");
-    expect(sidebar).toContain("Active (1)");
-    expect(sidebar).toContain("Settled (8)");
+    expect(sidebar).not.toContain("Pinned (");
+    expect(sidebar).not.toContain("Active (");
+    expect(sidebar).toContain("Settled  8");
     expect(sidebar).not.toContain("[Repo One]");
 
-    const settledShelf = findInSidebar(app, "Settled (8)");
+    const settledShelf = findInSidebar(app, "Settled  8");
     app.click(settledShelf.x, settledShelf.y);
     const firstSettled = findInSidebar(app, "Settled 0");
     expect(app.screen()[firstSettled.y + 1] ?? "").toContain("Settled 1");
@@ -438,7 +438,7 @@ describe("sidebar row layout parity", () => {
       clientSettings: clientSettings({ boringSidebarEnabled: false, sidebarWorkingShelfEnabled: false }),
     }));
     const app = createUiTestApp(harness, { columns: 100, rows: 24 });
-    const settledShelf = findInSidebar(app, "Settled (1)");
+    const settledShelf = findInSidebar(app, "Settled  1");
     app.click(settledShelf.x, settledShelf.y);
     const active = findInSidebar(app, "Active card");
     const snoozed = findInSidebar(app, "Snoozed slim");

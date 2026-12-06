@@ -30,9 +30,7 @@ export * from "./snoozeMenu.ts";
 export * from "./threadSearch.ts";
 export * from "./newThreadDialog.ts";
 export * from "./composerContext.ts";
-export * from "./threadHeader.ts";
 export * from "./shell.ts";
-export * from "./environmentMenu.ts";
 export * from "./graphics/index.ts";
 
 
@@ -164,8 +162,6 @@ export function renderT3App(
   const topBarRect = { x: frame.rect.x, y: frame.rect.y, columns: frame.rect.columns, rows: 1 };
   paintHeaderGradientBg(frame, topBarRect, styles.polarity);
   renderTopBar(frame, topBarRect, state, actions, styles, {
-    activeEnvironmentId: state.activeEnvironmentId ?? null,
-    onSelectEnvironment: (environmentId) => actions.selectEnvironment?.(environmentId),
     deferOverlays: true,
   });
 

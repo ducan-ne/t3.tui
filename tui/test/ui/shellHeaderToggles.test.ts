@@ -4,7 +4,6 @@ import { createTestApp, widthOf } from "tui";
 import { NERD_UI_ICONS, setActiveUiIconStyle } from "../../src/ui/icons.ts";
 import { renderT3App } from "../../src/ui/index.ts";
 import { layoutTopBar, renderTopBar } from "../../src/ui/shell.ts";
-import { drawThreadHeader, type ThreadHeaderActionRects } from "../../src/ui/threadHeader.ts";
 import { createT3Styles } from "../../src/ui/theme.ts";
 import type { TuiAppActions, TuiAppState } from "../../src/ui/types.ts";
 
@@ -79,16 +78,13 @@ function harness(initial: Partial<TuiAppState> = {}) {
   return { current, actions, calls };
 }
 
-function appFor(h: ReturnType<typeof harness>, selected: string[] = []) {
+function appFor(h: ReturnType<typeof harness>, columns = 110) {
   return createTestApp({
-    columns: 110,
+    columns,
     rows: 16,
     mouse: true,
     view: (frame) =>
-      renderTopBar(frame, { x: 0, y: 0, columns: frame.rect.columns, rows: 1 }, h.current.state, h.actions, createT3Styles(frame), {
-        activeEnvironmentId: "local",
-        onSelectEnvironment: (environmentId) => selected.push(environmentId),
-      }),
+      renderTopBar(frame, { x: 0, y: 0, columns: frame.rect.columns, rows: 1 }, h.current.state, h.actions, createT3Styles(frame)),
   });
 }
 
@@ -98,7 +94,10 @@ describe("shell header toggles", () => {
     const app = appFor(h);
     const screen = () => app.screen().join("\n");
     expect(screen()).toContain("[≡]");
-    expect(screen()).toContain("◆ t3.tui");
+    // The brand is the web's "T3 Code"; the old "◆ t3.tui" next to a "T3 Code" center title is gone.
+    expect(app.screen()[0]).toContain("T3 Code");
+    expect(screen()).not.toContain("◆ t3.tui");
+    expect(screen()).not.toContain("T3 Code T3 Code");
     expect(screen()).toContain("[Term]");
     expect(screen()).toContain("[Panel ▸]");
     expect(screen()).toContain("Header thread");
@@ -120,59 +119,23 @@ describe("shell header toggles", () => {
     expect(h.calls.some((call) => call.startsWith("setModal"))).toBe(false);
   });
 
-  test("TopBar has no environment switcher: layout reserves no environment or settings rect and env menu never opens", () => {
+  test("TopBar has no environment switcher: layout reserves no settings rect and the brand opens nothing", () => {
     const h = harness();
     const app = appFor(h);
     const layout = layoutTopBar({ x: 0, y: 0, columns: 110, rows: 1 }, h.current.state);
-    expect(layout.environmentLabel).toBe("");
-    expect(layout.actions.environment.columns).toBe(0);
+    expect("environment" in layout.actions).toBe(false);
     expect(layout.actions.settings.columns).toBe(0);
 
     const before = app.screen().join("\n");
     expect(before).not.toContain("[Env:");
-    // Clicking where the old pill used to sit (right after the brand) must not open an Environments menu.
-    const brand = app.find("◆ t3.tui");
+    // Clicking right after the brand must not open an Environments menu.
+    const brand = app.find("T3 Code");
     expect(brand).not.toBeNull();
-    app.click(brand!.x + widthOf("◆ t3.tui") + 1, 0);
+    app.click(brand!.x + widthOf("T3 Code") + 1, 0);
     const after = app.screen().join("\n");
     expect(after).not.toContain("Environments");
     expect(after).not.toContain("Remote Box");
     expect(h.calls.some((call) => call.startsWith("setModal"))).toBe(false);
-  });
-
-  test("keeps diff ahead of long thread metadata and avoids duplicating title or panel in threadHeader", () => {
-    const h = harness({
-      diffDrawerVisible: false,
-      diffFiles: [{ path: "src/a.ts", additions: 12, deletions: 3, patch: "" }],
-      threads: [{
-        id: "t1",
-        projectId: "p1",
-        environmentId: "local",
-        title: "An extremely long thread title that must be truncated before any high priority action is dropped",
-        branch: "a-very-long-branch-name",
-        modelLabel: "gpt-5-with-a-long-model-name",
-        status: "working",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        unreadCount: 0,
-      }],
-      messages: [{ id: "m1", role: "assistant", text: "copy me", timestamp: "2026-01-01T00:00:00.000Z" }],
-    });
-    const captured: { current: ThreadHeaderActionRects | null } = { current: null };
-    const app = createTestApp({
-      columns: 64,
-      rows: 6,
-      view: (frame) => {
-        captured.current = drawThreadHeader(frame, { x: 0, y: 0, columns: 64, rows: 1 }, h.current.state, createT3Styles(frame));
-      },
-    });
-    const screen = app.screen().join("\n");
-    expect(screen).not.toContain("[copy]");
-    expect(screen).not.toContain("An extremely long thread title");
-    expect(screen).not.toContain("[Panel ▸]");
-    expect(screen).toContain("[+12 -3]");
-    expect(captured.current?.diff).not.toBeNull();
-    expect(captured.current?.panel).toBeNull();
-    expect((captured.current?.diff?.x ?? 0) + (captured.current?.diff?.columns ?? 0)).toBe(64);
   });
 
   test("keeps topbar action rects non-overlapping as width shrinks", () => {
@@ -196,7 +159,6 @@ describe("shell header toggles", () => {
       }
       expect(layout.actions.panel.columns).toBeGreaterThan(0);
       expect(layout.actions.sidebar.columns).toBeGreaterThan(0);
-      expect(layout.actions.environment.columns).toBe(0);
       expect(layout.actions.settings.columns).toBe(0);
     }
     expect(layoutTopBar({ x: 0, y: 0, columns: 40, rows: 1 }, current).actions.terminal).toBeNull();
@@ -240,9 +202,7 @@ describe("shell header toggles", () => {
       rows: 18,
       mouse: true,
       view: (frame) =>
-        renderTopBar(frame, { x: 0, y: 0, columns: frame.rect.columns, rows: 1 }, h.current.state, h.actions, createT3Styles(frame), {
-          activeEnvironmentId: "local",
-        }),
+        renderTopBar(frame, { x: 0, y: 0, columns: frame.rect.columns, rows: 1 }, h.current.state, h.actions, createT3Styles(frame)),
     });
 
     expect(app.screen()[0]).toContain("[… more]");
@@ -293,7 +253,7 @@ describe("shell header toggles", () => {
     expect(app.screen().join("\n")).not.toContain("Breadcrumb Path");
   });
 
-  test("TopBar exposes [Details ▾] and [… more] when breadcrumb overflows while threadHeader stays non-duplicate", () => {
+  test("TopBar exposes [Details ▾] and [… more] when the breadcrumb overflows, and the details button toggles", () => {
     const h = harness({
       threads: [{
         id: "t1",
@@ -310,30 +270,17 @@ describe("shell header toggles", () => {
       h.calls.push("toggleThreadDetails");
       h.current.state = { ...h.current.state, threadDetailsOpen: !h.current.state.threadDetailsOpen };
     };
-    const captured: { current: ThreadHeaderActionRects | null } = { current: null };
-    const app = createTestApp({
-      columns: 92,
-      rows: 10,
-      mouse: true,
-      view: (frame) => {
-        renderTopBar(frame, { x: 0, y: 0, columns: 92, rows: 1 }, h.current.state, h.actions, createT3Styles(frame), {
-          activeEnvironmentId: "local",
-        });
-        captured.current = drawThreadHeader(frame, { x: 0, y: 1, columns: 92, rows: 1 }, h.current.state, createT3Styles(frame), h.actions);
-      },
-    });
+    const app = appFor(h, 92);
     expect(app.screen()[0]).toContain("[Details ▾]");
     expect(app.screen()[0]).toContain("[… more]");
-    expect(app.screen()[1]).not.toContain("An extremely long thread title");
-    expect(app.screen()[1]).not.toContain("[Panel ▸]");
-    expect(app.screen()[1]).not.toContain("feat/no-dup");
-    expect(app.screen()[1]).toContain("● working");
-    expect(captured.current?.panel).toBeNull();
 
     const detailsBtn = app.find("[Details ▾]");
     expect(detailsBtn).not.toBeNull();
     app.click(detailsBtn!.x, detailsBtn!.y);
     expect(h.calls).toContain("toggleThreadDetails");
+    // The button reflects the closed state.
+    expect(app.screen()[0]).toContain("[Details ▸]");
+    expect(app.screen()[0]).not.toContain("[Details ▾]");
   });
 
   test("renders width-1 Nerd Font glyphs cleanly in TopBar when nerd icon style is active", () => {
@@ -407,3 +354,117 @@ describe("shell header toggles", () => {
     expect(app.screen().join("\n")).not.toContain("Remote Box");
   });
 });
+
+describe("shell TopBar web parity (Wave 10)", () => {
+  const thread = (overrides: Record<string, unknown> = {}) => ({
+    id: "t1",
+    projectId: "p1",
+    environmentId: "local",
+    title: "Header thread",
+    status: "working" as const,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    unreadCount: 0,
+    ...overrides,
+  });
+
+  test("clicking the thread crumb opens the thread menu (never toggles details), falling back to openThreadActions", () => {
+    const h = harness();
+    h.actions.openThreadMenu = (threadId) => {
+      h.calls.push(`openThreadMenu:${threadId}`);
+    };
+    h.actions.openThreadActions = () => {
+      h.calls.push("openThreadActions");
+    };
+    h.actions.toggleThreadDetails = () => {
+      h.calls.push("toggleThreadDetails");
+    };
+    const app = appFor(h);
+    const crumb = app.find("Header thread");
+    expect(crumb).not.toBeNull();
+    app.click(crumb!.x, crumb!.y);
+    expect(h.calls).toContain("openThreadMenu:t1");
+    expect(h.calls).not.toContain("toggleThreadDetails");
+    expect(h.calls).not.toContain("openThreadActions");
+
+    const fallback = harness();
+    fallback.actions.pinThread = (threadId, pinned) => {
+      fallback.calls.push(`pinThread:${threadId}:${pinned}`);
+    };
+    fallback.actions.renameThread = (threadId, title) => {
+      fallback.calls.push(`renameThread:${threadId}:${title}`);
+    };
+    fallback.actions.openThreadActions = () => {
+      fallback.calls.push("openThreadActions");
+    };
+    const fallbackApp = appFor(fallback);
+    const fallbackCrumb = fallbackApp.find("Header thread");
+    fallbackApp.click(fallbackCrumb!.x, fallbackCrumb!.y);
+    const fallbackScreen = fallbackApp.screen().join("\n");
+    expect(fallbackScreen).toContain("Pin thread");
+    expect(fallbackScreen).toContain("Rename thread");
+    expect(fallback.calls).not.toContain("openThreadActions");
+  });
+
+  test("utility views show only the view title: no breadcrumb, Details, Term, or Panel", () => {
+    for (const [view, title] of [
+      ["pull-requests", "Pull Requests"],
+      ["issues", "Issues"],
+      ["usage", "Usage"],
+      ["workflows", "Workflows"],
+    ] as const) {
+      const h = harness({ activeView: view });
+      const app = appFor(h);
+      const top = app.screen()[0] ?? "";
+      expect(top).toContain("T3 Code");
+      expect(top).toContain(title);
+      expect(top).not.toContain("Header thread");
+      expect(top).not.toContain("Repo /");
+      expect(top).not.toContain("[Details");
+      expect(top).not.toContain("[Term]");
+      expect(top).not.toContain("[Panel");
+    }
+  });
+
+  test("narrow top bar uses the short T3 brand", () => {
+    const h = harness();
+    const app = appFor(h, 40);
+    const top = app.screen()[0] ?? "";
+    expect(top).not.toContain("T3 Code");
+    expect(top).toContain("T3");
+  });
+
+  test("Term and Panel need an active project; Details needs a thread or draft", () => {
+    const noProject = harness({ projects: [], threads: [], activeProjectId: null, activeThreadId: null });
+    const noProjectTop = appFor(noProject).screen()[0] ?? "";
+    expect(noProjectTop).not.toContain("[Term]");
+    expect(noProjectTop).not.toContain("[Panel");
+    expect(noProjectTop).not.toContain("[Details");
+
+    const withThread = harness();
+    const top = appFor(withThread).screen()[0] ?? "";
+    expect(top).toContain("[Term]");
+    expect(top).toContain("[Panel");
+    expect(top).toContain("[Details");
+  });
+
+  test("parent crumb shows only for a subagent or unspecified relationship", () => {
+    const parent = thread({ id: "parent", title: "Parent mission" });
+    const crumbs = (relationshipToParent: string | null | undefined) => {
+      const child = thread({ id: "t1", parentThreadId: "parent", ...(relationshipToParent === undefined ? {} : { relationshipToParent }) });
+      const h = harness({ threads: [parent, child] as never });
+      return appFor(h, 140).screen()[0] ?? "";
+    };
+    expect(crumbs(undefined)).toContain("Parent mission");
+    expect(crumbs(null)).toContain("Parent mission");
+    expect(crumbs("subagent")).toContain("Parent mission");
+    expect(crumbs("fork")).not.toContain("Parent mission");
+    expect(crumbs("handoff")).not.toContain("Parent mission");
+  });
+
+  test("renders a From <origin> badge for linked threads", () => {
+    const h = harness({ threads: [thread({ linkedOriginLabel: "Linear" })] as never });
+    const top = appFor(h, 140).screen()[0] ?? "";
+    expect(top).toContain("From Linear");
+  });
+});
+

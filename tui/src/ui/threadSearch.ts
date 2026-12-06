@@ -471,12 +471,12 @@ export function renderThreadSearch(
       const list = { x: body.x, y: body.y + 2, columns: body.columns, rows: body.rows - 2 };
       if (state.entries.length === 0) {
         const empty = state.isPending
-          ? "Searching…"
+          ? "Searching thread messages…"
           : state.query.length === 0
             ? "Type to search every thread."
             : state.failed
-              ? "Search unavailable."
-              : "No matching threads.";
+              ? "Couldn't search thread messages"
+              : "No threads found";
         text(frame, list.x + 1, list.y, empty, styles.surfaces.modal.muted, list);
       } else {
         const totalRows = state.entries.reduce((sum, entry) => sum + searchEntryRows(entry), 0);

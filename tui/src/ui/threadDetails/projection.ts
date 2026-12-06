@@ -178,9 +178,17 @@ export function shiftThreadDetailsBlock(
 
 export type ThreadDetailsCardDensity = "full" | "compact" | "essential";
 
-export function resolveThreadDetailsCardDensity(rows: number): ThreadDetailsCardDensity {
-  if (rows >= 24) return "full";
-  if (rows >= 16) return "compact";
+export function resolveThreadDetailsCardDensity(
+  availableRows: number,
+  content?: { readonly full: number; readonly compact: number },
+): ThreadDetailsCardDensity {
+  if (content !== undefined) {
+    if (content.full === 0 || content.full <= availableRows) return "full";
+    if (content.compact === 0 || content.compact <= availableRows) return "compact";
+    return "essential";
+  }
+  if (availableRows >= 24) return "full";
+  if (availableRows >= 16) return "compact";
   return "essential";
 }
 
@@ -188,6 +196,7 @@ export interface ThreadDetailsEnvironmentBlock {
   readonly id: "environment";
   readonly environmentId: string | null;
   readonly environmentName: string | null;
+  readonly envLocked: boolean;
   readonly projectId: string | null;
   readonly projectName: string | null;
   readonly mode: "local" | "worktree";
@@ -239,6 +248,7 @@ export interface ThreadDetailsIssueRow {
 export interface ThreadDetailsBranchBlock {
   readonly id: "branch";
   readonly branch: string | null;
+  readonly availableBranches: readonly string[];
   readonly branchMismatch: boolean;
   readonly pullRequests: readonly ThreadDetailsPullRequestRow[];
   readonly issues: readonly ThreadDetailsIssueRow[];
@@ -318,6 +328,7 @@ export interface ThreadDetailsTasksBlock {
 export interface ThreadDetailsUsageBlock {
   readonly id: "usage";
   readonly windows: readonly UsageRateLimitWindow[];
+  readonly extraCount: number;
 }
 
 export interface ThreadDetailsContextBlock {
@@ -523,10 +534,108 @@ function deriveContextBlock(state: TuiAppState): ThreadDetailsContextBlock | nul
   };
 }
 
+const MAX_THREAD_DETAILS_USAGE_WINDOWS = 3;
+
+const PROVIDER_FAMILY_ALIASES: Record<string, readonly string[]> = {
+  claudeagent: ["claudeagent", "claude", "anthropic"],
+  claude: ["claudeagent", "claude", "anthropic"],
+  anthropic: ["claudeagent", "claude", "anthropic"],
+  codex: ["codex", "openai"],
+  openai: ["codex", "openai"],
+  gemini: ["gemini", "google"],
+  google: ["gemini", "google"],
+};
+
+function providerAliasesFor(value: string): readonly string[] {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return PROVIDER_FAMILY_ALIASES[normalized] ?? [value.toLowerCase()];
+}
+
+function resolveActiveProviderTarget(state: TuiAppState): {
+  readonly environmentId: string | null;
+  readonly instanceId: string | null;
+  readonly driver: string | null;
+  readonly displayName: string | null;
+} {
+  const isDraft = state.activeDraft != null;
+  const projectionThread = isDraft ? null : (state.activeThreadProjection?.thread ?? null);
+  const rawThread = isDraft ? null : activeRawThread(state);
+  const draftRecord = asRecord(state.activeDraft);
+  const rawModelSelection =
+    asRecord(projectionThread?.modelSelection) ??
+    asRecord(rawThread?.modelSelection) ??
+    asRecord(draftRecord?.modelSelection) ??
+    null;
+  const instanceId = stringValue(rawModelSelection?.providerInstanceId);
+  const providers = state.serverConfig?.providers ?? [];
+  const matchedProvider =
+    instanceId !== null
+      ? providers.find((entry) => String(entry.instanceId) === instanceId)
+      : undefined;
+  const driver =
+    matchedProvider?.driver ??
+    stringValue(rawModelSelection?.provider, state.composerControls?.provider) ??
+    null;
+  const displayName = matchedProvider?.displayName ?? null;
+  const environmentId =
+    state.activeDraft?.environmentId ??
+    stringValue(asRecord(matchedProvider)?.environmentId) ??
+    state.activeEnvironmentId ??
+    null;
+  return {
+    environmentId: environmentId === null ? null : String(environmentId),
+    instanceId,
+    driver,
+    displayName,
+  };
+}
+
+function windowMatchesActiveProvider(
+  win: UsageRateLimitWindow,
+  target: ReturnType<typeof resolveActiveProviderTarget>,
+): boolean {
+  if (
+    target.environmentId !== null &&
+    win.environmentId !== undefined &&
+    win.environmentId !== target.environmentId
+  ) {
+    return false;
+  }
+  const winProvider = win.provider.toLowerCase();
+  const winKey = win.key.toLowerCase();
+  if (target.instanceId !== null) {
+    const idLower = target.instanceId.toLowerCase();
+    if (winProvider === idLower || winKey.startsWith(`${idLower}:`)) return true;
+  }
+  if (target.displayName !== null && winProvider === target.displayName.toLowerCase()) {
+    return true;
+  }
+  if (target.driver !== null) {
+    const aliases = providerAliasesFor(target.driver);
+    if (aliases.some((alias) => winProvider === alias || winProvider.includes(alias))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function deriveUsageBlock(state: TuiAppState): ThreadDetailsUsageBlock | null {
-  const windows = normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []);
-  if (windows.length === 0) return null;
-  return { id: "usage", windows };
+  const allWindows = normalizeUsageRateLimits(
+    state.usageSummary,
+    state.serverConfig?.providers ?? [],
+  );
+  if (allWindows.length === 0) return null;
+  const target = resolveActiveProviderTarget(state);
+  const hasProviderFilter =
+    target.instanceId !== null || target.driver !== null || target.displayName !== null;
+  const relevant = hasProviderFilter
+    ? allWindows.filter((win) => windowMatchesActiveProvider(win, target))
+    : allWindows;
+  const pool = relevant.length > 0 ? relevant : hasProviderFilter ? [] : allWindows;
+  if (pool.length === 0) return null;
+  const windows = pool.slice(0, MAX_THREAD_DETAILS_USAGE_WINDOWS);
+  const extraCount = Math.max(0, pool.length - windows.length);
+  return { id: "usage", windows, extraCount };
 }
 
 function deriveTaskSteps(state: TuiAppState): readonly ThreadDetailsTaskStep[] {
@@ -1040,6 +1149,7 @@ function buildEnvironment(
   state: TuiAppState,
   thread: ReturnType<typeof activeThreadSummary>,
   projectId: string | null,
+  isDraft: boolean,
 ): ThreadDetailsEnvironmentBlock | null {
   const draft = state.activeDraft ?? null;
   if (draft === null && thread === null && projectId === null) return null;
@@ -1055,6 +1165,18 @@ function buildEnvironment(
     state.activeEnvironmentId ??
     null;
   const environment = state.environments?.find((entry) => entry.environmentId === environmentId);
+  const isPrimary =
+    environment === undefined ||
+    (state.environments?.[0]?.environmentId !== undefined &&
+      environment.environmentId === state.environments[0].environmentId);
+  const rawEnvLabel = environment?.label ?? state.connection.environmentName ?? null;
+  const genericLocalLabels = new Set(["local", "this device", "local environment", "primary"]);
+  const environmentName =
+    rawEnvLabel !== null && (!isPrimary || !genericLocalLabels.has(rawEnvLabel.toLowerCase()))
+      ? rawEnvLabel
+      : isPrimary
+        ? "This device"
+        : (rawEnvLabel ?? (environmentId !== null ? String(environmentId) : "This device"));
   const branch =
     draft?.branch ?? thread?.branch ?? rawThread?.branch ?? projectionThread?.branch ?? null;
   const worktreePath =
@@ -1066,7 +1188,8 @@ function buildEnvironment(
   return {
     id: "environment",
     environmentId: environmentId === null ? null : String(environmentId),
-    environmentName: environment?.label ?? state.connection.environmentName ?? "Local",
+    environmentName,
+    envLocked: !isDraft,
     projectId,
     projectName: draft?.projectTitle ?? project?.title ?? rawProject?.title ?? null,
     mode,
@@ -1084,6 +1207,30 @@ function buildOpenIn(
   return { id: "openIn", cwd };
 }
 
+function availableVcsBranches(vcs: ReturnType<typeof isVcsStatus> extends false ? never : unknown): readonly string[] {
+  const record = asRecord(vcs);
+  if (record === null) return [];
+  const out: string[] = [];
+  const push = (name: string | null) => {
+    if (name !== null && !out.includes(name)) out.push(name);
+  };
+  if (Array.isArray(record.branches)) {
+    for (const entry of record.branches) {
+      if (typeof entry === "string") {
+        push(stringValue(entry));
+      } else {
+        const entryRecord = asRecord(entry);
+        if (entryRecord !== null) {
+          push(stringValue(entryRecord.name, entryRecord.refName, entryRecord.branch));
+        }
+      }
+    }
+  }
+  push(stringValue(record.refName));
+  push(stringValue(record.defaultBranch));
+  return out;
+}
+
 function buildBranch(
   state: TuiAppState,
   environment: ThreadDetailsEnvironmentBlock | null,
@@ -1092,12 +1239,14 @@ function buildBranch(
 ): ThreadDetailsBranchBlock | null {
   const vcs = isVcsStatus(state.activeVcsStatus) ? state.activeVcsStatus : null;
   const branch = environment?.branch ?? vcs?.refName ?? null;
+  const availableBranches = availableVcsBranches(vcs);
   const pullRequests = isDraft ? [] : derivePullRequests(state, branch, projectId);
   const issues = isDraft ? [] : deriveIssues(state, projectId);
   if (branch === null && pullRequests.length === 0 && issues.length === 0) return null;
   return {
     id: "branch",
     branch,
+    availableBranches,
     branchMismatch: Boolean(branch && vcs?.refName && branch !== vcs.refName),
     pullRequests,
     issues,
@@ -1176,19 +1325,46 @@ function buildScripts(
 function buildServers(state: TuiAppState, isDraft: boolean): ThreadDetailsServersBlock | null {
   if (isDraft) return null;
   const rows: ThreadDetailsServerRow[] = [];
+  const projectionRecord = asRecord(state.activeThreadProjection);
+  const discoveredServers = Array.isArray(projectionRecord?.servers)
+    ? projectionRecord.servers
+    : Array.isArray(projectionRecord?.discoveredServers)
+      ? projectionRecord.discoveredServers
+      : [];
+  for (const entry of discoveredServers) {
+    const record = asRecord(entry);
+    if (record === null) continue;
+    const port = typeof record.port === "number" && Number.isFinite(record.port) ? record.port : null;
+    const url = stringValue(record.url);
+    const label = stringValue(record.title, record.label, record.name, url) ?? (port !== null ? `:${port}` : null);
+    if (label === null) continue;
+    const status = stringValue(record.status) ?? (port !== null ? `:${port}` : "running");
+    rows.push({
+      key: stringValue(record.id, record.key, url) ?? label,
+      label,
+      status,
+    });
+  }
   for (const entry of state.terminalSessions ?? []) {
     const record = asRecord(entry);
     if (record === null) continue;
-    const label = stringValue(record.title, record.label, record.command, record.name);
+    const ports = Array.isArray(record.ports) ? record.ports : [];
+    const port = typeof record.port === "number" && Number.isFinite(record.port) ? record.port : null;
+    const url = stringValue(record.url);
+    if (ports.length === 0 && port === null && url === null) continue;
+    const label = stringValue(record.title, record.label, record.command, record.name, url) ?? (port !== null ? `:${port}` : null);
     if (label === null) continue;
-    const status = stringValue(record.status) ?? "running";
-    if (record.isServer === true || record.kind === "server") {
-      rows.push({
-        key: stringValue(record.id, record.sessionId) ?? label,
-        label,
-        status,
-      });
-    }
+    const status =
+      port !== null
+        ? `:${port}`
+        : typeof ports[0] === "number"
+          ? `:${ports[0]}`
+          : (stringValue(record.status) ?? "running");
+    rows.push({
+      key: stringValue(record.id, record.sessionId, url) ?? label,
+      label,
+      status,
+    });
   }
   if (rows.length === 0) return null;
   return { id: "servers", rows };
@@ -1200,12 +1376,21 @@ function buildAutomations(
 ): ThreadDetailsAutomationsBlock | null {
   if (isDraft) return null;
   const rows: ThreadDetailsAutomationRow[] = [];
-  const queued = state.activeQueueWorkflow?.queuedRuns ?? [];
-  for (const item of queued) {
+  const projectionRecord = asRecord(state.activeThreadProjection);
+  const scheduled = Array.isArray(projectionRecord?.scheduledTasks)
+    ? projectionRecord.scheduledTasks
+    : Array.isArray(projectionRecord?.automations)
+      ? projectionRecord.automations
+      : [];
+  for (const item of scheduled) {
+    const record = asRecord(item);
+    if (record === null) continue;
+    const label = stringValue(record.title, record.label, record.name, record.prompt);
+    if (label === null) continue;
     rows.push({
-      key: `queued:${String(item.run.id)}`,
-      label: item.text.trim().slice(0, 40) || "Queued run",
-      status: "queued",
+      key: stringValue(record.id, record.key) ?? label,
+      label: label.slice(0, 40),
+      status: stringValue(record.status, record.schedule) ?? "scheduled",
     });
   }
   if (rows.length === 0) return null;
@@ -1239,7 +1424,7 @@ export function deriveThreadDetailsModel(state: TuiAppState): ThreadDetailsModel
   const visibility = resolveThreadDetailsVisibility(state.clientSettings ?? {});
   const order = resolveThreadDetailsOrder(state.clientSettings ?? {});
 
-  const environment = buildEnvironment(state, thread, projectId);
+  const environment = buildEnvironment(state, thread, projectId, isDraft);
   const openIn = buildOpenIn(environment);
   const scripts = buildScripts(state, projectId);
   const branch = buildBranch(state, environment, projectId, isDraft);

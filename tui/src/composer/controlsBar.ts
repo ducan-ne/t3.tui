@@ -26,12 +26,13 @@ import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme
 import { drawIconWithGap } from "../ui/graphics/iconSlot.ts";
 import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
 import type {
-  ComposerInteractionMode,
   ComposerRuntimeMode,
   ProviderModelOption,
   TuiAppActions,
   TuiAppState,
 } from "../ui/types.ts";
+import { T3Shared, T3State, type ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
+import { modelPickerJumpIndexFromCommand, resolveShortcutCommand } from "./keybindings.ts";
 import type { ComposerStashEntry, ComposerStashStore } from "./stashStore.ts";
 import {
   clientSettingsOf,
@@ -43,8 +44,12 @@ import {
 import {
   adjacentComposerModelPickerProvider,
   composerFavoriteKeySet,
-  composerModelEffortOptions,
+  composerModelDisplayName,
+  composerModelOptionControls,
+  composerModelOptionControlValue,
   composerModelPickerBadges,
+  composerModelTriggerSuffix,
+  composerPickableFavorites,
   composerProviderModelKey,
   decodeComposerModelPickerValue,
   deriveComposerProviderRailEntries,
@@ -54,27 +59,40 @@ import {
   isUnavailableAuthStatus,
   paintModelPickerSurface,
   rankComposerModelPickerOptions,
+  splitLegacyComposerModels,
+  stepComposerModelOptionControl,
   toggleComposerModelFavorite,
+  type ComposerEffortDisplay,
   type ComposerModelFavoriteRef,
+  type ComposerModelOptionControl,
   type ComposerModelPickerOption,
   type ComposerModelPickerProviderSelection,
   type ComposerProviderRailEntry,
 } from "./modelPicker.ts";
 
 export const COMPOSER_EFFORT_LEVELS = ["low", "medium", "high", "max"] as const;
-/** Upstream 4-way `RuntimeMode` order and default. */
+
+/** Steps through the desktop effort order, wrapping. Models with their own effort list step it via `stepComposerModelOptionControl`. */
+export function cycleComposerEffort(current: string, direction: 1 | -1 = 1): string {
+  const index = COMPOSER_EFFORT_LEVELS.indexOf(current as (typeof COMPOSER_EFFORT_LEVELS)[number]);
+  if (index < 0) return direction === 1 ? "low" : "max";
+  const next = (index + direction + COMPOSER_EFFORT_LEVELS.length) % COMPOSER_EFFORT_LEVELS.length;
+  return COMPOSER_EFFORT_LEVELS[next] ?? "medium";
+}
+
+/** Upstream 4-way `RuntimeMode` order. */
 export const COMPOSER_RUNTIME_MODE_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
 export type UpstreamComposerRuntimeMode = (typeof COMPOSER_RUNTIME_MODE_ORDER)[number];
+/** Web's fallback when the user has no `defaultRuntimeMode` setting. */
 export const DEFAULT_COMPOSER_RUNTIME_MODE: UpstreamComposerRuntimeMode = "full-access";
 
-export function normalizeComposerRuntimeMode(mode: ComposerRuntimeMode | undefined): UpstreamComposerRuntimeMode {
-  return mode ?? DEFAULT_COMPOSER_RUNTIME_MODE;
+export function normalizeComposerRuntimeMode(mode: ComposerRuntimeMode | undefined, fallback: ComposerRuntimeMode = DEFAULT_COMPOSER_RUNTIME_MODE): UpstreamComposerRuntimeMode {
+  return mode ?? fallback;
 }
 
 export type ComposerControlPillKind =
   | "model"
   | "effort"
-  | "interaction-mode"
   | "runtime-mode"
   | "stash"
   | "stop"
@@ -84,6 +102,12 @@ export interface ComposerControlPill {
   readonly kind: ComposerControlPillKind;
   readonly label: string;
   readonly priority: number;
+  /** A shorter label used before the pill is dropped (e.g. the permissions chip as icon-only). */
+  readonly compactLabel?: string;
+  /** The pill is compacted before it is ever dropped from a narrow row. */
+  readonly essential?: boolean;
+  /** The label is muted placeholder copy (e.g. `No model`), not a control. */
+  readonly muted?: boolean;
 }
 
 export interface ComposerControlPillLayout extends ComposerControlPill {
@@ -103,14 +127,25 @@ export interface ComposerControlsBarProps extends RootProps {
   readonly effort?: string;
   readonly runtimeMode?: ComposerRuntimeMode;
   readonly defaultRuntimeMode?: ComposerRuntimeMode;
-  readonly interactionMode?: ComposerInteractionMode;
+  /** The modes the selected provider supports; empty or unset means all four. */
+  readonly supportedRuntimeModes?: readonly ComposerRuntimeMode[];
   readonly providerModels?: readonly ProviderModelOption[];
+  readonly effortDisplay?: ComposerEffortDisplay;
+  /** Keybindings used for `modelPicker.*` commands while the picker is open; defaults to T3's defaults. */
+  readonly keybindings?: ResolvedKeybindingsConfig;
   readonly unifiedModelPicker?: boolean;
   readonly webComposer?: boolean;
   readonly stashCount?: number;
+  /** Stashed prompts, newest first, listed by the stash popover with restore and delete per entry. */
+  readonly stashEntries?: readonly ComposerStashEntry[];
   readonly canStopRun?: boolean;
   readonly composerRunning?: boolean;
+  /** The draft has text or attachments to send. */
   readonly canSend?: boolean;
+  /** How a send behaves while a turn runs: web's `Queue` or `Steer` (from `followUpBehavior`). */
+  readonly followUpBehavior?: "steer" | "queue";
+  /** False while steering is blocked (compaction): a running send queues. */
+  readonly canSteer?: boolean;
   readonly favoriteModels?: readonly ComposerModelFavoriteRef[];
   /** The one-row bar's rect. The model picker floats above it without changing layout height. */
   readonly anchorRect?: Rect;
@@ -120,30 +155,43 @@ export interface ComposerControlsBarProps extends RootProps {
   readonly modelPickerOpen?: boolean;
   readonly defaultModelPickerOpen?: boolean;
   readonly onModelPickerOpenChange?: (open: boolean, details: ChangeDetails) => void;
+  readonly permissionsMenuOpen?: boolean;
+  readonly defaultPermissionsMenuOpen?: boolean;
+  readonly onPermissionsMenuOpenChange?: (open: boolean, details: ChangeDetails) => void;
   readonly onSelectProviderModel?: (provider: string, model: string) => void;
   readonly onProviderModelSelect?: (provider: string, model: string) => void;
   readonly onSelectModel?: (model: string) => void;
   readonly onModelChange?: (model: string) => void;
   readonly onSetEffort?: (effort: string) => void;
   readonly onEffortChange?: (effort: string) => void;
-  readonly onSetInteractionMode?: (mode: ComposerInteractionMode) => void;
-  readonly onInteractionModeChange?: (mode: ComposerInteractionMode) => void;
+  /** Dynamic model options (effort, fast mode, service tier, ultracode, ...). Preferred over `onSetEffort`. */
+  readonly onSetModelOption?: (optionId: string, value: string | boolean) => void;
   readonly onSetRuntimeMode?: (mode: ComposerRuntimeMode) => void;
   readonly onRuntimeModeChange?: (mode: ComposerRuntimeMode) => void;
   readonly onToggleModelFavorite?: (provider: string, model: string) => void;
+  /** Host-managed stash handling for when `stashEntries` is not supplied: pops the newest entry. */
   readonly onPopStash?: () => void;
   readonly onRestoreStash?: () => void;
+  readonly onRestoreStashEntry?: (entry: ComposerStashEntry) => void;
+  readonly onDeleteStashEntry?: (entry: ComposerStashEntry) => void;
   readonly onStopRun?: () => void;
   readonly onStopActiveRun?: () => void;
   readonly onSend?: () => void;
 }
 
-type ComposerPickerFocusArea = "providers" | "models" | "effort" | "permissions" | "plan";
+/** `providers` and `models` are the two picker columns; any other value is a footer control id. */
+type ComposerPickerFocusArea = string;
+
+type ComposerMenuKind = "permissions" | "stash";
 
 interface ComposerControlsBarState {
   readonly pickerOpen: Controllable<boolean>;
+  readonly permissionsOpen: Controllable<boolean>;
+  stashOpen: boolean;
+  menuHighlighted: number;
   pickerQuery: string;
   pickerHighlighted: string;
+  pickerHover: string;
   pickerOffset: number;
   pickerProviderSelection: ComposerModelPickerProviderSelection;
   pickerProviderOffset: number;
@@ -151,6 +199,8 @@ interface ComposerControlsBarState {
   pickerProviderManualScroll: boolean;
   pickerFocusArea: ComposerPickerFocusArea;
   pickerFavoriteOverrides: Record<string, boolean>;
+  pickerOptionOverrides: Record<string, string | boolean>;
+  pickerExpandedLegacy: Record<string, boolean>;
 }
 
 type PickerRow =
@@ -164,6 +214,14 @@ type PickerRow =
       readonly key: string;
       readonly value: string;
       readonly option: ProviderModelOption;
+    }
+  | {
+      readonly kind: "legacy-toggle";
+      readonly key: string;
+      readonly value: string;
+      readonly groupKey: string;
+      readonly expanded: boolean;
+      readonly count: number;
     };
 
 interface PillPartLike {
@@ -184,13 +242,7 @@ interface PillPartLike {
   };
 }
 
-const PICKER_FOCUS_ORDER: readonly ComposerPickerFocusArea[] = [
-  "providers",
-  "models",
-  "effort",
-  "permissions",
-  "plan",
-];
+const PICKER_COLUMN_AREAS: readonly ComposerPickerFocusArea[] = ["providers", "models"];
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
@@ -204,13 +256,6 @@ function decodePickerValue(value: string): { provider: string; model: string } |
   return decodeComposerModelPickerValue(value);
 }
 
-export function cycleComposerEffort(current: string, direction: 1 | -1 = 1): string {
-  const index = COMPOSER_EFFORT_LEVELS.indexOf(current as (typeof COMPOSER_EFFORT_LEVELS)[number]);
-  if (index < 0) return direction === 1 ? "low" : "max";
-  const next = (index + direction + COMPOSER_EFFORT_LEVELS.length) % COMPOSER_EFFORT_LEVELS.length;
-  return COMPOSER_EFFORT_LEVELS[next] ?? "medium";
-}
-
 export function cycleComposerRuntimeMode(
   current: ComposerRuntimeMode,
   direction: 1 | -1 = 1,
@@ -220,10 +265,6 @@ export function cycleComposerRuntimeMode(
   return COMPOSER_RUNTIME_MODE_ORDER[next] ?? DEFAULT_COMPOSER_RUNTIME_MODE;
 }
 
-export function toggleComposerInteractionMode(current: ComposerInteractionMode): ComposerInteractionMode {
-  return current === "plan" ? "default" : "plan";
-}
-
 const COMPOSER_RUNTIME_MODE_LABELS: Readonly<Record<UpstreamComposerRuntimeMode, string>> = {
   "approval-required": "Supervised",
   "auto-accept-edits": "Auto-accept edits",
@@ -231,17 +272,34 @@ const COMPOSER_RUNTIME_MODE_LABELS: Readonly<Record<UpstreamComposerRuntimeMode,
   "full-access": "Full access",
 };
 
+const COMPOSER_RUNTIME_MODE_DESCRIPTIONS: Readonly<Record<UpstreamComposerRuntimeMode, string>> = {
+  "approval-required": "Ask before commands and file changes.",
+  "auto-accept-edits": "Auto-approve edits, ask before other actions.",
+  auto: "Supported providers approve routine actions; others still ask.",
+  "full-access": "Allow commands and edits without prompts.",
+};
+
+const COMPOSER_RUNTIME_MODE_ICONS: Readonly<Record<UpstreamComposerRuntimeMode, string>> = {
+  "approval-required": "⚿",
+  "auto-accept-edits": "✎",
+  auto: "◈",
+  "full-access": "⊘",
+};
+
 export function composerRuntimeModeLabel(mode: ComposerRuntimeMode): string {
   return COMPOSER_RUNTIME_MODE_LABELS[normalizeComposerRuntimeMode(mode)];
 }
 
-function composerRuntimeModeSegmentLabel(mode: ComposerRuntimeMode): string {
-  return composerRuntimeModeLabel(mode);
+export function composerRuntimeModeDescription(mode: ComposerRuntimeMode): string {
+  return COMPOSER_RUNTIME_MODE_DESCRIPTIONS[normalizeComposerRuntimeMode(mode)];
 }
 
-function composerRuntimeModeLegacyLabel(mode: ComposerRuntimeMode): string {
-  const normalized = normalizeComposerRuntimeMode(mode);
-  return normalized === "approval-required" ? "supervised" : normalized;
+export function composerRuntimeModeIcon(mode: ComposerRuntimeMode): string {
+  return COMPOSER_RUNTIME_MODE_ICONS[normalizeComposerRuntimeMode(mode)];
+}
+
+function composerRuntimeModeSegmentLabel(mode: ComposerRuntimeMode): string {
+  return composerRuntimeModeLabel(mode);
 }
 
 /** Fuzzy-filters provider/model choices with the same ranking implementation as the web picker. */
@@ -264,47 +322,65 @@ export function groupProviderModelOptions(
   }));
 }
 
-/** Lays out as many pills as fit in one row, truncating the elastic model pill before dropping low-priority pills. */
+/**
+ * Lays out as many pills as fit in one row. A narrow row first truncates the elastic model pill, then
+ * compacts pills that have a `compactLabel` (the permissions chip becomes icon-only), then drops the lowest-priority
+ * pills that are not `essential`; essential pills are dropped only when nothing else is left to give.
+ */
 export function layoutComposerControlPills(
   pills: readonly ComposerControlPill[],
   columns: number,
 ): ComposerControlPillLayout[] {
   if (columns <= 0 || pills.length === 0) return [];
-  type Mutable = ComposerControlPill & { columns: number; label: string };
+  type Mutable = ComposerControlPill & { columns: number; label: string; compacted: boolean };
   const visible: Mutable[] = pills.map((pill) => ({
     ...pill,
     label: pill.label,
     columns: widthOf(pill.label),
+    compacted: false,
   }));
   const total = (items: readonly Mutable[]) =>
     items.reduce((sum, pill) => sum + pill.columns, 0) + Math.max(0, items.length - 1);
 
-  while (total(visible) > columns && visible.length > 1) {
+  const shrinkModel = (floor: number): boolean => {
     const modelIndex = visible.findIndex((pill) => pill.kind === "model");
-    let truncatedModel = false;
-    if (modelIndex >= 0) {
-      const others = visible.filter((_, index) => index !== modelIndex);
-      const available =
-        columns - (others.reduce((sum, pill) => sum + pill.columns, 0) + Math.max(0, visible.length - 1));
-      const model = visible[modelIndex];
-      if (model && available >= 8 && available < model.columns) {
-        model.label = truncate(model.label, available);
-        model.columns = widthOf(model.label);
-        truncatedModel = true;
-      }
-    }
-    if (truncatedModel) continue;
-
-    let removeAt = 0;
-    for (let index = 1; index < visible.length; index += 1) {
+    if (modelIndex < 0) return false;
+    const others = visible.filter((_, index) => index !== modelIndex);
+    const available = columns - (others.reduce((sum, pill) => sum + pill.columns, 0) + Math.max(0, visible.length - 1));
+    const model = visible[modelIndex];
+    if (!model || available < floor || available >= model.columns) return false;
+    model.label = truncate(model.label, available);
+    model.columns = widthOf(model.label);
+    return true;
+  };
+  const dropLowest = (allowEssential: boolean): boolean => {
+    let removeAt = -1;
+    for (let index = 0; index < visible.length; index += 1) {
       const candidate = visible[index];
-      const current = visible[removeAt];
-      if (!candidate || !current) continue;
-      if (candidate.priority < current.priority || (candidate.priority === current.priority && index > removeAt)) {
+      if (!candidate || candidate.kind === "model" || (!allowEssential && candidate.essential === true)) continue;
+      const current = removeAt < 0 ? undefined : visible[removeAt];
+      if (!current || candidate.priority < current.priority || (candidate.priority === current.priority && index > removeAt)) {
         removeAt = index;
       }
     }
+    if (removeAt < 0) return false;
     visible.splice(removeAt, 1);
+    return true;
+  };
+
+  while (total(visible) > columns && visible.length > 1) {
+    if (shrinkModel(8)) continue;
+    const compactable = visible.find((pill) => !pill.compacted && pill.compactLabel !== undefined && pill.compactLabel !== pill.label);
+    if (compactable) {
+      compactable.label = compactable.compactLabel ?? compactable.label;
+      compactable.columns = widthOf(compactable.label);
+      compactable.compacted = true;
+      continue;
+    }
+    if (dropLowest(false)) continue;
+    if (shrinkModel(4)) continue;
+    if (dropLowest(true)) continue;
+    break;
   }
 
   if (visible.length === 1 && total(visible) > columns) {
@@ -321,22 +397,11 @@ export function layoutComposerControlPills(
     if (x >= columns) break;
     const width = Math.min(pill.columns, columns - x);
     if (width <= 0) break;
-    out.push({ ...pill, label: truncate(pill.label, width), columns: width, x });
+    const { compacted: _compacted, ...rest } = pill;
+    out.push({ ...rest, label: truncate(pill.label, width), columns: width, x });
     x += width + 1;
   }
   return out;
-}
-
-function cycleModelEffort(
-  option: ComposerModelPickerOption | undefined,
-  current: string,
-  direction: 1 | -1,
-): string {
-  const levels = composerModelEffortOptions(option);
-  if (levels.length === 0) return cycleComposerEffort(current, direction);
-  const index = levels.indexOf(current);
-  if (index < 0) return direction === 1 ? (levels[0] ?? current) : (levels[levels.length - 1] ?? current);
-  return levels[(index + direction + levels.length) % levels.length] ?? current;
 }
 
 /** Computes the floating picker's rect. It opens upward from the bar and remains inside the frame. */
@@ -377,9 +442,8 @@ function pillStyle(part: PillPartLike, kind: ComposerControlPillKind): StyleInpu
   if (part.props.webComposer !== true) {
     if (part.focused) return part.frame.theme.highlight;
     switch (kind) {
-      case "model": return { fg: 4, bold: true };
+      case "model": return part.api.pill("model")?.muted === true ? { dim: true } : { fg: 4, bold: true };
       case "effort": return { fg: 6 };
-      case "interaction-mode": return { fg: 3, bold: true };
       case "runtime-mode": {
         const mode = normalizeComposerRuntimeMode(part.props.runtimeMode);
         if (mode === "full-access") return { fg: 1, bold: true };
@@ -393,13 +457,15 @@ function pillStyle(part: PillPartLike, kind: ComposerControlPillKind): StyleInpu
   }
   const palette = pillSurfacePalette(part.frame);
   if (part.focused) return palette.selected;
-  if (kind === "send" && part.props.canSend === false) return palette.muted;
+  if (kind === "send" && part.props.canSend === false && part.props.composerRunning !== true) return palette.muted;
   if (kind === "stop" && part.props.composerRunning === true && part.props.canStopRun !== true) return palette.muted;
   const colored = (fg: Color, bold = false) => part.frame.styles.style({ bg: palette.bg, fg, bold });
   switch (kind) {
-    case "model": return colored(resolveTerminalPolarity() === "light" ? "#0969da" : "#58a6ff", true);
+    case "model":
+      return part.api.pill("model")?.muted === true
+        ? palette.muted
+        : colored(resolveTerminalPolarity() === "light" ? "#0969da" : "#58a6ff", true);
     case "effort": return colored(resolveTerminalPolarity() === "light" ? "#8250df" : "#d2a8ff");
-    case "interaction-mode": return colored(resolveTerminalPolarity() === "light" ? "#9a6700" : "#d29922", true);
     case "runtime-mode": {
       const mode = normalizeComposerRuntimeMode(part.props.runtimeMode);
       if (mode === "full-access") return colored(resolveTerminalPolarity() === "light" ? "#cf222e" : "#f85149", true);
@@ -437,7 +503,7 @@ function drawPill(part: PillPartLike, kind: ComposerControlPillKind): void {
     };
     // Only the web trigger reserves icon cells (`[` + 2 icon cells + 1 gap); other triggers never
     // draw outside their own rect.
-    if (part.props.webComposer === true && part.rect.columns >= 5) {
+    if (part.props.webComposer === true && part.rect.columns >= 5 && pill.muted !== true) {
       drawProviderIcon(
         part.frame,
         { x: part.rect.x + 1, y: part.rect.y, columns: 2, rows: 1 },
@@ -480,14 +546,67 @@ function railItemValue(selection: ComposerModelPickerProviderSelection): string 
   return `provider:${selection}`;
 }
 
-function footerItemValue(kind: "effort" | "permissions" | "plan", value: string): string {
-  return `footer:${kind}:${value}`;
+const PERMISSIONS_AREA = "permissions";
+
+function footerItemValue(area: string, value: string): string {
+  return `footer:${area}:${value}`;
+}
+
+/** Everything the picker's layout needs, shared by drawing and wheel hit-testing. */
+function pickerGeometry(rect: Rect, searching: boolean, footerCount: number) {
+  const inner: Rect = {
+    x: rect.x + 1,
+    y: rect.y + 1,
+    columns: Math.max(0, rect.columns - 2),
+    rows: Math.max(0, rect.rows - 2),
+  };
+  // The provider rail steps aside while a search is active: results span every provider.
+  const railColumns = searching ? 0 : Math.min(22, Math.max(16, Math.floor(inner.columns * 0.28)));
+  const rightX = inner.x + (railColumns > 0 ? railColumns + 1 : 0);
+  const rightColumns = Math.max(1, inner.columns - (railColumns > 0 ? railColumns + 1 : 0));
+  // Docked controls need room for a usable list above them; short pickers drop them instead of the list.
+  const footerRows = inner.rows >= 11 ? Math.min(footerCount, Math.max(1, inner.rows - 8)) : 0;
+  const contentRows = Math.max(2, inner.rows - footerRows - (footerRows > 0 ? 1 : 0));
+  const separatorY = inner.y + contentRows;
+  const footerY = separatorY + 1;
+  const listY = inner.y + 2;
+  const listRows = Math.max(1, contentRows - 2);
+  return { inner, railColumns, rightX, rightColumns, footerRows, contentRows, separatorY, footerY, listY, listRows };
+}
+
+export interface ComposerMenuRect extends Rect {
+  readonly itemRows: number;
+}
+
+/** A floating menu that opens upward from `anchor`, one header row plus `items` rows inside a border. */
+export function resolveComposerMenuRect(frameRect: Rect, anchor: Rect, items: number, wantColumns: number): ComposerMenuRect {
+  const columns = Math.max(20, Math.min(wantColumns, frameRect.columns - 2));
+  const roomAbove = Math.max(0, anchor.y - frameRect.y);
+  const itemRows = Math.max(1, Math.min(items, Math.max(1, roomAbove - 3), 9));
+  const rows = itemRows + 3;
+  const x = clamp(anchor.x, frameRect.x, frameRect.x + Math.max(0, frameRect.columns - columns));
+  const y = Math.max(frameRect.y, anchor.y - rows);
+  return { x, y, columns, rows, itemRows };
+}
+
+interface ComposerMenuItem {
+  readonly value: string;
+  readonly label: string;
+  readonly description: string;
+  readonly icon: string;
+  readonly active: boolean;
+  readonly entry?: ComposerStashEntry;
+}
+
+function stashPreview(entry: ComposerStashEntry): string {
+  const line = (entry.label ?? entry.text).replace(/\s+/gu, " ").trim();
+  return line.length > 0 ? line : "(empty)";
 }
 
 /**
- * The compact composer controls ecosystem primitive: clickable/focusable model, effort, mode,
- * runtime, stash, stop, and send pills plus a floating provider/model picker. Colors deliberately
- * use the terminal's ANSI palette rather than fixed canvas colors, so they adapt to light and dark terminals.
+ * The compact composer controls ecosystem primitive: clickable/focusable model, permissions, stash,
+ * stop, and send pills plus a floating provider/model picker, a Permissions menu, and a Stash menu.
+ * Colors deliberately use the terminal's ANSI palette rather than fixed canvas colors, so they adapt to light and dark terminals.
  */
 export const ComposerControlsBar = definePrimitive({
   name: "t3-composer-controls-bar",
@@ -499,8 +618,18 @@ export const ComposerControlsBar = definePrimitive({
       context.props().defaultModelPickerOpen ?? false,
       (props, value, details) => props.onModelPickerOpenChange?.(value, details),
     ),
+    permissionsOpen: controllable(
+      context,
+      "permissionsMenuOpen",
+      (props) => props.permissionsMenuOpen,
+      context.props().defaultPermissionsMenuOpen ?? false,
+      (props, value, details) => props.onPermissionsMenuOpenChange?.(value, details),
+    ),
+    stashOpen: false,
+    menuHighlighted: 0,
     pickerQuery: "",
     pickerHighlighted: "",
+    pickerHover: "",
     pickerOffset: 0,
     pickerManualScroll: false,
     pickerProviderManualScroll: false,
@@ -508,6 +637,8 @@ export const ComposerControlsBar = definePrimitive({
     pickerProviderOffset: 0,
     pickerFocusArea: "models",
     pickerFavoriteOverrides: {},
+    pickerOptionOverrides: {},
+    pickerExpandedLegacy: {},
   }),
   api: (context, state) => {
     const navigation = createListNavigation({ loop: true });
@@ -530,12 +661,16 @@ export const ComposerControlsBar = definePrimitive({
       );
     }
 
-    function displayModel(): string {
-      return selectedOption()?.label ?? props().model ?? "choose model";
+    /** The selected model's real option controls: no descriptor and no effort list means no controls (and no `medium`). */
+    function modelControls(): ComposerModelOptionControl[] {
+      return composerModelOptionControls(
+        (selectedOption() ?? undefined) as ComposerModelPickerOption | undefined,
+        { effort: props().effort, overrides: state.pickerOptionOverrides },
+      );
     }
 
-    function displayEffort(): string {
-      return props().effort ?? "medium";
+    function effortControl(): ComposerModelOptionControl | undefined {
+      return modelControls().find((control) => control.role === "effort");
     }
 
     function defaultRuntimeMode(): ComposerRuntimeMode {
@@ -546,43 +681,88 @@ export const ComposerControlsBar = definePrimitive({
       return props().composerRunning === true || props().canStopRun === true;
     }
 
+    function dispatchMode(): "steer" | "queue" {
+      const mode = T3State.ComposerDispatchState.resolveComposerDispatchMode({
+        running: true,
+        alternateModifier: false,
+        activeTurnDefault: props().followUpBehavior ?? "steer",
+        ...(props().canSteer === undefined ? {} : { canSteer: props().canSteer }),
+      });
+      return mode === "queue" ? "queue" : "steer";
+    }
+
+    function supportedModes(): readonly UpstreamComposerRuntimeMode[] {
+      const supported = props().supportedRuntimeModes;
+      if (supported === undefined || supported.length === 0) return COMPOSER_RUNTIME_MODE_ORDER;
+      return COMPOSER_RUNTIME_MODE_ORDER.filter((mode) => supported.includes(mode));
+    }
+
     function pill(kind: ComposerControlPillKind): ComposerControlPill | undefined {
       return pills().find((candidate) => candidate.kind === kind);
     }
 
+    function modelPillLabel(): { readonly label: string; readonly muted: boolean } {
+      const web = props().webComposer === true;
+      const unified = props().unifiedModelPicker === true;
+      const option = selectedOption();
+      const model = props().model;
+      if (option === undefined && (model === undefined || model.length === 0)) {
+        // No selection: say so plainly. Never invent a model or an effort.
+        return providerOptions().length === 0
+          ? { label: "No model", muted: true }
+          : { label: web ? "[   Choose model ▾]" : "[Choose model ▾]", muted: false };
+      }
+      const name = option === undefined ? (model ?? "") : composerModelDisplayName(option);
+      const suffix = composerModelTriggerSuffix(modelControls(), props().effortDisplay ?? "label");
+      if (web) return { label: `[   ${suffix.length > 0 ? `${name} · ${suffix}` : name} ▾]`, muted: false };
+      if (unified) return { label: `[${name} ▾]${suffix.length > 0 ? ` · ${suffix}` : ""}`, muted: false };
+      return { label: `[${name} ▾]`, muted: false };
+    }
+
     function pills(): ComposerControlPill[] {
-      const runtimeMode = normalizeComposerRuntimeMode(props().runtimeMode);
-      const interactionMode = props().interactionMode ?? "default";
+      const runtimeMode = normalizeComposerRuntimeMode(props().runtimeMode, defaultRuntimeMode());
       const unified = props().unifiedModelPicker === true;
       const web = props().webComposer === true;
-      const modelText = web && unified ? `${displayModel()} · ${displayEffort()}` : displayModel();
-      const modelLabel = web
-        ? `[   ${modelText} ▾]`
-        : unified
-          ? `[${displayModel()} ▾] · ${displayEffort()}`
-          : `[${displayModel()} ▾]`;
+      const modelLabel = modelPillLabel();
       const out: ComposerControlPill[] = [
         {
           kind: "model",
-          label: modelLabel,
+          label: modelLabel.label,
           priority: 90,
+          ...(modelLabel.muted ? { muted: true } : {}),
         },
-        ...(unified ? [] : [{ kind: "effort" as const, label: `[effort: ${displayEffort()}]`, priority: 50 }]),
       ];
-      if (web) {
-        if (interactionMode === "plan") out.push({ kind: "interaction-mode", label: "[Plan]", priority: 80 });
-        if (runtimeMode !== defaultRuntimeMode()) {
-          out.push({ kind: "runtime-mode", label: `[${composerRuntimeModeLabel(runtimeMode)}]`, priority: 70 });
-        }
-      } else {
-        out.push({ kind: "interaction-mode", label: `[${interactionMode}]`, priority: 80 });
-        out.push({ kind: "runtime-mode", label: `[${composerRuntimeModeLegacyLabel(runtimeMode)}]`, priority: 70 });
+      const effort = effortControl();
+      if (!unified && effort !== undefined && effort.current !== null) {
+        const shown = effort.values.find((value) => value.value === effort.current)?.label ?? effort.current;
+        out.push({ kind: "effort", label: `[effort: ${shown}]`, priority: 50 });
+      }
+      // The chip appears only while the thread differs from the user's default mode.
+      if (runtimeMode !== defaultRuntimeMode()) {
+        const icon = composerRuntimeModeIcon(runtimeMode);
+        out.push({
+          kind: "runtime-mode",
+          label: `[${icon} ${composerRuntimeModeLabel(runtimeMode)}]`,
+          compactLabel: `[${icon}]`,
+          essential: true,
+          priority: 70,
+        });
       }
       const stashCount = props().stashCount ?? 0;
-      if (stashCount > 0) out.push({ kind: "stash", label: `[stash: ${stashCount}]`, priority: 60 });
-      if (props().canStopRun === true) out.push({ kind: "stop", label: web ? "[■ Stop]" : "[■ stop]", priority: 100 });
-      else if (props().composerRunning === true) out.push({ kind: "stop", label: web ? "[Stopping…]" : "[stopping…]", priority: 100 });
-      else if (web) out.push({ kind: "send", label: "[↑ Send]", priority: 100 });
+      if (stashCount > 0) {
+        out.push({ kind: "stash", label: `[stash: ${stashCount}]`, compactLabel: `[⎘${stashCount}]`, priority: 60 });
+      }
+      const sendable = props().canSend === true;
+      if (composerRunning() && sendable) {
+        // A running turn with something to send: queue or steer it. Stop is only for an empty composer.
+        out.push({ kind: "send", label: dispatchMode() === "queue" ? "[⏎ Queue]" : "[↗ Steer]", priority: 100 });
+      } else if (props().canStopRun === true) {
+        out.push({ kind: "stop", label: web ? "[■ Stop]" : "[■ stop]", priority: 100 });
+      } else if (props().composerRunning === true) {
+        out.push({ kind: "stop", label: web ? "[Stopping…]" : "[stopping…]", priority: 100 });
+      } else if (web) {
+        out.push({ kind: "send", label: "[↑ Send]", priority: 100 });
+      }
       return out;
     }
 
@@ -608,6 +788,10 @@ export const ComposerControlsBar = definePrimitive({
       return deriveComposerProviderRailEntries(providerOptions());
     }
 
+    function pickerSearching(): boolean {
+      return state.pickerQuery.trim().length > 0;
+    }
+
     function pickerOptions(): ProviderModelOption[] {
       if (props().webComposer !== true) {
         return rankComposerModelPickerOptions(effectivePickerOptions(), state.pickerQuery);
@@ -622,22 +806,22 @@ export const ComposerControlsBar = definePrimitive({
 
     function pickerGroups(): ProviderModelOptionGroup[] {
       const options = pickerOptions() as readonly ComposerModelPickerOption[];
-      const searching = state.pickerQuery.trim().length > 0;
-      if (!searching && state.pickerProviderSelection === "favorites") {
+      const searching = pickerSearching();
+      if (!searching && props().webComposer === true && state.pickerProviderSelection === "favorites") {
         return options.length === 0 ? [] : [{ provider: "favorites", providerLabel: "Favorites", options }];
       }
       if (!searching && options.some((option) => option.subProvider !== undefined)) {
-        const groups = new Map<string, ComposerModelPickerOption[]>();
+        const groups = new Map<string, { label: string; options: ComposerModelPickerOption[] }>();
         for (const option of options) {
           const key = option.subProvider ?? "Models";
-          const list = groups.get(key) ?? [];
-          list.push(option);
-          groups.set(key, list);
+          const group = groups.get(key) ?? { label: option.subProviderLabel ?? key, options: [] };
+          group.options.push(option);
+          groups.set(key, group);
         }
-        return [...groups.entries()].map(([key, values]) => ({
+        return [...groups.entries()].map(([key, group]) => ({
           provider: key,
-          providerLabel: key,
-          options: values,
+          providerLabel: group.label,
+          options: group.options,
         }));
       }
       return groupComposerModelPickerOptions(options, state.pickerQuery).map((group) => ({
@@ -649,18 +833,47 @@ export const ComposerControlsBar = definePrimitive({
 
     function pickerRows(): PickerRow[] {
       const rows: PickerRow[] = [];
+      const searching = pickerSearching();
+      const selected = selectedOption();
       for (const group of pickerGroups()) {
         rows.push({ kind: "header", key: `header:${group.provider}`, label: group.providerLabel });
-        for (const option of group.options) {
+        const { current, legacy } = splitLegacyComposerModels(group.options);
+        const pushOption = (option: ProviderModelOption) => {
           const value = encodePickerValue(option.provider, option.model);
           rows.push({ kind: "option", key: `option:${value}`, value, option });
+        };
+        // Favorites and search results always list every model; `Show more` only folds a provider's legacy ones.
+        if (searching || group.provider === "favorites" || legacy.length === 0) {
+          for (const option of group.options) pushOption(option);
+          continue;
         }
+        for (const option of current) pushOption(option);
+        const expanded =
+          state.pickerExpandedLegacy[group.provider] === true ||
+          (selected !== undefined && legacy.some((option) => option.provider === selected.provider && option.model === selected.model));
+        rows.push({
+          kind: "legacy-toggle",
+          key: `toggle:${group.provider}`,
+          value: `toggle:${group.provider}`,
+          groupKey: group.provider,
+          expanded,
+          count: legacy.length,
+        });
+        if (expanded) for (const option of legacy) pushOption(option);
       }
       return rows;
     }
 
+    function navigableValues(): string[] {
+      return pickerRows().flatMap((row) => (row.kind === "header" ? [] : [row.value]));
+    }
+
+    function visibleOptions(): ProviderModelOption[] {
+      return pickerRows().flatMap((row) => (row.kind === "option" ? [row.option] : []));
+    }
+
     function initialPickerHighlight(preferSelected = true): string {
-      const options = pickerOptions();
+      const options = visibleOptions();
       const provider = props().provider;
       const model = props().model;
       const exact = options.find((option) => option.provider === provider && option.model === model);
@@ -670,37 +883,121 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function currentPickerValue(): string {
-      const values = pickerOptions().map((option) => encodePickerValue(option.provider, option.model));
-      if (values.includes(state.pickerHighlighted)) return state.pickerHighlighted;
+      if (navigableValues().includes(state.pickerHighlighted)) return state.pickerHighlighted;
       return initialPickerHighlight();
     }
 
     function highlightedPickerOption(): ComposerModelPickerOption | undefined {
       const current = currentPickerValue();
-      return (pickerOptions() as readonly ComposerModelPickerOption[]).find(
+      return (visibleOptions() as readonly ComposerModelPickerOption[]).find(
         (option) => encodePickerValue(option.provider, option.model) === current,
       );
+    }
+
+    function pickerOptionControls(): ComposerModelOptionControl[] {
+      return modelControls();
+    }
+
+    /** The picker footer: one row per model option control, then Permissions. */
+    function footerAreas(): string[] {
+      return [...pickerOptionControls().map((control) => control.id), PERMISSIONS_AREA];
     }
 
     function resetPickerState(): void {
       const selected = selectedOption();
       const entries = pickerRailEntries();
       const selectedRail = selected?.instanceId ?? selected?.provider;
+      const favorites = composerPickableFavorites(effectivePickerOptions(), favoriteKeys());
       state.pickerQuery = "";
       state.pickerOffset = 0;
       state.pickerProviderOffset = 0;
       state.pickerManualScroll = false;
       state.pickerProviderManualScroll = false;
       state.pickerFocusArea = "models";
+      state.pickerHover = "";
+      state.pickerOptionOverrides = {};
+      state.pickerExpandedLegacy = {};
+      // Web opens on Favorites whenever there is something pickable there; otherwise on the current provider.
       state.pickerProviderSelection =
-        selectedRail !== undefined && entries.some((entry) => entry.id === selectedRail)
-          ? selectedRail
-          : (entries[0]?.id ?? "favorites");
+        favorites.length > 0
+          ? "favorites"
+          : selectedRail !== undefined && entries.some((entry) => entry.id === selectedRail)
+            ? selectedRail
+            : (entries[0]?.id ?? "favorites");
       state.pickerHighlighted = initialPickerHighlight();
     }
 
+    function restoreComposerFocus(frame: Frame, coreId: string): void {
+      const composerField = frame.focusables
+        .map((focusable) => focusable.id)
+        .find((id) => id.endsWith("/field") && id.includes("composer") && !id.startsWith(`${coreId}/`));
+      if (composerField) frame.focused = composerField;
+    }
+
+    function isPickerOpen(): boolean {
+      return state.pickerOpen.get();
+    }
+
+    function openMenuKind(): ComposerMenuKind | null {
+      if (state.permissionsOpen.get()) return "permissions";
+      if (state.stashOpen) return "stash";
+      return null;
+    }
+
+    function setMenuOpen(kind: ComposerMenuKind, open: boolean, key: Key | null, frame?: Frame, coreId?: string): boolean {
+      let changed = false;
+      if (open) {
+        if (state.pickerOpen.get()) state.pickerOpen.set(false, "menu-open", key);
+        if (kind === "permissions") {
+          state.stashOpen = false;
+          const modes = supportedModes();
+          const index = modes.indexOf(normalizeComposerRuntimeMode(props().runtimeMode, defaultRuntimeMode()));
+          state.menuHighlighted = Math.max(0, index);
+        } else {
+          if (state.permissionsOpen.get()) state.permissionsOpen.set(false, "menu-open", key);
+          state.menuHighlighted = 0;
+        }
+      }
+      if (kind === "permissions") changed = state.permissionsOpen.set(open, open ? "menu-open" : "menu-close", key);
+      else {
+        changed = state.stashOpen !== open;
+        state.stashOpen = open;
+        context.redraw();
+      }
+      if (frame && coreId) {
+        if (open) frame.focused = `${coreId}/menu`;
+        else restoreComposerFocus(frame, coreId);
+      }
+      return changed;
+    }
+
+    function menuItems(kind: ComposerMenuKind): ComposerMenuItem[] {
+      if (kind === "permissions") {
+        const current = normalizeComposerRuntimeMode(props().runtimeMode, defaultRuntimeMode());
+        return supportedModes().map((mode) => ({
+          value: mode,
+          label: composerRuntimeModeLabel(mode),
+          description: composerRuntimeModeDescription(mode),
+          icon: composerRuntimeModeIcon(mode),
+          active: mode === current,
+        }));
+      }
+      return (props().stashEntries ?? []).map((entry) => ({
+        value: entry.id,
+        label: stashPreview(entry),
+        description: "",
+        icon: "⎘",
+        active: false,
+        entry,
+      }));
+    }
+
     function setPickerOpen(open: boolean, key: Key | null, frame?: Frame, coreId?: string): boolean {
-      if (open) resetPickerState();
+      if (open) {
+        resetPickerState();
+        if (state.permissionsOpen.get()) state.permissionsOpen.set(false, "picker-open", key);
+        state.stashOpen = false;
+      }
       const changed = state.pickerOpen.set(open, open ? "picker-open" : "picker-close", key);
       if (frame && coreId) {
         const composerField = frame.focusables
@@ -709,10 +1006,6 @@ export const ComposerControlsBar = definePrimitive({
         frame.focused = open ? `${coreId}/picker` : (composerField ?? `${coreId}/model-pill`);
       }
       return changed;
-    }
-
-    function isPickerOpen(): boolean {
-      return state.pickerOpen.get();
     }
 
     function notifyProviderModel(provider: string, model: string): void {
@@ -724,7 +1017,14 @@ export const ComposerControlsBar = definePrimitive({
       (props().onSelectModel ?? props().onModelChange)?.(model);
     }
 
+    function toggleLegacyGroup(groupKey: string): boolean {
+      state.pickerExpandedLegacy[groupKey] = state.pickerExpandedLegacy[groupKey] !== true;
+      context.redraw();
+      return true;
+    }
+
     function selectPickerValue(value: string, key: Key | null, frame: Frame, coreId: string): boolean {
+      if (value.startsWith("toggle:")) return toggleLegacyGroup(value.slice("toggle:".length));
       const selected = decodePickerValue(value);
       if (!selected) return false;
       const option = providerOptions().find((candidate) => candidate.provider === selected.provider && candidate.model === selected.model);
@@ -735,33 +1035,43 @@ export const ComposerControlsBar = definePrimitive({
         return true;
       }
       const alreadySelected = props().provider === selected.provider && props().model === selected.model;
+      if (!alreadySelected) state.pickerOptionOverrides = {};
       notifyProviderModel(selected.provider, selected.model);
-      const supportsEffort = composerModelEffortOptions(option).length > 0;
-      if (!alreadySelected && props().webComposer === true && supportsEffort) {
-        state.pickerFocusArea = "effort";
+      const picked = composerModelOptionControls(option, {});
+      const firstControl = picked.find((control) => control.role === "effort") ?? picked[0];
+      if (!alreadySelected && props().webComposer === true && firstControl !== undefined) {
+        state.pickerFocusArea = firstControl.id;
         return true;
       }
       setPickerOpen(false, key, frame, coreId);
       return true;
     }
 
-    function setEffort(effort: string): void {
-      (props().onSetEffort ?? props().onEffortChange)?.(effort);
-    }
-
     function setRuntimeMode(mode: ComposerRuntimeMode): void {
       (props().onSetRuntimeMode ?? props().onRuntimeModeChange)?.(mode);
     }
 
-    function setInteractionMode(mode: ComposerInteractionMode): void {
-      (props().onSetInteractionMode ?? props().onInteractionModeChange)?.(mode);
+    /** Applies a model option: `setModelOption` when the host has it, else the legacy effort setter for effort. */
+    function setModelOption(control: ComposerModelOptionControl, value: string): void {
+      const typed = composerModelOptionControlValue(control, value);
+      state.pickerOptionOverrides[control.id] = typed;
+      const setter = props().onSetModelOption;
+      if (setter) {
+        setter(control.id, typed);
+      } else if (control.role === "effort" && typeof typed === "string") {
+        (props().onSetEffort ?? props().onEffortChange)?.(typed);
+      }
+      context.redraw();
     }
 
-    function restoreComposerFocus(frame: Frame, coreId: string): void {
-      const composerField = frame.focusables
-        .map((focusable) => focusable.id)
-        .find((id) => id.endsWith("/field") && id.includes("composer") && !id.startsWith(`${coreId}/`));
-      if (composerField) frame.focused = composerField;
+    /** Steps the selected model's effort by one level (clamped); used by `composer.increaseEffort` and friends. */
+    function stepEffort(direction: 1 | -1, wrap = true): boolean {
+      const control = effortControl();
+      if (!control) return false;
+      const next = stepComposerModelOptionControl(control, direction, wrap);
+      if (next === null || next === control.current) return false;
+      setModelOption(control, next);
+      return true;
     }
 
     function activatePill(kind: ComposerControlPillKind, key: Key | null, coreId: string, frame: Frame): void {
@@ -770,18 +1080,18 @@ export const ComposerControlsBar = definePrimitive({
           setPickerOpen(!isPickerOpen(), key, frame, coreId);
           return;
         case "effort":
-          setEffort(cycleComposerEffort(displayEffort()));
-          if (key?.mouse) restoreComposerFocus(frame, coreId);
-          return;
-        case "interaction-mode":
-          setInteractionMode(toggleComposerInteractionMode(props().interactionMode ?? "default"));
+          stepEffort(1);
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
         case "runtime-mode":
-          setRuntimeMode(cycleComposerRuntimeMode(normalizeComposerRuntimeMode(props().runtimeMode)));
-          if (key?.mouse) restoreComposerFocus(frame, coreId);
+          // The chip opens the Permissions menu; it never cycles blindly to the next (possibly Full access) mode.
+          setMenuOpen("permissions", !state.permissionsOpen.get(), key, frame, coreId);
           return;
         case "stash":
+          if ((props().stashEntries?.length ?? 0) > 0) {
+            setMenuOpen("stash", !state.stashOpen, key, frame, coreId);
+            return;
+          }
           (props().onPopStash ?? props().onRestoreStash)?.();
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
@@ -827,25 +1137,26 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function movePickerFocus(direction: 1 | -1): void {
-      const index = PICKER_FOCUS_ORDER.indexOf(state.pickerFocusArea);
-      const next = (index + direction + PICKER_FOCUS_ORDER.length) % PICKER_FOCUS_ORDER.length;
-      state.pickerFocusArea = PICKER_FOCUS_ORDER[next] ?? "models";
+      const order = [...PICKER_COLUMN_AREAS, ...footerAreas()];
+      const index = Math.max(0, order.indexOf(state.pickerFocusArea));
+      state.pickerFocusArea = order[(index + direction + order.length) % order.length] ?? "models";
     }
 
     function adjustFooterControl(area: ComposerPickerFocusArea, direction: 1 | -1): boolean {
-      if (area === "effort") {
-        setEffort(cycleModelEffort(highlightedPickerOption() ?? selectedOption(), displayEffort(), direction));
+      if (area === PERMISSIONS_AREA) {
+        const modes = supportedModes();
+        const current = modes.indexOf(normalizeComposerRuntimeMode(props().runtimeMode, defaultRuntimeMode()));
+        const next = modes[(Math.max(0, current) + direction + modes.length) % modes.length];
+        if (next === undefined) return false;
+        setRuntimeMode(next);
         return true;
       }
-      if (area === "permissions") {
-        setRuntimeMode(cycleComposerRuntimeMode(normalizeComposerRuntimeMode(props().runtimeMode), direction));
-        return true;
-      }
-      if (area === "plan") {
-        setInteractionMode(toggleComposerInteractionMode(props().interactionMode ?? "default"));
-        return true;
-      }
-      return false;
+      const control = pickerOptionControls().find((candidate) => candidate.id === area);
+      if (!control) return false;
+      const next = stepComposerModelOptionControl(control, direction);
+      if (next === null) return false;
+      setModelOption(control, next);
+      return true;
     }
 
     function activatePickerFocus(frame: Frame, coreId: string, key: Key): boolean {
@@ -861,7 +1172,7 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function moveFooterFocus(direction: 1 | -1): boolean {
-      const order: readonly ComposerPickerFocusArea[] = ["effort", "permissions", "plan"];
+      const order = footerAreas();
       const index = order.indexOf(state.pickerFocusArea);
       if (index < 0) return false;
       const next = index + direction;
@@ -870,7 +1181,7 @@ export const ComposerControlsBar = definePrimitive({
         return true;
       }
       if (next >= order.length) return true;
-      state.pickerFocusArea = order[next] ?? "plan";
+      state.pickerFocusArea = order[next] ?? "models";
       return true;
     }
 
@@ -885,24 +1196,65 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function activateFooterItem(value: string): boolean {
-      const [, kind, ...rest] = value.split(":");
+      const [, area, ...rest] = value.split(":");
       const itemValue = rest.join(":");
-      if (kind === "effort") {
-        setEffort(itemValue);
-        state.pickerFocusArea = "effort";
-        return true;
-      }
-      if (kind === "permissions" && (COMPOSER_RUNTIME_MODE_ORDER as readonly string[]).includes(itemValue)) {
+      if (area === undefined) return false;
+      if (area === PERMISSIONS_AREA) {
+        if (!(COMPOSER_RUNTIME_MODE_ORDER as readonly string[]).includes(itemValue)) return false;
         setRuntimeMode(itemValue as ComposerRuntimeMode);
-        state.pickerFocusArea = "permissions";
+        state.pickerFocusArea = area;
         return true;
       }
-      if (kind === "plan") {
-        setInteractionMode(itemValue === "on" ? "plan" : "default");
-        state.pickerFocusArea = "plan";
+      const control = pickerOptionControls().find((candidate) => candidate.id === area);
+      if (!control) return false;
+      setModelOption(control, itemValue);
+      state.pickerFocusArea = area;
+      return true;
+    }
+
+    function activateMenuItem(kind: ComposerMenuKind, index: number, key: Key | null, frame: Frame, coreId: string): boolean {
+      const item = menuItems(kind)[index];
+      if (!item) return false;
+      if (kind === "permissions") {
+        setRuntimeMode(item.value as ComposerRuntimeMode);
+      } else if (item.entry) {
+        props().onRestoreStashEntry?.(item.entry);
+      }
+      setMenuOpen(kind, false, key, frame, coreId);
+      return true;
+    }
+
+    function deleteStashEntryAt(index: number): boolean {
+      const entry = menuItems("stash")[index]?.entry;
+      if (!entry) return false;
+      props().onDeleteStashEntry?.(entry);
+      state.menuHighlighted = Math.max(0, Math.min(state.menuHighlighted, (props().stashEntries?.length ?? 1) - 2));
+      context.redraw();
+      return true;
+    }
+
+    function handleMenuKey(key: Key, frame: Frame, coreId: string): boolean {
+      if (key.event === "release") return false;
+      const kind = openMenuKind();
+      if (kind === null) return false;
+      if (key.name === "escape") {
+        setMenuOpen(kind, false, key, frame, coreId);
         return true;
       }
-      return false;
+      const items = menuItems(kind);
+      if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.alt && items.length > 0) {
+        state.menuHighlighted = (state.menuHighlighted + (key.name === "down" ? 1 : items.length - 1)) % items.length;
+        return true;
+      }
+      if (key.name === "enter" && key.alone) return activateMenuItem(kind, state.menuHighlighted, key, frame, coreId);
+      if (kind === "stash" && (key.name === "delete" || key.name === "backspace" || (key.name === "char" && key.text.toLowerCase() === "x"))) {
+        return deleteStashEntryAt(state.menuHighlighted);
+      }
+      if (kind === "permissions" && key.name === "char" && /^[1-4]$/.test(key.text)) {
+        return activateMenuItem(kind, Number(key.text) - 1, key, frame, coreId);
+      }
+      // The menu is modal: swallow everything else instead of leaking it to the draft.
+      return key.name === "char" || key.name === "paste" || key.name === "tab";
     }
 
     /** Replaces the search query and snaps the model list back to its first match. */
@@ -935,12 +1287,34 @@ export const ComposerControlsBar = definePrimitive({
       return false;
     }
 
+    /** `modelPicker.previousProvider`, `nextProvider`, and `jump.N`, resolved with the `modelPickerOpen` context. */
+    function handlePickerCommand(key: Key, frame: Frame, coreId: string): boolean {
+      const command = resolveShortcutCommand(key, props().keybindings ?? T3Shared.Keybindings.DEFAULT_RESOLVED_KEYBINDINGS, {
+        context: { modelPickerOpen: true, composerFocus: false },
+      });
+      if (command === "modelPicker.previousProvider" || command === "modelPicker.nextProvider") {
+        if (pickerSearching()) return true;
+        movePickerProvider(command === "modelPicker.previousProvider" ? -1 : 1);
+        return true;
+      }
+      const jump = command === null ? null : modelPickerJumpIndexFromCommand(command);
+      if (jump !== null) {
+        const option = visibleOptions()[jump];
+        if (!option) return true;
+        const value = encodePickerValue(option.provider, option.model);
+        state.pickerHighlighted = value;
+        return selectPickerValue(value, key, frame, coreId);
+      }
+      return false;
+    }
+
     function handlePickerKey(key: Key, frame: Frame, coreId: string): boolean {
       if (key.event === "release") return false;
       if (key.name === "escape") {
         setPickerOpen(false, key, frame, coreId);
         return true;
       }
+      if ((key.ctrl || key.alt) && handlePickerCommand(key, frame, coreId)) return true;
       if (
         props().webComposer !== true &&
         (key.name === "left" || key.name === "right" || key.name === "tab") &&
@@ -948,12 +1322,13 @@ export const ComposerControlsBar = definePrimitive({
         !key.alt
       ) {
         const direction = key.name === "left" || (key.name === "tab" && key.shift) ? -1 : 1;
-        setEffort(cycleModelEffort(highlightedPickerOption() ?? selectedOption(), displayEffort(), direction));
+        const effort = effortControl();
+        if (effort) setModelOption(effort, stepComposerModelOptionControl(effort, direction) ?? effort.current ?? "");
         return true;
       }
       if (key.name === "tab" && !key.ctrl && !key.alt) {
         if (state.pickerFocusArea === "providers") state.pickerFocusArea = "models";
-        else if (state.pickerFocusArea === "models") state.pickerFocusArea = "providers";
+        else if (state.pickerFocusArea === "models") state.pickerFocusArea = pickerSearching() ? (footerAreas()[0] ?? "models") : "providers";
         else movePickerFocus(key.shift ? -1 : 1);
         return true;
       }
@@ -964,7 +1339,11 @@ export const ComposerControlsBar = definePrimitive({
           return true;
         }
         if (state.pickerFocusArea === "models") {
-          state.pickerFocusArea = direction === -1 ? "providers" : "effort";
+          if (direction === -1) {
+            if (!pickerSearching()) state.pickerFocusArea = "providers";
+          } else {
+            state.pickerFocusArea = footerAreas()[0] ?? "models";
+          }
           return true;
         }
         return adjustFooterControl(state.pickerFocusArea, direction);
@@ -978,8 +1357,7 @@ export const ComposerControlsBar = definePrimitive({
         if (state.pickerFocusArea !== "models") return moveFooterFocus(direction);
       }
       if (state.pickerFocusArea === "models") {
-        const options = pickerOptions();
-        const values = options.map((option) => encodePickerValue(option.provider, option.model));
+        const values = navigableValues();
         const current = currentPickerValue();
         const moved = navigation.moveIndex(values.length, values.indexOf(current), key);
         if (moved !== null) {
@@ -997,15 +1375,26 @@ export const ComposerControlsBar = definePrimitive({
       pill,
       selectedOption,
       providerOptions,
+      modelControls,
       pickerGroups,
       pickerOptions,
       pickerRows,
       pickerRailEntries,
+      pickerSearching,
+      pickerOptionControls,
+      footerAreas,
       favoriteKeys,
       currentPickerValue,
       highlightedPickerOption,
       isPickerOpen,
       setPickerOpen,
+      openMenuKind,
+      setMenuOpen,
+      menuItems,
+      activateMenuItem,
+      deleteStashEntryAt,
+      handleMenuKey,
+      stepEffort,
       activatePill,
       selectPickerValue,
       selectPickerProvider,
@@ -1019,11 +1408,11 @@ export const ComposerControlsBar = definePrimitive({
     state: {
       model: root.props.model ?? "",
       provider: root.props.provider ?? "",
-      effort: root.props.effort ?? "medium",
-      interactionMode: root.props.interactionMode ?? "default",
-      runtimeMode: normalizeComposerRuntimeMode(root.props.runtimeMode),
+      effort: root.api.modelControls().find((control) => control.role === "effort")?.current ?? "",
+      runtimeMode: normalizeComposerRuntimeMode(root.props.runtimeMode, root.props.defaultRuntimeMode),
       stashCount: root.props.stashCount ?? 0,
       modelPickerOpen: root.api.isPickerOpen(),
+      permissionsMenuOpen: root.api.openMenuKind() === "permissions",
     },
     items: root.api.providerOptions().map((option) => ({
       value: encodePickerValue(option.provider, option.model),
@@ -1032,16 +1421,9 @@ export const ComposerControlsBar = definePrimitive({
     actions: {
       openModelPicker: () => (root.api.setPickerOpen(true, null) ? "" : "already open"),
       closeModelPicker: () => (root.api.setPickerOpen(false, null) ? "" : "already closed"),
+      openPermissionsMenu: () => (root.api.setMenuOpen("permissions", true, null) ? "" : "already open"),
       cycleEffort: () => {
         root.api.activatePill("effort", null, root.core.id, root.frame);
-        return "";
-      },
-      toggleInteractionMode: () => {
-        root.api.activatePill("interaction-mode", null, root.core.id, root.frame);
-        return "";
-      },
-      cycleRuntimeMode: () => {
-        root.api.activatePill("runtime-mode", null, root.core.id, root.frame);
         return "";
       },
       stopRun: () => {
@@ -1070,7 +1452,6 @@ export const ComposerControlsBar = definePrimitive({
 
     const ModelPill = slot("model-pill", makePill("model"));
     const EffortPill = slot("effort-pill", makePill("effort"));
-    const InteractionModePill = slot("interaction-mode-pill", makePill("interaction-mode"));
     const RuntimeModePill = slot("runtime-mode-pill", makePill("runtime-mode"));
     const StashPill = slot("stash-pill", makePill("stash"));
     const StopPill = slot("stop-pill", makePill("stop"));
@@ -1099,23 +1480,16 @@ export const ComposerControlsBar = definePrimitive({
       mouse: (key, picker) => {
         const mouse = key.mouse;
         if (mouse?.action !== "scroll-up" && mouse?.action !== "scroll-down") return false;
-        const innerX = picker.rect.x + 1;
-        const innerY = picker.rect.y + 1;
-        const innerColumns = Math.max(1, picker.rect.columns - 2);
-        const innerRows = Math.max(1, picker.rect.rows - 2);
-        const footerRows = innerRows >= 11 ? 4 : 0;
-        const listY = innerY + 2;
-        const visibleRows = Math.max(1, innerRows - 2 - footerRows);
-        if (mouse.y < listY || mouse.y >= listY + visibleRows) return true;
+        const geometry = pickerGeometry(picker.rect, picker.api.pickerSearching(), picker.api.footerAreas().length);
+        if (mouse.y < geometry.listY || mouse.y >= geometry.listY + geometry.listRows) return true;
         const direction = mouse.action === "scroll-down" ? 1 : -1;
-        const railColumns = Math.min(22, Math.max(16, Math.floor(innerColumns * 0.28)));
-        if (mouse.x < innerX + railColumns) {
+        if (geometry.railColumns > 0 && mouse.x < geometry.inner.x + geometry.railColumns) {
           const count = picker.api.pickerRailEntries().length + 1;
-          picker.state.pickerProviderOffset = Math.max(0, Math.min(Math.max(0, count - visibleRows), picker.state.pickerProviderOffset + direction));
+          picker.state.pickerProviderOffset = Math.max(0, Math.min(Math.max(0, count - geometry.listRows), picker.state.pickerProviderOffset + direction));
           picker.state.pickerProviderManualScroll = true;
         } else {
           const count = picker.api.pickerRows().length;
-          picker.state.pickerOffset = Math.max(0, Math.min(Math.max(0, count - visibleRows), picker.state.pickerOffset + direction));
+          picker.state.pickerOffset = Math.max(0, Math.min(Math.max(0, count - geometry.listRows), picker.state.pickerOffset + direction));
           picker.state.pickerManualScroll = true;
         }
         return true;
@@ -1126,52 +1500,57 @@ export const ComposerControlsBar = definePrimitive({
         const popover = surfacePalette(frame, false);
         const selectedSurface = surfacePalette(frame, true);
         paintModelPickerSurface(frame, rect, popover.base);
-        const inner = drawBox(frame.cells, rect, {
-          border: "rounded",
-          style: popover.border,
-          title: " Provider / Model ",
-          titleStyle: popover.bold,
-        });
+        // Web's picker has no border title or match counter: the search field is the header.
+        drawBox(frame.cells, rect, { border: "rounded", style: popover.border });
+        const query = picker.state.pickerQuery;
+        const searching = picker.api.pickerSearching();
+        const footerDefinitions = [
+          ...picker.api.pickerOptionControls().map((control) => ({
+            area: control.id,
+            label: control.label,
+            danger: undefined as string | undefined,
+            values: control.values.map((value) => ({ value: value.value, label: value.label, active: value.value === control.current })),
+          })),
+          {
+            area: PERMISSIONS_AREA,
+            label: "Permissions",
+            danger: "full-access" as string | undefined,
+            values: COMPOSER_RUNTIME_MODE_ORDER.map((mode) => ({
+              value: mode,
+              label: composerRuntimeModeSegmentLabel(mode),
+              active: mode === normalizeComposerRuntimeMode(picker.props.runtimeMode, picker.props.defaultRuntimeMode),
+            })),
+          },
+        ];
+        const geometry = pickerGeometry(rect, searching, footerDefinitions.length);
+        const { inner, railColumns, rightX, rightColumns, footerRows, contentRows, separatorY, footerY, listY, listRows } = geometry;
         if (inner.columns < 20 || inner.rows < 5) return;
         PickerCloseButton(picker, { x: rect.x + rect.columns - 4, y: rect.y, columns: 3, rows: 1 }, (item) => {
           text(item.frame, item.rect.x + 1, item.rect.y, "×", popover.muted, item.rect);
         }, { value: "close", label: "Close model picker" });
 
-        const railColumns = Math.min(22, Math.max(16, Math.floor(inner.columns * 0.28)));
-        const rightX = inner.x + railColumns + 1;
-        const rightColumns = Math.max(1, inner.columns - railColumns - 1);
-        // Docked controls need room for a usable list above them; short pickers drop them instead of the list.
-        const footerRows = inner.rows >= 11 ? 3 : 0;
-        const contentRows = Math.max(2, inner.rows - footerRows - 1);
-        const separatorY = inner.y + contentRows;
-        const footerY = separatorY + 1;
-        const listY = inner.y + 2;
-        const listRows = Math.max(1, contentRows - 2);
         const favoriteKeys = picker.api.favoriteKeys();
 
-        text(frame, inner.x, inner.y, "Providers", popover.bold, {
-          x: inner.x,
-          y: inner.y,
-          columns: railColumns,
-          rows: 1,
-        });
-        for (let row = 0; row < contentRows; row += 1) {
-          text(frame, inner.x + railColumns, inner.y + row, "│", popover.rule, inner);
+        if (railColumns > 0) {
+          text(frame, inner.x, inner.y, "Providers", popover.bold, {
+            x: inner.x,
+            y: inner.y,
+            columns: railColumns,
+            rows: 1,
+          });
+          for (let row = 0; row < contentRows; row += 1) {
+            text(frame, inner.x + railColumns, inner.y + row, "│", popover.rule, inner);
+          }
         }
 
-        const query = picker.state.pickerQuery;
         text(frame, rightX, inner.y, "/", popover.accent, {
           x: rightX,
           y: inner.y,
           columns: rightColumns,
           rows: 1,
         });
-        // Reserve the match count first so the query and its [×] button can never run under it.
-        const matchCount = `${picker.api.pickerOptions().length} / ${picker.api.providerOptions().length} models`;
-        const countWidth = widthOf(matchCount);
         const searchColumns = Math.max(0, rightColumns - 2);
-        const countReserved = searchColumns > countWidth + 8 ? countWidth + 1 : 0;
-        const queryRect: Rect = { x: rightX + 2, y: inner.y, columns: Math.max(0, searchColumns - countReserved), rows: 1 };
+        const queryRect: Rect = { x: rightX + 2, y: inner.y, columns: searchColumns, rows: 1 };
         const clearColumns = query ? 4 : 0;
         const queryColumns = Math.max(0, queryRect.columns - clearColumns);
         if (query) {
@@ -1179,7 +1558,7 @@ export const ComposerControlsBar = definePrimitive({
         } else {
           text(frame, queryRect.x, queryRect.y, picker.props.webComposer === true ? "Search models..." : "filter provider or model…", popover.muted, queryRect);
         }
-        PickerSearch(picker, { x: rightX, y: inner.y, columns: Math.max(0, rightColumns - countReserved), rows: 1 }, null, { value: "search", label: "Search models" });
+        PickerSearch(picker, { x: rightX, y: inner.y, columns: rightColumns, rows: 1 }, null, { value: "search", label: "Search models" });
         if (query && queryColumns > 0) {
           const clearX = queryRect.x + Math.min(widthOf(query), queryColumns) + 1;
           if (clearX + 3 <= queryRect.x + queryRect.columns) {
@@ -1187,14 +1566,6 @@ export const ComposerControlsBar = definePrimitive({
               text(item.frame, item.rect.x, item.rect.y, "[×]", popover.accent, item.rect);
             }, { value: "clear", label: "Clear model search" });
           }
-        }
-        if (countReserved > 0) {
-          text(frame, rightX + rightColumns - countWidth, inner.y, matchCount, popover.muted, {
-            x: rightX,
-            y: inner.y,
-            columns: rightColumns,
-            rows: 1,
-          });
         }
         if (picker.focused && picker.state.pickerFocusArea === "models" && queryRect.columns > 0) {
           frame.cursor = {
@@ -1227,7 +1598,7 @@ export const ComposerControlsBar = definePrimitive({
               railRows.length,
             );
         picker.state.pickerProviderOffset = railOffset;
-        for (let rowIndex = 0; rowIndex < listRows; rowIndex += 1) {
+        for (let rowIndex = 0; railColumns > 0 && rowIndex < listRows; rowIndex += 1) {
           const railRow = railRows[railOffset + rowIndex];
           if (!railRow) break;
           const y = listY + rowIndex;
@@ -1301,7 +1672,7 @@ export const ComposerControlsBar = definePrimitive({
           );
         } else {
           const current = picker.api.currentPickerValue();
-          const highlightedRow = rows.findIndex((row) => row.kind === "option" && row.value === current);
+          const highlightedRow = rows.findIndex((row) => row.kind !== "header" && row.value === current);
           const offset = picker.state.pickerManualScroll
             ? Math.max(0, Math.min(Math.max(0, rows.length - listRect.rows), picker.state.pickerOffset))
             : scrollIntoView(
@@ -1320,6 +1691,20 @@ export const ComposerControlsBar = definePrimitive({
               text(frame, rowRect.x, y, truncate(row.label, rowRect.columns), popover.bold, rowRect);
               continue;
             }
+            if (row.kind === "legacy-toggle") {
+              PickerItem(
+                picker,
+                rowRect,
+                (item) => {
+                  const active = item.value === current;
+                  if (active) paint(item.frame, rowRect, selectedSurface.base);
+                  const surface = active ? selectedSurface : popover;
+                  text(item.frame, rowRect.x + 2, y, `${row.expanded ? "▾" : "▸"} ${row.expanded ? "Show less" : "Show more"}`, surface.accent, rowRect);
+                },
+                { value: row.value, label: row.expanded ? "Show less" : "Show more" },
+              );
+              continue;
+            }
             PickerItem(
               picker,
               rowRect,
@@ -1328,6 +1713,7 @@ export const ComposerControlsBar = definePrimitive({
                 const selected =
                   item.props.model === row.option.model &&
                   (item.props.provider === undefined || item.props.provider === row.option.provider);
+                const hovered = item.state.pickerHover === item.value;
                 const favorite = favoriteKeys.has(composerProviderModelKey(row.option.provider, row.option.model));
                 const unavailable = row.option.isUnavailable === true || row.option.unavailableReason !== undefined || isUnavailableAuthStatus(row.option.authStatus);
                 const style = active || selected
@@ -1360,7 +1746,7 @@ export const ComposerControlsBar = definePrimitive({
                   item.frame,
                   labelX,
                   y,
-                  truncate(row.option.label, labelColumns),
+                  truncate(composerModelDisplayName(row.option), labelColumns),
                   query,
                   style,
                   rowRect,
@@ -1377,24 +1763,27 @@ export const ComposerControlsBar = definePrimitive({
                     rowRect,
                   );
                 }
-                text(
-                  item.frame,
-                  starX,
-                  y,
-                  favorite ? "★" : "☆",
-                  favorite ? (active || selected ? selectedSurface.warning : popover.warning) : (active || selected ? selectedSurface.muted : popover.muted),
-                  rowRect,
-                );
+                // `★` is always shown for a favorite; the empty `☆` appears only on the hovered or highlighted row.
+                if (favorite || active || hovered) {
+                  text(
+                    item.frame,
+                    starX,
+                    y,
+                    favorite ? "★" : "☆",
+                    favorite ? (active || selected ? selectedSurface.warning : popover.warning) : (active || selected ? selectedSurface.muted : popover.muted),
+                    rowRect,
+                  );
+                }
               },
-              { value: row.value, label: `${row.option.providerLabel} ${row.option.label}` },
+              { value: row.value, label: `${row.option.providerLabel} ${composerModelDisplayName(row.option)}` },
             );
           }
         }
 
-        if (picker.state.pickerProviderOffset > 0) {
+        if (railColumns > 0 && picker.state.pickerProviderOffset > 0) {
           text(frame, inner.x + railColumns - 1, listY, "▲", popover.accent, inner);
         }
-        if (picker.state.pickerProviderOffset + listRows < railRows.length) {
+        if (railColumns > 0 && picker.state.pickerProviderOffset + listRows < railRows.length) {
           text(frame, inner.x + railColumns - 1, listY + listRows - 1, "▼", popover.accent, inner);
         }
         if (listScrollable) {
@@ -1404,37 +1793,12 @@ export const ComposerControlsBar = definePrimitive({
             text(frame, scrollX, listY + listRows - 1, "▼", popover.accent, inner);
           }
         }
-        text(frame, inner.x, separatorY, "─".repeat(inner.columns), popover.rule, inner);
-        const highlighted = picker.api.highlightedPickerOption() ?? (picker.api.providerOptions().find((option) => option.model === picker.props.model) as ComposerModelPickerOption | undefined);
-        const effortLevels = composerModelEffortOptions(highlighted).length > 0
-          ? composerModelEffortOptions(highlighted)
-          : COMPOSER_EFFORT_LEVELS;
-        const footerDefinitions = [
-          {
-            area: "effort" as const,
-            label: "Effort",
-            values: effortLevels.map((level) => ({ value: level, label: level, active: level === (picker.props.effort ?? "medium") })),
-          },
-          {
-            area: "permissions" as const,
-            label: "Permissions",
-            values: COMPOSER_RUNTIME_MODE_ORDER.map((mode) => ({
-              value: mode,
-              label: composerRuntimeModeSegmentLabel(mode),
-              active: mode === normalizeComposerRuntimeMode(picker.props.runtimeMode),
-            })),
-          },
-          {
-            area: "plan" as const,
-            label: "Plan mode",
-            values: [
-              { value: "off", label: "off", active: (picker.props.interactionMode ?? "default") !== "plan" },
-              { value: "on", label: "on", active: (picker.props.interactionMode ?? "default") === "plan" },
-            ],
-          },
-        ];
-        const visibleFooter = footerDefinitions.slice(Math.max(0, footerDefinitions.length - footerRows));
-        for (let footerIndex = 0; footerIndex < visibleFooter.length; footerIndex += 1) {
+        if (footerRows > 0) text(frame, inner.x, separatorY, "─".repeat(inner.columns), popover.rule, inner);
+        // When the footer is cut short it keeps the first controls and always ends with Permissions.
+        const visibleFooter = footerDefinitions.length <= footerRows
+          ? footerDefinitions
+          : [...footerDefinitions.slice(0, Math.max(0, footerRows - 1)), footerDefinitions[footerDefinitions.length - 1]!];
+        for (let footerIndex = 0; footerIndex < visibleFooter.length && footerIndex < footerRows; footerIndex += 1) {
           const definition = visibleFooter[footerIndex];
           if (!definition) continue;
           const y = footerY + footerIndex;
@@ -1443,7 +1807,7 @@ export const ComposerControlsBar = definePrimitive({
           const focused = picker.state.pickerFocusArea === definition.area;
           // A focused row is one solid selected band (label gutter and segment gaps included).
           if (focused) paint(frame, rowRect, selectedSurface.base);
-          text(frame, rowRect.x, y, definition.label, focused ? selectedSurface.bold : popover.muted, rowRect);
+          text(frame, rowRect.x, y, truncate(definition.label, 11), focused ? selectedSurface.bold : popover.muted, rowRect);
           const segmentsX = rowRect.x + 12;
           const segmentsColumns = Math.max(0, rowRect.columns - 12);
           const segmentWidth = Math.max(1, Math.floor(segmentsColumns / definition.values.length));
@@ -1468,7 +1832,7 @@ export const ComposerControlsBar = definePrimitive({
                 const style = segment.active
                   ? focused
                     ? selectedSurface.bold
-                    : definition.area === "permissions" && segment.value === "full-access"
+                    : definition.danger !== undefined && segment.value === definition.danger
                       ? popover.danger
                       : popover.accent
                   : surface.muted;
@@ -1506,7 +1870,16 @@ export const ComposerControlsBar = definePrimitive({
           item.state.pickerManualScroll = true;
           return true;
         }
+        if (mouse?.action === "move") {
+          // Hover reveals the `☆` affordance on the row under the pointer.
+          if (item.state.pickerHover !== item.value) {
+            item.state.pickerHover = item.value;
+            item.frame.redraw();
+          }
+          return false;
+        }
         if (mouse?.action !== "press" || mouse.button !== "left") return false;
+        if (item.value.startsWith("toggle:")) return false;
         if (mouse.x < item.rect.x + item.rect.columns - 2) return false;
         return item.api.togglePickerFavorite(item.value);
       },
@@ -1549,11 +1922,100 @@ export const ComposerControlsBar = definePrimitive({
       },
     });
 
+    // ----- Permissions and Stash menus -----
+    const MenuBackdrop = slot("menu-backdrop", {
+      trap: true,
+      keys: (key, part) => {
+        if (key.name !== "escape") return false;
+        const kind = part.api.openMenuKind();
+        if (kind === null) return false;
+        part.api.setMenuOpen(kind, false, key, part.frame, part.core.id);
+        return true;
+      },
+      mouse: (key, part) => {
+        if (key.mouse?.action === "press" && key.mouse.button === "left") {
+          const kind = part.api.openMenuKind();
+          if (kind !== null) part.api.setMenuOpen(kind, false, key, part.frame, part.core.id);
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const MenuItemRow = slot("menu-item", {
+      mouse: (key) => swallowWheel(key),
+      press: (item, key) => {
+        const kind = item.api.openMenuKind();
+        if (kind === null) return;
+        item.api.activateMenuItem(kind, Number.parseInt(item.value, 10), key, item.frame, item.core.id);
+      },
+    });
+
+    const MenuItemDelete = slot("menu-item-delete", {
+      mouse: (key) => swallowWheel(key),
+      press: (item) => {
+        item.api.deleteStashEntryAt(Number.parseInt(item.value, 10));
+      },
+    });
+
+    const Menu = slot("menu", {
+      focusable: true,
+      trap: true,
+      keys: (key, menu) => menu.api.handleMenuKey(key, menu.frame, menu.core.id),
+      mouse: (key) => swallowWheel(key),
+      draw: (menu) => {
+        const kind = menu.api.openMenuKind();
+        if (kind === null) return;
+        const { frame, rect } = menu;
+        const popover = surfacePalette(frame, false);
+        const selectedSurface = surfacePalette(frame, true);
+        paintModelPickerSurface(frame, rect, popover.base);
+        const inner = drawBox(frame.cells, rect, { border: "rounded", style: popover.border });
+        if (inner.columns < 10 || inner.rows < 2) return;
+        const items = menu.api.menuItems(kind);
+        text(frame, inner.x + 1, inner.y, kind === "permissions" ? "Permissions" : "Stashed prompts", popover.muted, inner);
+        const listRows = Math.max(1, inner.rows - 1);
+        const highlighted = Math.max(0, Math.min(items.length - 1, menu.state.menuHighlighted));
+        const offset = scrollIntoView(0, highlighted, listRows, items.length);
+        if (items.length === 0) {
+          text(frame, inner.x + 1, inner.y + 1, "Nothing stashed", popover.muted, inner);
+        }
+        for (let rowIndex = 0; rowIndex < listRows; rowIndex += 1) {
+          const index = offset + rowIndex;
+          const item = items[index];
+          if (!item) break;
+          const y = inner.y + 1 + rowIndex;
+          const rowRect: Rect = { x: inner.x, y, columns: inner.columns, rows: 1 };
+          const active = index === highlighted;
+          const surface = active ? selectedSurface : popover;
+          if (active) paint(frame, rowRect, selectedSurface.base);
+          const rowInner: Rect = { ...rowRect, columns: Math.max(1, rowRect.columns - (kind === "stash" ? 4 : 0)) };
+          MenuItemRow(menu, rowInner, (part) => {
+            text(part.frame, part.rect.x, y, item.active ? "✓" : " ", surface.accent, part.rect);
+            const danger = kind === "permissions" && item.value === "full-access";
+            text(part.frame, part.rect.x + 2, y, item.icon, danger ? surface.danger : surface.text, part.rect);
+            if (kind === "permissions") {
+              const nameColumns = 18;
+              text(part.frame, part.rect.x + 4, y, truncate(item.label, nameColumns), item.active ? surface.bold : surface.text, part.rect);
+              const descriptionX = part.rect.x + 4 + nameColumns + 1;
+              text(part.frame, descriptionX, y, truncate(item.description, Math.max(0, part.rect.x + part.rect.columns - descriptionX)), surface.muted, part.rect);
+            } else {
+              text(part.frame, part.rect.x + 4, y, truncate(item.label, Math.max(0, part.rect.columns - 4)), surface.text, part.rect);
+            }
+          }, { value: String(index), label: item.label });
+          if (kind === "stash") {
+            MenuItemDelete(menu, { x: rowRect.x + rowRect.columns - 3, y, columns: 3, rows: 1 }, (part) => {
+              text(part.frame, part.rect.x + 1, y, "×", surface.danger, part.rect);
+            }, { value: String(index), label: "Delete stashed prompt" });
+          }
+        }
+      },
+    });
+
     return {
       Root,
       ModelPill,
       EffortPill,
-      InteractionModePill,
       RuntimeModePill,
       StashPill,
       StopPill,
@@ -1566,6 +2028,10 @@ export const ComposerControlsBar = definePrimitive({
       PickerSearch,
       PickerSearchClear,
       PickerCloseButton,
+      MenuBackdrop,
+      Menu,
+      MenuItemRow,
+      MenuItemDelete,
     };
   },
 });
@@ -1590,12 +2056,18 @@ export interface RenderComposerControlsBarOptions {
   readonly modelPickerOpen?: boolean;
   readonly defaultModelPickerOpen?: boolean;
   readonly onModelPickerOpenChange?: (open: boolean, details: ChangeDetails) => void;
+  /** Controlled open state of the Permissions menu (`composer.mode`). */
+  readonly permissionsMenuOpen?: boolean;
+  readonly defaultPermissionsMenuOpen?: boolean;
+  readonly onPermissionsMenuOpenChange?: (open: boolean, details: ChangeDetails) => void;
+  /** The user's default permission mode; the chip shows only while the thread differs. Defaults to the server setting. */
+  readonly defaultRuntimeMode?: ComposerRuntimeMode;
   readonly stashCount?: number;
   readonly stashStore?: ComposerStashStore;
   readonly stashThreadId?: string;
-  /** Called with the popped entry. Defaults to putting its text back into the composer draft. */
+  /** Called with the restored entry (popped or picked). Defaults to putting its text back into the composer draft. */
   readonly onRestoreStash?: (entry: ComposerStashEntry) => void;
-  /** Escape hatch for hosts that manage stash popping themselves. */
+  /** Escape hatch for hosts that manage stash popping themselves (no `stashStore`). */
   readonly onPopStash?: () => void;
   readonly onSend?: () => void;
   readonly webComposer?: boolean;
@@ -1603,6 +2075,25 @@ export interface RenderComposerControlsBarOptions {
   readonly onToggleModelFavorite?: (provider: string, model: string) => void;
   readonly popoverAnchorRect?: Rect;
   readonly deferPopover?: boolean;
+}
+
+/**
+ * Commands the controls bar can run on behalf of global keybindings. The bar registers them every frame
+ * because it alone knows the stash store and thread; `platform/keybindings.ts` invokes them by name.
+ */
+export interface ComposerCommandHandlers {
+  /** `composer.stash`: stashes a non-empty draft, or restores the newest stashed prompt into an empty one. */
+  readonly stash?: () => boolean;
+}
+
+let composerCommandHandlers: ComposerCommandHandlers = {};
+
+export function setComposerCommandHandlers(handlers: ComposerCommandHandlers): void {
+  composerCommandHandlers = handlers;
+}
+
+export function invokeComposerCommand(name: keyof ComposerCommandHandlers): boolean {
+  return composerCommandHandlers[name]?.() ?? false;
 }
 
 interface PendingComposerPopover {
@@ -1690,16 +2181,46 @@ export function renderComposerControlsBar(
   const stashStore = extra.stashStore;
   const storeCount = stashStore?.count(stashThreadId);
   const stashCount = extra.stashCount ?? storeCount ?? 0;
+  const restoreEntry = (entry: ComposerStashEntry) => {
+    if (extra.onRestoreStash) extra.onRestoreStash(entry);
+    else actions.updateComposerDraft(entry.text);
+  };
   const popStash =
     extra.onPopStash ??
     (stashStore
       ? () => {
           const entry = stashStore.pop(stashThreadId);
-          if (!entry) return;
-          if (extra.onRestoreStash) extra.onRestoreStash(entry);
-          else actions.updateComposerDraft(entry.text);
+          if (entry) restoreEntry(entry);
         }
       : undefined);
+  const stashEntries = stashStore?.list(stashThreadId);
+
+  const hasContent =
+    state.composerDraft.trim().length > 0 ||
+    (state.composerAttachments?.length ?? 0) > 0 ||
+    (state.pendingContextReferences?.length ?? 0) > 0;
+  const canSend = hasContent && (state.activeThreadId !== null || state.activeDraft != null);
+  const serverDefaultMode = serverSettingsOf(state).defaultRuntimeMode as ComposerRuntimeMode | undefined;
+  const defaultRuntimeMode = extra.defaultRuntimeMode ?? serverDefaultMode ?? DEFAULT_COMPOSER_RUNTIME_MODE;
+  const supportedRuntimeModes = state.serverConfig?.providers.find(
+    (candidate) => candidate.instanceId === provider,
+  )?.supportedRuntimeModes as readonly ComposerRuntimeMode[] | undefined;
+  const clientSettings = clientSettingsOf(state);
+
+  setComposerCommandHandlers({
+    stash: () => {
+      if (!stashStore) return false;
+      if (state.composerDraft.length > 0) {
+        if (stashStore.stash(stashThreadId, state.composerDraft) === null) return false;
+        actions.updateComposerDraft("");
+        return true;
+      }
+      const entry = stashStore.pop(stashThreadId);
+      if (!entry) return false;
+      restoreEntry(entry);
+      return true;
+    },
+  });
 
   ComposerControlsBar.Root(
     frame,
@@ -1709,17 +2230,23 @@ export function renderComposerControlsBar(
       ...(provider === undefined ? {} : { provider }),
       ...(model === undefined ? {} : { model }),
       ...(controls?.effort === undefined ? {} : { effort: controls.effort }),
-      runtimeMode: normalizeComposerRuntimeMode(controls?.runtimeMode),
-      interactionMode: controls?.interactionMode ?? "default",
+      runtimeMode: controls?.runtimeMode ?? defaultRuntimeMode,
+      defaultRuntimeMode,
+      ...(supportedRuntimeModes === undefined ? {} : { supportedRuntimeModes }),
+      ...(clientSettings.effortDisplay === undefined ? {} : { effortDisplay: clientSettings.effortDisplay }),
+      ...(state.resolvedKeybindings === undefined ? {} : { keybindings: state.resolvedKeybindings }),
       providerModels,
       unifiedModelPicker: extra.webComposer === true
         ? true
         : (state.settings.providerModels?.length ?? 0) > 0,
       ...(extra.webComposer === undefined ? {} : { webComposer: extra.webComposer }),
       stashCount,
+      ...(stashEntries === undefined ? {} : { stashEntries }),
       canStopRun: state.canStopRun === true,
       composerRunning: state.composerRunning ?? state.canStopRun === true,
-      canSend: state.composerDraft.trim().length > 0 && (state.activeThreadId !== null || state.activeDraft != null),
+      canSend,
+      ...(clientSettings.followUpBehavior === undefined ? {} : { followUpBehavior: clientSettings.followUpBehavior }),
+      ...(state.composerCanSteer === undefined ? {} : { canSteer: state.composerCanSteer }),
       anchorRect: rect,
       ...(extra.popoverAnchorRect === undefined ? {} : { popoverAnchorRect: extra.popoverAnchorRect }),
       ...(extra.deferPopover === undefined ? {} : { deferPopover: extra.deferPopover }),
@@ -1731,16 +2258,32 @@ export function renderComposerControlsBar(
       ...(extra.onModelPickerOpenChange === undefined
         ? {}
         : { onModelPickerOpenChange: extra.onModelPickerOpenChange }),
+      ...(extra.permissionsMenuOpen === undefined ? {} : { permissionsMenuOpen: extra.permissionsMenuOpen }),
+      ...(extra.defaultPermissionsMenuOpen === undefined
+        ? {}
+        : { defaultPermissionsMenuOpen: extra.defaultPermissionsMenuOpen }),
+      ...(extra.onPermissionsMenuOpenChange === undefined
+        ? {}
+        : { onPermissionsMenuOpenChange: extra.onPermissionsMenuOpenChange }),
       ...(actions.selectProviderModel === undefined
         ? {}
         : { onSelectProviderModel: actions.selectProviderModel }),
       onSelectModel: (model) => actions.selectModel(model),
       ...(actions.setEffort === undefined ? {} : { onSetEffort: actions.setEffort }),
-      ...(actions.setInteractionMode === undefined
-        ? {}
-        : { onSetInteractionMode: actions.setInteractionMode }),
+      ...(actions.setModelOption === undefined ? {} : { onSetModelOption: actions.setModelOption }),
       ...(actions.setRuntimeMode === undefined ? {} : { onSetRuntimeMode: actions.setRuntimeMode }),
       ...(popStash === undefined ? {} : { onPopStash: popStash }),
+      ...(stashStore === undefined
+        ? {}
+        : {
+            onRestoreStashEntry: (entry: ComposerStashEntry) => {
+              const restored = stashStore.restore(stashThreadId, entry.id);
+              if (restored) restoreEntry(restored);
+            },
+            onDeleteStashEntry: (entry: ComposerStashEntry) => {
+              stashStore.remove(stashThreadId, entry.id);
+            },
+          }),
       favoriteModels: extra.favoriteModels ?? composerFavoriteModels(state),
       onToggleModelFavorite:
         extra.onToggleModelFavorite ?? ((provider, model) => toggleComposerFavorite(state, actions, provider, model)),
@@ -1748,7 +2291,7 @@ export function renderComposerControlsBar(
       onSend:
         extra.onSend ??
         (() => {
-          if (state.composerDraft.trim().length > 0) actions.submitComposer(state.composerDraft);
+          if (hasContent) actions.submitComposer(state.composerDraft);
         }),
     },
     (bar) => {
@@ -1769,9 +2312,7 @@ export function renderComposerControlsBar(
         const item = { value: pill.kind, label: pill.label };
         if (pill.kind === "model") ComposerControlsBar.ModelPill(bar, pillRect, null, item);
         else if (pill.kind === "effort") ComposerControlsBar.EffortPill(bar, pillRect, null, item);
-        else if (pill.kind === "interaction-mode") {
-          ComposerControlsBar.InteractionModePill(bar, pillRect, null, item);
-        } else if (pill.kind === "runtime-mode") ComposerControlsBar.RuntimeModePill(bar, pillRect, null, item);
+        else if (pill.kind === "runtime-mode") ComposerControlsBar.RuntimeModePill(bar, pillRect, null, item);
         else if (pill.kind === "stash") ComposerControlsBar.StashPill(bar, pillRect, null, item);
         else if (pill.kind === "stop") ComposerControlsBar.StopPill(bar, pillRect, null, item);
         else if (pill.kind === "send") ComposerControlsBar.SendPill(bar, pillRect, null, item);
@@ -1789,22 +2330,37 @@ export function renderComposerControlsBar(
         else ComposerControlsBar.SendPill(bar, actionRect, null, item);
       }
 
+      const popoverAnchor = extra.popoverAnchorRect ?? rect;
+      const defer = (id: string, render: () => void) => {
+        if (extra.deferPopover === true) deferComposerPopover(frame, { id: `${bar.core.id}/${id}`, render });
+        else render();
+      };
       if (bar.api.isPickerOpen()) {
-        const popoverAnchor = extra.popoverAnchorRect ?? rect;
         const pickerRect = resolveComposerModelPickerRect(
           frame.rect,
           popoverAnchor,
           extra.maxPickerRows ?? Math.max(6, Math.min(8, rect.y - 4)),
         );
-        const renderPicker = () => {
+        defer("picker", () => {
           ComposerControlsBar.PickerBackdrop(bar, frame.rect);
           ComposerControlsBar.Picker(bar, pickerRect);
-        };
-        if (extra.deferPopover === true) {
-          deferComposerPopover(frame, { id: `${bar.core.id}/picker`, render: renderPicker });
-        } else {
-          renderPicker();
-        }
+        });
+      }
+      const menuKind = bar.api.openMenuKind();
+      if (menuKind !== null) {
+        // The menu opens above the card, aligned with the chip that owns it (or the bar's left edge).
+        const owner = laidOut.find((pill) => pill.kind === (menuKind === "permissions" ? "runtime-mode" : "stash"));
+        const anchor: Rect = { ...popoverAnchor, x: Math.max(popoverAnchor.x, owner === undefined ? popoverAnchor.x : rect.x + owner.x - 1) };
+        const menuRect = resolveComposerMenuRect(
+          frame.rect,
+          anchor,
+          Math.max(1, bar.api.menuItems(menuKind).length),
+          menuKind === "permissions" ? 78 : 60,
+        );
+        defer("menu", () => {
+          ComposerControlsBar.MenuBackdrop(bar, frame.rect);
+          ComposerControlsBar.Menu(bar, menuRect);
+        });
       }
     },
   );

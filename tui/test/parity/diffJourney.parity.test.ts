@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolveAdaptiveDiffPalette } from "../../src/diff/adaptiveDiffColors.ts";
 import {
   clickDiffViewport,
   createParityHarness,
@@ -20,12 +21,13 @@ describe("diff drawer and modal behavior parity", () => {
     expect(screen).toContain("export const line5 = 500;");
     expect(screen).toContain("2  2");
 
+    const palette = resolveAdaptiveDiffPalette("dark");
     const deletion = app.find("= 5;");
     const addition = app.find("= 500;");
     expect(deletion).not.toBeNull();
     expect(addition).not.toBeNull();
-    expect(app.cell(deletion!.x + 2, deletion!.y).bg).toBe("#8e2f3c");
-    expect(app.cell(addition!.x + 2, addition!.y).bg).toBe("#1f6f43");
+    expect(app.cell(deletion!.x + 2, deletion!.y).bg).toBe(palette.deletionEmphasisBackground!);
+    expect(app.cell(addition!.x + 2, addition!.y).bg).toBe(palette.additionEmphasisBackground!);
 
     app.press("ctrl+d");
     expect(harness.state.diffDrawerVisible).toBe(false);

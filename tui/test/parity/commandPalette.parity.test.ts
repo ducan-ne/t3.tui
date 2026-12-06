@@ -22,8 +22,12 @@ describe("command palette behavior parity", () => {
     expect(screen).toContain("Open settings");
     expect(screen).toContain("Hide sidebar");
     expect(screen).toContain("Show diff drawer");
-    expect(screen).toContain("Switch to project: website");
+    expect(screen).toContain("Recent threads");
     expect(screen).toContain("Switch to thread: Landing page copy");
+
+    // Projects are grouped after Recent threads, below the visible window; a query surfaces them.
+    app.type("project: website");
+    expect(screenText(app)).toContain("Switch to project: website");
 
     app.press("escape");
     expect(harness.state.modal.kind).toBe("none");

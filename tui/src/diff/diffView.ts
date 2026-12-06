@@ -6,6 +6,7 @@ import {
   truncate,
   widthOf,
   type ChangeDetails,
+  type Color,
   type Frame,
   type Key,
   type Line,
@@ -18,6 +19,12 @@ import {
 import type { SyntaxHighlighter } from "../ui/types.ts";
 import type { DiffFileEntry } from "../ui/types.ts";
 import { createCachedHighlighter, type CachedHighlighter } from "./highlighter.ts";
+import {
+  resolveAdaptiveDiffPalette,
+  type AdaptiveDiffColorModeInput,
+  type AdaptiveDiffPalette,
+  type DiffColorScheme,
+} from "./adaptiveDiffColors.ts";
 import {
   parseDiffFileEntries,
   patchFingerprint,
@@ -52,6 +59,8 @@ export interface DiffViewProps extends RootProps {
   ignoreWhitespace?: boolean;
   defaultIgnoreWhitespace?: boolean;
   onIgnoreWhitespaceChange?: (ignoreWhitespace: boolean, details: ChangeDetails) => void;
+  colorMode?: AdaptiveDiffColorModeInput;
+  colorScheme?: DiffColorScheme;
 }
 
 interface UnifiedDiffRow {
@@ -80,16 +89,6 @@ interface SplitDiffRow {
 
 type ViewRow = UnifiedDiffRow | SplitDiffRow;
 
-const ADD_BG = "#123626";
-const ADD_EMPHASIS_BG = "#1f6f43";
-const DEL_BG = "#3a2026";
-const DEL_EMPHASIS_BG = "#8e2f3c";
-const HUNK_BG = "#172033";
-const HEADER_BG = "#10151f";
-const MUTED_FG = "#6e7681";
-const ADD_FG = "#56d364";
-const DEL_FG = "#f85149";
-const HUNK_FG = "#7aa2ff";
 const RGB = 0x1000000;
 const BOLD = 1;
 const DIM = 2;
@@ -396,8 +395,8 @@ function appendSpan(line: Line, textValue: string, style: number): void {
 function blendSpans(
   styles: Styles,
   spans: readonly Line[number][],
-  normalBg: `#${string}` | undefined,
-  emphasisBg: `#${string}` | undefined,
+  normalBg: Color | undefined,
+  emphasisBg: Color | undefined,
   ranges: readonly TextChangeRange[],
 ): Line {
   const out: Line = [];
@@ -429,22 +428,22 @@ function blendSpans(
   return out;
 }
 
-function lineBackground(kind: ParsedDiffLine["kind"]): `#${string}` | undefined {
-  if (kind === "addition") return ADD_BG;
-  if (kind === "deletion") return DEL_BG;
+function lineBackground(kind: ParsedDiffLine["kind"], palette: AdaptiveDiffPalette): Color | undefined {
+  if (kind === "addition") return palette.additionBackground;
+  if (kind === "deletion") return palette.deletionBackground;
   return undefined;
 }
 
-function lineEmphasisBackground(kind: ParsedDiffLine["kind"]): `#${string}` | undefined {
-  if (kind === "addition") return ADD_EMPHASIS_BG;
-  if (kind === "deletion") return DEL_EMPHASIS_BG;
+function lineEmphasisBackground(kind: ParsedDiffLine["kind"], palette: AdaptiveDiffPalette): Color | undefined {
+  if (kind === "addition") return palette.additionEmphasisBackground;
+  if (kind === "deletion") return palette.deletionEmphasisBackground;
   return undefined;
 }
 
-function lineForeground(kind: ParsedDiffLine["kind"]): `#${string}` {
-  if (kind === "addition") return ADD_FG;
-  if (kind === "deletion") return DEL_FG;
-  return "#c9d1d9";
+function lineForeground(kind: ParsedDiffLine["kind"], palette: AdaptiveDiffPalette): Color {
+  if (kind === "addition") return palette.addition;
+  if (kind === "deletion") return palette.deletion;
+  return palette.text;
 }
 
 function highlightedLine(
@@ -461,12 +460,13 @@ function styledContentLine(
   highlighter: SyntaxHighlighter,
   file: ParsedDiffFile,
   line: ParsedDiffLine,
+  palette: AdaptiveDiffPalette,
 ): Line {
   return blendSpans(
     frame.styles,
     highlightedLine(frame, highlighter, file, line),
-    lineBackground(line.kind),
-    lineEmphasisBackground(line.kind),
+    lineBackground(line.kind, palette),
+    lineEmphasisBackground(line.kind, palette),
     line.intralineRanges,
   );
 }
@@ -505,15 +505,16 @@ function drawUnifiedLine(
   line: ParsedDiffLine,
   highlighter: SyntaxHighlighter,
   showLineNumbers: boolean,
+  palette: AdaptiveDiffPalette,
   wrapStart?: number,
   wrapEnd?: number,
   isContinuation = false,
 ): void {
-  const background = lineBackground(line.kind);
-  const base: StyleInput = background ? { bg: background } : {};
+  const background = lineBackground(line.kind, palette);
+  const base: StyleInput = background !== undefined ? { bg: background } : {};
   paintRow(frame, rect.x, y, rect.columns, base);
   const metrics = unifiedMetrics(file, showLineNumbers);
-  const gutterStyle: StyleInput = { fg: MUTED_FG, bg: background };
+  const gutterStyle: StyleInput = { fg: palette.muted, ...(background !== undefined ? { bg: background } : {}) };
   if (showLineNumbers && !isContinuation) {
     const oldText = line.oldLineNo === undefined ? " ".repeat(metrics.numberWidth) : String(line.oldLineNo).padStart(metrics.numberWidth);
     const newText = line.newLineNo === undefined ? " ".repeat(metrics.numberWidth) : String(line.newLineNo).padStart(metrics.numberWidth);
@@ -522,10 +523,17 @@ function drawUnifiedLine(
   }
   const signX = showLineNumbers ? rect.x + metrics.numberWidth * 2 + 2 : rect.x;
   const sign = isContinuation ? " " : line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
-  text(frame, signX, y, sign, { fg: lineForeground(line.kind), bg: background, bold: line.kind !== "context" }, rect);
+  text(
+    frame,
+    signX,
+    y,
+    sign,
+    { fg: lineForeground(line.kind, palette), ...(background !== undefined ? { bg: background } : {}), bold: line.kind !== "context" },
+    rect,
+  );
   const contentX = rect.x + metrics.contentOffset;
   if (contentX >= rect.x + rect.columns) return;
-  const styled = styledContentLine(frame, highlighter, file, line);
+  const styled = styledContentLine(frame, highlighter, file, line, palette);
   const spans = wrapStart !== undefined && wrapEnd !== undefined ? sliceLineSpans(styled, wrapStart, wrapEnd) : styled;
   writeSpans(
     frame,
@@ -547,14 +555,15 @@ function drawSplitSide(
   highlighter: SyntaxHighlighter,
   numberWidth: number,
   showLineNumbers: boolean,
+  palette: AdaptiveDiffPalette,
   wrapStart?: number,
   wrapEnd?: number,
   isContinuation = false,
 ): void {
   if (columns <= 0) return;
   if (!line) return;
-  const background = lineBackground(line.kind);
-  paintRow(frame, x, y, columns, background ? { bg: background } : {});
+  const background = lineBackground(line.kind, palette);
+  paintRow(frame, x, y, columns, background !== undefined ? { bg: background } : {});
   const number = side === "old" ? line.oldLineNo : line.newLineNo;
   const sign = isContinuation ? " " : line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
   const gutterWidth = showLineNumbers ? numberWidth + 3 : 2;
@@ -562,9 +571,16 @@ function drawSplitSide(
   const gutter = showLineNumbers
     ? `${isContinuation || number === undefined ? " ".repeat(numberWidth) : String(number).padStart(numberWidth)} ${sign} `
     : `${sign} `;
-  text(frame, x, y, gutter, { fg: lineForeground(line.kind), bg: background, dim: line.kind === "context" }, { x, y, columns, rows: 1 });
+  text(
+    frame,
+    x,
+    y,
+    gutter,
+    { fg: lineForeground(line.kind, palette), ...(background !== undefined ? { bg: background } : {}), dim: line.kind === "context" },
+    { x, y, columns, rows: 1 },
+  );
   const contentX = x + gutterWidth;
-  const styled = styledContentLine(frame, highlighter, file, line);
+  const styled = styledContentLine(frame, highlighter, file, line, palette);
   const spans = wrapStart !== undefined && wrapEnd !== undefined ? sliceLineSpans(styled, wrapStart, wrapEnd) : styled;
   writeSpans(
     frame,
@@ -575,16 +591,24 @@ function drawSplitSide(
   );
 }
 
-function drawHunkRow(frame: Frame, rect: Rect, y: number, header: string): void {
-  paintRow(frame, rect.x, y, rect.columns, { bg: HUNK_BG });
-  text(frame, rect.x + 1, y, truncate(header, Math.max(1, rect.columns - 2)), { fg: HUNK_FG, bg: HUNK_BG, bold: true }, rect);
+function drawHunkRow(frame: Frame, rect: Rect, y: number, header: string, palette: AdaptiveDiffPalette): void {
+  const hunkBg = palette.hunkBackground;
+  paintRow(frame, rect.x, y, rect.columns, hunkBg !== undefined ? { bg: hunkBg } : {});
+  text(
+    frame,
+    rect.x + 1,
+    y,
+    truncate(header, Math.max(1, rect.columns - 2)),
+    { fg: palette.hunk, ...(hunkBg !== undefined ? { bg: hunkBg } : {}), bold: true },
+    rect,
+  );
 }
 
-function scrollbar(frame: Frame, rect: Rect, total: number, offset: number): void {
+function scrollbar(frame: Frame, rect: Rect, total: number, offset: number, palette: AdaptiveDiffPalette): void {
   if (total <= rect.rows || rect.columns < 1 || rect.rows <= 0) return;
   const x = rect.x + rect.columns - 1;
-  const track = frame.styles.style({ fg: "#30363d" });
-  const thumbStyle = frame.styles.style({ fg: "#7aa2ff" });
+  const track = frame.styles.style({ fg: palette.border });
+  const thumbStyle = frame.styles.style({ fg: palette.accent });
   const thumb = Math.max(1, Math.round((rect.rows * rect.rows) / total));
   const most = Math.max(1, total - rect.rows);
   const top = Math.round(((rect.rows - thumb) * offset) / most);
@@ -911,15 +935,28 @@ export const DiffView = definePrimitive({
         viewport.state.columns = rect.columns;
         viewport.state.rowsVisible = contentRect.rows;
 
+        const palette = resolveAdaptiveDiffPalette({
+          mode: props.colorMode ?? "system",
+          colorScheme: props.colorScheme ?? "red-green",
+        });
+
         if (showHeader) {
-          paintRow(frame, rect.x, rect.y, rect.columns, { bg: HEADER_BG });
+          const headerBg = palette.headerBackground;
+          paintRow(frame, rect.x, rect.y, rect.columns, headerBg !== undefined ? { bg: headerBg } : {});
           const index = viewport.api.fileIndex();
           const fileLabel = files.length > 1 ? `[${index + 1}/${files.length}] ${file.path}` : file.path;
           const rename = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ` : "";
           const stats = `+${file.additions} -${file.deletions}`;
           const mode = layout === "split" ? "split" : "unified";
           const label = ` ${rename}${fileLabel}  ${stats}  ${mode}${files.length > 1 ? "  [ ] files" : ""}`;
-          text(frame, rect.x, rect.y, truncate(label, Math.max(1, rect.columns - 1)), { fg: "#c9d1d9", bg: HEADER_BG, bold: true }, rect);
+          text(
+            frame,
+            rect.x,
+            rect.y,
+            truncate(label, Math.max(1, rect.columns - 1)),
+            { fg: palette.text, ...(headerBg !== undefined ? { bg: headerBg } : {}), bold: true },
+            rect,
+          );
         }
 
         const rows = rowsFor(file, layout, viewport.api.wrapWidthFor(file, layout, rect.columns));
@@ -944,7 +981,7 @@ export const DiffView = definePrimitive({
           if (!item) break;
           const y = bodyRect.y + row;
           if (item.kind === "hunk") {
-            drawHunkRow(frame, bodyRect, y, item.header ?? "");
+            drawHunkRow(frame, bodyRect, y, item.header ?? "", palette);
             continue;
           }
           if (layout === "unified") {
@@ -958,6 +995,7 @@ export const DiffView = definePrimitive({
                 unified.line,
                 highlighter,
                 showLineNumbers,
+                palette,
                 unified.wrapStart,
                 unified.wrapEnd,
                 unified.isContinuation,
@@ -968,7 +1006,7 @@ export const DiffView = definePrimitive({
             const available = bodyRect.columns;
             if (available < 8) {
               const line = splitRow.left ?? splitRow.right;
-              if (line) drawUnifiedLine(frame, bodyRect, y, file, line, highlighter, showLineNumbers);
+              if (line) drawUnifiedLine(frame, bodyRect, y, file, line, highlighter, showLineNumbers, palette);
               continue;
             }
             const separator = 1;
@@ -985,11 +1023,12 @@ export const DiffView = definePrimitive({
               highlighter,
               numberWidth,
               showLineNumbers,
+              palette,
               splitRow.leftWrapStart,
               splitRow.leftWrapEnd,
               splitRow.leftContinuation,
             );
-            text(frame, bodyRect.x + leftWidth, y, "│", { fg: "#30363d" }, { x: bodyRect.x + leftWidth, y, columns: 1, rows: 1 });
+            text(frame, bodyRect.x + leftWidth, y, "│", { fg: palette.border }, { x: bodyRect.x + leftWidth, y, columns: 1, rows: 1 });
             drawSplitSide(
               frame,
               bodyRect.x + leftWidth + separator,
@@ -1001,13 +1040,14 @@ export const DiffView = definePrimitive({
               highlighter,
               numberWidth,
               showLineNumbers,
+              palette,
               splitRow.rightWrapStart,
               splitRow.rightWrapEnd,
               splitRow.rightContinuation,
             );
           }
         }
-        if (bar) scrollbar(frame, { x: bodyRect.x + bodyRect.columns, y: bodyRect.y, columns: 1, rows: bodyRect.rows }, total, offset);
+        if (bar) scrollbar(frame, { x: bodyRect.x + bodyRect.columns, y: bodyRect.y, columns: 1, rows: bodyRect.rows }, total, offset, palette);
       },
     });
     return { Root, Viewport };

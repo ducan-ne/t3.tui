@@ -52,6 +52,10 @@ export interface ProviderOptionDescriptor {
   readonly label: string;
   readonly values: readonly string[];
   readonly defaultValue?: string;
+  readonly role?: string;
+  readonly kind?: "select" | "boolean" | string;
+  readonly optionLabels?: Readonly<Record<string, string>>;
+  readonly optionDescriptions?: Readonly<Record<string, string>>;
 }
 
 export interface ProviderModelOption {
@@ -59,6 +63,12 @@ export interface ProviderModelOption {
   readonly providerLabel: string;
   readonly model: string;
   readonly label: string;
+  readonly shortName?: string;
+  readonly badge?: string;
+  readonly isLegacy?: boolean;
+  readonly subProvider?: string;
+  readonly subProviderLabel?: string;
+  readonly instanceBadge?: string;
   readonly instanceId?: string;
   readonly driver?: string;
   readonly accentColor?: string;
@@ -70,6 +80,7 @@ export interface ProviderModelOption {
   readonly reasoningEffortOptions?: readonly string[];
   readonly effortOptions?: readonly string[];
   readonly providerOptions?: readonly ProviderOptionDescriptor[];
+  readonly providerOptionValues?: Readonly<Record<string, string | boolean>>;
   readonly supportsReasoningEffort?: boolean;
   readonly authStatus?: string;
   readonly isUnavailable?: boolean;
@@ -123,6 +134,10 @@ export interface ThreadSummary {
   readonly snoozedUntil?: string | null;
   readonly unseenCompletion?: boolean;
   readonly parentThreadId?: string | null;
+  readonly relationshipToParent?: string | null;
+  readonly activeGoal?: boolean;
+  readonly linkedOriginLabel?: string | null;
+  readonly hasGuestShare?: boolean;
   readonly providerStack?: readonly string[];
   readonly runningTerminalCount?: number;
   readonly pullRequestNumber?: number | string | null;
@@ -172,6 +187,8 @@ export interface PendingApprovalItem {
   readonly title: string;
   readonly detail?: string;
   readonly reason?: string;
+  readonly appName?: string;
+  readonly warning?: string;
   readonly responseCapability?: string;
   readonly description?: string;
   readonly command?: string;
@@ -183,6 +200,7 @@ export interface PendingUserInputChoice {
   readonly value?: string;
   readonly label: string;
   readonly description?: string;
+  readonly preview?: string;
 }
 
 export interface PendingUserInputQuestion {
@@ -371,7 +389,17 @@ export interface TuiAppState {
   readonly activeEnvironmentId?: string | null;
   /** Presence marker for the integrated right-panel store/projection. */
   readonly rightPanel?: unknown;
-  readonly usageRange?: "7d" | "30d" | "90d" | "all";
+  readonly usageRange?: "1d" | "7d" | "30d" | "90d" | "all";
+  readonly usageLoading?: boolean;
+  readonly clientSettingsError?: string | null;
+  readonly serverSettingsError?: string | null;
+  readonly pendingSecretRequest?: {
+    readonly id: string;
+    readonly requestId?: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly secretName?: string;
+  } | null;
   readonly activeDraftThreadId?: string | null;
   readonly activeDraft?: ActiveDraftViewState | null;
   readonly activeProjectScope?: ReadonlySet<string> | null;
@@ -393,7 +421,7 @@ export interface TuiAppActions {
   selectProject(projectId: string): void;
   selectThread(threadId: string): void;
   selectEnvironment?(environmentId: string): void;
-  setUsageRange?(range: "7d" | "30d" | "90d" | "all"): void;
+  setUsageRange?(range: "1d" | "7d" | "30d" | "90d" | "all"): void;
   clearUsageModelFilter?(): void;
   createThread(projectId: string): void;
   submitComposer(text: string): void;
@@ -515,6 +543,40 @@ export interface TuiAppActions {
     readonly attachments?: readonly ChatAttachment[];
     readonly context?: { readonly version: 1; readonly records: readonly ComposerContextRecord[] };
     readonly dispatchMode?: unknown;
+  }): void;
+  // Wave 10 Full UI/UX Parity Actions
+  setModelOption?(optionId: string, value: string | boolean): void;
+  updateActiveDraft?(patch: Partial<ActiveDraftViewState>): void;
+  openModelPicker?(): void;
+  openPermissionsMenu?(): void;
+  openThreadMenu?(threadId?: string): void;
+  openProjectSettings?(projectId: string): void;
+  pinProject?(projectId: string, pinned: boolean): void;
+  dismissThreadError?(): void;
+  clearSession?(): void;
+  restartSession?(): void;
+  openEditor?(path?: string): void;
+  runProjectScript?(scriptId: string): void;
+  refreshWorkspaceView?(view: WorkspaceViewKind): void;
+  setTerminalDrawerHeight?(rows: number): void;
+  editQueuedRun?(runId: string, text?: string): void;
+  removeProviderInstance?(instanceId: string, environmentId?: string): void;
+  respondSecretRequest?(requestId: string, value: string | null): void;
+  addComposerAttachmentPath?(path: string): void;
+  removeComposerAttachment?(id: string): void;
+  removeComposerContextRecord?(id: string): void;
+  copyToClipboard?(text: string, label?: string): void;
+  runShellCommandInTerminal?(command: string): void;
+  dismissWoke?(threadId: string): void;
+  openSettingsCategory?(categoryId: string): void;
+  setAutoSettleBehavior?(threadId: string, mode: "default" | "never"): void;
+  createThreadFromIssue?(issueKey: string, title: string, projectId?: string): void;
+  createThreadFromPr?(prNumber: number, title: string, projectId?: string): void;
+  answerWorkflowQuestion?(input: {
+    readonly runId: string;
+    readonly questionId: string;
+    readonly choice: string;
+    readonly reason?: string;
   }): void;
 }
 

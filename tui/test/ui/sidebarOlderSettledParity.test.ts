@@ -388,11 +388,11 @@ describe("older settled shelf parity", () => {
         unloadedSettledCount: (threads) => controller.unloadedCount(threads),
       });
       const entries = flattenSidebarModelEntries(loadingModel, { olderSettledShelf: controller });
-      expect(entries.some((entry) => entry.kind === "show-more" && entry.label === "Loading older threads…")).toBe(true);
+      expect(entries.some((entry) => entry.kind === "show-more" && entry.label === "Loading")).toBe(true);
 
       fixture.registry.set(fixture.statusAtom, "failed");
       const failedEntries = flattenSidebarModelEntries(loadingModel, { olderSettledShelf: controller });
-      expect(failedEntries.some((entry) => entry.kind === "show-more" && entry.label === "Retry loading older threads")).toBe(true);
+      expect(failedEntries.some((entry) => entry.kind === "show-more" && entry.label === "Could not load older threads. Retry")).toBe(true);
       controller.dispose();
     } finally {
       fixture.dispose();
@@ -426,8 +426,8 @@ describe("older settled shelf parity", () => {
           ),
       });
       const screen = () => app.screen().join("\n");
-      expect(screen()).toContain("Settled (870)");
-      const settled = app.find("Settled (870)");
+      expect(screen()).toContain("Settled  870");
+      const settled = app.find("Settled  870");
       expect(settled).not.toBeNull();
       app.click(settled!.x, settled!.y);
       expect(controller.pages.get(environmentId) ?? 0).toBe(0);

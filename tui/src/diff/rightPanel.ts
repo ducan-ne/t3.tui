@@ -2,6 +2,7 @@ import {
   controllable,
   definePrimitive,
   drawBox,
+  drawLines,
   paint,
   scrollIntoView,
   text,
@@ -11,6 +12,7 @@ import {
   type Controllable,
   type Frame,
   type Key,
+  type Line,
   type Part,
   type PrimitiveContext,
   type Rect,
@@ -19,6 +21,7 @@ import {
 import { T3WorkLog } from "../t3-bridge/index.ts";
 import type {
   DiffFileEntry,
+  RenderMarkdownLines,
   SyntaxHighlighter,
   T3ThreadCheckpointSummary,
   TuiAppActions,
@@ -31,6 +34,7 @@ import {
   type AdaptiveDiffColorMode,
   type AdaptiveDiffFileBadge,
   type AdaptiveDiffStyles,
+  type DiffColorScheme,
 } from "./adaptiveDiffColors.ts";
 import { resolveT3ThemeMode } from "../platform/terminalTheme.ts";
 import { createT3Styles } from "../ui/theme.ts";
@@ -49,6 +53,7 @@ import {
   type FileViewerState,
 } from "./fileViewer.ts";
 import { uiIcons } from "../ui/icons.ts";
+import { drawFileIcon, fileIconGlyph } from "../ui/graphics/fileIcons.ts";
 import { parseDiffFileEntries, type ParsedDiffFile, type ParsedDiffHunk } from "./parser.ts";
 import {
   getRightPanelStoreForIntegrationKey,
@@ -83,6 +88,7 @@ export interface RightPanelRenderOptions {
   readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
   readonly onOpenExternalUrl?: (url: string) => void;
   readonly onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  readonly renderMarkdownLines?: RenderMarkdownLines;
 }
 
 export interface RightPanelProps extends RootProps {
@@ -100,6 +106,7 @@ export interface RightPanelProps extends RootProps {
   readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
   readonly onOpenExternalUrl?: (url: string) => void;
   readonly onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  readonly renderMarkdownLines?: RenderMarkdownLines;
 }
 
 export interface RightPanelState {
@@ -141,6 +148,7 @@ export interface RightPanelState {
   diffIgnoreWhitespace: boolean;
   diffHideTests: boolean;
   diffCollapsed: boolean;
+  diffScope: "unstaged" | "branch" | "turn";
   collapsedDirs: Set<string>;
   prSubTab: "summary" | "checks" | "timeline" | "files";
   prScrollOffset: number;
@@ -219,15 +227,15 @@ export interface RightPanelApi {
   readonly handleBodyKey: (key: Key, part: RightPanelPart) => boolean;
 }
 
-const ADD_MENU_ITEMS: readonly { readonly kind: RightPanelSurface["kind"]; readonly label: string }[] = [
-  { kind: "diff", label: "Diff" },
-  { kind: "files", label: "Files" },
-  { kind: "checkpoints", label: "Turns" },
-  { kind: "terminal", label: "Terminal" },
-  { kind: "pull-request", label: "Pull Requests" },
-  { kind: "issue", label: "Issues" },
-  { kind: "thread", label: "Side Chat" },
-  { kind: "workflow-run", label: "Workflows" },
+const ADD_MENU_ITEMS: readonly { readonly kind: RightPanelSurface["kind"]; readonly label: string; readonly shortcut: string }[] = [
+  { kind: "diff", label: "Diff", shortcut: "D" },
+  { kind: "files", label: "Files", shortcut: "F" },
+  { kind: "checkpoints", label: "Turns", shortcut: "L" },
+  { kind: "terminal", label: "Terminal", shortcut: "T" },
+  { kind: "pull-request", label: "Pull Requests", shortcut: "P" },
+  { kind: "issue", label: "Issues", shortcut: "I" },
+  { kind: "thread", label: "Side Chat", shortcut: "S" },
+  { kind: "workflow-run", label: "Workflows", shortcut: "W" },
 ];
 const orderedFileCache = new WeakMap<readonly DiffFileEntry[], readonly DiffFileEntry[]>();
 
@@ -491,15 +499,25 @@ function drawTreeFileRow(
   const { frame, rect } = part;
   if (rect.columns <= 0 || rect.rows <= 0) return;
   paint(frame, rect, selected ? styles.selected : styles.background);
-  const icons = uiIcons();
   const indent = " ".repeat(Math.min(Math.max(0, rect.columns - 4), row.depth * 2));
   const diff = row.diffFile;
   const stats = diff ? statWidth(diff.additions, diff.deletions) : 0;
   const badgeCols = diff ? 2 : 0;
-  const prefix = `${indent}${icons.file} `;
+  const glyphInfo = fileIconGlyph(row.path);
+  const useGraphicIcon = frame.graphics && !selected && rect.columns - 1 - widthOf(indent) >= 6;
+  const iconCols = useGraphicIcon ? 2 : 1;
+  const prefixWidth = widthOf(indent) + iconCols + 1;
   const rightReserved = diff ? (stats + 1 >= rect.columns ? 0 : stats + 2) + badgeCols : 0;
-  const nameCols = Math.max(0, rect.columns - 1 - widthOf(prefix) - rightReserved);
-  let x = text(frame, rect.x + 1, rect.y, prefix, selected ? styles.selected : styles.subtle, rect);
+  const nameCols = Math.max(0, rect.columns - 1 - prefixWidth - rightReserved);
+  let x = text(frame, rect.x + 1, rect.y, indent, selected ? styles.selected : styles.subtle, rect);
+  if (useGraphicIcon) {
+    drawFileIcon(frame, { x, y: rect.y, columns: 2, rows: 1 }, row.path);
+    x += 2;
+  } else {
+    const iconStyle = selected ? styles.selected : frame.styles.style({ fg: glyphInfo.fg });
+    x = text(frame, x, rect.y, glyphInfo.glyph, iconStyle, rect);
+  }
+  x = text(frame, x, rect.y, " ", selected ? styles.selected : styles.subtle, rect);
   if (diff) {
     const badge = diffFileBadge(diff);
     x = text(frame, x, rect.y, `${badge} `, selected ? styles.selected : styles.fileBadge[badge], rect);
@@ -647,9 +665,22 @@ function previewDiffFile(part: RightPanelPart, delta: number, wrap = false): voi
   part.frame.redraw();
 }
 
-function visibleDiffFilesFor(part: RightPanelPart): readonly DiffFileEntry[] {
+function diffFilesForScope(part: RightPanelPart): readonly DiffFileEntry[] {
   const all = part.api.diffFiles();
-  return part.state.diffHideTests ? all.filter((file) => !isTestFilePath(file.path)) : all;
+  if (part.state.diffScope === "turn") {
+    const latest = part.api.orderedCheckpoints()[0];
+    if (latest && latest.files.length > 0) {
+      const turnPaths = new Set(latest.files.map((f) => f.path));
+      const matched = all.filter((file) => turnPaths.has(file.path));
+      if (matched.length > 0) return matched;
+    }
+  }
+  return all;
+}
+
+function visibleDiffFilesFor(part: RightPanelPart): readonly DiffFileEntry[] {
+  const scoped = diffFilesForScope(part);
+  return part.state.diffHideTests ? scoped.filter((file) => !isTestFilePath(file.path)) : scoped;
 }
 
 function drawDiffBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyles): void {
@@ -679,7 +710,6 @@ function drawDiffBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyl
   const showRow1Buttons = rect.columns >= row1ButtonsWidth + 16;
   const selectorWidth = showRow1Buttons ? Math.max(0, rect.columns - row1ButtonsWidth - 1) : Math.max(0, rect.columns - 1);
   const badge = selected ? diffFileBadge(selected) : "M";
-  const stats = selected ? ` +${selected.additions} -${selected.deletions}` : "";
   const selectorLabel = files.length > 0 && selected
     ? `[${selectedIndex + 1}/${files.length}] ${selected.path} ${badge} +${selected.additions} -${selected.deletions} ${state.selectorOpen ? "▾" : "▸"}`
     : `[0/${allFiles.length}] (tests hidden) ${state.selectorOpen ? "▾" : "▸"}`;
@@ -713,7 +743,20 @@ function drawDiffBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyl
     drawButtonStrip(part, rect.x + 1, toolbarY, rect.x + rect.columns, toolbarButtons, styles);
   }
 
-  const headerRows = showToolbarRow2 ? 2 : 1;
+  const showScopeRow3 = showToolbarRow2 && rect.rows >= 5;
+  if (showScopeRow3) {
+    const scopeY = controlY + 2;
+    const latestCheckpoint = part.api.orderedCheckpoints()[0];
+    const turnLabel = latestCheckpoint ? `[Turn ${latestCheckpoint.checkpointTurnCount}]` : "[Turn]";
+    const scopeButtons = [
+      { label: "[Unstaged]", value: "button:diff-scope:unstaged", style: state.diffScope === "unstaged" ? styles.accent : styles.muted },
+      { label: "[Branch]", value: "button:diff-scope:branch", style: state.diffScope === "branch" ? styles.accent : styles.muted },
+      { label: turnLabel, value: "button:diff-scope:turn", style: state.diffScope === "turn" ? styles.accent : styles.muted },
+    ];
+    drawButtonStrip(part, rect.x + 1, scopeY, rect.x + rect.columns, scopeButtons, styles);
+  }
+
+  const headerRows = showScopeRow3 ? 3 : showToolbarRow2 ? 2 : 1;
   const selectorRows = state.selectorOpen
     ? Math.min(files.length, Math.max(0, rect.rows - headerRows - 2))
     : 0;
@@ -798,6 +841,8 @@ function drawDiffBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyl
         state.diffOffset = offset;
       },
       ...(part.props.highlighter ? { highlighter: part.props.highlighter } : {}),
+      colorMode: rightPanelColorMode(part.props),
+      colorScheme: rightPanelColorScheme(part.props.state),
       showFileHeader: false,
     },
     (diff) => {
@@ -819,7 +864,8 @@ function drawFilesBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffSty
       : "/ filter files…";
   const expandLabel = "[Expand all]";
   const collapseLabel = "[Collapse all]";
-  const treeControlsWidth = widthOf(expandLabel) + 1 + widthOf(collapseLabel) + 1;
+  const refreshLabel = "[Refresh]";
+  const treeControlsWidth = widthOf(expandLabel) + 1 + widthOf(collapseLabel) + 1 + widthOf(refreshLabel) + 1;
   const showTreeControls = rect.columns >= treeControlsWidth + 18;
   const clearWidth = state.fileFilterQuery.length > 0 ? 4 : 0;
   const filterColumns = Math.max(1, rect.columns - clearWidth - (showTreeControls ? treeControlsWidth : 0));
@@ -849,6 +895,7 @@ function drawFilesBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffSty
     drawButtonStrip(part, startX, rect.y, rect.x + rect.columns, [
       { label: expandLabel, value: "button:files-expand-all", style: styles.subtle },
       { label: collapseLabel, value: "button:files-collapse-all", style: styles.subtle },
+      { label: refreshLabel, value: "button:files-refresh", style: styles.accent },
     ], styles);
   }
 
@@ -902,6 +949,7 @@ function drawFilesBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffSty
     drawButtonStrip(part, rect.x + 1, rect.y + 2, rect.x + rect.columns, [
       { label: expandLabel, value: "button:files-expand-all", style: styles.subtle },
       { label: collapseLabel, value: "button:files-collapse-all", style: styles.subtle },
+      { label: refreshLabel, value: "button:files-refresh", style: styles.accent },
     ], styles);
     listStartOffset = 3;
   }
@@ -1316,7 +1364,34 @@ function wrapTextLines(input: string, maxCols: number): string[] {
 
 type SurfaceScrollRow =
   | { readonly kind: "text"; readonly text: string; readonly style: number }
+  | { readonly kind: "line"; readonly line: Line }
   | { readonly kind: "button"; readonly label: string; readonly value: string; readonly style: number; readonly rightText?: string };
+
+function appendMarkdownOrWrappedRows(
+  rows: SurfaceScrollRow[],
+  part: RightPanelPart,
+  source: string,
+  wrapCols: number,
+  fallbackStyle: number,
+  indentPrefix = "",
+): void {
+  const renderMd = part.props.renderMarkdownLines;
+  if (renderMd) {
+    const mdCols = Math.max(8, wrapCols - widthOf(indentPrefix));
+    const lines = renderMd(source, mdCols, part.frame, part.props.highlighter);
+    for (const line of lines) {
+      if (indentPrefix.length > 0) {
+        rows.push({ kind: "line", line: [{ text: indentPrefix, style: fallbackStyle }, ...line] });
+      } else {
+        rows.push({ kind: "line", line });
+      }
+    }
+    return;
+  }
+  for (const line of wrapTextLines(source, wrapCols)) {
+    rows.push({ kind: "text", text: `${indentPrefix}${line}`, style: fallbackStyle });
+  }
+}
 
 function drawScrollableSurfaceRows(
   part: RightPanelPart,
@@ -1332,6 +1407,8 @@ function drawScrollableSurfaceRows(
     const y = rect.y + i;
     if (row.kind === "text") {
       text(part.frame, rect.x + 1, y, truncate(row.text, Math.max(0, rect.columns - 2)), row.style, rect);
+    } else if (row.kind === "line") {
+      drawLines(part.frame, { x: rect.x + 1, y, columns: Math.max(0, rect.columns - 2), rows: 1 }, [row.line]);
     } else {
       const rightWidth = row.rightText ? widthOf(row.rightText) + 2 : 0;
       const labelCols = Math.max(4, rect.columns - 2 - rightWidth);
@@ -1378,11 +1455,14 @@ function drawPullRequestSurfaceBody(part: RightPanelPart, rect: Rect, styles: Ad
   const actionRowY = rect.y + 1;
   const showActions = rect.rows >= 4;
   if (showActions) {
+    const prRef = entry.number !== undefined ? `#${entry.number}` : surface.key;
     const actions = [
       ...(entry.url ? [
         { label: "[Open URL]", value: `button:pr-open-url:${encodeValue(entry.url)}`, style: styles.accent },
         { label: "[Copy URL]", value: `button:pr-copy-url:${encodeValue(entry.url)}`, style: styles.muted },
       ] : []),
+      { label: "[Copy ref]", value: `button:pr-copy-ref:${encodeValue(prRef)}`, style: styles.muted },
+      { label: "[Start thread]", value: `button:pr-start-thread:${encodeValue(surface.key)}`, style: styles.accent },
       { label: "[View Diff]", value: "button:pr-view-diff", style: styles.accent },
     ];
     drawButtonStrip(part, rect.x + 1, actionRowY, rect.x + rect.columns, actions, styles);
@@ -1432,9 +1512,7 @@ function drawPullRequestSurfaceBody(part: RightPanelPart, rect: Rect, styles: Ad
     const bodyText = readString(nested, "body", "description");
     if (bodyText) {
       rows.push({ kind: "text", text: "─".repeat(Math.min(24, wrapCols)), style: styles.border });
-      for (const line of wrapTextLines(bodyText, wrapCols)) {
-        rows.push({ kind: "text", text: line, style: styles.text });
-      }
+      appendMarkdownOrWrappedRows(rows, part, bodyText, wrapCols, styles.text);
     }
   } else if (subTab === "checks") {
     if (checksList.length === 0) {
@@ -1467,9 +1545,7 @@ function drawPullRequestSurfaceBody(part: RightPanelPart, rect: Rect, styles: Ad
         const header = `${author}${state ? ` (${state})` : ""}${createdAt ? ` · ${createdAt}` : ""}`;
         rows.push({ kind: "text", text: header, style: styles.accent });
         const body = readString(rec, "body", "text", "message") ?? "";
-        for (const line of wrapTextLines(body || "(no body)", wrapCols)) {
-          rows.push({ kind: "text", text: `  ${line}`, style: styles.text });
-        }
+        appendMarkdownOrWrappedRows(rows, part, body || "(no body)", wrapCols, styles.text, "  ");
       }
     }
   } else {
@@ -1521,6 +1597,7 @@ function drawIssueSurfaceBody(part: RightPanelPart, rect: Rect, styles: Adaptive
     const actions = [
       ...(entry.url ? [{ label: "[Open URL]", value: `button:issue-open-url:${encodeValue(entry.url)}`, style: styles.accent }] : []),
       { label: "[Copy ref]", value: `button:issue-copy-ref:${encodeValue(ref)}`, style: styles.muted },
+      { label: "[Start thread]", value: `button:issue-start-thread:${encodeValue(ref)}`, style: styles.accent },
       ...(part.props.actions.insertComposerText ? [{ label: "[Insert in chat]", value: `button:issue-insert-chat:${encodeValue(`${ref} ${entry.title}`)}`, style: styles.accent }] : []),
     ];
     drawButtonStrip(part, rect.x + 1, actionY, rect.x + rect.columns, actions, styles);
@@ -1586,9 +1663,7 @@ function drawIssueSurfaceBody(part: RightPanelPart, rect: Rect, styles: Adaptive
   const bodyText = readString(nested, "body", "description");
   if (bodyText) {
     rows.push({ kind: "text", text: "─".repeat(Math.min(24, wrapCols)), style: styles.border });
-    for (const line of wrapTextLines(bodyText, wrapCols)) {
-      rows.push({ kind: "text", text: line, style: styles.text });
-    }
+    appendMarkdownOrWrappedRows(rows, part, bodyText, wrapCols, styles.text);
   }
 
   rows.push({ kind: "text", text: `Comments (${entry.comments.length})`, style: styles.accent });
@@ -1597,14 +1672,12 @@ function drawIssueSurfaceBody(part: RightPanelPart, rect: Rect, styles: Adaptive
   } else {
     for (const comment of entry.comments) {
       const authorLabel = comment.author ?? "comment";
-      if (!comment.createdAt && !comment.body.includes("\n") && widthOf(`${authorLabel}: ${comment.body}`) <= wrapCols) {
+      if (!part.props.renderMarkdownLines && !comment.createdAt && !comment.body.includes("\n") && widthOf(`${authorLabel}: ${comment.body}`) <= wrapCols) {
         rows.push({ kind: "text", text: `${authorLabel}: ${comment.body}`, style: styles.text });
       } else {
         const header = `${authorLabel}${comment.createdAt ? ` · ${comment.createdAt}` : ""}`;
         rows.push({ kind: "text", text: header, style: styles.muted });
-        for (const line of wrapTextLines(comment.body, wrapCols)) {
-          rows.push({ kind: "text", text: `  ${line}`, style: styles.text });
-        }
+        appendMarkdownOrWrappedRows(rows, part, comment.body, wrapCols, styles.text, "  ");
       }
     }
   }
@@ -1841,11 +1914,12 @@ function drawAddSurfaceMenu(part: RightPanelPart): void {
         const rowStyle = !available ? popover.muted : selected ? selectedPalette.selected : popover.text;
         const hintStyle = !available ? popover.muted : selected ? selectedPalette.selected : popover.muted;
         paint(menuPart.frame, rowRect, selected ? selectedPalette.selected : popover.base);
-        const hintWidth = widthOf(hint) + 1;
+        const rightLabel = hint.length > 0 ? `${hint} [${item.shortcut}]` : `[${item.shortcut}]`;
+        const hintWidth = widthOf(rightLabel) + 1;
         const labelCols = Math.max(4, rowRect.columns - (inner >= 24 ? hintWidth : 0));
         text(menuPart.frame, rowRect.x, rowRect.y, truncate(` ${selected ? "›" : " "} ${item.label}`, labelCols), rowStyle, rowRect);
-        if (inner >= 24 && hint.length > 0) {
-          text(menuPart.frame, rowRect.x + rowRect.columns - widthOf(hint) - 1, rowRect.y, hint, hintStyle, rowRect);
+        if (inner >= 24 && rightLabel.length > 0) {
+          text(menuPart.frame, rowRect.x + rowRect.columns - widthOf(rightLabel) - 1, rowRect.y, rightLabel, hintStyle, rowRect);
         }
       },
       { value: `add-surface:${item.kind}`, label: item.label },
@@ -1954,6 +2028,21 @@ function drawTabContextMenu(part: RightPanelPart): void {
   );
 }
 
+function surfaceTabIcon(surface: RightPanelSurface): string {
+  const icons = uiIcons();
+  switch (surface.kind) {
+    case "diff": return icons.categoryDiffs;
+    case "files": return icons.folder;
+    case "checkpoints": return icons.snooze;
+    case "file": return fileIconGlyph(surface.relativePath).glyph;
+    case "terminal": return icons.terminal;
+    case "pull-request": return icons.pullRequest;
+    case "issue": return icons.issue;
+    case "thread": return icons.thread;
+    case "workflow-run": return icons.tip;
+  }
+}
+
 function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
   const { frame, rect } = part;
   paint(frame, rect, styles.background);
@@ -1974,9 +2063,8 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
 
   const meta = allSurfaces.map((surface) => {
     const count = surface.kind === "diff" ? counts.diff : surface.kind === "files" ? counts.files : surface.kind === "checkpoints" ? counts.checkpoints : null;
-    const title = `${rightPanelSurfaceTitle(surface)}${count === null ? "" : ` (${count})`}`;
-    const pinnedBuiltIn = surface.kind === "diff" || surface.kind === "files" || surface.kind === "checkpoints";
-    const closeWidth = pinnedBuiltIn ? 0 : 1;
+    const title = `${surfaceTabIcon(surface)} ${rightPanelSurfaceTitle(surface)}${count === null ? "" : ` (${count})`}`;
+    const closeWidth = 1;
     const active = activeSurfaceId === surface.id;
     return { surface, title, closeWidth, active, fullWidth: widthOf(title) + closeWidth };
   });
@@ -2100,8 +2188,23 @@ function drawTabBar(part: RightPanelPart, styles: AdaptiveDiffStyles): void {
   );
 }
 
-function paletteStyles(frame: Frame, mode: AdaptiveDiffColorMode): AdaptiveDiffStyles {
-  return createAdaptiveDiffStyles(frame.styles, resolveAdaptiveDiffPalette(mode));
+function rightPanelColorMode(props: { readonly colorMode?: AdaptiveDiffColorMode; readonly state: TuiAppState }): AdaptiveDiffColorMode {
+  if (props.colorMode !== undefined) return props.colorMode;
+  const clientTheme = (props.state.clientSettings as { readonly theme?: unknown } | undefined)?.theme;
+  if (clientTheme === "light" || clientTheme === "dark") return clientTheme;
+  return inferAdaptiveDiffColorMode(props.state.settings.themeName);
+}
+
+function rightPanelColorScheme(state: TuiAppState): DiffColorScheme {
+  return state.clientSettings?.diffColorScheme === "blue-orange" ? "blue-orange" : "red-green";
+}
+
+function paletteStyles(
+  frame: Frame,
+  mode: AdaptiveDiffColorMode,
+  colorScheme: DiffColorScheme = "red-green",
+): AdaptiveDiffStyles {
+  return createAdaptiveDiffStyles(frame.styles, resolveAdaptiveDiffPalette({ mode, colorScheme }));
 }
 
 const rightPanelStoreSubscriptions = new WeakMap<RightPanelStore, WeakSet<Frame>>();
@@ -2186,7 +2289,8 @@ export const RightPanel = definePrimitive({
       diffWordWrap: false,
       diffIgnoreWhitespace: false,
       diffHideTests: false,
-      diffCollapsed: false,
+      diffCollapsed: context.props().state.clientSettings?.diffFilesCollapsed ?? false,
+      diffScope: "unstaged" as const,
       collapsedDirs: new Set<string>(),
       prSubTab: "summary",
       prScrollOffset: 0,
@@ -2569,6 +2673,13 @@ export const RightPanel = definePrimitive({
         const item = ADD_MENU_ITEMS[state.addMenuCursor] ?? ADD_MENU_ITEMS[0];
         if (item === undefined || !isAddMenuItemAvailable(props().state, item.kind)) return true;
         return openSurfaceKind(item.kind, key, part);
+      }
+      if (!key.ctrl && !key.alt && key.name === "char") {
+        const ch = characterOf(key).toUpperCase();
+        const item = ADD_MENU_ITEMS.find((candidate) => candidate.shortcut === ch);
+        if (item !== undefined && isAddMenuItemAvailable(props().state, item.kind)) {
+          return openSurfaceKind(item.kind, key, part);
+        }
       }
       return true;
     }
@@ -3027,6 +3138,23 @@ export const RightPanel = definePrimitive({
         state.diffOffset = Math.max(0, Math.min(state.diffMaxOffset, previous.row));
         return true;
       };
+      const draftCommentForSelectedLine = (): boolean => {
+        const selected = selectedFile();
+        if (!selected || !props().actions.insertComposerText) return false;
+        const rawParsed = parsedRightPanelDiff(selected);
+        const parsed = rawParsed && state.diffIgnoreWhitespace ? filterWhitespaceFromParsedDiff(rawParsed) : rawParsed;
+        if (!parsed) return false;
+        const flatLines: { readonly line: ParsedDiffFile["hunks"][number]["lines"][number] | undefined }[] = [];
+        for (const hunk of parsed.hunks) {
+          flatLines.push({ line: hunk.lines[0] });
+          for (const l of hunk.lines) flatLines.push({ line: l });
+        }
+        const entry = flatLines[Math.min(Math.max(0, state.diffOffset), Math.max(0, flatLines.length - 1))];
+        const lineNo = entry?.line?.newLineNo ?? entry?.line?.oldLineNo ?? 1;
+        const excerpt = entry?.line?.text ? `\n> ${entry.line.text}` : "";
+        props().actions.insertComposerText?.(`In ${selected.path}:${lineNo}:${excerpt}\n`);
+        return true;
+      };
       if (state.diffKeysActive) {
         const selected = selectedFile();
         const rawParsed = selected ? parsedRightPanelDiff(selected) : null;
@@ -3036,6 +3164,7 @@ export const RightPanel = definePrimitive({
         if (char === "n") return jumpHunk(1);
         if (char === "p") return jumpHunk(-1);
         if (char === "y") return parsed ? copyRightPanelHunk(part.frame, parsed, state.diffOffset, state.diffHunkHeaders) : false;
+        if (char === "c" && draftCommentForSelectedLine()) return true;
       }
       if (key.name === "up") return scrollBy(-1);
       if (key.name === "down") return scrollBy(1);
@@ -3077,6 +3206,7 @@ export const RightPanel = definePrimitive({
         return true;
       }
       if (char === "c") {
+        if (draftCommentForSelectedLine()) return true;
         state.diffCollapsed = !state.diffCollapsed;
         context.redraw();
         return true;
@@ -3272,8 +3402,9 @@ export const RightPanel = definePrimitive({
       focusable: true,
       keys: (key, part) => part.api.handleTabBarKey(key, part),
       draw: (part) => {
-        const mode = part.props.colorMode ?? inferAdaptiveDiffColorMode(part.props.state.settings.themeName);
-        drawTabBar(part, paletteStyles(part.frame, mode));
+        const mode = rightPanelColorMode(part.props);
+        const scheme = rightPanelColorScheme(part.props.state);
+        drawTabBar(part, paletteStyles(part.frame, mode, scheme));
       },
     });
 
@@ -3282,8 +3413,9 @@ export const RightPanel = definePrimitive({
       keys: (key, part) => part.api.handleBodyKey(key, part),
       draw: (part) => {
         observeTabFocusTransition(part);
-        const mode = part.props.colorMode ?? inferAdaptiveDiffColorMode(part.props.state.settings.themeName);
-        const styles = paletteStyles(part.frame, mode);
+        const mode = rightPanelColorMode(part.props);
+        const scheme = rightPanelColorScheme(part.props.state);
+        const styles = paletteStyles(part.frame, mode, scheme);
         ensureRightPanelStoreSubscription(part.state.panelStore, part.frame);
         drawActiveSurfaceBody(part, part.rect, styles);
         drawAddSurfaceMenu(part);
@@ -3353,6 +3485,15 @@ export const RightPanel = definePrimitive({
           part.state.diffHunkHeaders = [];
           part.frame.redraw();
         }
+        else if (val.startsWith("button:diff-scope:")) {
+          const scope = val.slice("button:diff-scope:".length);
+          if (scope === "unstaged" || scope === "branch" || scope === "turn") {
+            part.state.diffScope = scope;
+            part.state.diffOffset = 0;
+            part.state.diffHunkHeaders = [];
+            part.frame.redraw();
+          }
+        }
         else if (val === "button:diff-collapse-all") {
           part.state.diffCollapsed = !part.state.diffCollapsed;
           part.frame.redraw();
@@ -3394,6 +3535,10 @@ export const RightPanel = definePrimitive({
           for (const dir of allFolderPathsForState(part.props.state, part.api.orderedFiles())) part.state.collapsedDirs.add(dir);
           part.frame.redraw();
         }
+        else if (val === "button:files-refresh") {
+          part.props.actions.searchWorkspaceFiles?.(part.state.fileFilterQuery);
+          part.frame.redraw();
+        }
         else if (val === "button:file-back-tree") {
           part.api.selectTab("files", key, part);
         }
@@ -3425,9 +3570,33 @@ export const RightPanel = definePrimitive({
           const prefix = val.startsWith("button:pr-open-url:") ? "button:pr-open-url:" : "button:issue-open-url:";
           part.props.onOpenExternalUrl?.(encodedPayload(val, prefix));
         }
-        else if (val.startsWith("button:pr-copy-url:") || val.startsWith("button:issue-copy-ref:")) {
-          const prefix = val.startsWith("button:pr-copy-url:") ? "button:pr-copy-url:" : "button:issue-copy-ref:";
+        else if (val.startsWith("button:pr-copy-url:") || val.startsWith("button:pr-copy-ref:") || val.startsWith("button:issue-copy-ref:")) {
+          const prefix = val.startsWith("button:pr-copy-url:")
+            ? "button:pr-copy-url:"
+            : val.startsWith("button:pr-copy-ref:")
+              ? "button:pr-copy-ref:"
+              : "button:issue-copy-ref:";
           part.frame.copy(encodedPayload(val, prefix));
+        }
+        else if (val.startsWith("button:pr-start-thread:")) {
+          const prKey = encodedPayload(val, "button:pr-start-thread:");
+          const entry = pullRequestEntriesOfState(part.props.state).find((item) => item.key === prKey || String(item.number) === prKey);
+          const projectId = entry?.projectId ?? part.props.state.activeProjectId ?? undefined;
+          if (entry?.number !== undefined && part.props.actions.createThreadFromPr) {
+            part.props.actions.createThreadFromPr(entry.number, entry.title, projectId);
+          } else if (projectId) {
+            part.props.actions.createThread(projectId);
+          }
+        }
+        else if (val.startsWith("button:issue-start-thread:")) {
+          const issueRef = encodedPayload(val, "button:issue-start-thread:");
+          const entry = issueEntriesOfState(part.props.state).find((item) => (item.displayKey ?? item.key) === issueRef || item.key === issueRef);
+          const projectId = entry?.projectId ?? part.props.state.activeProjectId ?? undefined;
+          if (entry && part.props.actions.createThreadFromIssue) {
+            part.props.actions.createThreadFromIssue(entry.displayKey ?? entry.key, entry.title, projectId);
+          } else if (projectId) {
+            part.props.actions.createThread(projectId);
+          }
         }
         else if (val === "button:pr-view-diff") {
           part.api.selectTab("diff", key, part);
@@ -3540,7 +3709,7 @@ function drawGitHeader(
   const worktree = thread?.worktreePath ? " · worktree" : "";
   const totals = root.api.diffTotals();
   const stats = statWidth(totals.additions, totals.deletions);
-  const label = `⎇ ${branch}${worktree}`;
+  const label = `${uiIcons().branch} ${branch}${worktree}`;
   const available = Math.max(0, rect.columns - stats - 4);
   text(frame, rect.x + 1, rect.y, truncate(label, available), styles.muted, rect);
   drawStatPair(frame, rect, rect.y, totals.additions, totals.deletions, styles);
@@ -3550,11 +3719,11 @@ function rightPanelPresentationRect(frame: Frame, rect: Rect, mode: RightPanelDo
   const sameAsFrame = frame.rect.x === rect.x && frame.rect.y === rect.y && frame.rect.columns === rect.columns && frame.rect.rows === rect.rows;
   if (mode === "inline" || sameAsFrame) return rect;
   if (mode === "maximized") return { ...frame.rect };
-  const columns = Math.min(frame.rect.columns, Math.max(rect.columns, Math.floor(frame.rect.columns * 0.82)));
-  const rows = Math.min(frame.rect.rows, Math.max(Math.min(12, frame.rect.rows), Math.floor(frame.rect.rows * 0.82)));
+  const columns = Math.min(Math.max(44, Math.floor(frame.rect.columns * 0.48)), Math.max(1, frame.rect.columns - 4));
+  const rows = Math.min(frame.rect.rows, Math.max(8, frame.rect.rows - 1));
   return {
-    x: frame.rect.x + Math.max(0, Math.floor((frame.rect.columns - columns) / 2)),
-    y: frame.rect.y + Math.max(0, Math.floor((frame.rect.rows - rows) / 2)),
+    x: frame.rect.x + frame.rect.columns - columns,
+    y: frame.rect.y + 1,
     columns,
     rows,
   };
@@ -3636,10 +3805,11 @@ export function renderRightPanel(
       ...(options.renderTerminal === undefined ? {} : { renderTerminal: options.renderTerminal }),
       ...(options.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: options.onOpenExternalUrl }),
       ...(options.onOpenFile === undefined ? {} : { onOpenFile: options.onOpenFile }),
+      ...(options.renderMarkdownLines === undefined ? {} : { renderMarkdownLines: options.renderMarkdownLines }),
     },
     (root) => {
-      const mode = options.colorMode ?? inferAdaptiveDiffColorMode(state.settings.themeName);
-      const styles = paletteStyles(frame, mode);
+      const mode = rightPanelColorMode({ ...(options.colorMode === undefined ? {} : { colorMode: options.colorMode }), state });
+      const styles = paletteStyles(frame, mode, rightPanelColorScheme(state));
       let contentRect = panelRect;
       if (isSheetOverlay) {
         const t3Styles = createT3Styles(frame, resolveT3ThemeMode({ theme: (state.clientSettings as { readonly theme?: unknown } | undefined)?.theme }));

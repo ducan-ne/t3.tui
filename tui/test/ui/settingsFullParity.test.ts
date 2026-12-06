@@ -55,24 +55,28 @@ describe("settings full parity", () => {
   test("appearance exposes the web Interface section and keeps TUI-only controls out", () => {
     const { app } = openCategory("appearance");
     expect(screenText(app)).toContain("Settings / Appearance");
-    for (const expected of ["Interface", "Chat Width", "Word Wrap", "Math Rendering", "Sidebar Row Layout"]) {
+    for (const expected of ["Interface", "Chat width", "Word wrap", "Math rendering"]) {
       expect(screenText(app)).toContain(expected);
     }
     scrollRowsToBottom(app);
-    expect(screenText(app)).toContain("Sidebar Branch Row");
-    for (const absent of ["Theme Polarity", "Icon Style", "Rich Text Composer"]) {
+    // Sidebar row layout is terminal-only, so it lives in TUI and never leaks into Appearance.
+    for (const absent of ["Theme Polarity", "Icon Style", "Rich text composer", "Sidebar row layout", "Sidebar branch row"]) {
       expect(screenText(app)).not.toContain(absent);
+    }
+    const tui = openCategory("tui");
+    for (const expected of ["Sidebar row layout", "Sidebar branch row"]) {
+      expect(screenText(tui.app)).toContain(expected);
     }
   });
 
   test("chat exposes composer, follow-ups, activity, and screen reader controls", () => {
     const { app } = openCategory("chat");
     expect(screenText(app)).toContain("Settings / Chat");
-    for (const expected of ["Composer", "Rich Text Composer", "Send Shortcut", "Show Skills in / Menu", "Follow-ups", "Follow-Up Behavior"]) {
+    for (const expected of ["Composer", "Rich text composer", "Send shortcut", "Show skills in slash menu", "Follow-ups", "Follow-up behavior"]) {
       expect(screenText(app)).toContain(expected);
     }
     scrollRowsToBottom(app);
-    for (const expected of ["Activity", "Tool Call Visibility", "Screen reader", "Screen Reader Announcements", "Screen Reader Window Title"]) {
+    for (const expected of ["Activity", "Tool calls in chat", "Screen reader", "Screen reader announcements", "Screen reader window title"]) {
       expect(screenText(app)).toContain(expected);
     }
   });
@@ -93,7 +97,7 @@ describe("settings full parity", () => {
   test("general exposes notifications, sidebar, confirmations, and display preferences with client patches", () => {
     const { harness, app } = openCategory("general");
     expect(screenText(app)).toContain("Settings / General");
-    for (const expected of ["Notifications", "In-app notifications", "Thread Notifications", "Sidebar", "Project grouping"]) {
+    for (const expected of ["Notifications", "In-app notifications", "Thread notifications", "Sidebar", "Project grouping"]) {
       expect(screenText(app)).toContain(expected);
     }
     scrollRowsToBottom(app);
@@ -143,7 +147,7 @@ describe("settings full parity", () => {
   test("maintenance exposes only the background activity profile", () => {
     const { app } = openCategory("maintenance");
     expect(screenText(app)).toContain("Settings / Maintenance");
-    for (const expected of ["Background activity", "Background Activity Profile"]) {
+    for (const expected of ["Background activity", "Background activity profile"]) {
       expect(screenText(app)).toContain(expected);
     }
     expect(screenText(app)).not.toContain("Usage History Retention Days");

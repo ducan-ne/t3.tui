@@ -2,7 +2,7 @@ import { realpathSync, readFileSync, statSync } from "node:fs";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
-import { createImage, drawImage, type Color, type Frame, type Image, type Rect } from "tui";
+import { createImage, drawImage, text, type Color, type Frame, type Image, type Rect } from "tui";
 import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
 import { blendPixel, compositeOntoSurface, hexChannels, type Contains, type Rgb } from "./brandAssets.ts";
 import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
@@ -14,7 +14,10 @@ const AVATAR_SIZE = 32;
 const SAMPLES = 3;
 
 export type FileIconKind =
-  | "ts" | "js" | "rs" | "json" | "md" | "py" | "css" | "html" | "sh" | "yml" | "folder" | "file";
+  | "ts" | "js" | "rs" | "json" | "md" | "py" | "css" | "html" | "sh" | "yml"
+  | "go" | "rb" | "java" | "kt" | "swift" | "c" | "cpp" | "h" | "cs" | "php"
+  | "sql" | "xml" | "svg" | "vue" | "svelte" | "zig" | "lua" | "lock" | "env"
+  | "docker" | "make" | "folder" | "file";
 
 export type SubagentAvatarStatus = "completed" | "running" | "failed" | "canceled";
 
@@ -46,6 +49,27 @@ const BADGES: Record<Exclude<FileIconKind, "folder" | "file">, BadgeStyle> = {
   html: { color: "#e34c26", label: "<>" },
   sh: { color: "#16a34a", label: "SH" },
   yml: { color: "#cb171e", label: "YM" },
+  go: { color: "#00add8", label: "GO" },
+  rb: { color: "#cc342d", label: "RB" },
+  java: { color: "#b07219", label: "JV" },
+  kt: { color: "#7f52ff", label: "KT" },
+  swift: { color: "#f05138", label: "SW" },
+  c: { color: "#555555", label: "C" },
+  cpp: { color: "#00599c", label: "C+" },
+  h: { color: "#555555", label: "H" },
+  cs: { color: "#178600", label: "C#" },
+  php: { color: "#4f5d95", label: "PH" },
+  sql: { color: "#e38c00", label: "SQ" },
+  xml: { color: "#0060ac", label: "XM" },
+  svg: { color: "#ffb13b", label: "SV", ink: "#1f1f1f" },
+  vue: { color: "#41b883", label: "VU" },
+  svelte: { color: "#ff3e00", label: "SV" },
+  zig: { color: "#ec915c", label: "ZG" },
+  lua: { color: "#000080", label: "LU" },
+  lock: { color: "#64748b", label: "LK" },
+  env: { color: "#eab308", label: "EN", ink: "#1f1f1f" },
+  docker: { color: "#2496ed", label: "DK" },
+  make: { color: "#427819", label: "MK" },
 };
 
 const EXTENSION_KIND: Readonly<Record<string, FileIconKind>> = {
@@ -59,32 +83,83 @@ const EXTENSION_KIND: Readonly<Record<string, FileIconKind>> = {
   html: "html", htm: "html",
   sh: "sh", zsh: "sh", bash: "sh",
   yml: "yml", yaml: "yml", toml: "yml",
+  go: "go",
+  rb: "rb",
+  java: "java",
+  kt: "kt", kts: "kt",
+  swift: "swift",
+  c: "c",
+  cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp",
+  h: "h",
+  cs: "cs",
+  php: "php",
+  sql: "sql",
+  xml: "xml",
+  svg: "svg",
+  vue: "vue",
+  svelte: "svelte",
+  zig: "zig",
+  lua: "lua",
+  lock: "lock",
+  env: "env",
+};
+
+const EXACT_FILENAME_KIND: Readonly<Record<string, FileIconKind>> = {
+  dockerfile: "docker",
+  makefile: "make",
 };
 
 /** 3x5 pixel glyphs, one row string per scanline, for the badge labels. */
 const GLYPHS: Readonly<Record<string, readonly string[]>> = {
-  T: ["111", "010", "010", "010", "010"],
-  S: ["111", "100", "111", "001", "111"],
-  J: ["001", "001", "001", "101", "111"],
-  R: ["110", "101", "110", "101", "101"],
-  M: ["101", "111", "111", "101", "101"],
-  D: ["110", "101", "101", "101", "110"],
-  P: ["111", "101", "111", "100", "100"],
-  Y: ["101", "101", "010", "010", "010"],
+  A: ["010", "101", "111", "101", "101"],
+  B: ["110", "101", "110", "101", "110"],
   C: ["111", "100", "100", "100", "111"],
+  D: ["110", "101", "101", "101", "110"],
+  E: ["111", "100", "110", "100", "111"],
+  G: ["111", "100", "101", "101", "111"],
   H: ["101", "101", "111", "101", "101"],
+  J: ["001", "001", "001", "101", "111"],
+  K: ["101", "101", "110", "101", "101"],
+  L: ["100", "100", "100", "100", "111"],
+  M: ["101", "111", "111", "101", "101"],
+  N: ["101", "111", "111", "111", "101"],
+  O: ["111", "101", "101", "101", "111"],
+  P: ["111", "101", "111", "100", "100"],
+  Q: ["111", "101", "101", "111", "001"],
+  R: ["110", "101", "110", "101", "101"],
+  S: ["111", "100", "111", "001", "111"],
+  T: ["111", "010", "010", "010", "010"],
+  U: ["101", "101", "101", "101", "111"],
+  V: ["101", "101", "101", "101", "010"],
+  W: ["101", "101", "111", "111", "101"],
+  X: ["101", "101", "010", "101", "101"],
+  Y: ["101", "101", "010", "010", "010"],
+  Z: ["111", "001", "010", "100", "111"],
   "{": ["011", "010", "110", "010", "011"],
   "}": ["110", "010", "011", "010", "110"],
   "<": ["001", "010", "100", "010", "001"],
   ">": ["100", "010", "001", "010", "100"],
+  "+": ["000", "010", "111", "010", "000"],
+  "#": ["101", "111", "101", "111", "101"],
 };
 
 export function fileIconKind(path: string, directory = false): FileIconKind {
   if (directory || path.endsWith("/")) return "folder";
   const name = path.slice(path.lastIndexOf("/") + 1);
+  const exact = EXACT_FILENAME_KIND[name.toLowerCase()];
+  if (exact !== undefined) return exact;
+  if (name.toLowerCase() === ".env" || name.toLowerCase().startsWith(".env.")) return "env";
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return "file";
   return EXTENSION_KIND[name.slice(dot + 1).toLowerCase()] ?? "file";
+}
+
+export function fileIconGlyph(path: string, directory = false): { readonly glyph: string; readonly fg: `#${string}` } {
+  const kind = fileIconKind(path, directory);
+  if (kind === "folder") return { glyph: "▸", fg: "#f59e0b" };
+  if (kind === "file") return { glyph: "◫", fg: "#94a3b8" };
+  const badge = BADGES[kind];
+  return { glyph: badge.label.slice(0, 1), fg: badge.color as `#${string}` };
 }
 
 function coverage(contains: Contains, x: number, y: number): number {
@@ -265,14 +340,19 @@ function slotAdjustedSquareImage(
   cacheKeyPrefix: string,
   base: Image,
   surfaceBg?: Color,
+  polarity?: ProviderIconPolarity,
   cellAspectRatio = resolveTerminalCellAspectRatio(),
 ): Image {
   const bgKey = typeof surfaceBg === "string" ? surfaceBg : "";
-  const key = `${cacheKeyPrefix}:${bgKey}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const key = `${cacheKeyPrefix}:${bgKey}:${polarity ?? "dark"}:${cellAspectCacheKey(cellAspectRatio)}`;
   const cached = slotImageCache.get(key);
   if (cached !== undefined) return cached;
   const padded = padSquareRgbaForSlot(base.pixels, base.width, cellAspectRatio, ICON_COLUMNS, 1);
-  const composited = compositeOntoSurface(padded.rgba, typeof surfaceBg === "string" || typeof surfaceBg === "number" ? surfaceBg : undefined);
+  const composited = compositeOntoSurface(
+    padded.rgba,
+    typeof surfaceBg === "string" || typeof surfaceBg === "number" ? surfaceBg : undefined,
+    polarity,
+  );
   return slotImageCache.set(key, createImage(composited, padded.width, padded.height));
 }
 
@@ -281,12 +361,18 @@ function slot(rect: Rect): Rect {
 }
 
 export function drawFileIcon(frame: Frame, rect: Rect, path: string, options: DrawOverlayOptions & { readonly directory?: boolean } = {}): void {
-  if (rect.columns < ICON_COLUMNS || rect.rows <= 0) return;
+  if (rect.columns <= 0 || rect.rows <= 0) return;
+  if (rect.columns === 1 || !frame.graphics) {
+    const fallback = fileIconGlyph(path, options.directory);
+    const style = { fg: fallback.fg, bold: true, ...(options.surfaceBg === undefined ? {} : { bg: options.surfaceBg }) };
+    text(frame, rect.x, rect.y, fallback.glyph, style, { x: rect.x, y: rect.y, columns: 1, rows: 1 });
+    return;
+  }
   const target = slot(rect);
   const kind = fileIconKind(path, options.directory);
-  const image = slotAdjustedSquareImage(`file:${kind}`, getFileIconImage(kind), options.surfaceBg);
+  const image = slotAdjustedSquareImage(`file:${kind}`, getFileIconImage(kind), options.surfaceBg, options.polarity);
   drawImage(frame, target, image);
-  applyImageSurfaceBg(frame, target, options.surfaceBg);
+  applyImageSurfaceBg(frame, target, options.surfaceBg, options.polarity);
 }
 
 export function drawSubagentAvatar(
@@ -305,9 +391,10 @@ export function drawSubagentAvatar(
     `avatar:${kind}:${resolved}:${polarity}`,
     subagentAvatarImage(providerOrTitle, status, polarity),
     options.surfaceBg,
+    polarity,
   );
   drawImage(frame, target, image);
-  applyImageSurfaceBg(frame, target, options.surfaceBg);
+  applyImageSurfaceBg(frame, target, options.surfaceBg, polarity);
 }
 
 /** Draws one recorded overlay into `rect`. Only call when `frame.graphics === true`. */

@@ -28,7 +28,12 @@ import {
   type SettingRow,
   type SettingsSearchResult,
 } from "./catalog.ts";
-import { serverSettingsFailure, settingsEnvironmentId } from "./shared.ts";
+import {
+  SERVER_SETTINGS_OFFLINE_NOTICE,
+  serverSettingsReadOnly,
+  settingsEnvironmentId,
+  settingsErrorLines,
+} from "./shared.ts";
 
 export const SETTINGS_NAV_FOCUS_ID = "t3-settings-tabs/list";
 
@@ -233,22 +238,6 @@ const SettingsRowsCapture = definePrimitive({
   },
 });
 
-const SettingsClick = definePrimitive({
-  name: "t3-settings-click",
-  state: (_context: PrimitiveContext<KeyHandlerProps>) => ({}),
-  api: () => ({}),
-  slots: (slot, Root) => {
-    const Region = slot("region", {
-      mouse: (key, part) => part.props.onMouse?.(key, part.rect) ?? false,
-    });
-    return { Root, Region };
-  },
-});
-
-function closeSettings(actions: TuiAppActions): void {
-  actions.setModal({ kind: "none" });
-}
-
 function printable(key: Key): boolean {
   return key.name === "char" && key.text.length > 0 && !key.ctrl && !key.alt;
 }
@@ -297,7 +286,7 @@ function rootIdForCategory(category: SettingsCategoryValue): string {
 }
 
 function rowIsEditableText(row: SettingRow | undefined): row is SettingRow {
-  return row?.kind === "text" && row.saveText !== undefined;
+  return row?.kind === "text" && row.saveText !== undefined && row.readOnly !== true;
 }
 
 function canResetKeybinding(row: SettingRow | undefined): boolean {
@@ -365,7 +354,7 @@ function startCapture(ui: SettingsUiState, row: SettingRow | undefined): void {
 }
 
 function activateRow(ui: SettingsUiState, row: SettingRow | undefined, direction: 1 | -1 = 1): void {
-  if (row === undefined || !isActionable(row)) return;
+  if (row === undefined || !isActionable(row) || row.readOnly === true) return;
   if (row.kind === "keybinding") {
     startCapture(ui, row);
     return;
@@ -454,7 +443,7 @@ function editKey(ui: SettingsUiState, key: Key): boolean {
     insert(key.text);
     return true;
   }
-  return key.name !== "tab";
+  return true;
 }
 
 function shortcutConflicts(ui: SettingsUiState, row: TuiKeybindingTableRow, shortcut: string): string | null {
@@ -545,7 +534,7 @@ function jumpToSearchResult(frame: Frame, ui: SettingsUiState, result: SettingsS
     } else {
       const rows = ui.rowsMemo?.rowsByCategory.get(result.category) ?? [];
       const index = rows.findIndex((row) => row.id === result.rowId);
-      if (index >= 0) ui.rowHighlights[result.category] = index;
+      if (index >= 0) ui.rowHighlights[result.category] = actionableIndexFrom(rows, index);
       else ui.pendingRowFocus = { category: result.category, rowId: result.rowId };
     }
     ui.rowManual[result.category] = false;
@@ -556,6 +545,17 @@ function jumpToSearchResult(frame: Frame, ui: SettingsUiState, result: SettingsS
   ui.searchOffset = 0;
   ui.searchManual = false;
   frame.focused = ui.rowsFocusId;
+}
+
+/** Section and info rows cannot hold the highlight; land on the next setting (or the previous one at the end). */
+function actionableIndexFrom(rows: readonly SettingRow[], index: number): number {
+  for (let candidate = index; candidate < rows.length; candidate += 1) {
+    if (isActionable(rows[candidate])) return candidate;
+  }
+  for (let candidate = index - 1; candidate >= 0; candidate -= 1) {
+    if (isActionable(rows[candidate])) return candidate;
+  }
+  return index;
 }
 
 function currentRow(ui: SettingsUiState): SettingRow | undefined {
@@ -587,6 +587,10 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
   if (captureKey(ui, actions, key)) return true;
   if (editKey(ui, key)) return true;
+  if (key.name === "tab") {
+    frame.focused = SETTINGS_NAV_FOCUS_ID;
+    return true;
+  }
   const rows = ui.categoryRows;
   if (rows.length === 0) return false;
   const row = currentRow(ui);
@@ -668,8 +672,13 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
     row.model.toggleHidden();
     return true;
   }
-  if (key.name === "backspace" || (printable(key) && key.text.toLowerCase() === "r")) {
+  if (key.name === "backspace" && row?.kind === "keybinding") {
     resetKeybinding(ui, actions, row);
+    return true;
+  }
+  if (printable(key) && key.text.toLowerCase() === "r") {
+    if (row?.kind === "keybinding") resetKeybinding(ui, actions, row);
+    else if (row?.readOnly !== true) row?.reset?.();
     return true;
   }
   return false;
@@ -679,6 +688,10 @@ function handleNavKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
   if (captureKey(ui, actions, key)) return true;
   if (editKey(ui, key)) return true;
+  if (key.name === "tab") {
+    frame.focused = ui.rowsFocusId;
+    return true;
+  }
   if (key.name === "right" && ui.searchQuery.length === 0) {
     frame.focused = ui.rowsFocusId;
     return true;
@@ -924,11 +937,9 @@ function renderModelRow(
 ): void {
   const y = rect.y;
   const compact = rect.columns < 64;
-  const pills: Array<{ readonly label: string; readonly action: RowHitAction | null; readonly style: number }> = [
-    model.isDefault
-      ? { label: compact ? "✓" : "✓ Default", action: null, style: palette.success }
-      : { label: compact ? "[Set]" : "[Set default]", action: "activate", style: palette.accent },
-  ];
+  // The default model is changed from Threads → Default model, which persists defaultModelSelection.
+  const pills: Array<{ readonly label: string; readonly action: RowHitAction | null; readonly style: number }> = [];
+  if (model.isDefault) pills.push({ label: compact ? "✓" : "✓ Default", action: null, style: palette.success });
   if (model.toggleFavorite) pills.push({ label: model.favorite ? "[★]" : "[☆]", action: "favorite", style: palette.accent });
   if (model.toggleHidden) pills.push({ label: model.hidden ? "[Show]" : "[Hide]", action: "hidden", style: palette.accent });
   // Every pill keeps its own exact hit rect, laid out right to left.
@@ -987,6 +998,18 @@ function renderStandardRow(
   }
   if (row.kind === "model" && row.model) {
     renderModelRow(frame, rect, row, row.model, rowIndex, rowPalette, hits);
+    return;
+  }
+
+  if (row.readOnly === true) {
+    // Offline server settings: show the cached value, no switch, arrows, or [Edit].
+    text(frame, labelX, y, truncate(row.label, titleColumns), rowPalette.muted, rect);
+    const value = truncate(row.valueText ?? "", Math.max(8, Math.floor(rect.columns * 0.4)));
+    text(frame, rect.x + rect.columns - widthOf(value) - 1, y, value, rowPalette.muted, rect);
+    hits.push(hit(labelX, rect.x + rect.columns - 2, y, rowIndex, "select"));
+    if (rect.rows > 1 && (row.description ?? "").length > 0) {
+      text(frame, labelX + 1, y + 1, truncate(row.description ?? "", Math.max(1, rect.columns - 4)), rowPalette.muted, rect);
+    }
     return;
   }
 
@@ -1129,6 +1152,7 @@ function renderSection(
 function applyRowHit(ui: SettingsUiState, frame: Frame, actions: TuiAppActions, hit: RowHit): void {
   const row = ui.categoryRows[hit.rowIndex];
   if (!row || !isActionable(row)) return;
+  if (ui.editing && ui.editing.rowId !== row.id) cancelEditing(ui);
   ui.rowHighlights[ui.category] = hit.rowIndex;
   frame.focused = ui.rowsFocusId;
   if (hit.action === "select") return;
@@ -1257,7 +1281,8 @@ export function renderSettingsTwoPane(
   const pending = ui.pendingRowFocus;
   if (pending && rowsByCategory.get(pending.category)?.some((candidate) => candidate.id === pending.rowId)) {
     ui.pendingRowFocus = undefined;
-    ui.rowHighlights[pending.category] = (rowsByCategory.get(pending.category) ?? []).findIndex((candidate) => candidate.id === pending.rowId);
+    const pendingRows = rowsByCategory.get(pending.category) ?? [];
+    ui.rowHighlights[pending.category] = actionableIndexFrom(pendingRows, pendingRows.findIndex((candidate) => candidate.id === pending.rowId));
   }
   const categoryRows = rowsByCategory.get(ui.category) ?? [];
   ui.categoryRows = categoryRows;
@@ -1269,8 +1294,7 @@ export function renderSettingsTwoPane(
   ui.inlineHits = [];
 
   paint(frame, content, styles.surfaces.modal.base);
-  const footerY = content.y + content.rows - 1;
-  const bodyRows = Math.max(1, content.rows - 1);
+  const bodyRows = Math.max(1, content.rows);
   const navColumns = Math.max(28, Math.min(34, Math.floor(content.columns * 0.3)));
   const navRect: Rect = { x: content.x, y: content.y, columns: navColumns, rows: bodyRows };
   const dividerX = content.x + navColumns;
@@ -1284,7 +1308,6 @@ export function renderSettingsTwoPane(
     text(frame, dividerX, content.y + line, "│", styles.surfaces.modal.border, content);
   }
   text(frame, dividerX, content.y + 1, "┼", styles.surfaces.modal.border, content);
-  let scrollPosition = "";
 
   const highlightIndex = highlightedRowIndex(ui, ui.category, categoryRows);
   const navKeyHandler = (key: Key) => handleNavKey(frame, actions, key);
@@ -1362,49 +1385,35 @@ export function renderSettingsTwoPane(
     });
   });
 
-  const closeLabel = "[× Close]";
-  const closeRect: Rect = {
-    x: rightRect.x + Math.max(0, rightRect.columns - closeLabel.length - 1),
-    y: rightRect.y,
-    columns: Math.min(closeLabel.length, rightRect.columns),
-    rows: 1,
-  };
-  SettingsClick.Root(frame, { id: "t3-settings-close", label: "Close settings", onKey: () => false, onMouse: (key) => {
-    const mouse = key.mouse;
-    if (!mouse || passiveMouse(key)) return false;
-    if (mouse.action === "press" && mouse.button === "left") {
-      closeSettings(actions);
-      return true;
-    }
-    return false;
-  } }, (click) => {
-    SettingsClick.Region(click, closeRect, () => {
-      text(frame, closeRect.x, closeRect.y, closeLabel, styles.surfaces.modal.muted, closeRect);
-    });
-  });
-
   const breadcrumb = searching ? `Settings / Search` : `Settings / ${settingsCategoryLabel(ui.category)}`;
-  text(frame, rightRect.x + 1, rightRect.y, truncate(breadcrumb, Math.max(1, rightRect.columns - closeLabel.length - 3)), styles.surfaces.modal.bold, rightRect);
+  // The dialog frame owns the single [×] close button; the pane header only names the page.
+  text(frame, rightRect.x + 1, rightRect.y, truncate(breadcrumb, Math.max(1, rightRect.columns - 6)), styles.surfaces.modal.bold, rightRect);
   text(frame, rightRect.x, rightRect.y + 1, "─".repeat(Math.max(0, rightRect.columns)), styles.surfaces.modal.rule, rightRect);
 
-  const failure = serverSettingsFailure(actions);
-  const status = ui.capture?.conflictCommand
-    ? "Shortcut conflict — review the overwrite warning below"
-    : ui.capture
-      ? `Press new shortcut for ${ui.capture.row.description}… (Esc cancels)`
-      : ui.editing?.error
-        ? `Editing inline — ${ui.editing.error}`
-        : ui.editing
-          ? "Editing inline — Enter saves · Esc cancels"
-          : failure
-            ? `Server settings update failed: ${failure}`
-            : searching
-              ? `${searchResults.length} result${searchResults.length === 1 ? "" : "s"} · Enter opens · Esc clears`
-              : null;
-  if (status !== null) {
-    text(frame, rightRect.x + 1, rightRect.y + 2, truncate(status, Math.max(1, rightRect.columns - 2)), ui.capture || ui.editing ? styles.surfaces.modal.accent : failure ? styles.surfaces.modal.danger : styles.surfaces.modal.muted, rightRect);
+  const statusLines: Array<{ readonly text: string; readonly style: number }> = [];
+  if (ui.capture?.conflictCommand) {
+    statusLines.push({ text: "Shortcut conflict — review the overwrite warning below", style: styles.surfaces.modal.accent });
+  } else if (ui.capture) {
+    statusLines.push({ text: `Press new shortcut for ${ui.capture.row.description}… (Esc cancels)`, style: styles.surfaces.modal.accent });
+  } else if (ui.editing?.error) {
+    statusLines.push({ text: `Editing inline — ${ui.editing.error}`, style: styles.surfaces.modal.accent });
+  } else if (ui.editing) {
+    statusLines.push({ text: "Editing inline — Enter saves · Esc cancels", style: styles.surfaces.modal.accent });
+  } else {
+    for (const line of settingsErrorLines(state, actions)) statusLines.push({ text: line, style: styles.surfaces.modal.danger });
+    if (searching) {
+      statusLines.push({
+        text: `${searchResults.length} result${searchResults.length === 1 ? "" : "s"} · Enter opens · Esc clears`,
+        style: styles.surfaces.modal.muted,
+      });
+    } else if (serverSettingsReadOnly(state) && categoryRows.some((candidate) => candidate.readOnly === true)) {
+      statusLines.push({ text: SERVER_SETTINGS_OFFLINE_NOTICE, style: styles.surfaces.modal.warning });
+    }
   }
-  const rowsTop = status === null ? 2 : 3;
+  statusLines.forEach((line, index) => {
+    text(frame, rightRect.x + 1, rightRect.y + 2 + index, truncate(line.text, Math.max(1, rightRect.columns - 2)), line.style, rightRect);
+  });
+  const rowsTop = 2 + statusLines.length;
 
   const rowsRect: Rect = {
     x: rightRect.x + 1,
@@ -1481,7 +1490,6 @@ export function renderSettingsTwoPane(
           ui.inlineHits.push({ y: y + 1, x0: rowsRect.x, x1: rowsRect.x + rowsRect.columns - 1, action: "search-result", resultIndex });
         }
         drawScrollbar(frame, rowsRect, searchResults.length, visible, ui.searchOffset, styles);
-        if (searchResults.length > visible) scrollPosition = `${Math.min(searchResults.length, ui.searchOffset + visible)}/${searchResults.length}`;
         return;
       }
 
@@ -1531,25 +1539,7 @@ export function renderSettingsTwoPane(
         }
       }
       drawScrollbar(frame, viewport, entries.length, Math.max(1, visibleCount), offset, styles);
-      if (entries.length > visibleCount) scrollPosition = `${Math.min(entries.length, offset + visibleCount)}/${entries.length}`;
     });
   });
 
-  text(frame, content.x, footerY, "─".repeat(Math.max(0, content.columns)), styles.surfaces.modal.rule, content);
-  const footer = ui.capture
-    ? "Enter confirms overwrite · Esc cancels"
-    : ui.editing
-      ? "←/→ move · Ctrl+U clears"
-      : searching
-        ? "↑↓ result · Enter open · Esc clear"
-        : ui.category === "providers"
-          ? "Enter fold · Space on/off · ←/→ fold · f ★ · h hide · / search"
-          : ui.category === "keybindings"
-            ? "Enter rebind · r reset custom · / search"
-            : "↑↓ navigate · Enter edit · ←/→ cycle · / search · Esc close";
-  const positionLabel = scrollPosition.length > 0 ? ` ${scrollPosition} ` : "";
-  const footerColumns = Math.max(1, rightRect.columns - 2 - widthOf(positionLabel));
-  text(frame, rightRect.x + 1, footerY, truncate(footer, footerColumns), styles.surfaces.modal.muted, content);
-  if (positionLabel) text(frame, rightRect.x + rightRect.columns - widthOf(positionLabel) - 1, footerY, positionLabel, styles.surfaces.modal.muted, content);
-  text(frame, dividerX, footerY, "┴", styles.surfaces.modal.border, content);
 }

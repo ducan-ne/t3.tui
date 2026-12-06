@@ -20,9 +20,23 @@ import {
   type ShortcutKeyboardLayoutMap,
   type ShortcutMatchContext,
 } from "../composer/keybindings.ts";
-import type { TuiAppActions, TuiAppState } from "../ui/types.ts";
+import type { TuiAppActions, TuiAppState, WorkspaceViewKind } from "../ui/types.ts";
+import { invokeComposerCommand } from "../composer/controlsBar.ts";
+import { composerModelOptionControls, stepComposerModelOptionControl, type ComposerModelPickerOption } from "../composer/modelPicker.ts";
 
-export type TuiOnlyKeybindingCommand = "settings.toggle" | "connection.reconnect";
+/** Workspace views the TUI binds to `Alt+1`..`Alt+5` (T3 Code web has no such shortcut). */
+export const TUI_WORKSPACE_VIEW_COMMANDS = {
+  "view.threads": "threads",
+  "view.pullRequests": "pull-requests",
+  "view.issues": "issues",
+  "view.usage": "usage",
+  "view.workflows": "workflows",
+} as const satisfies Record<string, WorkspaceViewKind>;
+
+export type TuiOnlyKeybindingCommand =
+  | "settings.toggle"
+  | "connection.reconnect"
+  | keyof typeof TUI_WORKSPACE_VIEW_COMMANDS;
 export type TuiKeybindingCommand = KeybindingCommand | TuiOnlyKeybindingCommand;
 
 export interface TuiKeybindingResolutionContext {
@@ -43,6 +57,7 @@ export interface TuiKeybindingResolutionContext {
 const TUI_ONLY_COMMANDS = new Set<TuiOnlyKeybindingCommand>([
   "settings.toggle",
   "connection.reconnect",
+  ...(Object.keys(TUI_WORKSPACE_VIEW_COMMANDS) as (keyof typeof TUI_WORKSPACE_VIEW_COMMANDS)[]),
 ]);
 
 function compileTuiRule(
@@ -70,6 +85,11 @@ export const TUI_FALLBACK_KEYBINDINGS = Object.freeze([
   compileTuiRule("mod+.", "thread.stop"),
   compileTuiRule("mod+r", "connection.reconnect"),
   compileTuiRule("mod+,", "settings.toggle"),
+  compileTuiRule("alt+1", "view.threads"),
+  compileTuiRule("alt+2", "view.pullRequests"),
+  compileTuiRule("alt+3", "view.issues"),
+  compileTuiRule("alt+4", "view.usage"),
+  compileTuiRule("alt+5", "view.workflows"),
 ]) as ResolvedKeybindingsConfig;
 
 function commandsIn(config: ResolvedKeybindingsConfig): Set<string> {
@@ -273,6 +293,20 @@ const COMMAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "chat.newWithoutProject": "New thread without project",
   "settings.toggle": "Settings",
   "connection.reconnect": "Reconnect to server",
+  "view.threads": "Threads view",
+  "view.pullRequests": "Pull requests view",
+  "view.issues": "Issues view",
+  "view.usage": "Usage view",
+  "view.workflows": "Workflows view",
+  "composer.mode": "Permissions menu",
+  "composer.effort": "Model effort",
+  "composer.increaseEffort": "Increase effort",
+  "composer.decreaseEffort": "Decrease effort",
+  "composer.stash": "Stash or restore draft",
+  "thread.steerQueuedMessage": "Steer next queued message",
+  "thread.editQueuedMessage": "Edit latest queued message",
+  "modelPicker.previousProvider": "Previous provider",
+  "modelPicker.nextProvider": "Next provider",
   "thread.stop": "Stop active run",
   "thread.previous": "Previous thread",
   "thread.next": "Next thread",
@@ -445,6 +479,24 @@ function selectModelAt(state: TuiAppState, actions: TuiAppActions, index: number
   return true;
 }
 
+/** `composer.increaseEffort` / `decreaseEffort`: steps the selected model's real effort control, clamped at its ends. */
+function stepSelectedModelEffort(state: TuiAppState, actions: TuiAppActions, direction: 1 | -1): boolean {
+  const controls = state.composerControls;
+  const option = state.settings.providerModels?.find(
+    (candidate) => candidate.model === controls?.model && (controls?.provider === undefined || candidate.provider === controls.provider),
+  );
+  const effort = composerModelOptionControls(option as ComposerModelPickerOption | undefined, { effort: controls?.effort }).find(
+    (control) => control.role === "effort",
+  );
+  if (!effort) return false;
+  const next = stepComposerModelOptionControl(effort, direction, false);
+  if (next === null || next === effort.current) return false;
+  if (actions.setModelOption) actions.setModelOption(effort.id, effort.kind === "boolean" ? next === "on" : next);
+  else if (actions.setEffort) actions.setEffort(next);
+  else return false;
+  return true;
+}
+
 export function invokeTuiKeybindingCommand(
   command: TuiKeybindingCommand,
   state: TuiAppState,
@@ -507,10 +559,36 @@ export function invokeTuiKeybindingCommand(
   if (threadJump !== null) return selectThreadAt(state, actions, threadJump);
   const modelJump = modelPickerJumpIndexFromCommand(String(command));
   if (modelJump !== null) return selectModelAt(state, actions, modelJump);
-  if (command === "modelPicker.toggle") {
-    actions.setModal({ kind: "settings" });
+  if (command === "modelPicker.toggle" || command === "composer.effort") {
+    if (!actions.openModelPicker) return false;
+    actions.openModelPicker();
     return true;
   }
+  const view = TUI_WORKSPACE_VIEW_COMMANDS[command as keyof typeof TUI_WORKSPACE_VIEW_COMMANDS];
+  if (view !== undefined) {
+    if (!actions.setActiveView) return false;
+    actions.setActiveView(view);
+    return true;
+  }
+  if (command === "composer.increaseEffort" || command === "composer.decreaseEffort") {
+    return stepSelectedModelEffort(state, actions, command === "composer.increaseEffort" ? 1 : -1);
+  }
+  if (command === "composer.stash") return invokeComposerCommand("stash");
+  if (command === "thread.steerQueuedMessage") {
+    const next = state.activeQueueWorkflow?.queuedRuns[0];
+    if (!next || !actions.promoteQueuedRun) return false;
+    actions.promoteQueuedRun(String(next.run.id));
+    return true;
+  }
+  if (command === "thread.editQueuedMessage") {
+    const queued = state.activeQueueWorkflow?.queuedRuns ?? [];
+    const latest = queued[queued.length - 1];
+    if (!latest || !actions.editQueuedRun) return false;
+    actions.editQueuedRun(String(latest.run.id), latest.text);
+    return true;
+  }
+  // `modelPicker.previousProvider` / `nextProvider` act inside the open picker, which owns its keys.
+  if (command === "modelPicker.previousProvider" || command === "modelPicker.nextProvider") return false;
   if (command === "usage.open") {
     actions.setActiveView?.("usage");
     return true;
@@ -548,8 +626,8 @@ export function invokeTuiKeybindingCommand(
     return true;
   }
   if (command === "composer.mode") {
-    if (!actions.setInteractionMode) return false;
-    actions.setInteractionMode(state.composerControls?.interactionMode === "plan" ? "default" : "plan");
+    if (!actions.openPermissionsMenu) return false;
+    actions.openPermissionsMenu();
     return true;
   }
   return false;

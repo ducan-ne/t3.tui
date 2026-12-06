@@ -117,15 +117,39 @@ export function measureInlineThreadDetailsWidth(
  * The static, content-sized card pinned to the top-right of `containerRect`, below `topInset` rows
  * (the Thread Find bar). Upstream's `ThreadDetailsCard` shrink-wraps its rows; it never spans the full height.
  */
+function inlineCardMaxRows(containerRect: Rect, topInset: number): number {
+  const usable = Math.max(6, containerRect.rows - topInset - 7);
+  return Math.max(6, Math.min(usable, Math.floor((containerRect.rows - topInset) * 0.7)));
+}
+
+function resolveInlineDensity(
+  containerRect: Rect,
+  state: TuiAppState,
+  topInset: number,
+): { readonly density: ThreadDetailsCardDensity; readonly maxCardRows: number; readonly contentRows: number } {
+  const maxCardRows = inlineCardMaxRows(containerRect, topInset);
+  const fullRows = buildThreadDetailsPanelRows(state, { density: "full" }).length;
+  const compactRows = buildThreadDetailsPanelRows(state, { density: "compact" }).length;
+  const density = resolveThreadDetailsCardDensity(maxCardRows, {
+    full: fullRows + 2,
+    compact: compactRows + 2,
+  });
+  const contentRows =
+    density === "full"
+      ? fullRows
+      : density === "compact"
+        ? compactRows
+        : buildThreadDetailsPanelRows(state, { density: "essential" }).length;
+  return { density, maxCardRows, contentRows };
+}
+
 function inlineCardRect(
   containerRect: Rect,
   state: TuiAppState,
   cardWidth: number,
   topInset: number,
 ): Rect {
-  const density = resolveThreadDetailsCardDensity(containerRect.rows);
-  const contentRows = buildThreadDetailsPanelRows(state, { density }).length;
-  const maxCardRows = Math.max(6, containerRect.rows - topInset - 1);
+  const { maxCardRows, contentRows } = resolveInlineDensity(containerRect, state, topInset);
   const rows = Math.min(maxCardRows, Math.max(3, contentRows + 2));
   return {
     x: containerRect.x + containerRect.columns - cardWidth,
@@ -325,22 +349,59 @@ export function buildThreadDetailsPanelRows(
     if (id === "environment") {
       const env = model.blocks.environment;
       if (env === null) return out;
-      const envLabel = env.environmentName ?? "Local";
+      const envLabel = env.environmentName ?? "This device";
+      const envList = state.environments ?? [];
+      const canSwitchEnv = !env.envLocked && envList.length > 1;
       out.push({
         id: "environment:run-on",
-        kind: "text",
+        kind: canSwitchEnv ? "action" : "text",
         block: "environment",
         icon: icons.categoryEnvironments,
         label: `Run on · ${envLabel}`,
+        ...(canSwitchEnv
+          ? {
+              detail: "▾",
+              action: ({ state: current, actions }) => {
+                const list = current.environments ?? [];
+                if (list.length <= 1) return;
+                const currentId = current.activeDraft?.environmentId ?? env.environmentId;
+                const idx = list.findIndex((entry) => entry.environmentId === currentId);
+                const next = list[(idx + 1 + list.length) % list.length];
+                if (next !== undefined) {
+                  actions.updateActiveDraft?.({ environmentId: next.environmentId });
+                }
+              },
+            }
+          : {}),
       });
-      out.push({
-        id: "environment:mode",
-        kind: "text",
-        block: "environment",
-        icon: icons.folder,
-        label: env.mode === "worktree" ? "Worktree" : "Local",
-        ...(env.projectName !== null ? { detail: env.projectName } : {}),
-      });
+      if (!env.envLocked) {
+        out.push({
+          id: "environment:mode",
+          kind: "action",
+          block: "environment",
+          icon: icons.folder,
+          label: env.mode === "worktree" ? "New worktree" : "Current checkout",
+          detail: "▾",
+          action: ({ actions }) => {
+            actions.updateActiveDraft?.({
+              envMode: env.mode === "worktree" ? "local" : "worktree",
+            });
+          },
+        });
+      } else {
+        const lockedLabel = env.worktreePath
+          ? (env.worktreePath.split(/[\\/]/).findLast(Boolean) ?? "Worktree")
+          : env.mode === "worktree"
+            ? "New worktree"
+            : "Local checkout";
+        out.push({
+          id: "environment:mode",
+          kind: "text",
+          block: "environment",
+          icon: icons.folder,
+          label: lockedLabel,
+        });
+      }
       return out;
     }
 
@@ -354,7 +415,11 @@ export function buildThreadDetailsPanelRows(
         icon: icons.file,
         label: "Open in editor",
         action: ({ actions }) => {
-          actions.openThreadActions?.();
+          if (actions.openEditor) {
+            actions.openEditor(openIn.cwd);
+          } else {
+            actions.copyToClipboard?.(openIn.cwd, "path");
+          }
         },
       });
       return out;
@@ -372,7 +437,7 @@ export function buildThreadDetailsPanelRows(
           label: script.name,
           detail: "Run",
           action: ({ actions }) => {
-            actions.openThreadActions?.();
+            actions.runProjectScript?.(script.id);
           },
         });
       }
@@ -383,14 +448,40 @@ export function buildThreadDetailsPanelRows(
       const branch = model.blocks.branch;
       if (branch === null) return out;
       if (branch.branch !== null) {
-        out.push({
-          id: "branch:name",
-          kind: "text",
-          block: "branch",
-          icon: icons.branch,
-          label: branch.branch,
-          ...(branch.branchMismatch ? { detail: "mismatch" } : {}),
-        });
+        if (model.isDraft) {
+          const candidates = branch.availableBranches;
+          out.push({
+            id: "branch:name",
+            kind: "action",
+            block: "branch",
+            icon: icons.branch,
+            label: branch.branch,
+            ...(branch.branchMismatch
+              ? { detail: "mismatch" }
+              : candidates.length > 1
+                ? { detail: "▾" }
+                : {}),
+            action: ({ state: current, actions }) => {
+              const currentBranch = current.activeDraft?.branch ?? branch.branch;
+              if (candidates.length > 1) {
+                const idx = currentBranch ? candidates.indexOf(currentBranch) : -1;
+                const nextBranch = candidates[(idx + 1 + candidates.length) % candidates.length] ?? currentBranch;
+                actions.updateActiveDraft?.({ branch: nextBranch });
+              } else if (currentBranch !== null) {
+                actions.updateActiveDraft?.({ branch: currentBranch });
+              }
+            },
+          });
+        } else {
+          out.push({
+            id: "branch:name",
+            kind: "text",
+            block: "branch",
+            icon: icons.branch,
+            label: branch.branch,
+            ...(branch.branchMismatch ? { detail: "mismatch" } : {}),
+          });
+        }
       }
       const prs = branch.pullRequests;
       const prExpanded = options.prExpanded === true;
@@ -445,7 +536,7 @@ export function buildThreadDetailsPanelRows(
           icon: icons.branch,
           label: "Commit / Push / PR",
           ...(aheadBehind.length > 0 ? { detail: aheadBehind.join(" ") } : {}),
-          action: ({ actions }) => actions.openThreadActions?.(),
+          action: ({ actions }) => actions.toggleDiffDrawer(),
         });
       }
       if (git.showChanges) {
@@ -472,6 +563,14 @@ export function buildThreadDetailsPanelRows(
           block: "repositories",
           icon: icons.folder,
           label: folder,
+        });
+      }
+      if (repos.folders.length > 3) {
+        out.push({
+          id: "repositories:more",
+          kind: "text",
+          block: "repositories",
+          label: `+${repos.folders.length - 3} more`,
         });
       }
       return out;
@@ -580,6 +679,16 @@ export function buildThreadDetailsPanelRows(
           fillPercent: left,
           tone: limitTone(left),
           detail: `${left}% left`,
+          action: ({ actions }) => actions.setActiveView?.("usage"),
+        });
+      }
+      if (usage.extraCount > 0) {
+        out.push({
+          id: "usage:more",
+          kind: "action",
+          block: "usage",
+          label: `+${usage.extraCount} more`,
+          detail: "Usage",
           action: ({ actions }) => actions.setActiveView?.("usage"),
         });
       }
@@ -1367,7 +1476,7 @@ export function renderThreadDetailsPanel(
 ): void {
   const { cardWidth, fits } = computeInlineLayout(containerRect);
   lastFitsInline.set(actions, fits);
-  const density = resolveThreadDetailsCardDensity(containerRect.rows);
+  const { density } = resolveInlineDensity(containerRect, state, topInset);
 
   // Upstream parity: entering wide inline mode clears any lingering narrow-popover open flag
   // so resizing wide -> narrow later never reopens the popover unasked.

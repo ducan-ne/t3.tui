@@ -131,7 +131,7 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     expect(screen).not.toContain("connected");
     expect(screen).not.toContain("claude-");
     expect(screen).not.toContain("gpt-");
-    expect(app.screen()[1] ?? "").toContain("user");
+    expect(app.screen()[1] ?? "").toContain("Please implement the shell.");
     expect(app.screen()[2] ?? "").not.toContain("[■ Stop]");
   });
 
@@ -155,7 +155,11 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     expect(harness.calls).toContainEqual(["createThread", "p1"]);
     expect(harness.calls.some(([name]) => name === "selectProject")).toBe(false);
     expect(harness.calls).toContainEqual(["selectThread", "parent"]);
-    expect(harness.calls).toContainEqual(["toggleThreadDetails"]);
+    // The thread crumb opens the real SidebarThreadMenu (web parity), never the details panel or command palette.
+    const menuScreen = screenText(app);
+    expect(menuScreen).toContain("New thread on main");
+    expect(harness.calls.some(([name]) => name === "openThreadActions")).toBe(false);
+    expect(harness.calls.some(([name]) => name === "toggleThreadDetails")).toBe(false);
   });
 
   test("removes connection text from the top bar and clicks project and thread breadcrumb segments", () => {
@@ -180,7 +184,10 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     expect(harness.calls).toContainEqual(["createThread", "p1"]);
     expect(harness.calls.some(([name]) => name === "selectProject")).toBe(false);
     expect(harness.calls).toContainEqual(["setActiveView", "threads"]);
-    expect(harness.calls).toContainEqual(["toggleThreadDetails"]);
+    const secondMenuScreen = screenText(app);
+    expect(secondMenuScreen).toContain("New thread on main");
+    expect(harness.calls.some(([name]) => name === "openThreadActions")).toBe(false);
+    expect(harness.calls.some(([name]) => name === "toggleThreadDetails")).toBe(false);
   });
 });
 
@@ -198,11 +205,13 @@ describe("thread details panel", () => {
     expect(screen).toContain("#123");
     expect(screen).not.toContain("Context & Usage");
 
-    // Clicking [Details ▾] toggles the inline card closed, and clicking again reopens it.
+    // Clicking [Details ▾] toggles the inline card closed ([Details ▸]), and clicking again reopens it.
     clickInRow(app, 0, "[Details ▾]");
     expect(screenText(app)).not.toContain("#123");
-    clickInRow(app, 0, "[Details ▾]");
+    expect(app.screen()[0]).toContain("[Details ▸]");
+    clickInRow(app, 0, "[Details ▸]");
     expect(screenText(app)).toContain("#123");
+    expect(app.screen()[0]).toContain("[Details ▾]");
 
     // Focus the inline card and press 'm' to open the upstream "Show in thread details" customize menu.
     const branchCell = app.find("main");
@@ -226,14 +235,14 @@ describe("thread details panel", () => {
 
     // Narrow layout starts closed (no inline fit).
     expect(screenText(app)).not.toContain("#123");
-    clickInRow(app, 0, "[Details ▾]");
+    clickInRow(app, 0, "[Details ▸]");
     expect(screenText(app)).toContain("#123");
 
     app.press("escape");
     expect(harness.state.threadDetailsOpen).toBe(false);
     expect(screenText(app)).not.toContain("#123");
 
-    clickInRow(app, 0, "[Details ▾]");
+    clickInRow(app, 0, "[Details ▸]");
     expect(screenText(app)).toContain("#123");
     app.click(1, app.screen().length - 2);
     expect(harness.state.threadDetailsOpen).toBe(false);
@@ -275,12 +284,12 @@ describe("load previous turns", () => {
   test("renders loading, error retry, and earlier-history banner states", () => {
     const loading = createHarness({ sidebarVisible: false, historyLoading: true });
     const loadingApp = createUiTestApp(loading, { columns: 110, rows: 26 });
-    expect(screenText(loadingApp)).toContain("⟳ Loading previous turns…");
+    expect(screenText(loadingApp)).toContain("⟳ Loading earlier turns…");
 
     const failing = createHarness({ sidebarVisible: false, historyError: "boom" });
     installActions(failing);
     const failingApp = createUiTestApp(failing, { columns: 110, rows: 26 });
-    expect(screenText(failingApp)).toContain("⚠ Failed to load previous turns: boom");
+    expect(screenText(failingApp)).toContain("⚠ Failed to load earlier turns: boom");
     const retry = failingApp.find("[Retry]");
     expect(retry).not.toBeNull();
     failingApp.click(retry!.x, retry!.y);
@@ -289,7 +298,7 @@ describe("load previous turns", () => {
     const earlier = createHarness({ sidebarVisible: false, hasEarlierHistory: true });
     installActions(earlier);
     const earlierApp = createUiTestApp(earlier, { columns: 110, rows: 26 });
-    const banner = earlierApp.find("↑ Load previous turns");
+    const banner = earlierApp.find("Load earlier turns");
     expect(banner).not.toBeNull();
     earlierApp.click(banner!.x, banner!.y);
     expect(earlier.calls).toContainEqual(["loadEarlierHistory"]);
@@ -329,7 +338,7 @@ describe("composer card integration", () => {
     });
 
     const before = screenText(app);
-    expect(before).toContain("Ask anything...");
+    expect(before).toContain("Ask anything");
     expect(before).toContain("[↑ Send]");
     expect(before).toContain("╰");
 
@@ -337,7 +346,8 @@ describe("composer card integration", () => {
     expect(model).not.toBeNull();
     app.click(model!.x, model!.y);
     const opened = screenText(app);
-    expect(opened).toContain("Provider / Model");
+    expect(opened).toContain("Search models...");
+    expect(opened).not.toContain("Provider / Model");
     expect(opened).toContain("╰");
   });
 });

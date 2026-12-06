@@ -12,20 +12,20 @@ import {
   widthOf,
 } from "tui";
 
-import {
-  EnvironmentMenu,
-  environmentMenuRect,
-  type EnvironmentMenuApi,
-} from "./environmentMenu.ts";
 import { uiIcons, type UiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
+import {
+  SidebarThreadMenu,
+  sidebarMenuRowCount,
+  sidebarThreadMenuRect,
+  type SidebarThreadMenuApi,
+} from "./sidebarMenu.ts";
 import { connectionKind, type T3Styles } from "./theme.ts";
 import { isThreadDetailsCurrentlyOpen, toggleThreadDetailsOpen } from "./threadDetails/index.ts";
-import type { TuiAppActions, TuiAppState } from "./types.ts";
+import type { ThreadSummary, TuiAppActions, TuiAppState, WorkspaceViewKind } from "./types.ts";
 
 export interface TopBarActionRects {
   readonly sidebar: Rect;
-  readonly environment: Rect;
   readonly terminal: Rect | null;
   readonly details: Rect | null;
   readonly panel: Rect;
@@ -39,16 +39,41 @@ export interface TopBarBreadcrumbSegment {
   readonly rect: Rect;
 }
 
+export interface TopBarOriginBadge {
+  readonly label: string;
+  readonly rect: Rect;
+}
+
 export interface TopBarLayout {
   readonly brand: string;
-  readonly environmentLabel: string;
   readonly center: string;
   readonly centerX: number;
   readonly centerColumns: number;
   readonly breadcrumbs: readonly TopBarBreadcrumbSegment[];
   readonly breadcrumbOverflow: boolean;
   readonly moreAnchor: Rect | null;
+  /** Compact `From <origin>` badge after the breadcrumbs, when the thread has a linked origin. */
+  readonly origin: TopBarOriginBadge | null;
   readonly actions: TopBarActionRects;
+}
+
+const WORKSPACE_VIEW_TITLES: Readonly<Record<Exclude<WorkspaceViewKind, "threads">, string>> = {
+  "pull-requests": "Pull Requests",
+  issues: "Issues",
+  usage: "Usage",
+  workflows: "Workflows",
+};
+
+function workspaceViewTitle(state: TuiAppState): string | null {
+  const view = state.activeView;
+  return view === undefined || view === "threads" ? null : WORKSPACE_VIEW_TITLES[view];
+}
+
+/** The parent crumb only appears for subagent children; forks and side chats are separate threads. */
+function breadcrumbParentThread(state: TuiAppState, thread: ThreadSummary | null): ThreadSummary | null {
+  if (thread?.parentThreadId == null) return null;
+  if (thread.relationshipToParent != null && thread.relationshipToParent !== "subagent") return null;
+  return state.threads.find((candidate) => candidate.id === thread.parentThreadId) ?? null;
 }
 
 function fitWidth(columns: number): number {
@@ -149,20 +174,38 @@ export function layoutTopBar(
 ): TopBarLayout {
   const icons = uiIcons();
   const rightEdge = rect.x + rect.columns;
-  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId) ?? null;
-  const terminalAvailable = options.terminalAvailable !== false && rect.columns >= 48;
+  const viewTitle = workspaceViewTitle(state);
+  const thread = viewTitle === null ? (state.threads.find((candidate) => candidate.id === state.activeThreadId) ?? null) : null;
+  const draft = viewTitle === null ? (state.activeDraft ?? null) : null;
+  const project =
+    viewTitle !== null
+      ? null
+      : (state.projects.find((candidate) => candidate.id === (draft?.projectId ?? state.activeProjectId ?? thread?.projectId ?? null)) ??
+        (draft
+          ? {
+              id: draft.projectId,
+              environmentId: draft.environmentId,
+              title: draft.projectTitle,
+              threadIds: [] as readonly string[],
+            }
+          : null));
+  const terminalAvailable = project !== null && options.terminalAvailable !== false && rect.columns >= 48;
   const panelLabel = state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]";
   const terminalLabel = "[Term]";
   const detailsLabel = "[Details ▾]";
   let actionX = rightEdge - 1;
   const settings = { x: rightEdge, y: rect.y, columns: 0, rows: 1 };
-  const panel = { x: actionX - widthOf(panelLabel) + 1, y: rect.y, columns: widthOf(panelLabel), rows: 1 };
-  actionX -= widthOf(panelLabel) + 1;
+  const panel =
+    project !== null
+      ? { x: actionX - widthOf(panelLabel) + 1, y: rect.y, columns: widthOf(panelLabel), rows: 1 }
+      : { x: actionX + 1, y: rect.y, columns: 0, rows: 1 };
+  if (project !== null) actionX -= widthOf(panelLabel) + 1;
   const terminal = terminalAvailable
     ? { x: actionX - widthOf(terminalLabel) + 1, y: rect.y, columns: widthOf(terminalLabel), rows: 1 }
     : null;
   if (terminal !== null) actionX -= widthOf(terminalLabel) + 1;
-  const detailsAvailable = thread !== null && rect.columns >= 60 && actionX - rect.x >= widthOf(detailsLabel) + 20;
+  const detailsAvailable =
+    (thread !== null || draft !== null) && rect.columns >= 60 && actionX - rect.x >= widthOf(detailsLabel) + 20;
   const details = detailsAvailable
     ? { x: actionX - widthOf(detailsLabel) + 1, y: rect.y, columns: widthOf(detailsLabel), rows: 1 }
     : null;
@@ -174,27 +217,11 @@ export function layoutTopBar(
     ? placeLeft(x, sidebarLabel, rect.y)
     : { x, y: rect.y, columns: 0, rows: 1 };
   x += widthOf(sidebarLabel) + 1;
-  const brand = rect.columns >= 44 ? "◆ t3.tui" : rect.columns >= 24 ? "◆ t3" : "◆";
+  const brand = rect.columns >= 44 ? "T3 Code" : "T3";
   const showBrand = x + widthOf(brand) + 1 <= actionX - 1;
   if (showBrand) x += widthOf(brand) + 1;
-  const environmentLabel = "";
-  const environment = { x, y: rect.y, columns: 0, rows: 1 };
 
-  const draft = state.activeDraft ?? null;
-  const project =
-    state.projects.find((candidate) => candidate.id === (draft?.projectId ?? state.activeProjectId ?? thread?.projectId ?? null)) ??
-    (draft
-      ? {
-          id: draft.projectId,
-          environmentId: draft.environmentId,
-          title: draft.projectTitle,
-          threadIds: [] as readonly string[],
-        }
-      : null);
-  const parentThread =
-    thread?.parentThreadId != null
-      ? state.threads.find((candidate) => candidate.id === thread.parentThreadId) ?? null
-      : null;
+  const parentThread = breadcrumbParentThread(state, thread);
   const effectiveThread =
     thread ??
     (draft
@@ -209,7 +236,7 @@ export function layoutTopBar(
         }
       : null);
   const subject = [project?.title, parentThread?.title, effectiveThread?.title].filter(Boolean).join(" / ");
-  const center = subject || "T3 Code";
+  const center = viewTitle ?? subject;
   const centerX = x;
   const centerColumns = x < actionX ? fitWidth(actionX - centerX - 1) : 0;
   const { entries: fitted, overflow } = fittedBreadcrumbEntries(project, parentThread, effectiveThread, centerColumns, icons);
@@ -224,16 +251,25 @@ export function layoutTopBar(
     breadcrumbX += segmentRect.columns;
     if (index < fitted.length - 1) breadcrumbX += 3;
   }
+  let origin: TopBarOriginBadge | null = null;
+  const originLabel = thread?.linkedOriginLabel;
+  if (originLabel && breadcrumbs.length > 0 && !overflow) {
+    const available = centerX + centerColumns - breadcrumbX - 2;
+    if (available >= 8) {
+      const label = truncate(`From ${originLabel}`, available);
+      origin = { label, rect: { x: breadcrumbX + 2, y: rect.y, columns: widthOf(label), rows: 1 } };
+    }
+  }
   return {
     brand: showBrand ? brand : "",
-    environmentLabel,
     center,
     centerX,
     centerColumns,
     breadcrumbs,
     breadcrumbOverflow: overflow,
     moreAnchor,
-    actions: { sidebar, environment, terminal, details, panel, settings },
+    origin,
+    actions: { sidebar, terminal, details, panel, settings },
   };
 }
 
@@ -338,7 +374,7 @@ interface BreadcrumbPopoverProps extends RootProps {
   readonly styles: T3Styles;
   onSelectProject(projectId: string): void;
   onSelectThread(threadId: string): void;
-  onOpenThreadDetails(frame?: Frame): void;
+  onOpenThreadMenu(threadId: string): void;
 }
 
 const BreadcrumbPopover = definePrimitive({
@@ -418,7 +454,7 @@ const BreadcrumbPopover = definePrimitive({
         }
         if (id === "active" && props.activeThread !== null) {
           finish(frame);
-          props.onOpenThreadDetails(frame);
+          props.onOpenThreadMenu(props.activeThread.id);
           return true;
         }
         return false;
@@ -589,16 +625,13 @@ function breadcrumbPopoverRect(
 }
 
 export interface RenderTopBarOptions {
-  readonly activeEnvironmentId?: string | null;
   readonly terminalAvailable?: boolean;
-  readonly menuId?: string;
   readonly deferOverlays?: boolean;
-  onSelectEnvironment?(environmentId: string): void;
 }
 
 const deferredTopBarOverlays = new WeakMap<Frame, { generation: number; render: () => void }>();
 
-/** Renders any deferred TopBar popovers (EnvironmentMenu, BreadcrumbPopover) on top of body panes. */
+/** Renders any deferred TopBar popovers (BreadcrumbPopover) on top of body panes. */
 export function renderDeferredTopBarOverlays(frame: Frame): void {
   const entry = deferredTopBarOverlays.get(frame);
   if (!entry || entry.generation !== frame.generation) return;
@@ -616,30 +649,53 @@ export function renderTopBar(
 ): void {
   if (rect.rows <= 0 || rect.columns <= 0) return;
   paint(frame, rect, styles.header);
-  const fallbackEnvironments = state.environments ?? [
-    {
-      environmentId: state.connection.environmentName ?? "local",
-      ...(state.connection.environmentName === undefined ? {} : { label: state.connection.environmentName }),
-      phase: state.connection.phase,
-      ...(state.serverConfig === undefined ? {} : { serverConfig: state.serverConfig }),
-    },
-  ];
-  const activeEnvironmentId =
-    options.activeEnvironmentId ??
-    fallbackEnvironments.find((environment) => environment.label === state.connection.environmentName)?.environmentId ??
-    fallbackEnvironments[0]?.environmentId ??
-    null;
   const icons = uiIcons();
-  let menuApi: EnvironmentMenuApi | null = null;
   let breadcrumbPopoverApi: BreadcrumbPopoverApi | null = null;
+  let topBarThreadMenuApi: SidebarThreadMenuApi | null = null;
+  let drawTopBarThreadMenu: (() => void) | null = null;
   const activeThread = state.threads.find((candidate) => candidate.id === state.activeThreadId) ?? null;
   const activeProject =
     state.projects.find((candidate) => candidate.id === (state.activeProjectId ?? activeThread?.projectId ?? null)) ?? null;
-  const parentThread =
-    activeThread?.parentThreadId != null
-      ? state.threads.find((candidate) => candidate.id === activeThread.parentThreadId) ?? null
-      : null;
+  const parentThread = breadcrumbParentThread(state, activeThread);
   const environmentName = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
+
+  SidebarThreadMenu.Root(
+    frame,
+    {
+      id: "t3-topbar-thread-menu",
+      label: "Thread actions",
+      threads: activeThread ? [activeThread] : [],
+      projects: activeProject ? [activeProject] : [...state.projects],
+      actions,
+      clientSettings: state.clientSettings,
+      threadOptions: (thread) => {
+        const project = state.projects.find(
+          (candidate) => candidate.id === thread.projectId && candidate.environmentId === thread.environmentId,
+        );
+        return {
+          workspaceRoot: project?.workspaceRoot ?? null,
+        };
+      },
+      styles,
+      listFocusId: "t3-composer/field",
+    },
+    (menu) => {
+      topBarThreadMenuApi = menu.api;
+      if (!menu.api.isOpen()) return;
+      const items = menu.api.items();
+      const anchor = menu.api.anchor();
+      if (items.length === 0 || !anchor) {
+        menu.api.close(frame);
+        return;
+      }
+      drawTopBarThreadMenu = () => {
+        SidebarThreadMenu.Content(
+          menu,
+          sidebarThreadMenuRect(frame.rect, anchor, sidebarMenuRowCount(items)),
+        );
+      };
+    },
+  );
 
   BreadcrumbPopover.Root(
     frame,
@@ -659,139 +715,125 @@ export function renderTopBar(
         actions.selectThread(threadId);
         actions.setActiveView?.("threads");
       },
-      onOpenThreadDetails: (popoverFrame) => {
-        toggleThreadDetailsOpen(state, actions, popoverFrame ?? frame);
+      onOpenThreadMenu: (threadId) => {
+        if (actions.openThreadMenu) actions.openThreadMenu(threadId);
+        else topBarThreadMenuApi?.open(threadId, { x: rect.x + 2, y: rect.y, columns: 24, rows: 1 }, frame);
       },
     },
     (breadcrumbPopover) => {
       breadcrumbPopoverApi = breadcrumbPopover.api;
-      EnvironmentMenu.Root(
-        frame,
-        {
-          id: options.menuId ?? "t3-environment-menu",
-          label: "Environment switcher",
-          environments: fallbackEnvironments,
-          threads: state.threads,
-          activeEnvironmentId,
-          styles,
-          onSelectEnvironment: (environmentId) => options.onSelectEnvironment?.(environmentId),
-          onSelectThread: (threadId) => actions.selectThread(threadId),
-          onOpenConnect: () => actions.setModal({ kind: "connect" }),
-        },
-        (menu) => {
-          menuApi = menu.api;
-          const layout = layoutTopBar(rect, state, {
-            terminalAvailable: options.terminalAvailable ?? (actions.toggleTerminalDrawer !== undefined && rect.columns >= 48),
-          });
-          const brandX = layout.actions.sidebar.x + layout.actions.sidebar.columns + 1;
-          text(frame, brandX, rect.y, layout.brand, styles.headerAccent, rect);
+      const layout = layoutTopBar(rect, state, {
+        terminalAvailable: options.terminalAvailable ?? (actions.toggleTerminalDrawer !== undefined && rect.columns >= 48),
+      });
+      const brandX = layout.actions.sidebar.x + layout.actions.sidebar.columns + 1;
+      text(frame, brandX, rect.y, layout.brand, styles.headerAccent, rect);
 
-          const button = (
-            key: string,
-            label: string,
-            actionRect: Rect | null,
-            onPress: (buttonRect: Rect) => void,
-            active = false,
-            muted = false,
-          ) => {
-            if (actionRect === null || actionRect.columns <= 0) return;
-            TopBarButton.Root(
-              frame,
-              {
-                id: `t3-topbar-${key}`,
-                label,
-                labelText: label,
-                active,
-                muted,
-                styles,
-                onPress,
-              },
-              (root) => TopBarButton.Button(root, actionRect, null, { value: key, label }),
-            );
-          };
+      const button = (
+        key: string,
+        label: string,
+        actionRect: Rect | null,
+        onPress: (buttonRect: Rect) => void,
+        active = false,
+        muted = false,
+      ) => {
+        if (actionRect === null || actionRect.columns <= 0) return;
+        TopBarButton.Root(
+          frame,
+          {
+            id: `t3-topbar-${key}`,
+            label,
+            labelText: label,
+            active,
+            muted,
+            styles,
+            onPress,
+          },
+          (root) => TopBarButton.Button(root, actionRect, null, { value: key, label }),
+        );
+      };
 
-          if (layout.breadcrumbs.length === 0 && layout.centerColumns > 0) {
-            text(frame, layout.centerX, rect.y, truncate(layout.center, layout.centerColumns), styles.headerMuted, rect);
-          }
-          for (const [index, segment] of layout.breadcrumbs.entries()) {
-            button(
-              `breadcrumb-${segment.kind}`,
-              segment.label,
-              segment.rect,
-              (anchor) => {
-                if (segment.kind === "more") {
-                  if (breadcrumbPopoverApi?.isOpen()) breadcrumbPopoverApi.close(frame);
-                  else breadcrumbPopoverApi?.open(anchor, frame);
-                } else if (segment.kind === "project") {
-                  if (actions.openDraftThread) actions.openDraftThread(segment.id);
-                  else actions.createThread(segment.id);
-                  actions.setActiveView?.("threads");
-                } else if (segment.kind === "parent") {
-                  actions.selectThread(segment.id);
-                  actions.setActiveView?.("threads");
-                } else if (actions.toggleThreadDetails !== undefined || state.threadDetailsOpen === undefined) {
-                  toggleThreadDetailsOpen(state, actions, frame);
-                } else {
-                  actions.setActiveView?.("threads");
-                }
-              },
-              segment.kind === "more" && breadcrumbPopover.api.isOpen(),
-              segment.kind !== "more",
-            );
-            if (index < layout.breadcrumbs.length - 1) {
-              const separatorX = segment.rect.x + segment.rect.columns;
-              text(frame, separatorX, rect.y, " / ", styles.headerMuted, rect);
+      if (layout.breadcrumbs.length === 0 && layout.centerColumns > 0 && layout.center.length > 0) {
+        const style = state.activeView !== undefined && state.activeView !== "threads" ? styles.header : styles.headerMuted;
+        text(frame, layout.centerX, rect.y, truncate(layout.center, layout.centerColumns), style, rect);
+      }
+      for (const [index, segment] of layout.breadcrumbs.entries()) {
+        button(
+          `breadcrumb-${segment.kind}`,
+          segment.label,
+          segment.rect,
+          (anchor) => {
+            if (segment.kind === "more") {
+              if (breadcrumbPopoverApi?.isOpen()) breadcrumbPopoverApi.close(frame);
+              else breadcrumbPopoverApi?.open(anchor, frame);
+            } else if (segment.kind === "project") {
+              if (actions.openDraftThread) actions.openDraftThread(segment.id);
+              else actions.createThread(segment.id);
+              actions.setActiveView?.("threads");
+            } else if (segment.kind === "parent") {
+              actions.selectThread(segment.id);
+              actions.setActiveView?.("threads");
+            } else if (activeThread !== null) {
+              if (actions.openThreadMenu) actions.openThreadMenu(activeThread.id);
+              else topBarThreadMenuApi?.open(activeThread.id, anchor, frame);
             }
-          }
+          },
+          segment.kind === "more" && breadcrumbPopover.api.isOpen(),
+          segment.kind !== "more",
+        );
+        if (index < layout.breadcrumbs.length - 1) {
+          const separatorX = segment.rect.x + segment.rect.columns;
+          text(frame, separatorX, rect.y, " / ", styles.headerMuted, rect);
+        }
+      }
+      if (layout.origin !== null) {
+        text(frame, layout.origin.rect.x, rect.y, layout.origin.label, styles.headerMuted, rect);
+      }
 
-          button("sidebar", `[${icons.menu}]`, layout.actions.sidebar, () => actions.toggleSidebar());
-          button(
-            "details",
-            "[Details ▾]",
-            layout.actions.details,
-            () => toggleThreadDetailsOpen(state, actions, frame),
-            isThreadDetailsCurrentlyOpen(state, actions, frame),
-          );
-          button("terminal", "[Term]", layout.actions.terminal, () => actions.toggleTerminalDrawer?.(), state.terminalDrawerVisible === true);
-          button(
-            "panel",
-            state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]",
-            layout.actions.panel,
-            () => actions.toggleDiffDrawer(),
-            state.diffDrawerVisible,
-          );
-
-          const drawOverlays = () => {
-            if (menu.api.isOpen()) {
-              EnvironmentMenu.Content(menu, environmentMenuRect(frame.rect, menu.api.anchor(), menu.api.items().length));
-            }
-            if (breadcrumbPopover.api.isOpen()) {
-              const branch = activeThread?.branch;
-              const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
-              const metaParts = [
-                ...(branch ? [`${icons.branch} ${branch}`] : []),
-                ...(workspacePath ? [`${icons.folder} ${workspacePath}`] : []),
-              ];
-              BreadcrumbPopover.Content(
-                breadcrumbPopover,
-                breadcrumbPopoverRect(
-                  frame.rect,
-                  breadcrumbPopover.api.anchor() ?? layout.moreAnchor,
-                  activeProject?.title ?? null,
-                  parentThread?.title ?? null,
-                  activeThread?.title ?? "",
-                  metaParts.length > 0 ? metaParts.join(" · ") : null,
-                ),
-              );
-            }
-          };
-          if (options.deferOverlays) {
-            deferredTopBarOverlays.set(frame, { generation: frame.generation, render: drawOverlays });
-          } else {
-            drawOverlays();
-          }
-        },
+      button("sidebar", `[${icons.menu}]`, layout.actions.sidebar, () => actions.toggleSidebar());
+      const detailsOpen = isThreadDetailsCurrentlyOpen(state, actions, frame);
+      button(
+        "details",
+        detailsOpen ? "[Details ▾]" : "[Details ▸]",
+        layout.actions.details,
+        () => toggleThreadDetailsOpen(state, actions, frame),
+        detailsOpen,
       );
+      button("terminal", "[Term]", layout.actions.terminal, () => actions.toggleTerminalDrawer?.(), state.terminalDrawerVisible === true);
+      button(
+        "panel",
+        state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]",
+        layout.actions.panel,
+        () => actions.toggleDiffDrawer(),
+        state.diffDrawerVisible,
+      );
+
+      const drawOverlays = () => {
+        if (breadcrumbPopover.api.isOpen()) {
+          const branch = activeThread?.branch;
+          const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+          const metaParts = [
+            ...(branch ? [`${icons.branch} ${branch}`] : []),
+            ...(workspacePath ? [`${icons.folder} ${workspacePath}`] : []),
+          ];
+          BreadcrumbPopover.Content(
+            breadcrumbPopover,
+            breadcrumbPopoverRect(
+              frame.rect,
+              breadcrumbPopover.api.anchor() ?? layout.moreAnchor,
+              activeProject?.title ?? null,
+              parentThread?.title ?? null,
+              activeThread?.title ?? "",
+              metaParts.length > 0 ? metaParts.join(" · ") : null,
+            ),
+          );
+        }
+        drawTopBarThreadMenu?.();
+      };
+      if (options.deferOverlays) {
+        deferredTopBarOverlays.set(frame, { generation: frame.generation, render: drawOverlays });
+      } else {
+        drawOverlays();
+      }
     },
   );
 }

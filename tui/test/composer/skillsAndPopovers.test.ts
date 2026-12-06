@@ -101,8 +101,11 @@ describe("provider skills projection and composer popovers", () => {
     const host = composerHost(skillSuggestions());
     host.app.type("$");
     const screen = host.app.screen().join("\n");
-    expect(screen).toContain("$Review Changes");
-    expect(screen).toContain("$Write Tests");
+    // `$` lists bare skill names with their source badge (no `$` or `/skill:` prefix).
+    expect(screen).toContain("Review Changes");
+    expect(screen).toContain("Write Tests");
+    expect(screen).toContain("Provider Skill");
+    expect(screen).not.toContain("$Review Changes");
     expect(host.app.screen()[9]?.slice(1, 44)).not.toContain("TRANSCRIPT");
     expect(host.app.screen()[10]?.slice(1, 44)).not.toContain("TRANSCRIPT");
     host.app.press("down");
@@ -128,7 +131,7 @@ describe("provider skills projection and composer popovers", () => {
       localSlashCommands: [{ value: "model", label: "/model", replacement: "/model ", description: "Choose model" }],
       showSkillsInSlashMenu: true,
     });
-    expect(all.map((suggestion) => suggestion.label)).toEqual(["/model", "/compact", "/skill:review"]);
+    expect(all.map((suggestion) => suggestion.label)).toEqual(["/model", "/side", "/btw", "/clear", "/compact", "/skill:review"]);
   });
 
   test("Escape dismisses the popover and leaves composer editing active", () => {

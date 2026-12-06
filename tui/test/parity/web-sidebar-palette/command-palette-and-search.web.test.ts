@@ -141,20 +141,15 @@ describe("web command palette action construction", () => {
     expect(harness.state.activeThreadId).toBe("t2");
   });
 
-  test("mode commands write the requested interaction mode rather than toggling blindly", () => {
+  test("does not invent Plan/Default mode commands that the web palette lacks", () => {
     const harness = paletteHarness();
     harness.actions.setInteractionMode = (mode) => {
       harness.calls.push(["setInteractionMode", mode]);
-      harness.state = {
-        ...harness.state,
-        composerControls: { runtimeMode: "auto", interactionMode: mode },
-      };
     };
     const actions = buildCommandPaletteActions(harness.state, harness.actions);
-    actions.find((action) => action.value === "command:mode:plan")?.run();
-    actions.find((action) => action.value === "command:mode:default")?.run();
-    expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
-    expect(harness.calls).toContainEqual(["setInteractionMode", "default"]);
+    expect(actions.some((action) => action.value.startsWith("command:mode:"))).toBe(false);
+    expect(actions.some((action) => /plan mode|default mode/i.test(action.label))).toBe(false);
+    expect(harness.calls.some(([name]) => name === "setInteractionMode")).toBe(false);
   });
 });
 

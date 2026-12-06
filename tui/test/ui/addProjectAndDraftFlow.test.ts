@@ -759,18 +759,18 @@ describe("add project entry points", () => {
     return { harness, opened };
   }
 
-  test("the sidebar empty state offers a clickable [+ Add project]", () => {
+  test("the sidebar empty state offers a clickable Add project", () => {
     const { harness, opened } = entryHarness({ projects: [], threads: [], activeProjectId: null, activeThreadId: null });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     settleFrames(app);
-    expect(screenText(app)).toContain("[+ Add project]");
-    clickText(app, "[+ Add project]");
+    expect(screenText(app)).toContain("[Add project]");
+    clickText(app, "[Add project]");
     expect(opened).toHaveLength(1);
     expect(harness.state.modal.kind).toBe("add-project");
     app.dispose();
   });
 
-  test("the project scope popover pins [+ Add project] above the list and search never filters it", () => {
+  test("the project scope popover pins Add project above the list and search never filters it", () => {
     const { harness, opened } = entryHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     settleFrames(app);
@@ -778,12 +778,12 @@ describe("add project entry points", () => {
     expect(scope).not.toBeNull();
     app.click(scope!.x, scope!.y);
     settleFrames(app);
-    expect(screenText(app)).toContain("[+ Add project]");
+    expect(screenText(app)).toContain("Add project");
 
     // Typing a query narrows the projects but the pinned row stays.
     app.type("fleet");
     settleFrames(app);
-    expect(screenText(app)).toContain("[+ Add project]");
+    expect(screenText(app)).toContain("Add project");
     expect(screenText(app)).toContain("fleet-ops");
 
     // Up past "All projects" highlights the pinned row, and Enter opens the dialog.
@@ -813,7 +813,7 @@ describe("add project entry points", () => {
     app.dispose();
   });
 
-  test("the New thread picker with no projects shows an interactive [+ Add project]", () => {
+  test("the New thread picker with no projects shows an interactive Add project", () => {
     const { harness, opened } = entryHarness({ projects: [], threads: [], activeProjectId: null, activeThreadId: null });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     harness.setState((state) => ({ ...state, modal: { kind: "new-thread" } }));
@@ -823,7 +823,7 @@ describe("add project entry points", () => {
     const rows = app.screen();
     let target: { x: number; y: number } | null = null;
     rows.forEach((row, y) => {
-      const x = row.lastIndexOf("[+ Add project]");
+      const x = row.lastIndexOf("Add project");
       if (x >= 0 && (target === null || x > target.x)) target = { x, y };
     });
     expect(target).not.toBeNull();

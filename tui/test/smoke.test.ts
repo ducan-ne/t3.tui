@@ -36,7 +36,7 @@ describe("t3.tui base scaffold smoke tests", () => {
       view: (frame) => renderT3App(frame, store.getState(), store.actions),
     });
 
-    expect(app.screen().join("\n")).toContain("t3.tui");
+    expect(app.screen().join("\n")).toContain("T3 Code");
     expect(app.screen().join("\n")).toContain("Projects & Threads");
 
     app.type("hello t3");

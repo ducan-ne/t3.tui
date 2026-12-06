@@ -34,10 +34,20 @@ export function isHexColor6(value: unknown): value is `#${string}` {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
+/** Resolves an opaque `#rrggbb` surface background, falling back to polarity defaults for non-hex surfaces (e.g. `"default"`). */
+export function resolveSurfaceBgHex(surfaceBg: string | number | undefined, polarity?: IconPolarity): `#${string}` {
+  if (isHexColor6(surfaceBg)) return surfaceBg;
+  return polarity === "light" ? "#ffffff" : "#18181b";
+}
+
 /** Flattens RGBA pixels onto an opaque `#rrggbb` surface so Kitty images never show terminal-default cutouts. */
-export function compositeOntoSurface(pixels: Uint8Array, surfaceBg: string | number | undefined): Uint8Array {
-  if (!isHexColor6(surfaceBg)) return pixels;
-  const bg = hexChannels(surfaceBg);
+export function compositeOntoSurface(
+  pixels: Uint8Array,
+  surfaceBg: string | number | undefined,
+  polarity?: IconPolarity,
+): Uint8Array {
+  const bgHex = resolveSurfaceBgHex(surfaceBg, polarity);
+  const bg = hexChannels(bgHex);
   const out = new Uint8Array(pixels);
   for (let at = 0; at < out.length; at += 4) {
     const alpha = (out[at + 3] ?? 0) / 255;
@@ -327,6 +337,25 @@ function renderOpenCode(pixels: Uint8Array, p: IconPalette): void {
   paintShape16(pixels, line(11.7, 8.0, 9.7, 10.4, 1.0), p.highlight);
 }
 
+function renderMuse(pixels: Uint8Array, p: IconPalette): void {
+  // Muse's stylized M-wave / tuning fork crest.
+  paintShape16(pixels, roundedRect(2.0, 2.0, 12.0, 12.0, 3.2), p.shadow, 0.25);
+  paintShape16(pixels, line(3.2, 12.2, 3.2, 4.2, 1.8), p.accent);
+  paintShape16(pixels, line(3.2, 4.2, 8.0, 9.4, 1.8), p.secondary);
+  paintShape16(pixels, line(8.0, 9.4, 12.8, 4.2, 1.8), p.secondary);
+  paintShape16(pixels, line(12.8, 4.2, 12.8, 12.2, 1.8), p.accent);
+  paintShape16(pixels, circle(8.0, 3.6, 1.25), p.highlight);
+}
+
+function renderAcp(pixels: Uint8Array, p: IconPalette): void {
+  // ACP protocol bridge: connected node ring with inner link bar.
+  paintShape16(pixels, arc(8, 8, 5.4, 1.6, 0, TAU), p.accent);
+  eraseShape16(pixels, circle(8, 8, 3.4));
+  paintShape16(pixels, line(4.4, 8.0, 11.6, 8.0, 1.35), p.secondary);
+  paintShape16(pixels, circle(4.2, 8.0, 1.35), p.highlight);
+  paintShape16(pixels, circle(11.8, 8.0, 1.35), p.highlight);
+}
+
 function renderGeneric(pixels: Uint8Array, p: IconPalette): void {
   paintShape16(pixels, roundedRect(2.7, 2.7, 10.6, 10.6, 3.0), p.shadow);
   eraseShape16(pixels, roundedRect(4.15, 4.15, 7.7, 7.7, 2.0));
@@ -336,7 +365,7 @@ function renderGeneric(pixels: Uint8Array, p: IconPalette): void {
 
 export type BrandIconKind =
   | "claude" | "codex" | "gemini" | "antigravity" | "cursor" | "copilot" | "devin"
-  | "openrouter" | "ollama" | "kiro" | "trae" | "pi" | "opencode" | "generic";
+  | "openrouter" | "ollama" | "kiro" | "trae" | "pi" | "opencode" | "muse" | "acp" | "generic";
 
 export function renderBrandIcon(
   kind: BrandIconKind,
@@ -357,6 +386,8 @@ export function renderBrandIcon(
   else if (kind === "trae") renderTrae(pixels, palette);
   else if (kind === "pi") renderPi(pixels, palette);
   else if (kind === "opencode") renderOpenCode(pixels, palette);
+  else if (kind === "muse") renderMuse(pixels, palette);
+  else if (kind === "acp") renderAcp(pixels, palette);
   else renderGeneric(pixels, palette);
   return pixels;
 }

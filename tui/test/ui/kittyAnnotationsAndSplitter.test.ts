@@ -432,7 +432,7 @@ describe("PaneSplitter hover indicator", () => {
   });
 });
 
-describe("Load previous turns inside the scrollable transcript", () => {
+describe("Load earlier turns inside the scrollable transcript", () => {
   const messages = Array.from({ length: 24 }, (_, index) => assistant(`m-${index}`, `answer number ${index}`, "user"));
 
   test("is hidden at the bottom of a long thread and visible and clickable at offset 0", () => {
@@ -447,10 +447,10 @@ describe("Load previous turns inside the scrollable transcript", () => {
       harness.calls.push(["loadEarlierHistory"]);
     };
     expect(screenText(app)).toContain("answer number 23");
-    expect(screenText(app)).not.toContain("↑ Load previous turns");
+    expect(screenText(app)).not.toContain("↑ Load earlier turns");
 
     for (let step = 0; step < 40; step += 1) app.wheel(50, 8, "up");
-    const banner = app.find("↑ Load previous turns");
+    const banner = app.find("↑ Load earlier turns");
     expect(banner).not.toBeNull();
     expect(banner!.y).toBe(1);
     app.click(banner!.x, banner!.y);

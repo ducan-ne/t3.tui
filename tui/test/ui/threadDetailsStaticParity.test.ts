@@ -72,7 +72,8 @@ describe("Thread Details is a static content-sized top-right card (ThreadDetails
     const separator = screen[prompt!.y - 1] ?? "";
     // The chat lane is capped at 108 columns and centered; the 33-column card must not squish it.
     expect(separator.match(/─+/)?.[0].length).toBe(108);
-    const transcriptRow = screen[2] ?? "";
+    // Web parity: no "❯ user" role header, so the user message starts on row 1.
+    const transcriptRow = screen[1] ?? "";
     expect(transcriptRow.slice(0, 85)).toContain("Please implement the shell.");
     // The transcript itself yields to the card: nothing of it runs under the card's columns.
     expect(screen.slice(1, 10).every((row) => !/Please implement the shell\.\s{0,3}│/.test(row))).toBe(true);

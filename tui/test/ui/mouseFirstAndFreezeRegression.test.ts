@@ -18,11 +18,6 @@ import { resolveAppLayout } from "../../src/ui/layout.ts";
 import { createLiveTtyOutput } from "../../src/platform/liveTtyOutput.ts";
 import { TerminalDrawer } from "../../src/terminal/drawer.ts";
 import { renderRightPanel } from "../../src/diff/rightPanel.ts";
-import {
-  EnvironmentMenu,
-  environmentMenuRect,
-  type EnvironmentMenuApi,
-} from "../../src/ui/environmentMenu.ts";
 import { createT3Styles } from "../../src/ui/theme.ts";
 import {
   SidebarThreadMenu,
@@ -41,7 +36,7 @@ import {
   type NewThreadDialogController,
 } from "../../src/ui/newThreadDialog.ts";
 import { createDraftThreadStore } from "../../src/state/draftThreads.ts";
-import type { T3ThreadCheckpointSummary, TuiEnvironmentSummary } from "../../src/ui/types.ts";
+import type { T3ThreadCheckpointSummary } from "../../src/ui/types.ts";
 import { createHarness, createUiTestApp, screenText } from "./testUtils.ts";
 import { createParityHarness, mountParityApp } from "../parity/harness.ts";
 
@@ -168,47 +163,6 @@ describe("mouse-first overlay dismissal", () => {
     const before = apiRef.current?.current();
     app.press("down");
     expect(apiRef.current?.current()).not.toBe(before);
-    clickOutside(app);
-    expect(apiRef.current?.isOpen()).toBe(false);
-  });
-
-  test("clicking outside the environment menu dismisses it", () => {
-    const environments: TuiEnvironmentSummary[] = [
-      { environmentId: "env-a", label: "Local", phase: "connected" },
-      { environmentId: "env-b", label: "Remote", phase: "disconnected" },
-    ];
-    let opened = false;
-    const apiRef: { current: EnvironmentMenuApi | null } = { current: null };
-    const app = createTestApp({
-      columns: 90,
-      rows: 24,
-      mouse: true,
-      view: (frame) => {
-        const styles = createT3Styles(frame);
-        EnvironmentMenu.Root(
-          frame,
-          {
-            id: "test-environment-menu",
-            environments,
-            activeEnvironmentId: "env-a",
-            styles,
-          },
-          (menu) => {
-            apiRef.current = menu.api;
-            if (!opened) {
-              menu.api.open({ x: 4, y: 2, columns: 8, rows: 1 }, frame);
-              opened = true;
-            }
-            if (menu.api.isOpen()) {
-              EnvironmentMenu.Content(menu, environmentMenuRect(frame.rect, menu.api.anchor(), menu.api.items().length));
-            }
-          },
-        );
-      },
-    });
-    expect(apiRef.current?.isOpen()).toBe(true);
-    app.press("down");
-    expect(apiRef.current?.current()).toBe("env:env-b");
     clickOutside(app);
     expect(apiRef.current?.isOpen()).toBe(false);
   });
@@ -916,8 +870,9 @@ describe("wave 6B: terminal drawer and live controller", () => {
         });
       },
     });
-    expect(app.screen()[0]?.trimEnd().endsWith("[×]")).toBe(true);
-    app.click(28, 0);
+    // Row 0 is the drawer's resize border; the tab strip and [×] live on row 1.
+    expect(app.screen()[1]?.trimEnd().endsWith("[×]")).toBe(true);
+    app.click(28, 1);
     expect(toggles).toBe(1);
     controller.dispose();
   });
@@ -984,7 +939,7 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
     expect(widths.length).toBe(dragged);
   });
 
-  test("snooze custom [Apply] is clickable and snoozes the thread", () => {
+  test("snooze custom [Snooze] is clickable and snoozes the thread", () => {
     const snoozed: Array<readonly [string, string]> = [];
     const apiRef: { current: SnoozeMenuApi | null } = { current: null };
     let opened = false;
@@ -1015,8 +970,12 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
     expect(custom).not.toBeNull();
     app.click(custom!.x, custom!.y);
     expect(apiRef.current?.isEditingCustom()).toBe(true);
-    app.type("2 hours");
-    const apply = app.find("[Apply]");
+    // Web parity: the custom snooze dialog has [Date and time] / [Duration] modes; Duration defaults to 2 hours.
+    const duration = app.find("[Duration]");
+    expect(duration).not.toBeNull();
+    app.click(duration!.x, duration!.y);
+    expect(apiRef.current?.customMode()).toBe("duration");
+    const apply = app.find("[Snooze]");
     expect(apply).not.toBeNull();
     app.click(apply!.x, apply!.y);
     expect(snoozed).toHaveLength(1);
@@ -1024,7 +983,7 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
     expect(apiRef.current?.isOpen()).toBe(false);
   });
 
-  test("new-thread project picker rows, [×], and [+ Add project] are clickable", () => {
+  test("new-thread project picker rows, [×], and Add project are clickable", () => {
     const registry = AtomRegistry.make();
     const projects = [{ projectId: "p1", environmentId: "env", title: "t3code" }];
     const confirmed: string[] = [];
@@ -1048,7 +1007,7 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
         renderNewThreadDialog(frame, frame.rect, controller, registry, projects, [], createT3Styles(frame));
       },
     });
-    const addProject = app.find("[+ Add project]");
+    const addProject = app.find("Add project");
     expect(addProject).not.toBeNull();
     app.click(addProject!.x, addProject!.y);
     expect(added).toHaveLength(1);

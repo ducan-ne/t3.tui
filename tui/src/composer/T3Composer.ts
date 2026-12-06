@@ -17,6 +17,7 @@ import {
   type TuiProviderSkill,
   type TuiProviderSlashCommand,
 } from "../state/providerSkills.ts";
+import { T3Features } from "../t3-bridge/index.ts";
 
 export { activeTriggerAtCursor };
 export type {
@@ -62,14 +63,44 @@ function skillDescription(skill: TuiProviderSkill): string {
   return skill.shortDescription ?? skill.description ?? (skill.scope ? `${skill.scope} skill` : "skill");
 }
 
-function skillItem(skill: TuiProviderSkill, label: string): ProviderAutocompleteItem {
+const SKILL_SOURCE_BADGES = {
+  app: "App",
+  repo: "Repo",
+  project: "Project",
+  personal: "Personal",
+  system: "System",
+  other: "Provider",
+} as const;
+
+/** Web's right-aligned skill source badge: `Repo` in the `/` menu, `Repo Skill` in the `$` menu. */
+export function skillSourceBadge(skill: TuiProviderSkill, showSkillSuffix: boolean): string {
+  const label = SKILL_SOURCE_BADGES[T3Features.ProviderSkills.resolveProviderSkillSourceKind({ path: skill.path, scope: skill.scope })];
+  return showSkillSuffix ? `${label} Skill` : label;
+}
+
+/**
+ * Built-in slash commands, first in the `/` menu with web's copy. `/side`, `/btw`, and `/clear` are offered
+ * only at the start of a prompt (see `slashCommandItemsForPromptPosition`).
+ */
+export const WEB_BUILTIN_SLASH_COMMANDS: readonly T3ComposerAutocompleteSuggestion[] = [
+  { value: "model", label: "/model", replacement: "/model ", description: "Switch response model for this thread" },
+  { value: "side", label: "/side", replacement: "/side ", description: "Ask a side question in a new side chat" },
+  { value: "btw", label: "/btw", replacement: "/btw ", description: "Same as /side" },
+  { value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session; earlier messages stay visible" },
+];
+
+function skillItem(skill: TuiProviderSkill, trigger: "/" | "$"): ProviderAutocompleteItem {
+  const bare = skill.displayName?.trim() || skill.name;
   return {
     id: `skill:${skill.provider}:${skill.name}`,
     type: "skill",
     value: skill.name,
-    label,
+    // `/` lists `/skill:name` with a muted prefix; `$` lists the bare name.
+    label: trigger === "/" ? `/skill:${skill.name}` : bare,
+    ...(trigger === "/" ? { labelPrefix: "/skill:" } : {}),
     replacement: `$${skill.name} `,
     description: skillDescription(skill),
+    badge: skillSourceBadge(skill, trigger === "$"),
     iconProvider: { provider: skill.provider },
     payload: skill.raw ?? skill,
   };
@@ -88,9 +119,7 @@ export function buildProviderAutocompleteItems(input: ProviderAutocompleteInput)
     input.limit === undefined ? items : items.slice(0, input.limit);
   if (trigger.kind === "skill") {
     return cap(
-      searchProviderSkills(input.skills, trigger.query).map((skill) =>
-        skillItem(skill, `$${skill.displayName?.trim() || skill.name}`),
-      ),
+      searchProviderSkills(input.skills, trigger.query).map((skill) => skillItem(skill, "$")),
     );
   }
   if (trigger.kind !== "slash-command") return [];
@@ -105,7 +134,8 @@ export function buildProviderAutocompleteItems(input: ProviderAutocompleteInput)
   };
 
   const seenLocal = new Set<string>();
-  for (const local of (input.localSlashCommands ?? []).map(normalizeSuggestion)) {
+  // Web's built-ins lead the menu; a host command with the same name never shadows them.
+  for (const local of [...WEB_BUILTIN_SLASH_COMMANDS, ...(input.localSlashCommands ?? []).map(normalizeSuggestion)]) {
     if (seenLocal.has(local.value)) continue;
     seenLocal.add(local.value);
     const label = labelOf(local);
@@ -146,7 +176,7 @@ export function buildProviderAutocompleteItems(input: ProviderAutocompleteInput)
     );
   }
   for (const skill of visibleSkills) {
-    const item = skillItem(skill, `/skill:${skill.name}`);
+    const item = skillItem(skill, "/");
     add(
       {
         id: item.id,
@@ -186,6 +216,10 @@ export function buildProviderAutocompleteSuggestions(
     ...(item.replacement === undefined ? {} : { replacement: item.replacement }),
     ...(item.description === undefined ? {} : { description: item.description }),
     ...(item.iconProvider === undefined ? {} : { iconProvider: item.iconProvider }),
+    ...(item.badge === undefined ? {} : { badge: item.badge }),
+    ...(item.labelPrefix === undefined ? {} : { labelPrefix: item.labelPrefix }),
+    ...(item.icon === undefined ? {} : { icon: item.icon }),
+    ...(item.iconTone === undefined ? {} : { iconTone: item.iconTone }),
   }));
 }
 
@@ -195,7 +229,13 @@ export function buildProviderAutocompleteSuggestions(
  */
 export function composerAutocompleteStatus(
   trigger: ComposerTrigger | null,
-  options: { readonly scanning?: boolean } = {},
+  options: {
+    readonly scanning?: boolean;
+    /** False when the project has no pull-request source (web: "Pull requests are not available for this project."). */
+    readonly pullRequestsAvailable?: boolean;
+    /** True when pull requests could not be read for this project. */
+    readonly pullRequestsError?: boolean;
+  } = {},
 ): T3ComposerAutocompleteStatus | null {
   if (!trigger) return null;
   const loading = options.scanning === true;
@@ -206,7 +246,18 @@ export function composerAutocompleteStatus(
       return { trigger: "/", message: loading ? "Loading…" : "No matching command." };
     case "path":
       return { trigger: "@", message: loading ? "Loading…" : "No matching files or folders." };
-    case "pull-request":
-      return { trigger: "#", message: loading ? "Loading…" : "No matching pull requests." };
+    case "pull-request": {
+      if (options.pullRequestsAvailable === false) {
+        return { trigger: "#", message: "Pull requests are not available for this project." };
+      }
+      if (loading) return { trigger: "#", message: "Loading…" };
+      if (options.pullRequestsError === true) {
+        return { trigger: "#", message: "Pull requests could not be read for this project." };
+      }
+      return {
+        trigger: "#",
+        message: trigger.query ? `No pull request matches ${trigger.query}.` : "No pull requests found in this repository.",
+      };
+    }
   }
 }

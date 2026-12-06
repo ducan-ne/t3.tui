@@ -134,18 +134,18 @@ describe("settings and connection dialog parity", () => {
     expect(app.focused()).toBe("t3-settings-tabs/list");
     expect(screenText(app)).toContain("Settings / General");
     expect(screenText(app)).toContain("In-app notifications");
-    expect(screenText(app)).toContain("Thread Notifications");
+    expect(screenText(app)).toContain("Thread notifications");
 
     app.press("down");
     expect(screenText(app)).toContain("Settings / Appearance");
-    expect(screenText(app)).toContain("Chat Width");
+    expect(screenText(app)).toContain("Chat width");
     expect(screenText(app)).not.toContain("Theme Polarity");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Chat");
-    expect(screenText(app)).toContain("Send Shortcut");
+    expect(screenText(app)).toContain("Send shortcut");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Diffs & pull requests");
-    expect(screenText(app)).toContain("Diff Layout");
+    expect(screenText(app)).toContain("Diff layout");
     expect(screenText(app)).toContain("‹ Stacked ›");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Keybindings");
@@ -155,22 +155,39 @@ describe("settings and connection dialog parity", () => {
     expect(screenText(app)).not.toContain("Default model");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Threads");
-    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
+    expect(screenText(app)).toMatch(/Default model\s+‹ gpt-5\.3 ›/);
   });
 
-  test("switches the default model from Providers", () => {
-    const harness = createParityHarness({ modal: { kind: "settings" } });
+  test("switches the default model from Threads → Default model, not from Providers model rows", () => {
+    const harness = createParityHarness({
+      modal: { kind: "settings" },
+      settings: {
+        providerModels: [
+          { provider: "openai", providerLabel: "OpenAI", instanceId: "openai", model: "gpt-5.3", label: "gpt-5.3" },
+          { provider: "anthropic", providerLabel: "Anthropic", instanceId: "anthropic", model: "claude-sonnet-4.5", label: "claude-sonnet-4.5" },
+        ],
+      },
+    });
+    harness.actions.updateServerSettings = (patch) => {
+      harness.calls.push(["updateServerSettings", patch]);
+    };
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     navigateSettingsCategories(app, "providers");
-    app.press("tab");
-    expect(app.focused()).toBe("t3-settings-model-list/content");
+    expect(screenText(app)).not.toContain("[Set default]");
+    expect(screenText(app)).not.toContain("Default model");
+
     app.press("down");
+    expect(screenText(app)).toContain("Settings / Threads");
+    app.press("tab");
+    expect(app.focused()).toBe("t3-settings-threads-rows/content");
     app.press("enter");
 
-    expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
-    expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
-    expect(screenText(app)).toContain("[Default]");
+    expect(harness.calls).toContainEqual([
+      "updateServerSettings",
+      { defaultModelSelection: { instanceId: "anthropic", model: "claude-sonnet-4.5" } },
+    ]);
+    expect(harness.calls.some((call) => call[0] === "selectModel")).toBe(false);
   });
 
   test("toggles diff layout unified to split from the Diffs & pull requests category", () => {

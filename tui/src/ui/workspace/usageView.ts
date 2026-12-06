@@ -1,12 +1,14 @@
 import {
+  definePrimitive,
   drawMeter,
   drawSparkline,
-  Listbox,
   Table,
   text,
   truncate,
   type Frame,
+  type PrimitiveContext,
   type Rect,
+  type RootProps,
 } from "tui";
 import {
   clearLocalUsageModelFilter,
@@ -18,25 +20,30 @@ import {
   environmentConnection,
   normalizeUsageRateLimits,
   normalizeUsageSummary,
-  summarizeUsage,
   type NormalizedUsageSummary,
-  type UsageRangePreset,
   type UsageRateLimitWindow,
 } from "../../state/workspaceProjection.ts";
 import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 
-const RANGE_PRESETS: readonly UsageRangePreset[] = ["7d", "30d", "90d", "all"];
+/** Same windows as the Web usage page: Past 24h, 7 days, 30 days, 90 days. */
+type UsageRange = "1d" | "7d" | "30d" | "90d";
+const RANGE_PRESETS: readonly UsageRange[] = ["1d", "7d", "30d", "90d"];
+const RANGE_LABELS: Readonly<Record<UsageRange, string>> = { "1d": "24h", "7d": "7d", "30d": "30d", "90d": "90d" };
 
-type UsageRangeActions = TuiAppActions & {
-  readonly setUsageRange?: (range: UsageRangePreset) => void;
-};
+type UsageMetric = "limits" | "cost" | "tokens";
+const METRICS: readonly { readonly value: UsageMetric; readonly label: string }[] = [
+  { value: "limits", label: "Limits" },
+  { value: "cost", label: "Cost" },
+  { value: "tokens", label: "Tokens" },
+];
+const usageMetrics = new WeakMap<TuiAppActions, UsageMetric>();
 
-function isUsageRangePreset(value: unknown): value is UsageRangePreset {
+function isUsageRangePreset(value: unknown): value is UsageRange {
   return typeof value === "string" && RANGE_PRESETS.some((preset) => preset === value);
 }
 
-function activeUsageRange(state: TuiAppState): UsageRangePreset | undefined {
+function activeUsageRange(state: TuiAppState): UsageRange | undefined {
   const direct = (state as TuiAppState & { readonly usageRange?: unknown }).usageRange;
   if (isUsageRangePreset(direct)) return direct;
   const configured = typeof state.clientSettings === "object" && state.clientSettings !== null
@@ -45,10 +52,9 @@ function activeUsageRange(state: TuiAppState): UsageRangePreset | undefined {
   return isUsageRangePreset(configured) ? configured : undefined;
 }
 
-function selectUsageRange(actions: TuiAppActions, range: UsageRangePreset): void {
-  const setter = (actions as UsageRangeActions).setUsageRange;
-  if (setter !== undefined) {
-    setter(range);
+function selectUsageRange(actions: TuiAppActions, range: UsageRange): void {
+  if (actions.setUsageRange !== undefined) {
+    actions.setUsageRange(range);
     return;
   }
   actions.updateClientSettings?.({ usageRange: range });
@@ -166,23 +172,40 @@ function filterUsageSummary(summary: unknown, filter: unknown): unknown {
   };
 }
 
-function renderAction(
+interface UsagePillButtonProps extends RootProps {
+  readonly text: string;
+  readonly style: number;
+  readonly onPress: () => void;
+}
+
+const UsagePillButton = definePrimitive({
+  name: "t3-usage-pill-button",
+  state: (_context: PrimitiveContext<UsagePillButtonProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Button = slot("button", {
+      press: (part) => part.props.onPress(),
+      draw: (part) => {
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style, part.rect);
+      },
+    });
+    return { Root, Button };
+  },
+});
+
+function renderPillButton(
   frame: Frame,
   rect: Rect,
   id: string,
   label: string,
+  style: number,
   run: () => void,
 ): void {
   if (rect.columns <= 0 || rect.rows <= 0) return;
-  Listbox.Root(
+  UsagePillButton.Root(
     frame,
-    {
-      id,
-      label,
-      items: [{ value: id, label }],
-      onValueChange: run,
-    },
-    (list) => Listbox.Content(list, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 }),
+    { id, text: label, style, onPress: run },
+    (root) => UsagePillButton.Button(root, rect, null, { value: "press", label }),
   );
 }
 
@@ -194,9 +217,10 @@ function renderHeaderControls(
   styles: T3Styles,
   filter: string | undefined,
 ): void {
+  void filter;
   let x = rect.x;
   const refresh = "[refresh rates]";
-  renderAction(frame, { x, y: rect.y, columns: refresh.length + 3, rows: 1 }, "t3-usage-refresh", refresh, () => {
+  renderPillButton(frame, { x, y: rect.y, columns: refresh.length, rows: 1 }, "t3-usage-refresh", refresh, styles.text, () => {
     actions.refreshUsageRates?.(activeEnvironmentId(state));
   });
   x += refresh.length + 2;
@@ -204,20 +228,59 @@ function renderHeaderControls(
   x += 6;
   const activeRange = activeUsageRange(state);
   for (const preset of RANGE_PRESETS) {
-    const label = `[${preset}]`;
-    renderAction(frame, { x, y: rect.y, columns: label.length + 3, rows: 1 }, `t3-usage-range-${preset}`, label, () => {
-      selectUsageRange(actions, preset);
-    });
-    if (activeRange === preset) text(frame, x, rect.y, label, styles.accent, rect);
+    const label = `[${RANGE_LABELS[preset]}]`;
+    renderPillButton(
+      frame,
+      { x, y: rect.y, columns: label.length, rows: 1 },
+      `t3-usage-range-${preset}`,
+      label,
+      activeRange === preset ? styles.accent : styles.text,
+      () => {
+        selectUsageRange(actions, preset);
+      },
+    );
+    x += label.length + 1;
+  }
+}
+
+function renderMetricSwitcher(
+  frame: Frame,
+  rect: Rect,
+  metric: UsageMetric,
+  actions: TuiAppActions,
+  styles: T3Styles,
+  filter: string | undefined,
+): void {
+  let x = rect.x;
+  text(frame, x, rect.y, "Show", styles.muted, rect);
+  x += 5;
+  for (const option of METRICS) {
+    const label = `[${option.label}]`;
+    renderPillButton(
+      frame,
+      { x, y: rect.y, columns: label.length, rows: 1 },
+      `t3-usage-metric-${option.value}`,
+      label,
+      metric === option.value ? styles.accent : styles.text,
+      () => {
+        usageMetrics.set(actions, option.value);
+      },
+    );
     x += label.length + 1;
   }
   if (filter !== undefined) {
     const chip = `[model: ${truncate(filter, 18)} ×]`;
-    renderAction(frame, { x: x + 1, y: rect.y, columns: chip.length + 3, rows: 1 }, "t3-usage-model-filter-clear", chip, () => {
-      clearLocalUsageModelFilter(actions);
-      actions.clearUsageModelFilter?.();
-    });
-    x += chip.length + 2;
+    renderPillButton(
+      frame,
+      { x: x + 1, y: rect.y, columns: chip.length, rows: 1 },
+      "t3-usage-model-filter-clear",
+      chip,
+      styles.muted,
+      () => {
+        clearLocalUsageModelFilter(actions);
+        actions.clearUsageModelFilter?.();
+      },
+    );
   }
 }
 
@@ -228,13 +291,29 @@ function metricCard(frame: Frame, rect: Rect, title: string, value: string, deta
   text(frame, rect.x, rect.y + 2, truncate(detail, rect.columns), styles.text, rect);
 }
 
-function renderKpis(frame: Frame, rect: Rect, normalized: NormalizedUsageSummary, styles: T3Styles): void {
+function cacheSavingsUsd(summary: unknown): number | undefined {
+  const record = summary !== null && typeof summary === "object" ? summary as Record<string, unknown> : undefined;
+  for (const holder of [record?.costQuality, record?.totals, record]) {
+    if (holder === null || typeof holder !== "object") continue;
+    const value = (holder as Record<string, unknown>).cacheSavingsUsd;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function renderKpis(
+  frame: Frame,
+  rect: Rect,
+  normalized: NormalizedUsageSummary,
+  savingsUsd: number | undefined,
+  styles: T3Styles,
+): void {
   const gap = 2;
   const width = Math.max(12, Math.floor((rect.columns - gap * 3) / 4));
   const cards = [
-    ["Total Cost", formatMoney(normalized.totals.costUsd), `${normalized.totals.records.toLocaleString()} records`],
+    ["Total Cost", formatMoney(normalized.totals.costUsd), `${normalized.totals.sessions.toLocaleString()} sessions · ${normalized.totals.records.toLocaleString()} records`],
     ["Total Tokens", formatTokens(normalized.totals.totalTokens), `${formatTokens(normalized.totals.inputTokens)} in · ${formatTokens(normalized.totals.outputTokens)} out`],
-    ["Cache Hit %", formatPercent(normalized.totals.cacheHitRatio), `${formatTokens(normalized.totals.cacheReadTokens)} read · ${formatTokens(normalized.totals.cacheWriteTokens)} write`],
+    ["Cache Hit %", formatPercent(normalized.totals.cacheHitRatio), `Cache savings ${savingsUsd === undefined ? "—" : "$" + savingsUsd.toFixed(2)}`],
     ["Active Window", `${normalized.totals.activeDays || normalized.daily.length}d`, `${normalized.totals.activeDays > 0 ? formatMoney(normalized.totals.costUsd / normalized.totals.activeDays) : formatMoney(0)}/day avg`],
   ] as const;
   cards.forEach(([title, value, detail], index) => {
@@ -242,18 +321,26 @@ function renderKpis(frame: Frame, rect: Rect, normalized: NormalizedUsageSummary
   });
 }
 
-function renderDailyChart(frame: Frame, rect: Rect, normalized: NormalizedUsageSummary, styles: T3Styles): void {
+function renderDailyChart(
+  frame: Frame,
+  rect: Rect,
+  normalized: NormalizedUsageSummary,
+  metric: UsageMetric,
+  styles: T3Styles,
+): void {
   if (rect.rows < 4 || rect.columns < 12) return;
-  text(frame, rect.x, rect.y, "Daily cost & tokens", styles.paneTitle, rect);
-  const values = normalized.daily.map((day) => day.costUsd);
+  const byTokens = metric === "tokens";
+  text(frame, rect.x, rect.y, byTokens ? "Daily tokens" : "Daily cost & tokens", styles.paneTitle, rect);
+  const values = normalized.daily.map((day) => byTokens ? day.totalTokens : day.costUsd);
   if (values.length === 0) {
     text(frame, rect.x, rect.y + 1, "No daily usage in this window.", styles.muted, rect);
     return;
   }
   const chartRect = { x: rect.x, y: rect.y + 1, columns: rect.columns, rows: Math.max(2, rect.rows - 3) };
   drawSparkline(frame, chartRect, values, { min: 0, style: styles.accent });
-  const peak = normalized.daily.reduce((best, day) => day.costUsd > best.costUsd ? day : best, normalized.daily[0]!);
-  const footer = `${normalized.daily[0]?.date ?? ""} → ${normalized.daily.at(-1)?.date ?? ""} · peak ${peak.date} ${formatMoney(peak.costUsd)} / ${formatTokens(peak.totalTokens)} tokens · min $0.00`;
+  const weight = (day: (typeof normalized.daily)[number]) => byTokens ? day.totalTokens : day.costUsd;
+  const peak = normalized.daily.reduce((best, day) => weight(day) > weight(best) ? day : best, normalized.daily[0]!);
+  const footer = `${normalized.daily[0]?.date ?? ""} → ${normalized.daily.at(-1)?.date ?? ""} · peak ${peak.date} ${formatMoney(peak.costUsd)} / ${formatTokens(peak.totalTokens)} tokens${byTokens ? "" : " · min $0.00"}`;
   text(frame, rect.x, rect.y + rect.rows - 1, truncate(footer, rect.columns), styles.muted, rect);
 }
 
@@ -350,14 +437,6 @@ function renderProjectTable(frame: Frame, rect: Rect, normalized: NormalizedUsag
   }, (table) => Table.Content(table, rect));
 }
 
-function legacyUsageLines(summary: unknown): readonly string[] {
-  const legacy = summarizeUsage(summary);
-  return [
-    `Input tokens: ${legacy.inputTokens.toLocaleString()} · Output tokens: ${legacy.outputTokens.toLocaleString()} · Total: ${legacy.totalTokens.toLocaleString()}`,
-    `Cost: $${legacy.costUsd.toFixed(4)} · Records: ${legacy.records}`,
-  ];
-}
-
 export function renderUsageDashboard(
   frame: Frame,
   rect: Rect,
@@ -375,6 +454,7 @@ export function renderUsageDashboard(
   const rateLimits = normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []);
   const connection = environmentConnection(state);
   const filter = modelFilterLabel(filterValue);
+  const metric = usageMetrics.get(actions) ?? "cost";
   renderHeaderControls(frame, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 }, state, actions, styles, filter);
   const environment = state.connection.environmentName ?? state.serverConfig?.environment.label ?? state.settings.environmentName ?? "local";
   text(
@@ -385,82 +465,48 @@ export function renderUsageDashboard(
     styles.muted,
     rect,
   );
+  renderMetricSwitcher(frame, { x: rect.x, y: rect.y + 2, columns: rect.columns, rows: 1 }, metric, actions, styles, filter);
 
   if (connection.status !== "connected") {
-    text(frame, rect.x, rect.y + 3, connection.status === "error" ? "⚠ Environment error" : "⚠ Environment disconnected", styles.status.error, rect);
-    text(frame, rect.x, rect.y + 4, truncate(connection.error ?? "Usage data is unavailable until the environment reconnects.", rect.columns), styles.muted, rect);
+    text(frame, rect.x, rect.y + 4, connection.status === "error" ? "⚠ Environment error" : "⚠ Environment disconnected", styles.status.error, rect);
+    text(frame, rect.x, rect.y + 5, truncate(connection.error ?? "Usage data is unavailable until the environment reconnects.", rect.columns), styles.muted, rect);
     return;
   }
   if (state.usageSummary == null) {
-    const serverProviderCount = Array.isArray(state.serverConfig?.providers) ? state.serverConfig.providers.length : 0;
-    const providerCount = state.settings.providerModels
-      ? new Set(state.settings.providerModels.map((option) => option.provider)).size
-      : serverProviderCount > 0
-        ? serverProviderCount
-        : state.settings.defaultProvider
-          ? 1
-          : 0;
-    const modelCount = state.settings.providerModels?.length ?? state.settings.availableModels.length;
-    const working = state.threads.filter((thread) => thread.status === "working" || thread.status === "waiting_approval" || thread.status === "waiting_input").length;
-    const active = state.threads.filter((thread) => thread.status !== "settled" && thread.status !== "error").length;
-    const settled = state.threads.filter((thread) => thread.status === "settled").length;
-    const errored = state.threads.filter((thread) => thread.status === "error").length;
-    text(frame, rect.x, rect.y + 3, "Loading usage summary…", styles.accent, rect);
-    const lines = [
-      `Providers: ${providerCount} · Models: ${modelCount}`,
-      `Threads — Active: ${active} · Working: ${working} · Settled: ${settled} · Error: ${errored}`,
-      `Active runs: ${state.activeRunActive === true ? 1 : 0}`,
-      "Threads by project:",
-    ];
-    lines.forEach((line, index) => {
-      if (rect.y + 4 + index < rect.y + rect.rows) text(frame, rect.x, rect.y + 4 + index, truncate(line, rect.columns), styles.text, rect);
-    });
-    const barStart = rect.y + 4 + lines.length;
-    const projectRows = state.projects.map((project) => ({
-      project,
-      count: Math.max(project.threadIds.length, state.threads.filter((thread) => thread.projectId === project.id).length),
-    }));
-    const maximum = Math.max(1, ...projectRows.map((row) => row.count));
-    projectRows.slice(0, Math.max(0, rect.y + rect.rows - barStart)).forEach((row, index) => {
-      const y = barStart + index;
-      const label = truncate(row.project.title, Math.min(20, Math.max(8, rect.columns - 24)));
-      text(frame, rect.x, y, label, styles.text, rect);
-      const barX = rect.x + Math.min(22, Math.max(10, Math.floor(rect.columns * 0.35)));
-      const barWidth = Math.max(4, rect.x + rect.columns - barX - 6);
-      if (barX + barWidth <= rect.x + rect.columns) {
-        drawMeter(frame, { x: barX, y, columns: barWidth, rows: 1 }, row.count / maximum, { style: styles.accent, track: styles.muted });
-        text(frame, rect.x + rect.columns - 4, y, String(row.count), styles.muted, rect);
-      }
-    });
-    if (projectRows.length === 0 && barStart < rect.y + rect.rows) {
-      text(frame, rect.x, barStart, "No project thread distribution reported yet.", styles.muted, rect);
+    if (state.usageLoading === true) {
+      text(frame, rect.x, rect.y + 4, "Loading usage summary…", styles.accent, rect);
+    } else {
+      text(frame, rect.x, rect.y + 4, "No usage data reported for this window.", styles.muted, rect);
+      text(frame, rect.x, rect.y + 5, "Try a longer range or refresh once threads have run.", styles.muted, rect);
     }
     return;
   }
   if (!normalized.valid) {
-    text(frame, rect.x, rect.y + 3, "⚠ Usage data error", styles.status.error, rect);
-    text(frame, rect.x, rect.y + 4, "The usage payload was malformed; showing every valid row that could be read.", styles.muted, rect);
+    text(frame, rect.x, rect.y + 4, "⚠ Usage data error", styles.status.error, rect);
+    text(frame, rect.x, rect.y + 5, "The usage payload was malformed; showing every valid row that could be read.", styles.muted, rect);
   }
 
-  renderKpis(frame, { x: rect.x, y: rect.y + 3, columns: rect.columns, rows: 3 }, normalized, styles);
-  let y = rect.y + 7;
-  for (const [index, line] of legacyUsageLines(filteredUsageSummary).entries()) {
-    if (y + index < rect.y + rect.rows) text(frame, rect.x, y + index, truncate(line, rect.columns), styles.text, rect);
-  }
-  y += 2;
+  renderKpis(frame, { x: rect.x, y: rect.y + 4, columns: rect.columns, rows: 3 }, normalized, cacheSavingsUsd(filteredUsageSummary), styles);
+  let y = rect.y + 8;
 
   const remaining = rect.y + rect.rows - y;
   if (remaining <= 0) return;
   const chartsWide = rect.columns >= 70;
   const chartRows = Math.max(4, Math.min(7, Math.floor(remaining * 0.34)));
-  if (chartsWide) {
+  if (metric === "limits") {
+    const limitRows = Math.max(0, Math.min(Math.max(chartRows, rateLimits.length + 1), rect.y + rect.rows - y - 1));
+    if (limitRows > 0) {
+      renderRateLimits(frame, { x: rect.x, y, columns: rect.columns, rows: limitRows }, rateLimits, styles);
+      y += limitRows + 1;
+    }
+  } else if (chartsWide) {
     const leftColumns = Math.floor((rect.columns - 2) / 2);
-    renderDailyChart(frame, { x: rect.x, y, columns: leftColumns, rows: chartRows }, normalized, styles);
+    renderDailyChart(frame, { x: rect.x, y, columns: leftColumns, rows: chartRows }, normalized, metric, styles);
     renderRateLimits(frame, { x: rect.x + leftColumns + 2, y, columns: rect.columns - leftColumns - 2, rows: chartRows }, rateLimits, styles);
     y += chartRows + 1;
   } else {
     const dailyRows = Math.max(4, Math.min(5, Math.ceil(remaining / 2)));
-    renderDailyChart(frame, { x: rect.x, y, columns: rect.columns, rows: dailyRows }, normalized, styles);
+    renderDailyChart(frame, { x: rect.x, y, columns: rect.columns, rows: dailyRows }, normalized, metric, styles);
     y += dailyRows;
     const limitRows = Math.max(0, Math.min(chartRows, rect.y + rect.rows - y - 1));
     if (limitRows > 0) {

@@ -468,6 +468,33 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
     refreshProviderCatalogForTyping() {},
     setTuiThemePolarity() {},
     searchWorkspaceFiles() {},
+    updateActiveDraft(patch) {
+      setState((prev) => (prev.activeDraft ? { ...prev, activeDraft: { ...prev.activeDraft, ...patch } } : prev));
+    },
+    setTerminalDrawerHeight(rows) {
+      setState((prev) => ({ ...prev, terminalHeightRows: Math.max(5, Math.min(28, Math.round(rows))) }));
+    },
+    setUsageRange(range) {
+      setState((prev) => ({ ...prev, usageRange: range }));
+    },
+    pinProject(projectId, pinned) {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((project) => (project.id === projectId ? { ...project, pinned } : project)),
+      }));
+    },
+    openProjectSettings() {
+      setState((prev) => ({ ...prev, modal: { kind: "settings" } }));
+    },
+    openSettingsCategory() {
+      setState((prev) => ({ ...prev, modal: { kind: "settings" } }));
+    },
+    dismissThreadError() {
+      setState((prev) => ({ ...prev, statusMessage: undefined }));
+    },
+    copyToClipboard(_text, label) {
+      setState((prev) => ({ ...prev, statusMessage: label ? `Copied ${label}` : "Copied to clipboard" }));
+    },
     reconnect() {
       setState((prev) => ({ ...prev, connection: { ...prev.connection, phase: "connecting" } }));
     },

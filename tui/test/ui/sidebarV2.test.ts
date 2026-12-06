@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildSidebarThreadMenuItems } from "../../src/ui/sidebarMenu.ts";
+import { uiIcons } from "../../src/ui/icons.ts";
 import type { TuiAppState, ThreadSummary } from "../../src/ui/types.ts";
 import { createBaseState, createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
 
@@ -103,31 +104,31 @@ function sidebarRow(app: ReturnType<typeof createUiTestApp>, value: string): str
 }
 
 describe("sidebar v2 workspace view switcher", () => {
-  test("switches Threads, PRs, Issues, Usage, and Workflows by mouse and keyboard", () => {
+  test("switches Threads, PRs, Issues, and Usage by mouse; utility views show only a full-width Back button", () => {
+    const icons = uiIcons();
     const harness = createV2Harness({ sidebarWidth: 44 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 44);
     expect(sidebar).toContain("[⚙]");
-    expect(sidebar).toContain("[⎇]");
+    expect(sidebar).toContain(`[${icons.pullRequest}]`);
     expect(sidebar).toContain("[◎]");
     expect(sidebar).toContain("[▤]");
-    expect(sidebar).toContain("[◈]");
+    // Workflows is no longer a footer button.
+    expect(sidebar).not.toContain("[◈]");
 
-    clickSidebarText(app, "[⎇]");
+    clickSidebarText(app, `[${icons.pullRequest}]`);
     expect(harness.calls).toContainEqual(["setActiveView", "pull-requests"]);
     expect(harness.state.activeView).toBe("pull-requests");
     expect(app.focused()).toBe("t3-sidebar-view-switcher/list");
     expect(sidebarText(app, 44)).toContain("[← Back]");
+    expect(sidebarText(app, 44)).not.toContain("[⚙]");
 
+    // With a single Back button there is nothing to cycle through.
     app.press("right");
-    expect(harness.state.activeView).toBe("issues");
-    app.press("right");
-    expect(harness.state.activeView).toBe("usage");
-    app.press("right");
-    expect(harness.state.activeView).toBe("workflows");
-    app.press("right");
+    expect(harness.state.activeView).toBe("pull-requests");
+
+    clickSidebarText(app, "[← Back]");
     expect(harness.state.activeView).toBe("threads");
-
     clickSidebarText(app, "[▤]");
     expect(harness.state.activeView).toBe("usage");
     clickSidebarText(app, "[← Back]");
@@ -136,25 +137,19 @@ describe("sidebar v2 workspace view switcher", () => {
   });
 
   test("keeps all bottom icon buttons visible when the sidebar is 36 columns wide", () => {
+    const icons = uiIcons();
     const harness = createV2Harness({ sidebarWidth: 36 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 36);
-    expect(sidebar).toContain("[⚙]");
-    expect(sidebar).toContain("[⎇]");
-    expect(sidebar).toContain("[◎]");
-    expect(sidebar).toContain("[▤]");
-    expect(sidebar).toContain("[◈]");
+    for (const icon of ["⚙", icons.pullRequest, "◎", "▤"]) expect(sidebar).toContain(`[${icon}]`);
   });
 
   test("fits all bottom icon buttons cleanly at narrow sidebar widths", () => {
+    const icons = uiIcons();
     const harness = createV2Harness({ sidebarWidth: 27 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 27);
-    expect(sidebar).toContain("[⚙]");
-    expect(sidebar).toContain("[⎇]");
-    expect(sidebar).toContain("[◎]");
-    expect(sidebar).toContain("[▤]");
-    expect(sidebar).toContain("[◈]");
+    for (const icon of ["⚙", icons.pullRequest, "◎", "▤"]) expect(sidebar).toContain(`[${icon}]`);
   });
 });
 
@@ -208,59 +203,33 @@ describe("sidebar v2 project tree behavior", () => {
     expect(harness.calls).toContainEqual(["pinThread", "t2", false]);
   });
 
-  test("filters archived threads with a and cycles recent/status/title sorting with s", () => {
-    const base = createBaseState();
-    const harness = createV2Harness({
-      threads: base.threads.map((thread) =>
-        thread.id === "t2" ? { ...thread, archived: true } : thread,
-      ),
-    });
-    const app = createUiTestApp(harness, { columns: 100, rows: 28 });
-    expect(sidebarText(app)).not.toContain("Fix diff renderer");
-
-    clickSidebarText(app, "Implement TUI");
-    app.press("a");
-    expect(sidebarText(app)).toContain("Fix diff renderer");
-    app.press("a");
-    expect(sidebarText(app)).not.toContain("Fix diff renderer");
-  });
-
-  test("cycles sort modes with s", () => {
+  test("has no archived-visibility or sort-mode keys: a and s are inert and no sort indicator is drawn", () => {
     const base = createBaseState();
     const harness = createV2Harness({
       projects: base.projects.map((project) =>
         project.id === "p1" ? { ...project, threadIds: ["t1", "t2"] } : project,
       ),
       threads: [
-        makeThread("t1", "Zulu", {
-          status: "working",
-          updatedAt: "2026-12-01T00:00:00.000Z",
-        }),
-        makeThread("t2", "Alpha", {
-          status: "idle",
-          updatedAt: "2026-12-04T00:00:00.000Z",
-        }),
+        makeThread("t1", "Zulu", { status: "working", updatedAt: "2026-12-01T00:00:00.000Z" }),
+        makeThread("t2", "Alpha", { status: "idle", updatedAt: "2026-12-04T00:00:00.000Z" }),
+        makeThread("t3", "Archived one", { archived: true }),
         ...base.threads.filter((thread) => thread.projectId !== "p1"),
       ],
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
-    let sidebar = sidebarText(app);
-    expect(sidebar.indexOf("Alpha")).toBeLessThan(sidebar.indexOf("Zulu"));
+    const before = sidebarText(app);
+    expect(before).not.toContain("Archived one");
 
     clickSidebarText(app, "Alpha");
+    app.press("a");
     app.press("s");
-    sidebar = sidebarText(app);
-    expect(sidebar).toContain("status");
-    expect(sidebar.indexOf("Zulu")).toBeLessThan(sidebar.indexOf("Alpha"));
-
     app.press("s");
-    sidebar = sidebarText(app);
-    expect(sidebar).toContain("title");
-    expect(sidebar.indexOf("Alpha")).toBeLessThan(sidebar.indexOf("Zulu"));
-
-    app.press("s");
-    sidebar = sidebarText(app);
-    expect(sidebar.indexOf("Alpha")).toBeLessThan(sidebar.indexOf("Zulu"));
+    const after = sidebarText(app);
+    expect(after).not.toContain("Archived one");
+    expect(after).not.toContain("all · status");
+    expect(after).not.toContain("status");
+    const order = (text: string) => text.indexOf("Zulu") < text.indexOf("Alpha");
+    expect(order(after)).toBe(order(before));
   });
 });
 
@@ -299,7 +268,7 @@ describe("sidebar v2 thread status indicators", () => {
 });
 
 describe("sidebar v2 thread actions", () => {
-  test("uses direct hotkeys p/e/x for pin, settle, and archive toggles", () => {
+  test("uses direct hotkeys p/e/x for pin, settle, and archive", () => {
     const harness = createV2Harness();
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
 
@@ -310,15 +279,9 @@ describe("sidebar v2 thread actions", () => {
     expect(harness.calls).toContainEqual(["pinThread", "t1", true]);
     expect(harness.calls).toContainEqual(["settleThread", "t1", true]);
     expect(harness.calls).toContainEqual(["archiveThread", "t1", true]);
-
+    // Archived threads are hidden and there is no `a` key to bring them back.
     app.press("a");
-    clickSidebarText(app, "Implement TUI");
-    app.press("p");
-    app.press("e");
-    app.press("x");
-    expect(harness.calls).toContainEqual(["pinThread", "t1", false]);
-    expect(harness.calls).toContainEqual(["settleThread", "t1", false]);
-    expect(harness.calls).toContainEqual(["archiveThread", "t1", false]);
+    expect(sidebarText(app)).not.toContain("Implement TUI");
   });
 
   test("asks for unpin confirmation only when the thread is already pinned", () => {
@@ -339,47 +302,52 @@ describe("sidebar v2 thread actions", () => {
     expect(harness.calls).toEqual([["pinThread", "unpinned", true]]);
   });
 
-  test("opens the action menu with m and executes pin, settle, regenerate, archive, and delete", () => {
+  test("opens the action menu with m (web order, no hotkeys) and executes items by click or keyboard", () => {
     const harness = createV2Harness();
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
+    const clickMenu = (label: string) => {
+      const hit = app.find(label);
+      expect(hit).not.toBeNull();
+      app.click(hit!.x, hit!.y);
+    };
 
     clickSidebarText(app, "Implement TUI");
     app.press("m");
     expect(app.focused()).toBe("t3-sidebar-thread-menu/content");
     const menu = screenText(app);
-    expect(menu).toContain("Pin thread");
-    expect(menu).toContain("Settle thread");
-    expect(menu).toContain("Regenerate title");
-    expect(menu).toContain("Archive thread");
-    expect(menu).toContain("Delete thread");
+    for (const label of ["Pin thread", "Settle thread", "Regenerate", "Archive thread", "Delete"]) {
+      expect(menu).toContain(label);
+    }
+    expect(menu).not.toContain("Delete thread");
+    expect(menu).not.toContain("Unarchive");
 
+    // The menu opens on the first enabled item ("New thread on <branch>"); Enter runs it.
     app.press("enter");
-    expect(harness.calls).toContainEqual(["pinThread", "t1", true]);
+    expect(harness.calls).toContainEqual(["createThread", "p1"]);
     expect(app.focused()).toBe("t3-sidebar-list/content");
 
     app.press("m");
-    app.press("down");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["settleThread", "t1", true]);
+    clickMenu("Pin thread");
+    expect(harness.calls).toContainEqual(["pinThread", "t1", true]);
 
     app.press("m");
-    app.press("down");
-    app.press("down");
-    app.press("enter");
+    clickMenu("Regenerate");
     expect(harness.calls).toContainEqual(["regenerateThreadTitle", "t1"]);
 
     app.press("m");
-    app.press("down");
-    app.press("down");
-    app.press("down");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["archiveThread", "t1", true]);
+    clickMenu("Settle thread");
+    expect(harness.calls).toContainEqual(["settleThread", "t1", true]);
 
     clickSidebarText(app, "Fix diff renderer");
     app.press("m");
+    clickMenu("Archive thread");
+    expect(harness.calls).toContainEqual(["archiveThread", "t2", true]);
+
+    clickSidebarText(app, "Landing page copy");
+    app.press("m");
     app.press("end");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["deleteThread", "t2"]);
+    expect(harness.calls).toContainEqual(["deleteThread", "t3"]);
   });
 
   test("opens the action menu with dot and right-click, and executes items by mouse", () => {

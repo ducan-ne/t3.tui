@@ -86,6 +86,14 @@ const PROVIDER_PALETTES: Record<ProviderIconKind, Record<ProviderIconPolarity, I
     dark: palette("#f1ecec", "#8f8a8a", "#ffffff", "#4b4646"),
     light: palette("#211e1e", "#595454", "#817b7b", "#cfcecd"),
   },
+  muse: {
+    dark: palette("#c084fc", "#e879f9", "#fae8ff", "#7e22ce"),
+    light: palette("#9333ea", "#c026d3", "#f3e8ff", "#6b21a8"),
+  },
+  acp: {
+    dark: palette("#38bdf8", "#818cf8", "#e0f2fe", "#0369a1"),
+    light: palette("#0284c7", "#4f46e5", "#bae6fd", "#075985"),
+  },
   generic: {
     dark: palette("#94a3b8", "#cbd5e1", "#e2e8f0", "#475569"),
     light: palette("#64748b", "#94a3b8", "#cbd5e1", "#334155"),
@@ -106,6 +114,8 @@ const FALLBACK_GLYPHS: Record<ProviderIconKind, { readonly glyph: string; readon
   trae: { glyph: "T", fg: "#94a3b8" },
   pi: { glyph: "π", fg: "#94a3b8" },
   opencode: { glyph: "<", fg: "#94a3b8" },
+  muse: { glyph: "M", fg: "#c084fc" },
+  acp: { glyph: "A", fg: "#38bdf8" },
   generic: { glyph: "*", fg: "#94a3b8" },
 };
 
@@ -138,6 +148,8 @@ function kindFromText(value: string): ProviderIconKind | null {
   if (/trae/.test(value)) return "trae";
   if (isPiText(value)) return "pi";
   if (/opencode|open-code/.test(value)) return "opencode";
+  if (/\bmuse\b/.test(value)) return "muse";
+  if (/\bacp\b/.test(value)) return "acp";
   return null;
 }
 
@@ -145,7 +157,7 @@ function kindFromDriver(driver: string): ProviderIconKind | null {
   const exact = normalized(driver).replaceAll("-", "").replaceAll("_", "");
   if (exact === "claudeagent" || exact === "anthropic") return "claude";
   if (exact === "codex" || exact === "openai" || exact === "openaicompatible") return "codex";
-  if (exact === "antigravity") return "antigravity";
+  if (exact === "antigravity" || exact === "gemini" || exact === "google") return "antigravity";
   if (exact === "cursor") return "cursor";
   if (exact === "copilot" || exact === "githubcopilot") return "copilot";
   if (exact === "devin") return "devin";
@@ -155,6 +167,8 @@ function kindFromDriver(driver: string): ProviderIconKind | null {
   if (exact === "trae") return "trae";
   if (exact === "pi") return "pi";
   if (exact === "opencode") return "opencode";
+  if (exact === "muse") return "muse";
+  if (exact === "acp" || exact === "acpregistry") return "acp";
   return null;
 }
 
@@ -194,7 +208,7 @@ function renderedProviderPixels(
   return {
     width: padded.width,
     height: padded.height,
-    pixels: compositeOntoSurface(padded.rgba, surfaceBg),
+    pixels: compositeOntoSurface(padded.rgba, surfaceBg, polarity),
   };
 }
 
@@ -298,7 +312,7 @@ export function drawProviderIcon(
       slot,
       getProviderIconImageForFrame(frame, kind, options.polarity ?? "dark", identityAccent(providerOrModel), options.surfaceBg),
     );
-    applyImageSurfaceBg(frame, slot, options.surfaceBg);
+    applyImageSurfaceBg(frame, slot, options.surfaceBg, options.polarity);
     return columns;
   }
 

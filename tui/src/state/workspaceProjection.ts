@@ -154,7 +154,6 @@ export function normalizePullRequestEntry(input: unknown, typed = true): Workspa
   const title = firstString(nested.title, record.title);
   if (!title) return null;
   const state = (firstString(nested.state, nested.status) ?? "open").toLowerCase();
-  if (state === "closed" || state === "merged") return null;
   const number = firstNumber(nested.number, nested.prNumber, record.number);
   const repository = firstString(nested.repository, nested.repositoryName, nested.repo, record.repository);
   const projectId = firstString(nested.projectId, record.projectId);
@@ -239,8 +238,6 @@ export function normalizeIssueEntry(input: unknown, typed = true): WorkspaceIssu
     typeof nested.status === "string" ? nested.status : undefined,
     stateCategory,
   ) ?? "open";
-  const closed = stateCategory === "closed" || ["closed", "done", "completed", "cancelled"].includes(state.toLowerCase());
-  if (closed) return null;
   const keyValue = firstString(nested.key, nested.id, record.key, record.id, nested.displayKey, record.displayKey, title) ?? title;
   const displayKey = firstString(nested.displayKey, record.displayKey, nested.key, keyValue);
   const environmentId = firstString(nested.environmentId, record.environmentId);
@@ -276,7 +273,19 @@ export function normalizeIssueEntry(input: unknown, typed = true): WorkspaceIssu
 }
 
 function activeWorkflowStatus(status: string): boolean {
-  return ["preparing", "starting", "pending", "running", "waiting", "active", "idle"].includes(status);
+  return [
+    "preparing",
+    "starting",
+    "pending",
+    "running",
+    "waiting",
+    "waiting_input",
+    "waiting_approval",
+    "needs_input",
+    "awaiting_input",
+    "active",
+    "idle",
+  ].includes(status);
 }
 
 function workflowAgent(input: unknown): WorkspaceWorkflowAgent | null {
@@ -503,11 +512,11 @@ export function projectWorkspaceState(state: TuiAppState): WorkspaceStateProject
     issues: sliceStatus(issueEntries, state),
     workflows: sliceStatus(workflowEntries, state),
     usage: {
-      status: connection.status !== "connected" ? (connection.status === "error" ? "error" : "disconnected") : state.usageSummary == null ? "empty" : "ready",
+      status: connection.status !== "connected" ? (connection.status === "error" ? "error" : "disconnected") : state.usageSummary == null ? (state.usageLoading ? "loading" : "empty") : "ready",
       summary: state.usageSummary ?? null,
       normalized: normalizeUsageSummary(state.usageSummary),
       rateLimits: normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []),
-      loading: false,
+      loading: state.usageLoading === true,
       disconnected: connection.status === "disconnected",
       ...(connection.error === undefined ? {} : { error: connection.error }),
     },
@@ -820,7 +829,7 @@ export function createWorkspaceLiveProjection(input: WorkspaceLiveProjectionInpu
   };
 }
 
-export type UsageRangePreset = "7d" | "30d" | "90d" | "all";
+export type UsageRangePreset = "1d" | "7d" | "30d" | "90d" | "all";
 
 export interface UsageTotalsSummary {
   readonly costUsd: number;
@@ -1335,7 +1344,7 @@ export function usageWindowForRange(range: UsageRangePreset, now = new Date()): 
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const untilDay = isoDayInTimeZone(now, timeZone);
   if (range === "all") return { sinceDay: "2000-01-01", untilDay, timeZone };
-  const days = range === "7d" ? 7 : range === "90d" ? 90 : 30;
+  const days = range === "1d" ? 1 : range === "7d" ? 7 : range === "90d" ? 90 : 30;
   const [year = 0, month = 1, dayOfMonth = 1] = untilDay.split("-").map((part) => Number.parseInt(part, 10));
   const start = new Date(Date.UTC(year, month - 1, dayOfMonth - (days - 1)));
   return { sinceDay: start.toISOString().slice(0, 10), untilDay, timeZone };

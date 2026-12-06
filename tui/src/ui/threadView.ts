@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   clusterAt,
@@ -38,10 +39,18 @@ import {
 } from "./threadDetails/index.ts";
 import {
   deriveThreadFeedProjection,
+  toggleThreadFeedDisclosure,
   toggleThreadFeedRunFold,
+  toggleThreadFeedUserMessage,
+  toggleThreadFeedWorkEntry,
   toggleThreadFeedWorkGroup,
   type ThreadFeedProjection,
 } from "../state/feedProjection.ts";
+import {
+  markdownCodeActionLineTargets,
+  markdownShellRunnerRegistered,
+  registerMarkdownShellRunner,
+} from "../diff/markdownHighlight.ts";
 import {
   buildThreadFeedLines,
   emptyThreadNoticeLines,
@@ -647,12 +656,15 @@ export function buildTranscriptLines(
         message.role === "user" ? styles.userRole : message.role === "assistant" ? styles.assistantRole : styles.systemRole;
       const marker = message.role === "user" ? "❯" : message.role === "assistant" ? "◆" : "●";
       const timestamp = timestampOf(message);
-      out.push([
-        { text: `${marker} `, style: roleStyle },
-        { text: message.role, style: roleStyle },
-        ...(timestamp ? [{ text: ` · ${timestamp}`, style: styles.muted }] : []),
-        ...(message.streaming ? [{ text: " · streaming", style: styles.status.working }] : []),
-      ]);
+      // A user turn is a plain accent-barred block; only assistant and system rows carry a role header.
+      if (message.role !== "user") {
+        out.push([
+          { text: `${marker} `, style: roleStyle },
+          { text: message.role, style: roleStyle },
+          ...(timestamp ? [{ text: ` · ${timestamp}`, style: styles.muted }] : []),
+          ...(message.streaming ? [{ text: " · streaming", style: styles.status.working }] : []),
+        ]);
+      }
 
       if (message.role === "assistant") {
         const inlineSkills = transcriptInlineSkills(state);
@@ -679,8 +691,11 @@ export function buildTranscriptLines(
         }
         out.push(...indented);
       } else {
-        const style = message.role === "user" ? styles.text : styles.muted;
-        out.push(...indentLines(plainLines(message.text, Math.max(4, width - 2), style), "  ", 0));
+        if (message.role === "user") {
+          out.push(...indentLines(plainLines(message.text, Math.max(4, width - 2), styles.text), "▌ ", styles.userRole));
+        } else {
+          out.push(...indentLines(plainLines(message.text, Math.max(4, width - 2), styles.muted), "  ", 0));
+        }
       }
     }
 
@@ -1271,6 +1286,8 @@ interface FeedLinesCacheKey {
   readonly subagents: unknown;
   readonly messageActions: string;
   readonly commandOutput: string;
+  readonly shellRunner: boolean;
+  readonly timestampFormat: string;
   readonly spinnerTick: number;
 }
 
@@ -1323,6 +1340,8 @@ function memoizedThreadFeedLines(
       input.actions?.insertComposerText !== undefined,
     ].join(","),
     commandOutput: threadFeedCommandOutputSignature(state, projection),
+    shellRunner: markdownShellRunnerRegistered(),
+    timestampFormat: state.clientSettings?.timestampFormat ?? "locale",
     spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(Date.now() / SPINNER_TICK_MS) : 0,
   };
   const cached = feedLinesCache.get(threadKey);
@@ -1363,7 +1382,29 @@ function runThreadFeedAction(
       expansionVersion += 1;
       frame.redraw();
       return;
+    case "toggle-work-entry":
+      toggleThreadFeedWorkEntry(key, action.workEntryId);
+      expansionVersion += 1;
+      frame.redraw();
+      return;
+    case "toggle-user-message":
+      toggleThreadFeedUserMessage(key, action.messageId);
+      expansionVersion += 1;
+      frame.redraw();
+      return;
+    case "toggle-disclosure":
+      toggleThreadFeedDisclosure(key, action.disclosureId);
+      expansionVersion += 1;
+      frame.redraw();
+      return;
+    case "open-diff": {
+      getRightPanelStoreForIntegrationKey(actions).open(rightPanelThreadKeyFor(state), "diff");
+      if (!state.diffDrawerVisible) actions.toggleDiffDrawer();
+      frame.redraw();
+      return;
+    }
     case "implement-plan":
+    case "retry-prompt":
       actions.submitComposer(action.prompt);
       return;
     case "open-child-thread":
@@ -1457,7 +1498,9 @@ function runMarkdownLinkTarget(
     const insideWorkspace =
       workspaceCwd !== undefined &&
       (target.path === workspaceCwd || target.path.startsWith(`${workspaceCwd.replace(/\/$/, "")}/`));
-    if (!insideWorkspace) {
+    // The right panel keys files, tabs and `[View diff]` by workspace-relative path, like `diffFiles`.
+    const relativePath = insideWorkspace ? relative(workspaceCwd, target.path) : "";
+    if (!insideWorkspace || relativePath === "") {
       if (options.onOpenFile) {
         options.onOpenFile(target.path, target.line, target.endLine);
       } else if (options.onOpenExternalUrl) {
@@ -1468,7 +1511,7 @@ function runMarkdownLinkTarget(
       return;
     }
     const store = getRightPanelStoreForIntegrationKey(actions);
-    store.openFile(rightPanelThreadKeyFor(state), target.path, target.line ?? null);
+    store.openFile(rightPanelThreadKeyFor(state), relativePath, target.line ?? null);
     if (!state.diffDrawerVisible) actions.toggleDiffDrawer();
     frame.redraw();
     return;
@@ -1495,7 +1538,7 @@ function runMarkdownLinkTarget(
   else copyToSystemClipboard(frame, url);
 }
 
-// ── Scrollable "Load previous turns" banner ─────────────────────────────────
+// ── Scrollable "Load earlier turns" banner ─────────────────────────────────
 
 interface HistoryBanner {
   readonly kind: "load" | "loading" | "error";
@@ -1504,16 +1547,16 @@ interface HistoryBanner {
   readonly retryWidth: number;
 }
 
-const LOAD_PREVIOUS_LABEL = "↑ Load previous turns";
+const LOAD_EARLIER_LABEL = "↑ Load earlier turns";
 const RETRY_LABEL = "[Retry]";
 
 function historyBannerFor(state: TuiAppState, columns: number, styles: T3Styles): HistoryBanner | null {
   if (state.historyLoading === true) {
-    return { kind: "loading", line: [{ text: truncate("⟳ Loading previous turns…", columns), style: styles.approval }], retryWidth: 0 };
+    return { kind: "loading", line: [{ text: truncate("⟳ Loading earlier turns…", columns), style: styles.approval }], retryWidth: 0 };
   }
   if (state.historyError) {
     const retryWidth = widthOf(RETRY_LABEL);
-    const prefix = truncate(`⚠ Failed to load previous turns: ${state.historyError}`, Math.max(1, columns - retryWidth - 2));
+    const prefix = truncate(`⚠ Failed to load earlier turns: ${state.historyError}`, Math.max(1, columns - retryWidth - 2));
     return {
       kind: "error",
       // The clickable `[Retry]` button is drawn directly by `ActionButton` at the right edge of row 0.
@@ -1522,7 +1565,7 @@ function historyBannerFor(state: TuiAppState, columns: number, styles: T3Styles)
     };
   }
   if (state.hasEarlierHistory === true) {
-    return { kind: "load", line: [{ text: LOAD_PREVIOUS_LABEL, style: styles.accent }], retryWidth: 0 };
+    return { kind: "load", line: [{ text: LOAD_EARLIER_LABEL, style: styles.accent }], retryWidth: 0 };
   }
   return null;
 }
@@ -1631,7 +1674,7 @@ function noProjectsHeroLines(
   return layoutHero(
     [
       [{ text: "What should we work on?", style: styles.accent }],
-      [{ text: "Add a project to start your first thread.", style: styles.muted }],
+      [{ text: "Add a project, or start without one.", style: styles.muted }],
       [],
       [{ text: "[+ Add project]", style: styles.pillSurface, press: addProject, label: "Add project" }],
     ],
@@ -1661,6 +1704,143 @@ function offlineHeroLines(
     columns,
     rows,
   );
+}
+
+// ── Queued runs tray ────────────────────────────────────────────────────────
+// Queued prompts sit directly above the composer, one row each (three at first), with their own buttons.
+
+const QUEUED_TRAY_COLLAPSED_ITEMS = 3;
+const queuedTrayExpanded = new Set<string>();
+
+function queuedTrayRowCount(queued: number, expanded: boolean): number {
+  if (queued === 0) return 0;
+  return (expanded ? queued : Math.min(queued, QUEUED_TRAY_COLLAPSED_ITEMS)) + (queued > QUEUED_TRAY_COLLAPSED_ITEMS ? 1 : 0);
+}
+
+interface QueuedTrayButton {
+  readonly id: string;
+  readonly label: string;
+  readonly press: () => void;
+}
+
+function renderQueuedTray(
+  frame: Frame,
+  rect: Rect,
+  threadKey: string,
+  queuedRuns: readonly { readonly run: { readonly id: unknown }; readonly text: string; readonly attachments?: readonly unknown[] }[],
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  if (rect.rows <= 0 || queuedRuns.length === 0) return;
+  const expanded = queuedTrayExpanded.has(threadKey);
+  const shown = expanded ? queuedRuns : queuedRuns.slice(0, QUEUED_TRAY_COLLAPSED_ITEMS);
+  for (const [index, queued] of shown.entries()) {
+    const y = rect.y + index;
+    if (y >= rect.y + rect.rows) break;
+    const runId = String(queued.run.id);
+    const buttons: QueuedTrayButton[] = [
+      { id: "send", label: "[Send now]", press: () => actions.promoteQueuedRun?.(runId) },
+      { id: "edit", label: "[Edit]", press: () => actions.editQueuedRun?.(runId, queued.text) },
+      { id: "cancel", label: "[Cancel]", press: () => actions.cancelQueuedRun?.(runId) },
+    ];
+    const buttonsWidth = buttons.reduce((sum, button) => sum + widthOf(button.label) + 1, 0);
+    const attachments = queued.attachments?.length ?? 0;
+    const preview = `${(queued.text.split("\n", 1)[0] ?? "").trim() || "Queued message"}${attachments > 0 ? ` (+${attachments} attachment${attachments === 1 ? "" : "s"})` : ""}`;
+    const room = Math.max(4, rect.columns - 2 - buttonsWidth - 1);
+    text(frame, rect.x, y, "◇ ", styles.approval, rect);
+    text(frame, rect.x + 2, y, truncate(preview, room), styles.text, rect);
+    let x = rect.x + rect.columns - buttonsWidth;
+    for (const button of buttons) {
+      const width = widthOf(button.label);
+      if (x >= rect.x + 2) {
+        const buttonRect = { x, y, columns: width, rows: 1 };
+        text(frame, x, y, button.label, styles.accent, buttonRect);
+        ThreadFeedHitArea.Root(
+          frame,
+          { id: `t3-queued-run-${button.id}-${index}`, label: `${button.label.slice(1, -1)} queued run`, onPress: button.press },
+          (hit) => ThreadFeedHitArea.FocusableArea(hit, buttonRect),
+        );
+      }
+      x += width + 1;
+    }
+  }
+  if (queuedRuns.length > QUEUED_TRAY_COLLAPSED_ITEMS && shown.length < rect.rows) {
+    const y = rect.y + shown.length;
+    const label = expanded ? "Show fewer" : `Show all ${queuedRuns.length} queued`;
+    const labelRect = { x: rect.x + 2, y, columns: Math.min(widthOf(label), Math.max(1, rect.columns - 2)), rows: 1 };
+    text(frame, labelRect.x, y, label, styles.accent, labelRect);
+    ThreadFeedHitArea.Root(
+      frame,
+      {
+        id: "t3-queued-run-toggle",
+        label,
+        onPress: () => {
+          if (expanded) queuedTrayExpanded.delete(threadKey);
+          else queuedTrayExpanded.add(threadKey);
+          frame.redraw();
+        },
+      },
+      (hit) => ThreadFeedHitArea.FocusableArea(hit, labelRect),
+    );
+  }
+}
+
+// ── Thread error banner ─────────────────────────────────────────────────────
+
+const dismissedThreadErrors = new Map<string, string>();
+const THREAD_ERROR_MAX_ROWS = 3;
+const DISMISS_LABEL = "[×]";
+
+/** Providers return `{"error":{"message":"…"}}` payloads; show the message, not the JSON. */
+export function unwrapThreadErrorMessage(raw: string, depth = 0): string {
+  const trimmed = raw.trim();
+  if (depth < 3 && trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown };
+      const error = parsed.error;
+      const nested =
+        typeof error === "object" && error !== null && typeof (error as { message?: unknown }).message === "string"
+          ? (error as { message: string }).message
+          : typeof error === "string"
+            ? error
+            : typeof parsed.message === "string"
+              ? parsed.message
+              : undefined;
+      if (nested !== undefined && nested.trim()) return unwrapThreadErrorMessage(nested, depth + 1);
+    } catch {
+      // Not JSON after all: show it as written.
+    }
+  }
+  return trimmed;
+}
+
+export function threadErrorBannerLines(
+  runtime: ThreadFeedProjection["runtime"],
+  columns: number,
+  dismissed: string | undefined,
+): { readonly rows: readonly string[]; readonly usage: boolean; readonly raw: string } | null {
+  const raw = runtime?.lastError;
+  if (!raw || dismissed === raw) return null;
+  const usage = runtime.lastErrorClass === "usage_limit";
+  const prefix = usage ? "⚠ Usage limit reached" : "✗ Runtime error";
+  const wrapped = wrap(`${prefix} · ${unwrapThreadErrorMessage(raw)}`, Math.max(4, columns - widthOf(DISMISS_LABEL) - 2));
+  const rows = wrapped.slice(0, THREAD_ERROR_MAX_ROWS);
+  if (wrapped.length > rows.length) rows[rows.length - 1] = `${truncate(rows[rows.length - 1] ?? "", Math.max(4, columns - widthOf(DISMISS_LABEL) - 3))}…`;
+  return { rows, usage, raw };
+}
+
+/** Compact activity summary shown in the scroll-to-end pill. */
+function jumpToLatestPill(state: TuiAppState, projection: ThreadFeedProjection, columns: number): string {
+  const summary =
+    projection.activeWorkStartedAt !== null || state.activeRunActive === true
+      ? "Working"
+      : state.pendingApproval
+        ? "Approval needed"
+        : state.pendingUserInput || state.pendingSecretRequest
+          ? "Input needed"
+          : "";
+  const pill = summary ? `[↓ Jump to latest · ${summary}]` : "[↓ Jump to latest]";
+  return widthOf(pill) + 2 <= columns ? pill : "[↓ Jump to latest]";
 }
 
 // ── Kitty overlays ──────────────────────────────────────────────────────────
@@ -1766,6 +1946,9 @@ export function renderThreadView(
   const inner: Rect = { x: rect.x + 1, y: rect.y, columns: Math.max(0, rect.columns - 2), rows: rect.rows };
   if (inner.columns < 4 || inner.rows < 4) return;
 
+  registerMarkdownShellRunner(
+    actions.runShellCommandInTerminal === undefined ? null : (command) => actions.runShellCommandInTerminal?.(command),
+  );
   const latest = latestAssistantText(state);
   const copyLatest = () => {
     if (latest) copyToSystemClipboard(frame, latest);
@@ -1819,25 +2002,21 @@ export function renderThreadView(
         const queuedRuns = feedProjection.queueWorkflow
           ? feedProjection.queueWorkflow.queuedRuns
           : [];
-        const queuedRows = queuedRuns.length > 0 ? 1 : 0;
-        const runtimeErrorRows = feedProjection.runtime?.lastError ? 1 : 0;
-        const chromeRows = findRows + queuedRows + runtimeErrorRows;
+        const threadKey = transcriptThreadKey(state);
+        const trayRows = queuedTrayRowCount(queuedRuns.length, queuedTrayExpanded.has(threadKey));
+        const errorBanner = threadErrorBannerLines(feedProjection.runtime, cardLane.columns, dismissedThreadErrors.get(threadKey));
+        const runtimeErrorRows = errorBanner?.rows.length ?? 0;
+        const chromeRows = findRows + runtimeErrorRows;
         const neededPromptRows = pendingPromptRows(state);
         const promptRows = Math.min(
           neededPromptRows,
-          Math.max(0, work.rows - composerRows - chromeRows - 3),
+          Math.max(0, work.rows - composerRows - chromeRows - trayRows - 3),
         );
-        const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - chromeRows);
+        const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - trayRows - chromeRows);
         const findRect = { x: fullLane.x, y: work.y, columns: fullLane.columns, rows: findRows };
-        const queuedRect = {
-          x: cardLane.x,
-          y: work.y + findRows,
-          columns: cardLane.columns,
-          rows: queuedRows,
-        };
         const runtimeErrorRect = {
           x: cardLane.x,
-          y: work.y + findRows + queuedRows,
+          y: work.y + findRows,
           columns: cardLane.columns,
           rows: runtimeErrorRows,
         };
@@ -1855,11 +2034,17 @@ export function renderThreadView(
           columns: promptsLane.columns,
           rows: promptRows,
         };
+        const trayRect = {
+          x: composerLane.x,
+          y: promptsY + promptRows,
+          columns: composerLane.columns,
+          rows: trayRows,
+        };
         const composerRect = {
           x: composerLane.x,
-          y: work.y + chromeRows + transcriptRows + promptRows,
+          y: work.y + chromeRows + transcriptRows + promptRows + trayRows,
           columns: composerLane.columns,
-          rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows),
+          rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows - trayRows),
         };
 
         const renderComposer = () => {
@@ -1989,46 +2174,36 @@ export function renderThreadView(
 
             renderThreadFindBar(frame, findRect, find, styles);
 
-            if (runtimeErrorRect.rows > 0 && feedProjection.runtime?.lastError) {
-              const usage = feedProjection.runtime.lastErrorClass === "usage_limit";
-              const prefix = usage ? "⚠ Usage limit reached" : "✗ Runtime error";
-              text(
-                frame,
-                runtimeErrorRect.x,
-                runtimeErrorRect.y,
-                truncate(`${prefix} · ${feedProjection.runtime.lastError}`, runtimeErrorRect.columns),
-                usage ? styles.approval : styles.status.error,
-                runtimeErrorRect,
-              );
-            }
-
-            if (queuedRect.rows > 0 && queuedRuns.length > 0) {
-              const first = queuedRuns[0]!;
-              const count = `${queuedRuns.length} queued prompt${queuedRuns.length === 1 ? "" : "s"}`;
-              let x = queuedRect.x;
-              x = text(frame, x, queuedRect.y, `◇ ${count} `, styles.approval, queuedRect);
-              const steerX = x;
-              x = text(frame, x, queuedRect.y, "[Steer now]", styles.accent, queuedRect);
-              x = text(frame, x, queuedRect.y, " ", styles.muted, queuedRect);
-              const cancelX = x;
-              text(frame, x, queuedRect.y, "[Cancel]", styles.accent, queuedRect);
+            if (runtimeErrorRect.rows > 0 && errorBanner) {
+              for (const [index, row] of errorBanner.rows.entries()) {
+                text(
+                  frame,
+                  runtimeErrorRect.x,
+                  runtimeErrorRect.y + index,
+                  row,
+                  errorBanner.usage ? styles.approval : styles.status.error,
+                  runtimeErrorRect,
+                );
+              }
+              const dismissRect = {
+                x: runtimeErrorRect.x + runtimeErrorRect.columns - widthOf(DISMISS_LABEL),
+                y: runtimeErrorRect.y,
+                columns: widthOf(DISMISS_LABEL),
+                rows: 1,
+              };
+              text(frame, dismissRect.x, dismissRect.y, DISMISS_LABEL, styles.muted, dismissRect);
               ThreadFeedHitArea.Root(
                 frame,
                 {
-                  id: "t3-queued-run-steer",
-                  label: "Steer queued run now",
-                  onPress: () => actions.promoteQueuedRun?.(String(first.run.id)),
+                  id: "t3-thread-error-dismiss",
+                  label: "Dismiss error",
+                  onPress: () => {
+                    dismissedThreadErrors.set(threadKey, errorBanner.raw);
+                    actions.dismissThreadError?.();
+                    frame.redraw();
+                  },
                 },
-                (hit) => ThreadFeedHitArea.FocusableArea(hit, { x: steerX, y: queuedRect.y, columns: widthOf("[Steer now]"), rows: 1 }),
-              );
-              ThreadFeedHitArea.Root(
-                frame,
-                {
-                  id: "t3-queued-run-cancel",
-                  label: "Cancel queued run",
-                  onPress: () => actions.cancelQueuedRun?.(String(first.run.id)),
-                },
-                (hit) => ThreadFeedHitArea.FocusableArea(hit, { x: cancelX, y: queuedRect.y, columns: widthOf("[Cancel]"), rows: 1 }),
+                (hit) => ThreadFeedHitArea.FocusableArea(hit, dismissRect),
               );
             }
 
@@ -2129,29 +2304,29 @@ export function renderThreadView(
                         frame,
                         {
                           id: "t3-load-earlier-retry",
-                          label: "Retry loading previous turns",
+                          label: "Retry loading earlier turns",
                           labelText: RETRY_LABEL,
                           styles,
                           onPress: () => actions.loadEarlierHistory?.(),
                         },
-                        (button) => ActionButton.Button(button, retryRect, null, { value: "retry", label: "retry previous turns" }),
+                        (button) => ActionButton.Button(button, retryRect, null, { value: "retry", label: "retry earlier turns" }),
                       );
                     } else {
                       ActionButton.Root(
                         frame,
                         {
                           id: "t3-load-earlier",
-                          label: "Load previous turns",
-                          labelText: LOAD_PREVIOUS_LABEL,
+                          label: "Load earlier turns",
+                          labelText: LOAD_EARLIER_LABEL,
                           styles,
                           onPress: () => actions.loadEarlierHistory?.(),
                         },
                         (button) =>
                           ActionButton.Button(
                             button,
-                            { ...bannerRect, columns: Math.min(bannerRect.columns, widthOf(LOAD_PREVIOUS_LABEL)) },
+                            { ...bannerRect, columns: Math.min(bannerRect.columns, widthOf(LOAD_EARLIER_LABEL)) },
                             null,
-                            { value: "load", label: "load previous turns" },
+                            { value: "load", label: "load earlier turns" },
                           ),
                       );
                     }
@@ -2250,6 +2425,24 @@ export function renderThreadView(
                     if (!line) continue;
                     const y = viewport.rect.y + lineIndex - offset;
                     for (const [copyIndex, copyHit] of markdownCodeCopyLineTargets(line).entries()) {
+                      for (const [buttonIndex, button] of markdownCodeActionLineTargets(copyHit).entries()) {
+                        const press = () => {
+                          button.activate();
+                          copyVersion += 1;
+                          frame.redraw();
+                        };
+                        ThreadFeedHitArea.Root(
+                          frame,
+                          {
+                            id: `t3-markdown-code-action-${lineIndex}-${copyIndex}-${buttonIndex}`,
+                            label: button.label,
+                            onPress: press,
+                            onWheel: wheelScroll,
+                            onMouse: (key) => selectionMouse(key, press),
+                          },
+                          (hit) => ThreadFeedHitArea.Area(hit, { x: viewport.rect.x + button.column, y, columns: button.width, rows: 1 }),
+                        );
+                      }
                       const copyCode = () => {
                         activateMarkdownCodeCopyTarget(copyHit.target, (code) => copyToSystemClipboard(frame, code));
                         copyVersion += 1;
@@ -2294,7 +2487,7 @@ export function renderThreadView(
                   }
 
                   if (!area.api.isAtEnd() && viewport.rect.rows > 0 && viewport.rect.columns >= 22) {
-                    const pill = "[↓ Jump to latest]";
+                    const pill = jumpToLatestPill(state, feedProjection, viewport.rect.columns);
                     const pillRect = {
                       x: viewport.rect.x + viewport.rect.columns - widthOf(pill) - 1,
                       y: viewport.rect.y + viewport.rect.rows - 1,
@@ -2368,6 +2561,7 @@ export function renderThreadView(
 
         const interactiveFocusStart = frame.focusables.length;
         if (promptRows > 0) renderPrompts();
+        renderQueuedTray(frame, trayRect, threadKey, queuedRuns, actions, styles);
         renderComposer();
         if (frame.focusables.length > interactiveFocusStart) {
           const interactiveFocusables = frame.focusables.splice(interactiveFocusStart);

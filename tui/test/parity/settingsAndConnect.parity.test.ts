@@ -24,7 +24,7 @@ describe("settings and connection parity", () => {
   test("navigates to Appearance, Diffs & pull requests, and TUI without legacy resize controls", () => {
     const { app } = openSettingsCategory("Appearance");
     const appearanceScreen = screenText(app);
-    for (const expected of ["Settings / Appearance", "Chat Width", "Word Wrap", "Math Rendering"]) {
+    for (const expected of ["Settings / Appearance", "Chat width", "Word wrap", "Math rendering"]) {
       expect(appearanceScreen).toContain(expected);
     }
     for (const legacy of ["Sidebar width", "Show terminal drawer", "Unified diff", "Theme Polarity"]) {
@@ -33,7 +33,7 @@ describe("settings and connection parity", () => {
 
     clickText(app, "Diffs & pull requests");
     const diffsScreen = screenText(app);
-    for (const expected of ["Settings / Diffs & pull requests", "Diff Layout", "‹ Stacked ›"]) {
+    for (const expected of ["Settings / Diffs & pull requests", "Diff layout", "‹ Stacked ›"]) {
       expect(diffsScreen).toContain(expected);
     }
 

@@ -77,6 +77,13 @@ const OverlayCloseButtonPrimitive = definePrimitive({
   name: "overlay-close-button",
   state: (_ctx: PrimitiveContext<OverlayCloseButtonProps>) => ({}),
   api: () => ({}),
+  keys(key, root) {
+    if (key.name === "escape" && !key.ctrl && !key.alt && !key.shift && key.alone) {
+      root.props.onClose?.();
+      return true;
+    }
+    return false;
+  },
   slots(slot, Root) {
     const Button = slot("button", {
       trap: true,

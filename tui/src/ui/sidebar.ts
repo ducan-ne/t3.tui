@@ -26,15 +26,19 @@ import { uiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import {
   SidebarThreadMenu,
+  sidebarMenuRowCount,
   sidebarThreadMenuRect,
   type SidebarThreadMenuApi,
 } from "./sidebarMenu.ts";
-import { statusGlyph, type T3Styles } from "./theme.ts";
+import type { T3Styles } from "./theme.ts";
 import {
   drawSidebarThreadRow,
   measureProjectIconWidth,
   resolveSidebarRowLayout as resolveSidebarThreadCardLayout,
+  sidebarThreadQuickActionRects,
   sidebarThreadVariantRows,
+  type SidebarQuickActionAvailability,
+  type SidebarQuickActionId,
   type SidebarRowLayout,
   type SidebarThreadCardContext,
   type SidebarThreadRowVariant,
@@ -49,13 +53,12 @@ import type {
   WorkspaceViewKind,
 } from "./types.ts";
 
-export type SidebarSortMode = "recent" | "status" | "title";
-
 export interface FlattenSidebarEntriesOptions {
   readonly collapsedProjectIds?: ReadonlySet<string>;
-  readonly showArchived?: boolean;
-  readonly sortMode?: SidebarSortMode;
 }
+
+/** What the sidebar shows when no thread rows exist: the web's empty-state message and its button. */
+export type SidebarEmptyAction = "add-project" | "show-all-projects";
 
 export type SidebarEntry =
   | {
@@ -98,6 +101,16 @@ export type SidebarEntry =
       readonly depth: 1;
       readonly count: number;
       readonly status?: "ready" | "loading" | "failed";
+      /** A folder's `Show N more` / `Show less` row toggles that folder's preview instead of paging settled threads. */
+      readonly folderKey?: string;
+    }
+  | {
+      readonly kind: "empty";
+      readonly value: string;
+      readonly label: string;
+      readonly depth: 0;
+      /** Present on the message's button row (`[Add project]`, `[Show all projects]`). */
+      readonly action?: SidebarEmptyAction;
     };
 
 export type SidebarEffectiveThreadStatus =
@@ -127,126 +140,6 @@ export function resolveSidebarThreadStatus(thread: ThreadSummary): SidebarEffect
   }
 }
 
-export function sidebarThreadGlyph(thread: ThreadSummary, frame?: Frame): string {
-  const status = resolveSidebarThreadStatus(thread);
-  if ((status === "ready" || status === "idle") && thread.unseenCompletion === true) return "●";
-  switch (status) {
-    case "working":
-    case "preparing":
-    case "connecting":
-    case "reconnecting":
-      return statusGlyph("working", frame);
-    case "approval":
-      return "!";
-    case "input":
-    case "request":
-      return "?";
-    case "failed":
-    case "limited":
-      return "✗";
-    case "waiting":
-      return "…";
-    case "settled":
-      return "✓";
-    case "ready":
-    case "offline":
-    case "idle":
-    default:
-      return "○";
-  }
-}
-
-function sidebarThreadStatusStyleKey(thread: ThreadSummary): ThreadActivityStatus {
-  const status = resolveSidebarThreadStatus(thread);
-  switch (status) {
-    case "working":
-    case "preparing":
-    case "connecting":
-    case "reconnecting":
-      return "working";
-    case "approval":
-      return "waiting_approval";
-    case "input":
-    case "request":
-    case "waiting":
-      return "waiting_input";
-    case "failed":
-    case "limited":
-      return "error";
-    case "settled":
-      return "settled";
-    case "ready":
-      return thread.unseenCompletion === true ? "settled" : "idle";
-    case "offline":
-    case "idle":
-    default:
-      return "idle";
-  }
-}
-
-function sidebarStatusRank(thread: ThreadSummary): number {
-  switch (resolveSidebarThreadStatus(thread)) {
-    case "working":
-      return 0;
-    case "preparing":
-      return 1;
-    case "approval":
-      return 2;
-    case "input":
-      return 3;
-    case "request":
-      return 4;
-    case "failed":
-      return 5;
-    case "limited":
-      return 6;
-    case "ready":
-      return 7;
-    case "waiting":
-      return 8;
-    case "connecting":
-      return 9;
-    case "reconnecting":
-      return 10;
-    case "idle":
-      return 11;
-    case "offline":
-      return 12;
-    case "settled":
-      return 13;
-    default:
-      return 14;
-  }
-}
-
-function timestampOf(thread: ThreadSummary): number {
-  const parsed = Date.parse(thread.updatedAt);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function compareSidebarThreads(
-  left: ThreadSummary,
-  right: ThreadSummary,
-  sortMode: SidebarSortMode | undefined,
-  inputOrder: ReadonlyMap<string, number>,
-): number {
-  const leftPinned = left.pinned === true;
-  const rightPinned = right.pinned === true;
-  if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;
-
-  let compared = 0;
-  if (sortMode === "recent") {
-    compared = timestampOf(right) - timestampOf(left);
-  } else if (sortMode === "status") {
-    compared =
-      sidebarStatusRank(left) - sidebarStatusRank(right) || timestampOf(right) - timestampOf(left);
-  } else if (sortMode === "title") {
-    compared = left.title.localeCompare(right.title);
-  }
-  if (compared !== 0) return compared;
-  return (inputOrder.get(left.id) ?? 0) - (inputOrder.get(right.id) ?? 0);
-}
-
 export function flattenSidebarEntries(
   projects: readonly ProjectSummary[],
   threads: readonly ThreadSummary[],
@@ -254,7 +147,6 @@ export function flattenSidebarEntries(
 ): SidebarEntry[] {
   const out: SidebarEntry[] = [];
   const collapsedProjectIds = options.collapsedProjectIds ?? new Set<string>();
-  const showArchived = options.showArchived === true;
   const byId = new Map<string, ThreadSummary>();
   const threadsByProjectId = new Map<string, ThreadSummary[]>();
   for (const thread of threads) {
@@ -291,10 +183,11 @@ export function flattenSidebarEntries(
         orderedIds.add(thread.id);
       }
     }
-    const inputOrder = new Map(ordered.map((thread, index) => [thread.id, index]));
-    const visible = ordered
-      .filter((thread) => showArchived || thread.archived !== true)
-      .sort((left, right) => compareSidebarThreads(left, right, options.sortMode, inputOrder));
+    // Pinned threads lead; everything else keeps the project's own order.
+    const visible = [
+      ...ordered.filter((thread) => thread.archived !== true && thread.pinned === true),
+      ...ordered.filter((thread) => thread.archived !== true && thread.pinned !== true),
+    ];
     if (!collapsed) {
       for (const thread of visible) {
         out.push({
@@ -451,13 +344,24 @@ function sectionEntry(
   };
 }
 
+/** Threads a project folder previews before `Show N more`, as the web's `FOLDER_PREVIEW_COUNT`. */
+export const FOLDER_PREVIEW_COUNT = 6;
+
+export interface FlattenSidebarModelOptions {
+  readonly collapsedProjectKeys?: ReadonlySet<string>;
+  readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+  readonly folderMultiline?: boolean;
+  /** The open thread stays listed in a collapsed or previewed folder. */
+  readonly activeThreadId?: string | null;
+  /** Folders showing every thread (`Show N more` was pressed). */
+  readonly showAllFolderKeys?: ReadonlySet<string>;
+  /** Ignore folder collapse and previews, so a search sees every thread. */
+  readonly expandAll?: boolean;
+}
+
 export function flattenSidebarModelEntries(
   model: SidebarModel,
-  flattenOptions: {
-    readonly collapsedProjectKeys?: ReadonlySet<string>;
-    readonly olderSettledShelf?: OlderSettledShelfSnapshot;
-    readonly folderMultiline?: boolean;
-  } = {},
+  flattenOptions: FlattenSidebarModelOptions = {},
 ): SidebarEntry[] {
   const out: SidebarEntry[] = [];
   const projectsByKey = new Map<string, SidebarModel["projects"][number]>(
@@ -496,11 +400,17 @@ export function flattenSidebarModelEntries(
     projectSummaryCache.set(key, summary);
     return summary;
   };
-  const pushSection = (kind: SidebarSectionKind, options: { readonly force?: boolean } = {}) => {
+  /** Pinned and active threads are plain rows: the web draws no `Pinned` / `Active` header for them. */
+  const pushRows = (kind: "pinned" | "active") => {
+    for (const row of model.inbox.sections[kind].rows) {
+      out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
+    }
+  };
+  /** `Working`, `Snoozed` and `Settled` shelves; the first two only exist while they hold threads. */
+  const pushShelf = (kind: "working" | "snoozed" | "settled", options: { readonly force?: boolean } = {}) => {
     const section = model.inbox.sections[kind];
     if (section.count === 0 && options.force !== true) return;
     out.push(sectionEntry(section));
-    if (!section.expanded && (kind === "pinned" || kind === "active")) return;
     for (const row of section.rows) {
       out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
     }
@@ -508,9 +418,9 @@ export function flattenSidebarModelEntries(
       const loading = flattenOptions.olderSettledShelf?.loading === true;
       const failed = flattenOptions.olderSettledShelf?.failed === true;
       const label = loading
-        ? "Loading older threads…"
+        ? "Loading"
         : failed
-          ? "Retry loading older threads"
+          ? "Could not load older threads. Retry"
           : model.inbox.showMoreLabel;
       if (label !== null) {
         out.push({
@@ -526,19 +436,20 @@ export function flattenSidebarModelEntries(
   };
 
   if (model.mode === "inbox") {
-    pushSection("pinned");
-    pushSection("active", { force: true });
-    if (model.inbox.workingShelfEnabled) pushSection("working");
-    pushSection("snoozed");
-    pushSection("settled", { force: true });
+    pushRows("pinned");
+    pushRows("active");
+    if (model.inbox.workingShelfEnabled) pushShelf("working");
+    pushShelf("snoozed");
+    pushShelf("settled", { force: true });
     return out;
   }
 
-  pushSection("pinned");
+  pushRows("pinned");
+  const expandAll = flattenOptions.expandAll === true;
   for (const group of model.projectGroups) {
     const groupThreadIds = threadIdsByProjectKey.get(`${String(group.representative.environmentId)}:${String(group.representative.id)}`) ?? [];
     const project = projectSummaryFromRaw(group.representative, groupThreadIds);
-    const collapsed = flattenOptions.collapsedProjectKeys?.has(group.key) === true;
+    const collapsed = !expandAll && flattenOptions.collapsedProjectKeys?.has(group.key) === true;
     out.push({
       kind: "project",
       value: `project-group:${group.key}`,
@@ -549,17 +460,46 @@ export function flattenSidebarModelEntries(
       collapsed,
       collapseKey: group.key,
     });
-    if (!collapsed) {
-      for (const row of group.rows) {
-        out.push(threadEntryFromRow(row, projectForRow(row), {
-          omitProjectName: true,
-          rowVariant: flattenOptions.folderMultiline === true ? "folder-multiline" : "folder",
-        }));
-      }
+    // A closed folder previews nothing; either way the open thread stays listed.
+    const activeThreadId = flattenOptions.activeThreadId ?? null;
+    const showAll = !collapsed && (expandAll || flattenOptions.showAllFolderKeys?.has(group.key) === true);
+    const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
+    const tail = group.rows.slice(previewCount);
+    const hidden = tail.filter((row) => row.id !== activeThreadId);
+    const listsAll = showAll || hidden.length === 0;
+    const listed = listsAll
+      ? group.rows
+      : [...group.rows.slice(0, previewCount), ...tail.filter((row) => row.id === activeThreadId)];
+    for (const row of listed) {
+      out.push(threadEntryFromRow(row, projectForRow(row), {
+        omitProjectName: true,
+        rowVariant: flattenOptions.folderMultiline === true ? "folder-multiline" : "folder",
+      }));
+    }
+    if (!collapsed && !listsAll) {
+      out.push({
+        kind: "show-more",
+        value: `folder-more:${group.key}`,
+        label: `Show ${hidden.length} more`,
+        depth: 1,
+        count: hidden.length,
+        status: "ready",
+        folderKey: group.key,
+      });
+    } else if (showAll && !expandAll && hidden.length > 0) {
+      out.push({
+        kind: "show-more",
+        value: `folder-more:${group.key}`,
+        label: "Show less",
+        depth: 1,
+        count: hidden.length,
+        status: "ready",
+        folderKey: group.key,
+      });
     }
   }
-  pushSection("snoozed");
-  pushSection("settled", { force: true });
+  pushShelf("snoozed");
+  pushShelf("settled", { force: true });
   return out;
 }
 
@@ -611,10 +551,9 @@ interface SidebarEntriesCache {
   readonly projects: readonly ProjectSummary[];
   readonly threads: readonly ThreadSummary[];
   readonly collapsedProjectVersion: number;
-  readonly showArchived: boolean;
-  readonly sortMode: SidebarSortMode;
-  readonly sortModeExplicit: boolean;
-  readonly sidebarV2Enabled: boolean;
+  readonly activeThreadId: string | null;
+  readonly searching: boolean;
+  readonly emptySignature: string;
   readonly folderMultiline: boolean;
   readonly olderThreads: OlderSettledShelfSnapshot["threads"] | undefined;
   readonly olderLoading: boolean | undefined;
@@ -639,9 +578,8 @@ interface SidebarFilterMemory {
   settledLimit: number;
   modeOverride: "inbox" | "projects" | null;
   localProjectScope: Set<string> | null;
-  showArchived: boolean;
-  sortMode: SidebarSortMode;
-  sortModeExplicit: boolean;
+  /** Folders showing every thread instead of the first `FOLDER_PREVIEW_COUNT`. */
+  showAllFolderKeys: Set<string>;
   modelCache: SidebarModelCache | null;
   entriesCache: SidebarEntriesCache | null;
   filterCache: SidebarFilterCache | null;
@@ -659,9 +597,7 @@ const SidebarState = definePrimitive({
     settledLimit: T3State.ThreadListState.THREAD_LIST_SETTLED_INITIAL_COUNT,
     modeOverride: null,
     localProjectScope: null,
-    showArchived: false,
-    sortMode: "recent",
-    sortModeExplicit: false,
+    showAllFolderKeys: new Set<string>(),
     modelCache: null,
     entriesCache: null,
     filterCache: null,
@@ -674,9 +610,52 @@ function entrySearchText(entry: SidebarEntry): string {
   if (entry.kind === "project") {
     return `${entry.project.title} ${entry.project.workspaceRoot ?? ""}`;
   }
-  if (entry.kind === "section") return entry.label;
-  if (entry.kind === "show-more") return entry.label;
-  return `${entry.project.title} ${entry.projectPill ?? ""} ${entry.thread.title} ${entry.thread.branch ?? ""} ${entry.snoozeWakeHint ?? ""} ${resolveSidebarThreadStatus(entry.thread)}`;
+  if (entry.kind === "section" || entry.kind === "show-more" || entry.kind === "empty") return entry.label;
+  return `${entry.project.title} ${entry.projectPill ?? ""} ${entry.thread.title} ${entry.thread.branch ?? ""} ${entry.snoozeWakeHint ?? ""}`;
+}
+
+export interface SidebarEmptyState {
+  /** No project exists at all. */
+  readonly noProjects: boolean;
+  /** Titles of the projects the scope narrows to. */
+  readonly scopedTitles: readonly string[];
+  /** Settled threads exist even though no active ones do. */
+  readonly hasSettled: boolean;
+  readonly canAddProject: boolean;
+}
+
+/** The web's empty states: the message row and, when it offers one, its button row. */
+export function sidebarEmptyEntries(empty: SidebarEmptyState): SidebarEntry[] {
+  const message = (label: string): SidebarEntry => ({ kind: "empty", value: "empty:message", label, depth: 0 });
+  const button = (label: string, action: SidebarEmptyAction): SidebarEntry => ({
+    kind: "empty",
+    value: "empty:action",
+    label,
+    depth: 0,
+    action,
+  });
+  if (empty.noProjects) {
+    return [message("No projects yet"), ...(empty.canAddProject ? [button("Add project", "add-project")] : [])];
+  }
+  if (empty.scopedTitles.length > 0) {
+    const several = empty.scopedTitles.length > 1;
+    const title = empty.scopedTitles[0] ?? "";
+    const label = empty.hasSettled
+      ? several
+        ? "No active threads in these projects"
+        : `No active threads in ${title}`
+      : several
+        ? "No threads in these projects yet"
+        : `No threads in ${title} yet`;
+    return [message(label), button("Show all projects", "show-all-projects")];
+  }
+  return [message("No threads yet")];
+}
+
+function withNoResults(entries: SidebarEntry[], searching: boolean): SidebarEntry[] {
+  return searching && entries.length === 0
+    ? [{ kind: "empty", value: "empty:no-results", label: "No threads found", depth: 0 }]
+    : entries;
 }
 
 export function filterSidebarEntries(
@@ -720,7 +699,7 @@ export function filterSidebarEntries(
       children.length = 0;
       return;
     }
-    if (entry.kind === "show-more") return;
+    if (entry.kind === "show-more" || entry.kind === "empty") return;
     if (parentIndex < 0) {
       if (matched.has(index)) includeChild.add(index);
       return;
@@ -741,31 +720,39 @@ export function filterSidebarEntries(
   return out;
 }
 
+const escapeClearsSearch = new WeakSet<object>();
+
+/**
+ * `Esc` in the thread search clears it (the web's `clearThreadSearch`); with nothing typed it falls through,
+ * as before. `Input` has no key hook, so the field's own `edit` is wrapped once.
+ */
+function clearSearchOnEscape(api: { edit(key: Key): boolean; clear(): boolean }): void {
+  if (escapeClearsSearch.has(api)) return;
+  escapeClearsSearch.add(api);
+  const edit = api.edit;
+  api.edit = (key) => (key.name === "escape" && key.alone && api.clear()) || edit(key);
+}
+
 interface FooterNavItem {
   readonly id: "settings" | "back" | WorkspaceViewKind;
   readonly view?: WorkspaceViewKind;
   readonly label: string;
   readonly buttonText: string;
   readonly active: boolean;
+  /** The button's hit area spans the whole footer row. */
+  readonly fullWidth?: boolean;
 }
 
 function footerNavItems(
   activeView: WorkspaceViewKind,
   canSwitchViews: boolean,
-  compact = false,
 ): readonly FooterNavItem[] {
   const icons = uiIcons();
   const usageIcon = icons.style === "nerd" ? "\uEA7A" : "▤";
   const backIcon = icons.style === "nerd" ? "\uF060" : "←";
+  // A utility view replaces the footer icons with one full-width Back button.
   if (canSwitchViews && activeView !== "threads") {
-    const items: FooterNavItem[] = [
-      { id: "back", view: "threads", label: "Back", buttonText: compact ? `[${backIcon}]` : `[${backIcon} Back]`, active: false },
-      { id: "pull-requests", view: "pull-requests", label: "PRs", buttonText: `[${icons.pullRequest}]`, active: activeView === "pull-requests" },
-      { id: "issues", view: "issues", label: "Issues", buttonText: `[${icons.issue}]`, active: activeView === "issues" },
-      { id: "usage", view: "usage", label: "Usage", buttonText: `[${usageIcon}]`, active: activeView === "usage" },
-      { id: "workflows", view: "workflows", label: "Workflows", buttonText: `[${icons.thread}]`, active: activeView === "workflows" },
-    ];
-    return items;
+    return [{ id: "back", view: "threads", label: "Back", buttonText: `[${backIcon} Back]`, active: false, fullWidth: true }];
   }
   const items: FooterNavItem[] = [
     { id: "settings", label: "Settings", buttonText: `[${icons.settings}]`, active: false },
@@ -775,7 +762,6 @@ function footerNavItems(
       { id: "pull-requests", view: "pull-requests", label: "PRs", buttonText: `[${icons.pullRequest}]`, active: false },
       { id: "issues", view: "issues", label: "Issues", buttonText: `[${icons.issue}]`, active: false },
       { id: "usage", view: "usage", label: "Usage", buttonText: `[${usageIcon}]`, active: false },
-      { id: "workflows", view: "workflows", label: "Workflows", buttonText: `[${icons.thread}]`, active: false },
     );
   }
   return items;
@@ -784,7 +770,6 @@ function footerNavItems(
 interface SidebarFooterNavProps extends RootProps {
   readonly activeView: WorkspaceViewKind;
   readonly canSwitchViews: boolean;
-  readonly columns: number;
   readonly styles: T3Styles;
   onSelectView(view: WorkspaceViewKind): void;
   onOpenSettings(): void;
@@ -800,7 +785,7 @@ const SidebarFooterNav = definePrimitive({
     highlightedIndex: 0,
   }),
   api: (context, state) => ({
-    items: () => footerNavItems(context.props().activeView, context.props().canSwitchViews, context.props().columns < 24),
+    items: () => footerNavItems(context.props().activeView, context.props().canSwitchViews),
     active: () => context.props().activeView,
     highlightedIndex: () => state.highlightedIndex,
     setHighlightedIndex: (index: number) => {
@@ -829,6 +814,7 @@ const SidebarFooterNav = definePrimitive({
           list.api.activate(item);
           return true;
         }
+        if (items.length === 1) return false;
         let next = -1;
         if (key.name === "left") next = current <= 0 ? items.length - 1 : current - 1;
         else if (key.name === "right") next = current >= items.length - 1 ? 0 : current + 1;
@@ -854,7 +840,7 @@ const SidebarFooterNav = definePrimitive({
         const gap = 1;
         for (const [index, item] of list.api.items().entries()) {
           const prefixGap = index > 0 ? gap : 0;
-          const buttonWidth = widthOf(item.buttonText);
+          const buttonWidth = item.fullWidth === true ? right - column : widthOf(item.buttonText);
           const buttonX = column + prefixGap;
           if (buttonX + buttonWidth > right) break;
           if (mouse.x >= buttonX && mouse.x < buttonX + buttonWidth) {
@@ -878,6 +864,9 @@ const SidebarFooterNav = definePrimitive({
           const buttonWidth = widthOf(item.buttonText);
           const buttonX = column + prefixGap;
           if (buttonX + buttonWidth > right) break;
+          if (item.fullWidth === true && list.focused) {
+            paint(list.frame, { x: buttonX, y, columns: right - buttonX, rows: 1 }, list.props.styles.surfaces.pill.base);
+          }
           const style = item.active
             ? list.props.styles.sidebarSelected
             : list.focused && highlighted === index
@@ -893,7 +882,7 @@ const SidebarFooterNav = definePrimitive({
 
 function sidebarCardContext(
   entry: Extract<SidebarEntry, { kind: "thread" }>,
-  props: Pick<SidebarListProps, "environments">,
+  props: Pick<SidebarListProps, "environments"> & Partial<Pick<SidebarListProps, "quickActions">>,
 ): SidebarThreadCardContext {
   const environments = props.environments ?? [];
   const environment = environments.find((candidate) => candidate.environmentId === entry.thread.environmentId);
@@ -911,7 +900,8 @@ function sidebarCardContext(
     omitProjectName: entry.omitProjectName === true,
     project: entry.project,
     legacyStatusPresentation: entry.legacyStatusPresentation === true,
-    ...(entry.snoozeWakeHint === undefined ? {} : { timeLabel: `◷ ${entry.snoozeWakeHint}` }),
+    ...(entry.snoozeWakeHint === undefined ? {} : { timeLabel: `${uiIcons().snooze} ${entry.snoozeWakeHint}` }),
+    ...(props.quickActions === undefined ? {} : { quickActions: props.quickActions }),
   };
 }
 
@@ -1111,7 +1101,6 @@ function scrollVariableWheel(
 interface SidebarListProps extends RootProps {
   entries: readonly SidebarEntry[];
   query: string;
-  sortMode: SidebarSortMode;
   activeProjectId: string | null;
   activeThreadId: string | null;
   filterFocusId: string;
@@ -1122,22 +1111,25 @@ interface SidebarListProps extends RootProps {
   viewport: Rect;
   collapseOnProjectClick: boolean;
   disableHover?: boolean;
-  /** No projects are loaded at all (not merely filtered out): the list offers `[+ Add project]`. */
-  emptyProjects: boolean;
-  onAddProject?(): void;
+  /** Hover buttons on thread rows the host can run (`[◷]` snooze, `[✓]` settle, `[↶]` un-settle, `[◷✕]` wake). */
+  quickActions: SidebarQuickActionAvailability;
   onSelectProject(projectId: string): void;
   onSelectThread(threadId: string, projectId: string): void;
   onCreateThread(projectId: string): void;
   onToggleProject(projectId: string): void;
   onToggleSection(section: SidebarSectionKind): void;
   onShowMoreSettled(): void;
+  onToggleFolderShowAll(folderKey: string): void;
+  onEmptyAction(action: SidebarEmptyAction): void;
   onToggleSidebarMode(): void;
-  onToggleArchived(): void;
-  onCycleSortMode(): void;
   onPinThread(thread: ThreadSummary): void;
   onSettleThread(thread: ThreadSummary): void;
   onArchiveThread(thread: ThreadSummary): void;
+  onSnoozeThread(thread: ThreadSummary): void;
+  onWakeThread(thread: ThreadSummary): void;
+  onDismissWoke(thread: ThreadSummary): void;
   onOpenThreadMenu(threadId: string, anchor: Rect, frame: Frame): void;
+  onOpenProjectMenu(projectId: string, anchor: Rect, frame: Frame): void;
 }
 
 interface ReorderTransition {
@@ -1163,7 +1155,8 @@ interface SidebarListState {
   frameMetrics: SidebarHeightMetrics | null;
   previousThreadY: Map<string, number>;
   lastThreadOrderKey: string;
-  lastSortMode: SidebarSortMode | null;
+  /** Where each thread's status label was last drawn: `Woke` is a button. */
+  readonly statusRects: Map<string, Rect>;
   readonly reorderTransitions: Map<string, ReorderTransition>;
   readonly activeVisualRows: Map<string, { readonly y: number; readonly pulse: boolean }>;
   animTimer: ReturnType<typeof setTimeout> | null;
@@ -1194,7 +1187,7 @@ const SidebarList = definePrimitive({
     frameMetrics: null,
     previousThreadY: new Map<string, number>(),
     lastThreadOrderKey: "",
-    lastSortMode: null,
+    statusRects: new Map<string, Rect>(),
     reorderTransitions: new Map<string, ReorderTransition>(),
     activeVisualRows: new Map<string, { readonly y: number; readonly pulse: boolean }>(),
     animTimer: null,
@@ -1226,6 +1219,10 @@ const SidebarList = definePrimitive({
       if (!entry) return;
       if (entry.kind === "section") {
         props.onToggleSection(entry.section);
+      } else if (entry.kind === "empty") {
+        if (entry.action !== undefined) props.onEmptyAction(entry.action);
+      } else if (entry.kind === "show-more" && entry.folderKey !== undefined) {
+        props.onToggleFolderShowAll(entry.folderKey);
       } else if (entry.kind === "show-more") {
         const all = entries();
         const showMoreIndex = all.findIndex((candidate) => candidate.value === value);
@@ -1345,14 +1342,6 @@ const SidebarList = definePrimitive({
           props.onToggleSidebarMode();
           return true;
         }
-        if (plainChar && key.text === "a") {
-          props.onToggleArchived();
-          return true;
-        }
-        if (plainChar && key.text === "s") {
-          props.onCycleSortMode();
-          return true;
-        }
         if (plainChar && currentEntry?.kind === "thread") {
           if (runDirectThreadAction(key, currentEntry)) return true;
           if (key.text === "m" || key.text === ".") {
@@ -1442,22 +1431,47 @@ const SidebarList = definePrimitive({
           item.frame.pointer.y < logical.y + logical.rows &&
           item.frame.pointer.y >= item.props.viewport.y &&
           item.frame.pointer.y < item.props.viewport.y + item.props.viewport.rows;
-        if (
-          entry.kind === "thread" &&
-          mouse.button === "left" &&
-          mouse.y === logical.y &&
-          topVisible &&
-          (active || selected || hovered) &&
-          mouse.x >= logical.x + logical.columns - 3 &&
-          mouse.x < logical.x + logical.columns
-        ) {
-          item.state.highlighted = item.value;
-          item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
-          return true;
+        if (entry.kind === "thread" && mouse.button === "left" && mouse.y === logical.y && topVisible) {
+          if (hovered || selected) {
+            const quick = sidebarThreadQuickActionRects(logical, entry.thread, item.props.quickActions).find(
+              (candidate) => mouse.x >= candidate.rect.x && mouse.x < candidate.rect.x + candidate.rect.columns,
+            );
+            if (quick !== undefined) {
+              item.state.highlighted = item.value;
+              if (quick.id === "snooze") item.props.onSnoozeThread(entry.thread);
+              else if (quick.id === "wake") item.props.onWakeThread(entry.thread);
+              else item.props.onSettleThread(entry.thread);
+              return true;
+            }
+          }
+          const status = entry.thread.woke === true ? item.state.statusRects.get(entry.thread.id) : undefined;
+          if (
+            status !== undefined &&
+            mouse.y === status.y &&
+            mouse.x >= status.x &&
+            mouse.x < status.x + status.columns
+          ) {
+            item.props.onDismissWoke(entry.thread);
+            return true;
+          }
+          if (
+            (active || selected || hovered) &&
+            mouse.x >= logical.x + logical.columns - 3 &&
+            mouse.x < logical.x + logical.columns
+          ) {
+            item.state.highlighted = item.value;
+            item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
+            return true;
+          }
         }
         if (mouse.button === "right" && entry.kind === "thread") {
           item.state.highlighted = item.value;
           item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
+          return true;
+        }
+        if (mouse.button === "right" && entry.kind === "project") {
+          item.state.highlighted = item.value;
+          item.props.onOpenProjectMenu(entry.project.id, logical, item.frame);
           return true;
         }
         return false;
@@ -1545,12 +1559,14 @@ const SidebarList = definePrimitive({
             tailX -= 1;
           }
           if (createWidth > 0) {
+            // The slot stays reserved so the title never reflows; the button itself shows on hover/selection.
+            const showCreate = active || hovered || pulsed || (highlighted && item.focusWithin);
             if (boringFolder) {
               tailX -= 3;
-              text(item.frame, tailX, y, "[+]", surfaceAccent, clip);
+              if (showCreate) text(item.frame, tailX, y, "[+]", surfaceAccent, clip);
               tailX -= 2;
             } else {
-              text(item.frame, x + columns - 3, y, "[+]", surfaceAccent, clip);
+              if (showCreate) text(item.frame, x + columns - 3, y, "[+]", surfaceAccent, clip);
               tailX -= 4;
             }
           }
@@ -1584,16 +1600,13 @@ const SidebarList = definePrimitive({
           paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
           const style = surface?.bold ?? styles.sidebarProject;
           const chevron = entry.expanded ? icons.folderOpen : icons.folder;
-          drawMatches(
-            item.frame,
-            x + 1,
-            y,
-            truncate(`${chevron} ${entry.label} (${entry.count})`, Math.max(0, columns - 2)),
-            item.props.query,
-            style,
-            clip,
-            surfaceMatch,
-          );
+          const shown = truncate(`${chevron} ${entry.label}`, Math.max(0, columns - 2));
+          drawMatches(item.frame, x + 1, y, shown, item.props.query, style, clip, surfaceMatch);
+          // The count trails the label as muted text, as the web's `CollapsibleSectionHeader` accessory.
+          const countX = x + 1 + widthOf(shown) + 2;
+          if (countX < x + columns - 1) {
+            text(item.frame, countX, y, truncate(String(entry.count), x + columns - 1 - countX), surfaceMuted, clip);
+          }
           return;
         }
         if (entry.kind === "show-more") {
@@ -1605,14 +1618,25 @@ const SidebarList = definePrimitive({
                 ? styles.muted
                 : styles.accent
           );
+          // A chevron, not a plus: revealing more is not "add".
+          const chevron = entry.label === "Show less" ? "▴" : "▾";
           text(
             item.frame,
             x + 2,
             y,
-            truncate(entry.label, Math.max(0, columns - 3)),
+            truncate(`${chevron} ${entry.label}`, Math.max(0, columns - 3)),
             style,
             clip,
           );
+          return;
+        }
+        if (entry.kind === "empty") {
+          paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
+          if (entry.action !== undefined) {
+            text(item.frame, x + 2, y, truncate(`[${entry.label}]`, Math.max(0, columns - 3)), surface?.accent ?? styles.accent, clip);
+          } else {
+            text(item.frame, x + 2, y, truncate(entry.label, Math.max(0, columns - 3)), surface?.muted ?? styles.muted, clip);
+          }
           return;
         }
 
@@ -1628,6 +1652,7 @@ const SidebarList = definePrimitive({
           ...(item.props.disableHover === true ? { disableHover: true } : {}),
           clip,
           variant: entry.rowVariant,
+          onStatusRect: (statusRect) => item.state.statusRects.set(entry.thread.id, statusRect),
         });
       },
     });
@@ -1650,35 +1675,7 @@ const SidebarList = definePrimitive({
       },
       draw: (content) => {
         const entries = content.api.entries();
-        if (entries.length === 0) {
-          text(content.frame, content.rect.x + 1, content.rect.y, "(no projects loaded)", content.props.styles.muted, content.rect);
-          const { onAddProject } = content.props;
-          if (content.props.emptyProjects && onAddProject !== undefined && content.rect.rows >= 2) {
-            const label = "[+ Add project]";
-            const addRect: Rect = {
-              x: content.rect.x + 1,
-              y: content.rect.y + 1,
-              columns: Math.min(widthOf(label), Math.max(0, content.rect.columns - 2)),
-              rows: 1,
-            };
-            text(content.frame, addRect.x, addRect.y, truncate(label, addRect.columns), content.props.styles.accent, content.rect);
-            SidebarMouseArea.Root(
-              content.frame,
-              {
-                id: "t3-sidebar-add-project",
-                label: "Add project",
-                onMouse: (key) => {
-                  const mouse = key.mouse;
-                  if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
-                  onAddProject();
-                  return true;
-                },
-              },
-              (area) => SidebarMouseArea.Area(area, addRect, null, { value: "add-project", label: "Add project" }),
-            );
-          }
-          return;
-        }
+        if (entries.length === 0) return;
         const current = content.api.current();
         const index = Math.max(0, entries.findIndex((entry) => entry.value === current));
         const metrics = sidebarMetricsFor(
@@ -1727,14 +1724,10 @@ const SidebarList = definePrimitive({
         const sameThreadSet =
           content.state.previousThreadY.size === currentThreadY.size &&
           [...currentThreadY.keys()].every((threadId) => content.state.previousThreadY.has(threadId));
-        const sortModeChanged =
-          content.state.lastSortMode !== null &&
-          content.state.lastSortMode !== content.props.sortMode;
         if (
           content.state.previousThreadY.size > 0 &&
           orderChanged &&
           sameThreadSet &&
-          !sortModeChanged &&
           !content.state.userScrolled &&
           process.env.REDUCE_MOTION !== "1"
         ) {
@@ -1757,7 +1750,6 @@ const SidebarList = definePrimitive({
         }
         content.state.previousThreadY = currentThreadY;
         content.state.lastThreadOrderKey = currentThreadOrderKey;
-        content.state.lastSortMode = content.props.sortMode;
         content.state.userScrolled = false;
 
         content.state.activeVisualRows.clear();
@@ -1847,6 +1839,8 @@ interface ProjectScopePopoverProps extends RootProps {
   onSetMode(mode: "inbox" | "projects"): void;
   /** Upstream's pinned `Add project` row: always first, never filtered out by the search. */
   onAddProject?(): void;
+  /** Right-click on a project row: the project context menu, anchored at the row. */
+  onProjectMenu?(project: ProjectScopeItem, anchor: Rect, frame: Frame): void;
 }
 
 interface ProjectScopePopoverState {
@@ -2157,7 +2151,7 @@ const ProjectScopePopover = definePrimitive({
               const addRect: Rect = { x: body.x, y: body.y + 2, columns: body.columns, rows: 1 };
               const addSurface = popover.state.addHighlighted ? styles.surfaces.popoverSelected : styles.surfaces.popover;
               if (popover.state.addHighlighted) paint(popover.frame, addRect, addSurface.base);
-              text(popover.frame, body.x + 1, addRect.y, truncate("[+ Add project]", Math.max(1, body.columns - 2)), addSurface.accent, addRect);
+              text(popover.frame, body.x + 1, addRect.y, truncate("Add project", Math.max(1, body.columns - 2)), addSurface.accent, addRect);
               SidebarMouseArea.Root(
                 popover.frame,
                 {
@@ -2262,9 +2256,15 @@ const ProjectScopePopover = definePrimitive({
                 {
                   id: `t3-sidebar-project-scope-item-${projectIndex}`,
                   label: project.title,
-                  onMouse: (key) => {
+                  onMouse: (key, _areaRect, areaFrame) => {
                     const mouse = key.mouse;
-                    if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                    if (!mouse || mouse.action !== "press") return false;
+                    if (mouse.button === "right" && props.onProjectMenu !== undefined) {
+                      popover.api.close(areaFrame);
+                      props.onProjectMenu(project, rowRect, areaFrame);
+                      return true;
+                    }
+                    if (mouse.button !== "left") return false;
                     if (mouse.x < body.x + 4) {
                       props.onToggleScope(project.key);
                       popover.frame.redraw();
@@ -2276,6 +2276,17 @@ const ProjectScopePopover = definePrimitive({
                   },
                 },
                 (area) => SidebarMouseArea.Area(area, rowRect, null, { value: project.key, label: project.title }),
+              );
+            }
+
+            if (query.length > 0 && filteredProjects.length === 0 && visibleRows > 1) {
+              text(
+                popover.frame,
+                body.x + 1,
+                listStartY + 1,
+                truncate("No matching projects.", Math.max(1, body.columns - 2)),
+                styles.surfaces.popover.muted,
+                body,
               );
             }
 
@@ -2327,12 +2338,6 @@ const ProjectScopePopover = definePrimitive({
     return { Root, Content };
   },
 });
-
-function nextSidebarSortMode(mode: SidebarSortMode): SidebarSortMode {
-  if (mode === "recent") return "status";
-  if (mode === "status") return "title";
-  return "recent";
-}
 
 function scopedSidebarState(
   state: TuiAppState,
@@ -2468,6 +2473,44 @@ export function renderSidebar(
       }
       frame.focused = "t3-sidebar-list/content";
     };
+    const clearScope = () => {
+      if (actions.clearProjectScope) {
+        actions.clearProjectScope();
+      } else {
+        sidebarMemory.localProjectScope = null;
+        frame.redraw();
+      }
+    };
+    const setSingleScope = (projectKey: string) => {
+      if (actions.toggleProjectScope) {
+        if (actions.clearProjectScope) {
+          actions.clearProjectScope();
+          actions.toggleProjectScope(projectKey);
+        } else {
+          for (const existing of effectiveScope ?? []) {
+            if (existing !== projectKey) actions.toggleProjectScope(existing);
+          }
+          if (!effectiveScope?.has(projectKey)) {
+            actions.toggleProjectScope(projectKey);
+          }
+        }
+      } else {
+        sidebarMemory.localProjectScope = new Set([projectKey]);
+        frame.redraw();
+      }
+    };
+    // Project summaries for the project context menu and the thread menu's `Filter by` / `Copy path`.
+    const menuProjects: ProjectSummary[] = [
+      ...state.projects,
+      ...(state.rawProjects ?? [])
+        .filter((raw) => !state.projects.some((project) => project.id === String(raw.id)))
+        .map((raw) => projectSummaryFromRaw(raw, [])),
+    ];
+    const autoSettleDisabledIds = new Set(
+      (state.rawThreadShells ?? [])
+        .filter((thread) => thread.autoSettleDisabledAt != null)
+        .map((thread) => String(thread.id)),
+    );
     ProjectScopePopover.Root(
       frame,
       {
@@ -2477,32 +2520,9 @@ export function renderSidebar(
         activeScope: effectiveScope,
         mode,
         styles,
-        onClearScope: () => {
-          if (actions.clearProjectScope) {
-            actions.clearProjectScope();
-          } else {
-            sidebarMemory.localProjectScope = null;
-            frame.redraw();
-          }
-        },
-        onSetSingleScope: (projectKey) => {
-          if (actions.toggleProjectScope) {
-            if (actions.clearProjectScope) {
-              actions.clearProjectScope();
-              actions.toggleProjectScope(projectKey);
-            } else {
-              for (const existing of effectiveScope ?? []) {
-                if (existing !== projectKey) actions.toggleProjectScope(existing);
-              }
-              if (!effectiveScope?.has(projectKey)) {
-                actions.toggleProjectScope(projectKey);
-              }
-            }
-          } else {
-            sidebarMemory.localProjectScope = new Set([projectKey]);
-            frame.redraw();
-          }
-        },
+        onClearScope: clearScope,
+        onSetSingleScope: setSingleScope,
+        onProjectMenu: (project, anchor, menuFrame) => menuApi?.openProject(project.id, anchor, menuFrame),
         onToggleScope: (projectKey) => {
           if (actions.toggleProjectScope) {
             actions.toggleProjectScope(projectKey);
@@ -2535,6 +2555,7 @@ export function renderSidebar(
         onSubmit: activateFirstEntry,
       },
       (input) => {
+        clearSearchOnEscape(input.api);
         const query = input.state.value.get();
         const icons = uiIcons();
         const topRowY = inner.y;
@@ -2689,13 +2710,6 @@ export function renderSidebar(
         }
 
         text(frame, inner.x, separatorY, "─".repeat(inner.columns), styles.paneBorder, inner);
-        if (sidebarMemory.showArchived || sidebarMemory.sortMode !== "recent") {
-          const indicator = `${sidebarMemory.showArchived ? "all" : ""}${sidebarMemory.showArchived && sidebarMemory.sortMode !== "recent" ? " · " : ""}${sidebarMemory.sortMode !== "recent" ? sidebarMemory.sortMode : ""}`;
-          const shown = truncate(indicator, Math.max(0, inner.columns - 2));
-          if (shown) {
-            text(frame, inner.x + inner.columns - widthOf(shown) - 1, separatorY, shown, styles.muted, inner);
-          }
-        }
         const sectionExpanded = (kind: SidebarSectionKind) => !sidebarMemory.collapsedSectionKinds.has(kind);
         const scopedState = scopedSidebarState(state, effectiveScope);
         if (olderSettledShelf !== undefined) {
@@ -2747,8 +2761,6 @@ export function renderSidebar(
                 ? {}
                 : { inboxMode: sidebarMemory.modeOverride === "inbox" }),
               settledLimit: sidebarMemory.settledLimit,
-              pinnedShelfExpanded: sectionExpanded("pinned"),
-              activeShelfExpanded: sectionExpanded("active"),
               workingShelfExpanded: sectionExpanded("working"),
               snoozedShelfExpanded: sectionExpanded("snoozed"),
               settledShelfExpanded: sectionExpanded("settled"),
@@ -2784,6 +2796,23 @@ export function renderSidebar(
         const useLegacyProjectTree =
           sidebarModel.mode === "projects" && sidebarModel.usesLegacyProjectRows;
         const folderMultiline = state.clientSettings?.boringSidebarMultilineRows === true;
+        // A search sees every thread: no collapsed folders and no `Show N more` previews.
+        const searching = query.length > 0;
+        const settledTotal = sidebarModel.inbox.settledCount;
+        const unsettledTotal =
+          sidebarModel.inbox.pinnedThreads.length +
+          sidebarModel.inbox.activeThreads.length +
+          sidebarModel.inbox.workingThreads.length +
+          sidebarModel.inbox.snoozedThreads.length;
+        const scopedTitles = scopeCount === 0
+          ? []
+          : projectScopeItems.filter((item) => effectiveScope?.has(item.key) === true).map((item) => item.title);
+        const hasFolders = sidebarModel.mode === "projects" &&
+          (useLegacyProjectTree ? projectionState.projects.length > 0 : sidebarModel.projectGroups.length > 0);
+        const showEmpty = !searching && !hasFolders && unsettledTotal === 0 && (settledTotal === 0 || scopedTitles.length > 0);
+        const emptySignature = showEmpty
+          ? `${projectScopeItems.length}|${scopedTitles.join("\u0000")}|${settledTotal > 0}|${actions.openAddProjectModal !== undefined}`
+          : "";
         const cachedEntries = sidebarMemory.entriesCache;
         const entriesCacheHit =
           cachedEntries !== null &&
@@ -2792,10 +2821,9 @@ export function renderSidebar(
           cachedEntries.projects === projectionState.projects &&
           cachedEntries.threads === projectionState.threads &&
           cachedEntries.collapsedProjectVersion === sidebarMemory.collapsedProjectVersion &&
-          cachedEntries.showArchived === sidebarMemory.showArchived &&
-          cachedEntries.sortMode === sidebarMemory.sortMode &&
-          cachedEntries.sortModeExplicit === sidebarMemory.sortModeExplicit &&
-          cachedEntries.sidebarV2Enabled === sidebarV2Enabled &&
+          cachedEntries.activeThreadId === state.activeThreadId &&
+          cachedEntries.searching === searching &&
+          cachedEntries.emptySignature === emptySignature &&
           cachedEntries.folderMultiline === folderMultiline &&
           cachedEntries.olderThreads === olderSettledShelf?.threads &&
           cachedEntries.olderLoading === olderSettledShelf?.loading &&
@@ -2803,17 +2831,28 @@ export function renderSidebar(
           cachedEntries.olderListedCount === olderSettledShelf?.listedCount;
         const allEntries = entriesCacheHit
           ? cachedEntries.entries
-          : useLegacyProjectTree
-            ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
-                collapsedProjectIds: sidebarMemory.collapsedProjectIds,
-                showArchived: sidebarMemory.showArchived,
-                ...(sidebarV2Enabled || sidebarMemory.sortModeExplicit ? { sortMode: sidebarMemory.sortMode } : {}),
-              })
-            : flattenSidebarModelEntries(sidebarModel, {
-                collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
-                folderMultiline,
-                ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
-              });
+          : [
+              ...(showEmpty
+                ? sidebarEmptyEntries({
+                    noProjects: projectScopeItems.length === 0,
+                    scopedTitles,
+                    hasSettled: settledTotal > 0,
+                    canAddProject: actions.openAddProjectModal !== undefined,
+                  })
+                : []),
+              ...(useLegacyProjectTree
+                ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
+                    collapsedProjectIds: searching ? new Set<string>() : sidebarMemory.collapsedProjectIds,
+                  })
+                : flattenSidebarModelEntries(sidebarModel, {
+                    collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
+                    showAllFolderKeys: sidebarMemory.showAllFolderKeys,
+                    activeThreadId: state.activeThreadId,
+                    expandAll: searching,
+                    folderMultiline,
+                    ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
+                  })),
+            ];
         if (!entriesCacheHit) {
           sidebarMemory.entriesCache = {
             model: sidebarModel,
@@ -2821,10 +2860,9 @@ export function renderSidebar(
             projects: projectionState.projects,
             threads: projectionState.threads,
             collapsedProjectVersion: sidebarMemory.collapsedProjectVersion,
-            showArchived: sidebarMemory.showArchived,
-            sortMode: sidebarMemory.sortMode,
-            sortModeExplicit: sidebarMemory.sortModeExplicit,
-            sidebarV2Enabled,
+            activeThreadId: state.activeThreadId,
+            searching,
+            emptySignature,
             folderMultiline,
             olderThreads: olderSettledShelf?.threads,
             olderLoading: olderSettledShelf?.loading,
@@ -2840,7 +2878,7 @@ export function renderSidebar(
           cachedFilter.query === query;
         const entries = filterCacheHit
           ? cachedFilter.entries
-          : filterSidebarEntries(allEntries, query, sidebarMemory);
+          : withNoResults(filterSidebarEntries(allEntries, query, sidebarMemory), searching);
         if (!filterCacheHit) {
           sidebarMemory.filterCache = {
             allEntries,
@@ -2852,7 +2890,7 @@ export function renderSidebar(
         const projectThreadsByKey = new Map<string, ThreadSummary[]>();
         if (useLegacyProjectTree) {
           for (const thread of projectionState.threads) {
-            if (!sidebarMemory.showArchived && thread.archived === true) continue;
+            if (thread.archived === true) continue;
             const key = `project:${thread.projectId}`;
             const list = projectThreadsByKey.get(key);
             if (list === undefined) projectThreadsByKey.set(key, [thread]);
@@ -2876,7 +2914,6 @@ export function renderSidebar(
             label: "Projects and threads",
             entries,
             query,
-            sortMode: sidebarMemory.sortMode,
             activeProjectId: state.activeProjectId,
             activeThreadId: state.activeThreadId,
             filterFocusId: `${input.core.id}/field`,
@@ -2892,10 +2929,11 @@ export function renderSidebar(
             },
             collapseOnProjectClick: sidebarV2Enabled,
             disableHover: state.modal.kind !== "none",
-            emptyProjects: state.projects.length === 0,
-            ...(actions.openAddProjectModal === undefined
-              ? {}
-              : { onAddProject: () => actions.openAddProjectModal?.() }),
+            quickActions: {
+              snooze: actions.snoozeThread !== undefined,
+              settle: actions.settleThread !== undefined,
+              wake: actions.unsnoozeThread !== undefined,
+            },
             onSelectProject: (projectId) => actions.selectProject(projectId),
             onSelectThread: (threadId) => actions.selectThread(threadId),
             onCreateThread: (projectId) => actions.createThread(projectId),
@@ -2929,21 +2967,21 @@ export function renderSidebar(
               olderSettledShelf?.setVisibleCount(sidebarMemory.settledLimit);
               frame.redraw();
             },
+            onToggleFolderShowAll: (folderKey) => {
+              if (!sidebarMemory.showAllFolderKeys.delete(folderKey)) sidebarMemory.showAllFolderKeys.add(folderKey);
+              sidebarMemory.collapsedProjectVersion += 1;
+              frame.redraw();
+            },
+            onEmptyAction: (action) => {
+              if (action === "add-project") actions.openAddProjectModal?.();
+              else clearScope();
+            },
             onToggleSidebarMode: () => {
               const nextMode = sidebarModel.mode === "inbox" ? "projects" : "inbox";
               sidebarMemory.modeOverride = nextMode;
               if (actions.updateClientSettings) {
                 actions.updateClientSettings({ boringSidebarEnabled: nextMode === "projects" });
               }
-              frame.redraw();
-            },
-            onToggleArchived: () => {
-              sidebarMemory.showArchived = !sidebarMemory.showArchived;
-              frame.redraw();
-            },
-            onCycleSortMode: () => {
-              sidebarMemory.sortMode = nextSidebarSortMode(sidebarMemory.sortMode);
-              sidebarMemory.sortModeExplicit = true;
               frame.redraw();
             },
             onPinThread: (thread) => {
@@ -2961,8 +2999,17 @@ export function renderSidebar(
                 actions.archiveThread?.(thread.id, thread.archived !== true);
               }
             },
+            onSnoozeThread: (thread) => {
+              if (actions.openSnoozeMenu) actions.openSnoozeMenu(thread.id);
+              else actions.snoozeThread?.(thread.id, T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL);
+            },
+            onWakeThread: (thread) => actions.unsnoozeThread?.(thread.id),
+            onDismissWoke: (thread) => actions.dismissWoke?.(thread.id),
             onOpenThreadMenu: (threadId, anchor, menuFrame) => {
               menuApi?.open(threadId, anchor, menuFrame);
+            },
+            onOpenProjectMenu: (projectId, anchor, menuFrame) => {
+              menuApi?.openProject(projectId, anchor, menuFrame);
             },
           },
           (list) => {
@@ -2995,7 +3042,6 @@ export function renderSidebar(
               label: "Sidebar navigation",
               activeView: state.activeView ?? "threads",
               canSwitchViews: Boolean(setActiveView),
-              columns: inner.columns,
               styles,
               onSelectView: (view) => setActiveView?.(view),
               onOpenSettings: () => {
@@ -3020,23 +3066,48 @@ export function renderSidebar(
             id: "t3-sidebar-thread-menu",
             label: "Thread actions",
             threads: [...new Map(entries.flatMap((entry) => entry.kind === "thread" ? [[entry.thread.id, entry.thread] as const] : [])).values()],
+            projects: menuProjects,
             actions,
             clientSettings: state.clientSettings,
+            threadOptions: (thread) => {
+              const project = menuProjects.find(
+                (candidate) => candidate.id === thread.projectId && candidate.environmentId === thread.environmentId,
+              );
+              const scopeKey = `${thread.environmentId}:${thread.projectId}`;
+              const filterActive = effectiveScope?.size === 1 && effectiveScope.has(scopeKey);
+              return {
+                workspaceRoot: project?.workspaceRoot ?? null,
+                projectFilter: project === undefined
+                  ? null
+                  : {
+                      label: project.title,
+                      isActive: filterActive,
+                      run: () => (filterActive ? clearScope() : setSingleScope(scopeKey)),
+                    },
+                autoSettleDisabled: autoSettleDisabledIds.has(thread.id),
+              };
+            },
             styles,
             listFocusId: "t3-sidebar-list/content",
           },
           (menu) => {
             menuApi = menu.api;
             if (!menu.api.isOpen()) return;
-            const thread = menu.api.thread();
             const items = menu.api.items();
             const anchor = menu.api.anchor();
-            if (!thread || items.length === 0 || !anchor) {
+            if (items.length === 0 || !anchor) {
               menu.api.close(frame);
               return;
             }
             drawThreadMenu = () => {
-              SidebarThreadMenu.Content(menu, sidebarThreadMenuRect(inner, anchor, items.length));
+              SidebarThreadMenu.Content(
+                menu,
+                sidebarThreadMenuRect(
+                  { x: inner.x, y: frame.rect.y, columns: inner.columns, rows: frame.rect.rows },
+                  anchor,
+                  sidebarMenuRowCount(items),
+                ),
+              );
             };
           },
         );

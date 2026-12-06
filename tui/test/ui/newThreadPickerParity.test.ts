@@ -68,18 +68,18 @@ describe("Wave 9 Track E — NewThreadPicker, RevertConfirm & Shell Parity", () 
     const text = screenText(app);
     expect(text).toContain("New thread in…");
     expect(text).toContain("❯");
-    expect(text).toContain("Search projects…");
+    expect(text).toContain("Search projects...");
     expect(text).toContain("alpha");
     expect(text).toContain("beta");
-    expect(text).toContain("[+ Add project]");
+    expect(text).toContain("Add project");
     // Configurator clutter removed
     expect(text).not.toContain("Worktree");
     expect(text).not.toContain("[Start draft]");
     expect(text).not.toContain("[Branch:");
     expect(text).not.toContain("[Cancel]");
 
-    // Pinned [+ Add project] works when projects.length > 0
-    const addBtn = app.find("[+ Add project]");
+    // Pinned Add project works when projects.length > 0
+    const addBtn = app.find("Add project");
     expect(addBtn).not.toBeNull();
     app.click(addBtn!.x, addBtn!.y);
     expect(addProjectCalls).toBe(1);
@@ -298,7 +298,7 @@ describe("Wave 9 Track E — NewThreadPicker, RevertConfirm & Shell Parity", () 
     controller.dispose();
   });
 
-  test("right panel sheet mode paints cleanly on top of sidebar with rounded border", () => {
+  test("right panel sheet mode anchors to the right edge without overlapping the sidebar", () => {
     const rightPanelStore = createRightPanelStore();
     const harness = createHarness({
       sidebarVisible: true,
@@ -321,15 +321,19 @@ describe("Wave 9 Track E — NewThreadPicker, RevertConfirm & Shell Parity", () 
     app.frame.redraw();
     app.settle();
 
-    // Sheet overlay covers the center 82% of the frame, painting rounded border corners on top of sidebar
-    const columns = Math.floor(120 * 0.82);
-    const rows = Math.floor(32 * 0.82);
-    const sheetX = Math.floor((120 - columns) / 2);
-    const sheetY = Math.floor((32 - rows) / 2);
+    // Web parity: the sheet anchors to the right edge (side="right"), below the top bar, and never overlaps the sidebar.
+    const columns = Math.min(Math.max(44, Math.floor(120 * 0.48)), 120 - 4);
+    const rows = Math.min(32, Math.max(8, 32 - 1));
+    const sheetX = 120 - columns;
+    const sheetY = 1;
     const lines = screenText(app).split("\n");
     expect(lines[sheetY]?.[sheetX]).toBe("╭");
     expect(lines[sheetY]?.[sheetX + columns - 1]).toBe("╮");
     expect(lines[sheetY + rows - 1]?.[sheetX]).toBe("╰");
     expect(lines[sheetY + rows - 1]?.[sheetX + columns - 1]).toBe("╯");
+    // The left sidebar keeps its own rounded border untouched.
+    expect(lines[sheetY]?.[0]).toBe("╭");
+    expect(lines[sheetY + rows - 1]?.[0]).toBe("╰");
+    expect(lines[sheetY]).toContain("Projects & Threads");
   });
 });

@@ -87,9 +87,12 @@ function slash(query: string, cursorAt = 0, extra: Partial<Parameters<typeof bui
 }
 
 describe("/ menu surfaces provider commands and skills past the builtin list", () => {
-  test("empty `/` keeps 24 local entries AND provider commands AND /skill:<name> skills", () => {
+  test("empty `/` keeps the local entries AND web builtins AND provider commands AND /skill:<name> skills", () => {
     const labels = slash("").map((item) => item.label);
-    expect(labels.length).toBe(24 + 1 + 2);
+    // Web builtins /side, /btw (and /model, /clear when not already local) are prepended once.
+    expect(labels.length).toBe(31);
+    expect(labels.slice(0, 4)).toEqual(["/model", "/side", "/btw", "/clear"]);
+    expect(new Set(labels).size).toBe(labels.length);
     expect(labels).toContain("/compact");
     expect(labels).toContain("/skill:review");
     expect(labels).toContain("/skill:write-tests");
@@ -144,7 +147,7 @@ describe("/ menu surfaces provider commands and skills past the builtin list", (
       workspaceCwd: CWD,
       localSlashCommands: LOCAL as never,
     });
-    expect(unified.length).toBe(27);
+    expect(unified.length).toBe(31);
     expect(unified).toContainEqual(expect.objectContaining({ id: "provider-slash:claude-main:compact", type: "provider-slash-command" }));
     expect(unified).toContainEqual(expect.objectContaining({ id: "skill:claude-main:review", type: "skill", replacement: "$review ", label: "/skill:review" }));
   });
@@ -282,7 +285,8 @@ describe("cursor-aware trigger detection", () => {
     const pr = projectComposerState(state, { cursor: 17 });
     expect(pr.trigger).toMatchObject({ kind: "pull-request", query: "7" });
     expect(pr.suggestions).toEqual([]);
-    expect(pr.autocompleteStatus).toEqual({ trigger: "#", message: "No matching pull requests." });
+    // The fixture has no repository, so web's "not available" copy applies.
+    expect(pr.autocompleteStatus).toEqual({ trigger: "#", message: "Pull requests are not available for this project." });
   });
 
   test("composerAutocompleteStatus messages", () => {

@@ -21,6 +21,12 @@ export type ToolCallVisibility = NonNullable<
 export interface ThreadFeedExpansionState {
   readonly expandedRunIds: ReadonlySet<RunId>;
   readonly expandedWorkGroupIds: ReadonlySet<string>;
+  /** Tool calls (activity ids) whose inline inspector is open. */
+  readonly expandedWorkEntryIds: ReadonlySet<string>;
+  /** Tall user messages shown in full instead of the 12-row preview. */
+  readonly expandedUserMessageIds: ReadonlySet<string>;
+  /** Plan cards (`plan:<id>`), subagent groups (`subagents:<id>`) and folded automation prompts (`automation:<id>`). */
+  readonly expandedDisclosureIds: ReadonlySet<string>;
   readonly revealedMessageId: MessageId | null;
 }
 
@@ -61,6 +67,9 @@ const feedCaches = new Map<string, T3WorkLog.ThreadFeed.ThreadFeedCache>();
 export interface MutableThreadFeedExpansionState {
   readonly expandedRunIds: Set<RunId>;
   readonly expandedWorkGroupIds: Set<string>;
+  readonly expandedWorkEntryIds: Set<string>;
+  readonly expandedUserMessageIds: Set<string>;
+  readonly expandedDisclosureIds: Set<string>;
   revealedMessageId: MessageId | null;
 }
 
@@ -86,6 +95,9 @@ export function threadFeedExpansionForThread(threadKey: string): MutableThreadFe
     state = {
       expandedRunIds: new Set<RunId>(),
       expandedWorkGroupIds: new Set<string>(),
+      expandedWorkEntryIds: new Set<string>(),
+      expandedUserMessageIds: new Set<string>(),
+      expandedDisclosureIds: new Set<string>(),
       revealedMessageId: null,
     };
     expansionStates.set(threadKey, state);
@@ -103,6 +115,24 @@ export function toggleThreadFeedWorkGroup(threadKey: string, groupId: string): v
   const state = threadFeedExpansionForThread(threadKey);
   if (state.expandedWorkGroupIds.has(groupId)) state.expandedWorkGroupIds.delete(groupId);
   else state.expandedWorkGroupIds.add(groupId);
+}
+
+function toggleMember(set: Set<string>, id: string): void {
+  if (set.has(id)) set.delete(id);
+  else set.add(id);
+}
+
+export function toggleThreadFeedWorkEntry(threadKey: string, workEntryId: string): void {
+  toggleMember(threadFeedExpansionForThread(threadKey).expandedWorkEntryIds, workEntryId);
+}
+
+export function toggleThreadFeedUserMessage(threadKey: string, messageId: string): void {
+  toggleMember(threadFeedExpansionForThread(threadKey).expandedUserMessageIds, messageId);
+}
+
+/** `disclosureId` is `plan:<id>`, `subagents:<id>` or `automation:<id>`. */
+export function toggleThreadFeedDisclosure(threadKey: string, disclosureId: string): void {
+  toggleMember(threadFeedExpansionForThread(threadKey).expandedDisclosureIds, disclosureId);
 }
 
 export function registerThreadFeedCommandOutputResolver(resolver: CommandOutputResolver | null): void {

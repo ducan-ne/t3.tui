@@ -102,7 +102,11 @@ describe("web usage normalization parity", () => {
   });
 
   test("computes inclusive range windows and pooled warning/limited countdowns with elapsed resets clamped to due", () => {
+    // The UI presets are 24h (1d), 7d, 30d, 90d; "all" is no longer a preset but the window helper still supports it.
+    expect(usageWindowForRange("1d", new Date("2026-02-08T12:00:00Z"))).toMatchObject({ sinceDay: "2026-02-08", untilDay: "2026-02-08" });
     expect(usageWindowForRange("7d", new Date("2026-02-08T12:00:00Z"))).toMatchObject({ sinceDay: "2026-02-02", untilDay: "2026-02-08" });
+    expect(usageWindowForRange("30d", new Date("2026-02-08T12:00:00Z"))).toMatchObject({ sinceDay: "2026-01-10", untilDay: "2026-02-08" });
+    expect(usageWindowForRange("90d", new Date("2026-02-08T12:00:00Z"))).toMatchObject({ sinceDay: "2025-11-11", untilDay: "2026-02-08" });
     expect(usageWindowForRange("all", new Date("2026-02-08T12:00:00Z"))).toMatchObject({ sinceDay: "2000-01-01", untilDay: "2026-02-08" });
     const now = Date.parse("2026-02-01T00:00:00Z");
     const limits = normalizeUsageRateLimits(null, [{

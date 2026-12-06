@@ -46,7 +46,7 @@ describe("settings two-pane parity", () => {
     expect(screenText(app)).not.toContain("Search settings...");
     expect(screenText(app)).not.toContain("Scope:");
     expect(screenText(app)).toContain("Settings / General");
-    expect(screenText(app)).toContain("[× Close]");
+    expect(screenText(app)).toContain("[×]");
 
     const lines = app.screen();
     const labels = [
@@ -86,7 +86,7 @@ describe("settings two-pane parity", () => {
     expect(harness.state.modal.kind).toBe("none");
   });
 
-  test("settings search jumps across categories and the highlighted model remains Enter-selectable", () => {
+  test("settings search jumps across categories and the highlighted model never fakes a default", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
@@ -99,9 +99,11 @@ describe("settings two-pane parity", () => {
 
     expect(screenText(app)).toContain("Settings / Providers");
     expect(app.focused()).toBe("t3-settings-model-list/content");
+    // Web Providers model rows have no default action: only Threads → Default model persists one.
     app.press("enter");
-    expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
-    expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
+    expect(harness.calls.some(([name]) => name === "selectModel" || name === "updateServerSettings")).toBe(false);
+    expect(harness.state.settings.defaultModel).toBe("gpt-5.3");
+    expect(screenText(app)).not.toContain("[Set default]");
     expect(screenText(app)).not.toContain("Default model");
     expect(screenText(app)).toContain("claude-sonnet-4.5");
   });
@@ -115,14 +117,15 @@ describe("settings two-pane parity", () => {
     expect(screen).toContain("Settings / Providers");
     expect(screen).toContain("/ Filter models…");
     expect(screen).toMatch(/[▸▾]/);
-    expect(screen).toMatch(/\[(Set default|Hide|☆|★)\]|✓ Default/);
+    expect(screen).toMatch(/\[(Hide|☆|★)\]|✓ Default/);
+    expect(screen).not.toContain("[Set default]");
   });
 
   test("offline Providers quick filter narrows the flat model list and never writes settings", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     navigateSettingsCategories(app, "providers");
-    const modelRowCount = () => app.screen().filter((line) => /\[Set default\]|✓ Default/.test(line)).length;
+    const modelRowCount = () => app.screen().filter((line) => /· offline/.test(line)).length;
     expect(modelRowCount()).toBeGreaterThan(1);
 
     const filter = app.find("Filter models");

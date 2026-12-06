@@ -7,6 +7,7 @@ import {
   type ThreadFeedProjection,
 } from "../../state/feedProjection.ts";
 import { collectProviderSkillsAndCommands } from "../../state/providerSkills.ts";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   buildNewThreadLink,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
@@ -64,15 +65,46 @@ function indented(source: readonly Line[], prefix = "  "): Line[] {
   return source.map((row) => (row.length ? [{ text: prefix, style: 0 }, ...row] : row));
 }
 
-function userCardLines(source: readonly Line[], width: number, styles: T3Styles): Line[] {
-  return source.map((row) => {
-    const used = row.reduce((sum, span) => sum + widthOf(span.text), 0);
-    return [
-      { text: "▌ ", style: styles.userRole },
-      ...row.map((span) => ({ ...span, style: styles.pillSurface })),
-      { text: " ".repeat(Math.max(0, width - used - 2)), style: styles.pillSurface },
-    ];
-  });
+/** A user block: markdown rows behind a one-cell accent bar, with no role header. */
+function userBlockLines(source: readonly Line[], styles: T3Styles): Line[] {
+  return source.map((row) => [{ text: "▌ ", style: styles.userRole }, ...row]);
+}
+
+const USER_MESSAGE_COLLAPSE_ROWS = 12;
+const PLAN_COLLAPSE_ROWS = 20;
+
+type TimestampFormat = "locale" | "12-hour" | "24-hour";
+
+function calendarDayIndex(date: Date): number {
+  return Math.floor((date.getTime() - date.getTimezoneOffset() * 60_000) / 86_400_000);
+}
+
+/** Time only for today, `yesterday at <time>` for yesterday, `<m/d> <time>` for older messages. Mirrors web `formatDayAwareTimestamp`. */
+export function formatDayAwareTimestamp(
+  iso: string | undefined,
+  timestampFormat: TimestampFormat = "locale",
+  nowMs: number = Date.now(),
+): string {
+  if (iso === undefined) return "";
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  const date = new Date(parsed);
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+  }).format(date);
+  const now = new Date(nowMs);
+  const dayDiff = calendarDayIndex(now) - calendarDayIndex(date);
+  if (dayDiff <= 0) return time;
+  if (dayDiff === 1) return `yesterday at ${time}`;
+  const sameYear = now.getFullYear() === date.getFullYear();
+  const day = new Intl.DateTimeFormat(undefined, {
+    month: "numeric",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(date);
+  return `${day} ${time}`;
 }
 
 function plain(source: string, columns: number, style: number): Line[] {
@@ -350,32 +382,110 @@ interface InlineAction {
   readonly action: ThreadFeedAction;
 }
 
+interface InlineRow {
+  /** Non-clickable badges (`Steer`, `[interrupted]`) before the buttons. */
+  readonly badges?: readonly string[];
+  readonly actions: readonly InlineAction[];
+  /** Muted trailing text, e.g. the day-aware timestamp. */
+  readonly trailing?: string;
+}
+
 /** One muted row of clickable `[Label]` targets under a message; each records its own column range. */
 function appendInlineActions(
   out: Line[],
   actions: ThreadFeedActionRow[],
   styles: T3Styles,
-  inline: readonly InlineAction[],
+  inline: readonly InlineAction[] | InlineRow,
 ): void {
-  if (inline.length === 0) return;
-  const row = out.length;
+  const row: InlineRow = Array.isArray(inline) ? { actions: inline } : (inline as InlineRow);
+  const badges = row.badges ?? [];
+  if (row.actions.length === 0 && badges.length === 0 && !row.trailing) return;
+  const rowIndex = out.length;
   const parts: Line = [{ text: "  ", style: 0 }];
   let column = 2;
-  for (const [index, item] of inline.entries()) {
-    if (index > 0) {
+  const gap = () => {
+    if (column > 2) {
       parts.push({ text: "  ", style: 0 });
       column += 2;
     }
+  };
+  for (const badge of badges) {
+    gap();
+    parts.push({ text: badge, style: styles.accent });
+    column += widthOf(badge);
+  }
+  for (const item of row.actions) {
+    gap();
     const width = widthOf(item.label);
     parts.push({ text: item.label, style: styles.muted });
-    actions.push({ action: item.action, start: row, rows: 1, column, columns: width });
+    actions.push({ action: item.action, start: rowIndex, rows: 1, column, columns: width });
     column += width;
+  }
+  if (row.trailing) {
+    gap();
+    parts.push({ text: `· ${row.trailing}`, style: styles.muted });
   }
   out.push(parts);
 }
 
 function copyLabel(frame: Frame, key: string): string {
   return isMessageCopied(frame, key) ? "[Copied]" : "[Copy]";
+}
+
+type FeedMessage = Extract<FeedEntry, { readonly type: "message" }>["message"];
+
+function messageItemStatus(message: FeedMessage): string | undefined {
+  const status = (message.projectedItem?.item as { readonly status?: unknown } | undefined)?.status;
+  return typeof status === "string" ? status : undefined;
+}
+
+function timestampFor(input: BuildThreadFeedLinesInput, createdAt: string | undefined): string {
+  return formatDayAwareTimestamp(createdAt, input.state.clientSettings?.timestampFormat);
+}
+
+function markdownRows(
+  input: BuildThreadFeedLinesInput,
+  markdownContext: AssistantMarkdownContext,
+  message: FeedMessage,
+  text: string,
+  width: number,
+): Line[] {
+  const { frame, options, renderMarkdown } = input;
+  const { cwd, skills, detailsOpenState, resolveThreadLink, threadLinkVersion } = markdownContext;
+  return renderMarkdown(text, width, frame, options.highlighter, options.renderMarkdownLines, {
+    streaming: message.streaming,
+    graphics: frame.graphics === true,
+    messageId: String(message.id),
+    copyScope: String(message.id),
+    detailsOpenState,
+    resolveThreadLink,
+    threadLinkVersion,
+    ...(cwd === undefined ? {} : { workspaceCwd: cwd }),
+    ...(skills.length === 0 ? {} : { skills }),
+  });
+}
+
+/** A one-line, collapsible stand-in for a prompt nobody typed: automation runs, agent and server messages. */
+function appendFoldedMessage(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  disclosureId: string,
+  label: string,
+  body: string,
+): void {
+  const expanded = input.projection.expansion.expandedDisclosureIds.has(disclosureId);
+  const summary = singleLinePreview(body.trim().split(/\r?\n/, 1)[0]);
+  const start = out.length;
+  const head = ` ${expanded ? "▾" : "▸"} ${label}`;
+  out.push(
+    spans(
+      [head, input.styles.accent],
+      [summary ? ` · ${truncate(summary, Math.max(4, input.columns - widthOf(head) - 5))}` : "", input.styles.muted],
+    ),
+  );
+  recordAction(actions, out, start, { kind: "toggle-disclosure", disclosureId });
+  if (expanded) appendPlain(out, body, Math.max(4, input.columns - 4), input.styles.text, "  │ ");
 }
 
 function appendMessage(
@@ -385,49 +495,67 @@ function appendMessage(
   markdownContext: AssistantMarkdownContext,
   entry: Extract<FeedEntry, { readonly type: "message" }>,
 ): void {
-  const { styles, frame, options, renderMarkdown } = input;
+  const { styles } = input;
   const message = entry.message;
+  const messageId = String(message.id);
   const width = Math.max(4, input.columns - 2);
-  const roleStyle = message.role === "user" ? styles.userRole : styles.assistantRole;
-  // Assistant prose is the default voice of the thread: it carries no role header, only user and system rows do.
-  if (message.role !== "assistant") out.push(spans([message.role === "user" ? "❯ " : "◆ ", roleStyle], [message.role, roleStyle]));
-  if (message.role === "assistant") {
-    const { cwd, skills, detailsOpenState, resolveThreadLink, threadLinkVersion } = markdownContext;
-    const rows = indented(
-      renderMarkdown(message.text, width, frame, options.highlighter, options.renderMarkdownLines, {
-        streaming: message.streaming,
-        graphics: frame.graphics === true,
-        messageId: String(message.id),
-        copyScope: String(message.id),
-        detailsOpenState,
-        resolveThreadLink,
-        threadLinkVersion,
-        ...(cwd === undefined ? {} : { workspaceCwd: cwd }),
-        ...(skills.length === 0 ? {} : { skills }),
-      }),
-    );
+  const timestamp = timestampFor(input, message.createdAt ?? entry.createdAt);
+  const status = messageItemStatus(message);
+  const badges: string[] = [];
+
+  if (message.role === "user") {
+    const presentation = resolveUserMessagePresentation(message as never);
+    if (presentation.attribution === "automation" || presentation.attribution === "agent" || presentation.attribution === "t3code") {
+      const label =
+        presentation.attribution === "automation" ? "Automation" : presentation.attribution === "t3code" ? "T3 Code" : "Agent message";
+      appendFoldedMessage(out, actions, input, `automation:${messageId}`, label, presentation.text);
+      out.push([]);
+      return;
+    }
+    const rows = markdownRows(input, markdownContext, message, presentation.text, Math.max(4, width - 2));
+    const expanded = input.projection.expansion.expandedUserMessageIds.has(messageId);
+    const tall = rows.length > USER_MESSAGE_COLLAPSE_ROWS;
+    out.push(...userBlockLines(tall && !expanded ? rows.slice(0, USER_MESSAGE_COLLAPSE_ROWS) : rows, styles));
+    if (tall) {
+      appendInlineActions(out, actions, styles, [
+        {
+          label: expanded ? "[Show less]" : "[Show full message]",
+          action: { kind: "toggle-user-message", messageId },
+        },
+      ]);
+    }
+    if (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") {
+      badges.push(message.inputIntent === "steer" ? "Steer" : "Steer (promoted)");
+    }
+  } else if (message.role === "assistant") {
+    const settledEmpty = !message.streaming && message.text.trim() === "" && status !== "running" && status !== "pending" && status !== "waiting";
+    const rows = indented(markdownRows(input, markdownContext, message, message.text, width));
     if (message.streaming) {
       if (rows.length === 0) rows.push([{ text: "  ", style: 0 }]);
       const last = rows[rows.length - 1] ?? [];
       rows[rows.length - 1] = [...last, { text: " ▌", style: styles.assistantRole }];
     }
+    if (settledEmpty) rows.push(line("  (empty response)", styles.muted));
     out.push(...rows);
-  } else if (message.role === "user") {
-    out.push(...userCardLines(plain(message.text, width - 2, styles.text), width, styles));
-  } else {
-    out.push(...indented(plain(message.text, width, styles.text)));
+    if (status === "interrupted") badges.push("[interrupted]");
   }
   const attachments = attachmentCount(message.attachments);
   if (attachments) {
     out.push(line(`  [${attachments} attachment${attachments === 1 ? "" : "s"}]`, styles.muted));
   }
-  appendInlineActions(out, actions, styles, messageInlineActions(frame, message, markdownContext.messageActions));
+  const inline = messageInlineActions(input.frame, message, markdownContext.messageActions);
+  const showMeta = !(message.role === "assistant" && message.streaming);
+  appendInlineActions(out, actions, styles, {
+    badges,
+    actions: inline,
+    ...(showMeta && timestamp ? { trailing: timestamp } : {}),
+  });
   out.push([]);
 }
 
 function messageInlineActions(
   frame: Frame,
-  message: Extract<FeedEntry, { readonly type: "message" }>["message"],
+  message: FeedMessage,
   context: MessageActionContext,
 ): InlineAction[] {
   const messageId = String(message.id);
@@ -475,13 +603,28 @@ function messageInlineActions(
   ];
 }
 
-function appendSentMessage(out: Line[], input: BuildThreadFeedLinesInput, entry: Extract<FeedEntry, { type: "sent-message" }>): void {
-  const width = Math.max(4, input.columns - 2);
-  out.push(spans(["❯ sent", input.styles.userRole]));
-  out.push(...indented(plain(entry.text, width, input.styles.text)));
+/** Text an agent sent out of band: folded to one line, never a user bubble. */
+function appendSentMessage(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  entry: Extract<FeedEntry, { type: "sent-message" }>,
+): void {
+  appendFoldedMessage(out, actions, input, `automation:${entry.id}`, "Sent message", entry.text);
   const attachments = attachmentCount(objectField(entry, "attachments"));
   if (attachments) out.push(line(`  [${attachments} attachment${attachments === 1 ? "" : "s"}]`, input.styles.muted));
   out.push([]);
+}
+
+/** The live working row: `Working for 1m 05s`, `Compacting for 12s` or `Setting up worktree…`. */
+function workingRowLabel(input: BuildThreadFeedLinesInput, entry: Extract<FeedEntry, { type: "thinking" }>): string {
+  const raw = entry.providerStartingLabel ?? entry.label ?? "";
+  if (/worktree/i.test(raw)) return "Setting up worktree…";
+  if (entry.providerStartingLabel) return entry.providerStartingLabel;
+  const since = input.projection.activeWorkStartedAt ?? entry.createdAt;
+  const elapsed = since ? elapsedLabel(since) : "";
+  const verb = /compact/i.test(raw) ? "Compacting" : "Working";
+  return elapsed ? `${verb} for ${elapsed}` : `${verb}…`;
 }
 
 function appendThinking(out: Line[], input: BuildThreadFeedLinesInput, entry: Extract<FeedEntry, { type: "thinking" }>): void {
@@ -489,7 +632,7 @@ function appendThinking(out: Line[], input: BuildThreadFeedLinesInput, entry: Ex
   const live = entry.runId !== null && input.projection.latestRun?.runId === entry.runId && input.projection.activeWorkStartedAt !== null;
   const glyph = live ? statusGlyph("working", input.frame) : "✓";
   const style = live ? input.styles.status.working : input.styles.muted;
-  out.push(spans([`${glyph} `, style], [live ? label : label.replace(/^Thinking/i, "Thought"), style]));
+  out.push(spans([`${glyph} `, style], [live ? workingRowLabel(input, entry) : label.replace(/^Thinking/i, "Thought"), style]));
   out.push([]);
 }
 
@@ -596,6 +739,13 @@ function commandOutputLines(input: BuildThreadFeedLinesInput, activity: FeedActi
   ];
 }
 
+/** The plan's first markdown heading, without markup. */
+function planTitle(markdown: string): string | undefined {
+  const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(markdown)?.[1];
+  const title = heading?.replace(/[*_`]/g, "").trim();
+  return title ? title : undefined;
+}
+
 function appendPlanCard(
   out: Line[],
   actions: ThreadFeedActionRow[],
@@ -604,14 +754,28 @@ function appendPlanCard(
 ): void {
   const item = itemOf(activity);
   const markdown = typeof item.markdown === "string" ? item.markdown : activity.detail ?? "";
-  out.push(spans(["▣ Plan ready", input.styles.approval], ...(item.streaming === true ? [[" · streaming", input.styles.status.working] as const] : [])));
+  const title = planTitle(markdown);
+  const disclosureId = `plan:${activity.id}`;
+  const expanded = input.projection.expansion.expandedDisclosureIds.has(disclosureId);
+  const header = title === undefined ? "▣ Plan ready" : `▣ Plan · ${truncate(title, Math.max(4, input.columns - 12))}`;
+  out.push(spans([header, input.styles.approval], ...(item.streaming === true ? [[" · streaming", input.styles.status.working] as const] : [])));
+  const buttons: InlineAction[] = [];
   if (markdown.trim()) {
     const rows = input.renderMarkdown(markdown, Math.max(4, input.columns - 4), input.frame, input.options.highlighter, input.options.renderMarkdownLines);
-    out.push(...indented(rows.slice(0, 16), "  │ "));
+    const tall = rows.length > PLAN_COLLAPSE_ROWS;
+    const shown = tall && !expanded ? rows.slice(0, PLAN_COLLAPSE_ROWS) : rows;
+    out.push(...indented(shown, "  │ "));
+    if (tall && !expanded) out.push(line(`  │ … ${rows.length - PLAN_COLLAPSE_ROWS} more lines`, input.styles.muted));
+    if (tall) {
+      buttons.push({
+        label: expanded ? "[Collapse plan]" : "[Expand plan]",
+        action: { kind: "toggle-disclosure", disclosureId },
+      });
+    }
+    buttons.push({ label: "[Copy]", action: { kind: "copy-text", text: markdown, label: "Plan" } });
   }
-  const start = out.length;
-  out.push(line("  [Implement Plan]", input.styles.accent));
-  recordAction(actions, out, start, { kind: "implement-plan", prompt: "Implement the plan" });
+  buttons.push({ label: "[Implement Plan]", action: { kind: "implement-plan", prompt: "Implement the plan" } });
+  appendInlineActions(out, actions, input.styles, buttons);
 }
 
 const DELEGATED_TITLE = /^(?:delegated task|subagent)\s*[:·-]?\s*["“'‘](.+?)["”'’]\s*(?:finished|failed|stopped|completed)?\s*$/i;
@@ -771,7 +935,8 @@ function appendSubagentCard(
     { text: " ".repeat(gap), style: 0 },
     { text: right, style: statusStyle },
   ]);
-  const detail = preview || (active ? "Working…" : "");
+  const remoteLabel = stringField(item.remoteChild, "label") ?? stringField(matched?.remoteChild, "label");
+  const detail = `${remoteLabel === undefined ? "" : `on ${remoteLabel}${preview ? " · " : ""}`}${preview || (active ? (remoteLabel === undefined ? "Working…" : "") : "")}`;
   out.push([
     { text: " ".repeat(leadWidth), style: 0 },
     { text: truncate(detail || statusText, Math.max(4, columns - leadWidth - 1)), style: failed ? styles.status.error : styles.muted },
@@ -793,6 +958,201 @@ function appendFailureBanner(out: Line[], input: BuildThreadFeedLinesInput, acti
   if (message) appendPlain(out, message, Math.max(4, input.columns - 4), input.styles.muted, "  │ ");
 }
 
+const INSPECTABLE_ITEMS = new Set(["command_execution", "file_change", "file_search", "web_search", "dynamic_tool", "reasoning"]);
+const INSPECTOR_OUTPUT_ROWS = 12;
+const INSPECTOR_LIST_ROWS = 8;
+
+function isExpandable(activity: FeedActivity): boolean {
+  return INSPECTABLE_ITEMS.has(activityKind(activity)) || activity.canExpand || Boolean(activity.detail && activity.detail !== activity.summary);
+}
+
+function compactJson(value: unknown, columns: number, rows: number, style: number): Line[] {
+  if (value === undefined || value === null || value === "") return [];
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 1);
+  if (!text) return [];
+  const wrapped = plain(text, columns, style);
+  const shown = wrapped.slice(0, rows);
+  return wrapped.length > rows ? [...shown, line(`… ${wrapped.length - rows} more lines`, style)] : shown;
+}
+
+function inspectorRows(rows: readonly Line[], styles: T3Styles): Line[] {
+  return rows.map((row) => [{ text: "  │ ", style: styles.toolBorder }, ...row]);
+}
+
+function boundedList(items: readonly string[], limit: number): string[] {
+  return items.length > limit ? [...items.slice(0, limit), `… ${items.length - limit} more`] : [...items];
+}
+
+/** The inline `V2ItemInspector` summary under an expanded tool row. */
+function appendInspector(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  activity: FeedActivity,
+): void {
+  const { styles } = input;
+  const item = itemOf(activity);
+  const room = Math.max(4, input.columns - 6);
+  const body: Line[] = [];
+  const addLines = (rows: readonly string[], style: number) => {
+    for (const row of rows) body.push(...plain(row, room, style));
+  };
+  const diffButton = () => {
+    const start = out.length + body.length;
+    body.push(line("[Open diff]", styles.accent));
+    return start;
+  };
+  let diffRow: number | null = null;
+  switch (item.type) {
+    case "command_execution": {
+      const command = stringField(item, "input");
+      if (command) addLines([`$ ${command}`], styles.toolSummary);
+      const live = commandOutputOf(input.state, activity);
+      const outputText = live?.output.text || (typeof item.output === "string" ? item.output : "");
+      if (outputText) {
+        const rows = plain(outputText.replace(/\s+$/, ""), room, styles.toolDetail);
+        if (live?.output.truncated || rows.length > INSPECTOR_OUTPUT_ROWS) {
+          body.push(line(`… ${Math.max(0, rows.length - INSPECTOR_OUTPUT_ROWS)} earlier lines`, styles.muted));
+        }
+        body.push(...rows.slice(-INSPECTOR_OUTPUT_ROWS));
+      } else if (live?.running) {
+        body.push(line("output streaming…", styles.muted));
+      } else if (item.outputOmitted === true) {
+        body.push(line("output not loaded", styles.muted));
+      }
+      const exitCode = typeof item.exitCode === "number" ? item.exitCode : undefined;
+      if (exitCode !== undefined) {
+        body.push(line(`exit ${exitCode}`, exitCode === 0 ? styles.status.settled : styles.status.error));
+      } else if (live?.running || activity.live === true) {
+        body.push(line("running…", styles.status.working));
+      }
+      break;
+    }
+    case "file_change": {
+      const additions = typeof item.additions === "number" ? item.additions : 0;
+      const deletions = typeof item.deletions === "number" ? item.deletions : 0;
+      const changes = Array.isArray(item.changes) ? (item.changes as readonly Record<string, unknown>[]) : [];
+      const files = changes.length > 0
+        ? changes.map((change) => `${String(change.operation ?? "edit")} ${String(change.path ?? "")}`)
+        : [String(item.fileName ?? "file")];
+      addLines(boundedList(files, INSPECTOR_LIST_ROWS), styles.toolSummary);
+      body.push(spans([`+${additions}`, styles.diffAddition], [" ", 0], [`-${deletions}`, styles.diffDeletion]));
+      diffRow = diffButton();
+      break;
+    }
+    case "file_search": {
+      const pattern = stringField(item, "pattern");
+      if (pattern) addLines([`pattern: ${pattern}`], styles.toolSummary);
+      const results = Array.isArray(item.results) ? (item.results as readonly Record<string, unknown>[]) : [];
+      addLines(
+        boundedList(results.map((result) => `${String(result.fileName ?? "")}${typeof result.line === "number" ? `:${result.line}` : ""}`), INSPECTOR_LIST_ROWS),
+        styles.toolDetail,
+      );
+      if (results.length === 0) addLines(["no matches"], styles.muted);
+      break;
+    }
+    case "web_search": {
+      const patterns = Array.isArray(item.patterns) ? (item.patterns as readonly unknown[]).map(String) : [];
+      if (patterns.length > 0) addLines([`query: ${patterns.join(", ")}`], styles.toolSummary);
+      const results = Array.isArray(item.results) ? (item.results as readonly Record<string, unknown>[]) : [];
+      addLines(
+        boundedList(results.map((result) => [result.title, result.url].filter((part) => typeof part === "string" && part).join(" — ")), INSPECTOR_LIST_ROWS),
+        styles.toolDetail,
+      );
+      if (results.length === 0) addLines(["no results"], styles.muted);
+      break;
+    }
+    case "dynamic_tool": {
+      const name = stringField(item, "toolName");
+      if (name) addLines([name], styles.toolSummary);
+      const args = compactJson(item.input, room, 6, styles.toolDetail);
+      if (args.length > 0) {
+        body.push(line("args", styles.muted), ...args);
+      }
+      const output = compactJson(item.output, room, 6, styles.toolDetail);
+      if (output.length > 0) {
+        body.push(line("output", styles.muted), ...output);
+      } else if (item.outputOmitted === true) {
+        body.push(line("output not loaded", styles.muted));
+      }
+      break;
+    }
+    case "reasoning": {
+      const reasoning = stringField(item, "text") ?? activity.detail ?? "";
+      if (reasoning) {
+        const rows = input.renderMarkdown(reasoning, room, input.frame, input.options.highlighter, input.options.renderMarkdownLines);
+        body.push(...rows.slice(0, 30));
+        if (rows.length > 30) body.push(line(`… ${rows.length - 30} more lines`, styles.muted));
+      }
+      break;
+    }
+    default: {
+      const detail = activity.detail && activity.detail !== activity.summary ? activity.detail : "";
+      if (detail) addLines([detail], styles.toolDetail);
+    }
+  }
+  if (body.length === 0) body.push(line("no details", styles.muted));
+  const first = out.length;
+  out.push(...inspectorRows(body, styles));
+  if (diffRow !== null) {
+    const row = first + (diffRow - first);
+    actions.push({ action: { kind: "open-diff" }, start: row, rows: 1, column: 4, columns: widthOf("[Open diff]") });
+  }
+}
+
+/** Last prompt the user typed before this point, for `[Retry]`. */
+function lastUserPrompt(input: BuildThreadFeedLinesInput): string | undefined {
+  for (const entry of input.projection.feed.toReversed()) {
+    if (entry.type === "message" && entry.message.role === "user" && entry.message.text.trim()) return entry.message.text;
+  }
+  return undefined;
+}
+
+function threadTitleOf(state: TuiAppState, threadId: string | undefined): string | undefined {
+  if (threadId === undefined) return undefined;
+  return state.threads.find((thread) => thread.id === threadId)?.title ?? state.rawThreadShells?.find((shell) => String(shell.id) === threadId)?.title;
+}
+
+/** V2 lifecycle items read as a labelled row with an optional button instead of a tool call. */
+function appendLifecycleEvent(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  activity: FeedActivity,
+  kind: string,
+): boolean {
+  const { styles } = input;
+  const item = itemOf(activity);
+  const button = (label: string, action: ThreadFeedAction | null) => (action === null ? [] : [{ label, action } satisfies InlineAction]);
+  switch (kind) {
+    case "run_interrupt_result": {
+      out.push(spans(["  ■ ", styles.approval], ["Run interrupted", styles.approval]));
+      const prompt = lastUserPrompt(input);
+      appendInlineActions(out, actions, styles, button("[Retry]", prompt === undefined ? null : { kind: "retry-prompt", prompt }));
+      return true;
+    }
+    case "fork": {
+      out.push(spans(["  ⑂ ", styles.toolKind], ["Forked from conversation", styles.muted]));
+      const source = objectField(item, "source");
+      const sourceThread = objectField(source, "type") === "run" ? stringField(source, "threadId") : undefined;
+      appendInlineActions(out, actions, styles, button("[Open]", sourceThread === undefined ? null : { kind: "open-child-thread", threadId: sourceThread as ThreadId }));
+      return true;
+    }
+    case "handoff":
+      out.push(spans(["── ", styles.muted], ["Context handoff", styles.muted], [" ──", styles.muted]));
+      return true;
+    case "thread_created": {
+      const target = stringField(item, "targetThreadId");
+      const title = threadTitleOf(input.state, target) ?? stringField(item, "targetModel") ?? "new thread";
+      out.push(spans(["  ✚ ", styles.toolKind], [`Created thread · ${truncate(title, Math.max(4, input.columns - 20))}`, styles.muted]));
+      appendInlineActions(out, actions, styles, button("[Open chat]", target === undefined ? null : { kind: "open-child-thread", threadId: target as ThreadId }));
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 function appendActivity(
   out: Line[],
   actions: ThreadFeedActionRow[],
@@ -809,6 +1169,7 @@ function appendActivity(
     appendSubagentCard(out, actions, overlays, input, activity);
     return;
   }
+  if (appendLifecycleEvent(out, actions, input, activity, kind)) return;
   if (kind === "runtime.error" || activity.lifecycleStatus === "failed") {
     appendFailureBanner(out, input, activity);
     if (!activity.detail) return;
@@ -817,11 +1178,75 @@ function appendActivity(
   const active = activity.live === true || activity.lifecycleStatus === "inProgress";
   const icon = active ? statusGlyph("working", input.frame) : activity.lifecycleStatus === "failed" ? "✗" : "✓";
   const iconStyle = active ? input.styles.status.working : activity.lifecycleStatus === "failed" ? input.styles.status.error : input.styles.status.settled;
-  const label = truncate(activity.summary || activity.workEntry.label || kind, Math.max(4, input.columns - 10));
-  out.push(spans(["  ", 0], [icon, iconStyle], [` ${workLogIconGlyph(activity.icon)}`, input.styles.toolKind], [` ${label}`, input.styles.toolTitle]));
-  const detail = activity.detail && activity.detail !== activity.summary ? activity.detail : "";
-  if (detail) appendPlain(out, detail, Math.max(4, input.columns - 6), input.styles.toolDetail, "  │ ");
-  out.push(...commandOutputLines(input, activity));
+  const label = truncate(activity.summary || activity.workEntry.label || kind, Math.max(4, input.columns - 12));
+  const expandable = isExpandable(activity);
+  const expanded = expandable && input.projection.expansion.expandedWorkEntryIds.has(activity.id);
+  const start = out.length;
+  out.push(
+    spans(
+      ["  ", 0],
+      [expandable ? (expanded ? "▾ " : "▸ ") : "  ", input.styles.accent],
+      [icon, iconStyle],
+      [` ${workLogIconGlyph(activity.icon)}`, input.styles.toolKind],
+      [` ${label}`, input.styles.toolTitle],
+    ),
+  );
+  if (expandable) recordAction(actions, out, start, { kind: "toggle-work-entry", workEntryId: activity.id });
+  if (expanded) {
+    appendInspector(out, actions, input, activity);
+    return;
+  }
+  if (kind === "command_execution" && (active || commandOutputOf(input.state, activity)?.running === true)) {
+    out.push(...commandOutputLines(input, activity));
+  }
+  if (!expandable) {
+    const detail = activity.detail && activity.detail !== activity.summary ? activity.detail : "";
+    if (detail) appendPlain(out, detail, Math.max(4, input.columns - 6), input.styles.toolDetail, "  │ ");
+  }
+}
+
+type SubagentRunStatus = "working" | "failed" | "stopped" | "finished";
+
+function subagentRunStatus(activity: FeedActivity): SubagentRunStatus {
+  const item = itemOf(activity);
+  const notification = item.type === "notification";
+  const raw = notification ? String(item.outcome ?? "") : String(item.status ?? "");
+  if (!notification && (activity.live === true || raw === "running" || raw === "waiting" || raw === "pending")) return "working";
+  if (raw === "failed") return "failed";
+  if (raw === "cancelled" || raw === "interrupted") return "stopped";
+  return "finished";
+}
+
+function appendSubagentGroup(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  overlays: FeedImageOverlay[],
+  input: BuildThreadFeedLinesInput,
+  groupId: string,
+  members: readonly FeedActivity[],
+): void {
+  const disclosureId = `subagents:${groupId}:${members[0]?.id ?? ""}`;
+  const expanded = input.projection.expansion.expandedDisclosureIds.has(disclosureId);
+  const counts = new Map<SubagentRunStatus, number>();
+  for (const member of members) {
+    const status = subagentRunStatus(member);
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  const summary = (["working", "failed", "stopped", "finished"] as const)
+    .filter((status) => (counts.get(status) ?? 0) > 0)
+    .map((status) => `${counts.get(status)} ${status}`)
+    .join(" · ");
+  const working = (counts.get("working") ?? 0) > 0;
+  const start = out.length;
+  out.push(
+    spans(
+      [`  ${expanded ? "▾" : "▸"} `, input.styles.accent],
+      [`${members.length} subagents`, input.styles.toolTitle],
+      [` · ${summary}`, working ? input.styles.status.working : (counts.get("failed") ?? 0) > 0 ? input.styles.status.error : input.styles.muted],
+    ),
+  );
+  recordAction(actions, out, start, { kind: "toggle-disclosure", disclosureId });
+  if (expanded) for (const member of members) appendSubagentCard(out, actions, overlays, input, member);
 }
 
 function appendActivityGroup(
@@ -846,7 +1271,21 @@ function appendActivityGroup(
     out.push([]);
     return;
   }
-  for (const activity of entry.activities) appendActivity(out, actions, overlays, input, activity);
+  const activities = entry.activities;
+  for (let index = 0; index < activities.length; ) {
+    const activity = activities[index]!;
+    if (!isSubagentLike(activity)) {
+      appendActivity(out, actions, overlays, input, activity);
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < activities.length && isSubagentLike(activities[end]!)) end += 1;
+    const run = activities.slice(index, end);
+    if (run.length > 1) appendSubagentGroup(out, actions, overlays, input, entry.id, run);
+    else appendActivity(out, actions, overlays, input, activity);
+    index = end;
+  }
   out.push([]);
 }
 
@@ -907,7 +1346,11 @@ function appendViewedImages(
 /** What an empty thread says; it never claims a connection the app does not have. */
 export function emptyThreadNoticeLines(state: TuiAppState, styles: T3Styles): Line[] {
   const { phase, errorMessage } = state.connection;
-  if (phase === "connected") return [line("◆ Ask anything in the composer below.", styles.muted)];
+  if (phase === "connected") {
+    return state.activeThreadId === null
+      ? [line("Pick a thread to continue", styles.text), line("Select an existing thread or create a new one to get started.", styles.muted)]
+      : [line("Send a message to start the conversation.", styles.muted)];
+  }
   const status = phase === "error" || phase === "disconnected" ? "Not connected to T3 Code" : `${phase[0]?.toUpperCase()}${phase.slice(1)} to T3 Code…`;
   return [
     line(`◇ ${status}`, phase === "error" ? styles.status.error : styles.muted),
@@ -926,7 +1369,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
         appendMessage(out, actions, input, markdownContext, entry);
         break;
       case "sent-message":
-        appendSentMessage(out, input, entry);
+        appendSentMessage(out, actions, input, entry);
         break;
       case "thinking":
         appendThinking(out, input, entry);
@@ -950,8 +1393,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
         appendViewedImages(out, overlays, input, entry);
         break;
       default:
-        out.push(line(`● ${String((entry as { type?: string }).type ?? "feed entry")}`, input.styles.muted));
-        out.push([]);
+        // An entry kind this client does not know yet: skipped rather than printed as a raw type name.
         break;
     }
   }

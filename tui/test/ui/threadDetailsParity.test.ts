@@ -247,7 +247,8 @@ describe("Thread Details upstream desktop layout parity", () => {
 
     // Renders inline content without title bar or in-list Customize section
     expect(screen).toContain("Run on · test-env");
-    expect(screen).toContain("Worktree");
+    // Locked server worktree row shows the worktree basename (or "Local checkout"), not a generic label.
+    expect(screen).toContain("▸ t1");
     expect(screen).toContain("Open in editor");
     expect(screen).toContain("#101: First PR");
     expect(screen).toContain("T3-42: Parity issue");
@@ -393,7 +394,9 @@ describe("Thread Details upstream desktop layout parity", () => {
       } as unknown as TuiAppState["clientSettings"],
     });
     installActions(harness);
-    const app = createUiTestApp(harness, { columns: 120, rows: 36 });
+    // The inline card caps its height above the composer and drops to compact density (non-interactive Tasks)
+    // when it cannot fit, so use a terminal tall enough for the full-density card.
+    const app = createUiTestApp(harness, { columns: 120, rows: 48 });
     let screen = screenText(app);
 
     // Hairline bars for Context, Usage limits, and Machine Load
@@ -462,7 +465,10 @@ describe("Thread Details upstream desktop layout parity", () => {
     const draftScreen = screenText(draftApp);
     expect(draftScreen).toContain("feat/draft");
     expect(draftScreen).not.toContain("Vite dev");
-    expect(draftScreen).not.toContain("Follow-up automation");
+    expect(draftScreen).toContain("New worktree");
+    // A queued prompt above the composer shares the automation's label, so only inspect the card lane (right of the transcript).
+    const draftCardLane = draftApp.screen().map((row) => row.slice(84)).join("\n");
+    expect(draftCardLane).not.toContain("Follow-up automation");
     expect(draftScreen).not.toContain("Parent: Parent mission");
     expect(draftScreen).not.toContain("Child side chat");
   });

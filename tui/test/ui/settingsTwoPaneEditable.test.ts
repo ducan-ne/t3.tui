@@ -196,7 +196,10 @@ describe("settings two-pane redesigned shell", () => {
     expect(screen).toContain("/ Search");
     expect(screen).not.toContain("Search settings...");
     expect(screen).toContain("Settings / General");
-    expect(screen).toContain("[× Close]");
+    // One clean [×] on the dialog frame; no duplicate "[× Close]" in the pane header and no invented footer hint.
+    expect(screen.split("[×]").length - 1).toBe(1);
+    expect(screen).not.toContain("[× Close]");
+    expect(screen).not.toContain("↑↓ navigate · Enter edit · ←/→ cycle · / search · Esc close");
     for (const expected of [
       "⚙ General",
       "◐ Appearance",
@@ -220,7 +223,7 @@ describe("settings two-pane redesigned shell", () => {
     for (const removed of ["Preferences", "Workspace", "System", "↑↓ categories", "Scope:"]) expect(screen).not.toContain(removed);
     expect(screen).not.toMatch(/[A-Za-z] +\d+ *│/);
 
-    clickText(app, "[× Close]");
+    clickText(app, "[×]");
     expect(harness.state.modal).toEqual({ kind: "none" });
     expect(harness.calls).toContainEqual(["setModal", { kind: "none" }]);
   });
@@ -237,38 +240,46 @@ describe("settings two-pane redesigned shell", () => {
     expect(screen).not.toContain("Browser Access");
   });
 
-  test("search renders wide right-pane two-line results, skips info rows, and jumps by Enter or mouse", () => {
+  test("search renders wide right-pane two-line results, includes info and section rows, and jumps by Enter or mouse", () => {
     const harness = createSettingsHarness({ serverConfig: serverConfig() });
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
 
     app.press("/");
     expect(screenText(app)).not.toContain("/ /▏");
-    app.type("branch name prefix");
-    expect(screenText(app)).toContain("Branch Name Prefix");
+    app.type("branch prefix");
+    expect(screenText(app)).toContain("Branch prefix");
     expect(screenText(app)).toContain("[Worktrees]");
     expect(screenText(app)).toContain("Prefix used for statically generated worktree branches.");
     app.press("enter");
     expect(screenText(app)).toContain("Settings / Worktrees");
     expect(app.focused()).toBe("t3-settings-worktrees-rows/content");
-    expect(screenText(app)).toContain("Branch Name Prefix");
+    expect(screenText(app)).toContain("Branch prefix");
 
     app.press("/");
-    app.type("session storage");
+    app.type("zzqqxx");
     expect(screenText(app)).toContain("No settings found");
-    expect(screenText(app)).not.toContain("[TUI]");
-    clickTextOnLine(app, "/ session storage", "[×]");
+    clickTextOnLine(app, "/ zzqqxx", "[×]");
     expect(screenText(app)).toContain("/ Search");
-    expect(screenText(app)).not.toContain("/ session storage");
+    expect(screenText(app)).not.toContain("/ zzqqxx");
     expect(screenText(app)).toContain("Settings / Worktrees");
 
     app.press("escape");
     app.press("/");
     app.type("word wrap");
-    const result = app.find("Word Wrap");
+    const result = app.find("Word wrap");
     expect(result).not.toBeNull();
     app.click(result!.x, result!.y);
     expect(screenText(app)).toContain("Settings / Appearance");
     expect(app.focused()).toBe("t3-settings-appearance-rows/content");
+
+    // Info rows are searchable too and land the highlight on a neighbouring setting.
+    app.press("/");
+    app.type("session storage");
+    expect(screenText(app)).toContain("Session storage");
+    expect(screenText(app)).toContain("[TUI]");
+    app.press("enter");
+    expect(screenText(app)).toContain("Settings / TUI");
+    expect(screenText(app)).toContain("Session storage");
   });
 
   test("category search for hidden-heading groups never prints an undefined group label", () => {
@@ -304,7 +315,7 @@ describe("settings two-pane correctness and editing", () => {
     expect(harness.calls).toContainEqual(["updateClientSettings", { notificationMode: "sound" }]);
     app.press("right");
     expect(harness.calls).toContainEqual(["updateClientSettings", { notificationMode: "notifications-and-sound" }]);
-    expect(screenText(app)).toContain("Notifications & Sound");
+    expect(screenText(app)).toContain("Notifications with sound");
   });
 
   test("theme polarity uses the TUI polarity action rather than writing a theme client-settings key", () => {
@@ -331,7 +342,7 @@ describe("settings two-pane correctness and editing", () => {
     };
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     app.press("/");
-    app.type("branch name prefix");
+    app.type("branch prefix");
     app.press("enter");
     app.press("enter");
     app.press("ctrl+u");
@@ -588,18 +599,18 @@ describe("settings providers, models, keybindings, and mouse controls", () => {
     expect(app.focused()).toBe("t3-settings-diffs-rows/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["updateClientSettings", { diffIgnoreWhitespace: false }]);
-    expect(before).toContain("Diff Ignore Whitespace");
+    expect(before).toContain("Hide whitespace changes");
   });
 });
 
 /** Rows of the right pane that carry the selected highlight, with their horizontal extent. */
 function selectedRowSpans(app: TestApp): { readonly ys: number[]; readonly x0: number; readonly x1: number; readonly selectedBg: unknown; readonly modalBg: unknown } {
   const crumb = app.find("Settings / ");
-  const close = app.find("[× Close]");
+  const close = app.find("[×]");
   if (!crumb || !close) throw new Error(`settings header not visible\n${screenText(app)}`);
   const modalBg = app.cell(crumb.x, crumb.y).bg;
   const x0 = crumb.x;
-  const x1 = close.x + "[× Close]".length - 2;
+  const x1 = close.x;
   const ys: number[] = [];
   let selectedBg: unknown = "";
   for (let y = crumb.y + 2; y < app.screen().length - 3; y++) {
@@ -668,7 +679,7 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
   test("search result highlight shares one palette too", () => {
     const app = openCategory(createSettingsHarness(), "general");
     app.type("wrap");
-    expect(screenText(app)).toContain("Word Wrap");
+    expect(screenText(app)).toContain("Word wrap");
     expectSelectedRowUsesOnePalette(app);
   });
 });
@@ -709,36 +720,29 @@ describe("settings review fixes", () => {
     expect(status).not.toBeNull();
     const total = Number(status![1]);
     expect(total).toBeGreaterThan(12);
-    const position = (): number => Number(screenText(app).match(/ (\d+)\/(\d+) /)?.[1] ?? 0);
-    const first = position();
+    const ui = debugSettingsUiState(harness.actions);
+    const first = ui.searchOffset;
     app.wheel(80, 15, "down");
     app.wheel(80, 15, "down");
     app.wheel(80, 15, "down");
-    expect(position()).toBe(first + 3);
+    expect(ui.searchOffset).toBe(first + 3);
     for (let count = 0; count < total; count++) app.wheel(80, 15, "down");
-    expect(position()).toBe(total);
+    expect(ui.searchOffset).toBeGreaterThan(first + 3);
+    expect(ui.searchOffset).toBeLessThanOrEqual(total - 1);
   });
 
-  test("scroll position lives in the footer and never overwrites row text", () => {
-    const harness = createSettingsHarness();
-    const app = openCategory(harness, "keybindings");
-    const lines = app.screen();
-    const footer = lines.find((line) => line.includes("Enter rebind"));
-    expect(footer).toMatch(/\d+\/\d+/);
-    const crumb = app.find("Settings / ");
-    const close = app.find("[× Close]");
-    const footerIndex = lines.indexOf(footer ?? "");
-    for (let y = crumb!.y + 4; y < footerIndex; y++) {
-      const body = (lines[y] ?? "").slice(crumb!.x, close!.x + 9);
-      expect(body).not.toMatch(/\s\d+\/\d+\s*│?$/);
+  test("no invented footer hint and no doubled bottom border", () => {
+    for (const category of ["general", "providers", "keybindings"] as const) {
+      const app = openCategory(createSettingsHarness(), category);
+      const lines = app.screen();
+      const screen = lines.join("\n");
+      for (const hint of ["↑↓ navigate", "Enter rebind", "Enter fold · Space on/off", "Ctrl+U clears"]) expect(screen).not.toContain(hint);
+      expect(screen).not.toContain("┴");
+      const bottom = lines.findIndex((line) => line.includes("╰") && line.includes("╯") && line.includes("────────────────────"));
+      expect(bottom).toBeGreaterThan(0);
+      // The settings frame draws one bottom border; the row above it must not be a second full-width rule.
+      expect((lines[bottom - 1] ?? "").replace(/[│ ]/g, "")).not.toMatch(/─{20,}/);
     }
-  });
-
-  test("footer divider closes with a ┴ junction", () => {
-    const app = openCategory(createSettingsHarness(), "general");
-    const footer = app.screen().find((line) => line.includes("↑↓ navigate")) ?? "";
-    expect(footer).toContain("┴");
-    expect(footer).not.toContain("┼");
   });
 
   test("provider rows show a status dot, a summary, and a right-aligned On/Off switch", () => {
@@ -788,7 +792,9 @@ describe("settings review fixes", () => {
     expect(screenText(liveApp)).not.toContain("claude-opus-4-6");
     clickText(liveApp, "[Expand all]");
     expect(screenText(liveApp)).toContain("claude-opus-4-6");
-    expect(screenText(liveApp)).toContain("[Set default]");
+    // Model rows never fake a default: only Threads → Default model persists defaultModelSelection.
+    expect(screenText(liveApp)).not.toContain("[Set default]");
+    expect(screenText(liveApp)).toContain("[☆]");
   });
 
   test("settingsEnvironmentId prefers the active environment id over the display label", () => {
@@ -800,14 +806,23 @@ describe("settings review fixes", () => {
 
   test("idle compaction resolves like upstream when unset, and merge copy is honest", () => {
     const unset = createSettingsHarness({ serverConfig: serverConfig({ compactIdleThreads: false, idleCompaction: undefined }) });
-    expect(screenText(openCategory(unset, "threads"))).not.toContain("‹ Off ›");
+    const unsetProviders = openCategory(unset, "providers");
+    unsetProviders.press("tab");
+    unsetProviders.press("end");
+    expect(screenText(unsetProviders)).toContain("Compact idle threads");
+    expect(screenText(unsetProviders)).toContain("When you return");
+    expect(screenText(unsetProviders)).not.toContain("‹ Never ›");
     const harness = createSettingsHarness({ serverConfig: serverConfig({ compactIdleThreads: true, idleCompaction: undefined }) });
-    const threads = openCategory(harness, "threads");
-    threads.press("tab");
-    threads.press("end");
-    expect(screenText(threads)).toContain("Before cache expires");
+    const providers = openCategory(harness, "providers");
+    providers.press("tab");
+    providers.press("end");
+    expect(screenText(providers)).toContain("Before the cache expires (beta)");
+    const threads = openCategory(createSettingsHarness({ serverConfig: serverConfig() }), "threads");
+    expect(screenText(threads)).not.toContain("Compact idle threads");
     const source = openCategory(createSettingsHarness({ serverConfig: serverConfig({ pullRequestMergeMethod: "rebase" }) }), "source-control");
+    expect(screenText(source)).toContain("Rebase and merge");
     source.press("tab");
+    source.press("down");
     source.press("enter");
     expect(screenText(source)).toContain("Fast-forward");
   });
@@ -850,20 +865,20 @@ describe("settings rows backed by newly allowlisted safe keys", () => {
   test("usage-limit, auto-settle, guest-link, and writing-style rows emit only safe scalar patches", () => {
     const harness = createSettingsHarness({ serverConfig: serverConfig({ sidebarAutoSettleAfterDays: 7 }) });
     const threads = openCategory(harness, "threads");
-    activate(threads, "Auto-resume Limited Threads");
-    activate(threads, "Snooze Limited Threads");
+    activate(threads, "Auto-resume limited threads");
+    activate(threads, "Snooze limited threads");
     activate(threads, "Auto-settle inactive threads");
     expect(serverPatches(harness)).toContainEqual({ autoResumeLimitedThreads: true });
     expect(serverPatches(harness)).toContainEqual({ snoozeLimitedThreads: true });
     expect(serverPatches(harness)).toContainEqual({ sidebarAutoSettleAfterDays: null });
 
     const labs = openCategory(createSettingsHarness({ serverConfig: serverConfig() }), "labs");
-    activate(labs, "Guest Links");
+    activate(labs, "Guest links");
     expect(screenText(labs)).not.toContain("not exposed");
 
     const source = createSettingsHarness({ serverConfig: serverConfig() });
     const sourceApp = openCategory(source, "source-control");
-    activate(sourceApp, "Writing Style");
+    activate(sourceApp, "Commit and pull request writing");
     expect(serverPatches(source)).toContainEqual({
       sourceControlWritingStyle: { mode: "conventional_commits", customInstructions: "", followChangeRequestTemplates: true },
     });
@@ -962,7 +977,7 @@ describe("settings Providers accordions, filter bar, and action pills", () => {
     expect(serverPatches(harness)).toEqual([]);
   });
 
-  test("model rows expose single-click [Set default], ★ and Hide/Show pills with separate hitboxes", () => {
+  test("model rows expose single-click ★ and Hide/Show pills with separate hitboxes and no fake [Set default]", () => {
     const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
     const selected: Array<readonly [string, string]> = [];
     harness.actions.selectProviderModel = (provider, model) => {
@@ -970,9 +985,12 @@ describe("settings Providers accordions, filter bar, and action pills", () => {
     };
     const app = openCategory(harness, "providers");
     const screen = screenText(app);
-    for (const pill of ["[Set default]", "[☆]", "[Hide]"]) expect(screen).toContain(pill);
-    clickText(app, "[Set default]");
-    expect(selected).toEqual([["codex", "gpt-5.4"]]);
+    for (const pill of ["[☆]", "[Hide]"]) expect(screen).toContain(pill);
+    expect(screen).not.toContain("[Set default]");
+    app.press("tab");
+    app.press("down");
+    app.press("enter");
+    expect(selected).toEqual([]);
     clickText(app, "[☆]");
     expect(harness.calls).toContainEqual([
       "updateServerSettings",
@@ -1178,14 +1196,13 @@ describe("settings Providers accordion", () => {
     ]);
   });
 
-  test("model rows have separate Set default, favorite, and hide pills", () => {
+  test("model rows have separate favorite and hide pills and never call selectProviderModel", () => {
     const harness = createSettingsHarness({ serverConfig: accordionConfig() });
     harness.actions.selectProviderModel = (provider, model) => {
       harness.calls.push(["selectProviderModel", provider, model]);
     };
     const app = openCategory(harness, "providers");
-    clickTextOnLine(app, "codex Model 2", "[Set default]");
-    expect(harness.calls).toContainEqual(["selectProviderModel", "codex", "codex-m2"]);
+    expect(screenText(app)).not.toContain("[Set default]");
     clickTextOnLine(app, "codex Model 3", "[☆]");
     expect(harness.calls).toContainEqual([
       "updateServerSettings",

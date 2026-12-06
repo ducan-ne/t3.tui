@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -579,14 +580,32 @@ function providerOptionDescriptorsOf(modelRecord: Record<string, unknown>): read
     : [];
 }
 
+function isReasoningOptionDescriptor(descriptor: Record<string, unknown> | null | undefined): boolean {
+  if (!descriptor) return false;
+  if (descriptor.role === "reasoning") return true;
+  const id = typeof descriptor.id === "string" ? descriptor.id : "";
+  return id === "effort" || id === "reasoningEffort" || id === "thought_level" || id === "reasoning";
+}
+
 function providerOptionsForModel(modelRecord: Record<string, unknown>) {
   return providerOptionDescriptorsOf(modelRecord).map((descriptor) => {
     const choices = Array.isArray(descriptor.options) ? descriptor.options : [];
-    const values = choices.flatMap((choice) => {
+    const values: string[] = [];
+    const optionLabels: Record<string, string> = {};
+    const optionDescriptions: Record<string, string> = {};
+    for (const choice of choices) {
       const record = unknownRecord(choice);
       const id = record?.id;
-      return typeof id === "string" && id.length > 0 ? [id] : [];
-    });
+      if (typeof id === "string" && id.length > 0) {
+        values.push(id);
+        if (typeof record?.label === "string" && record.label.length > 0) {
+          optionLabels[id] = record.label;
+        }
+        if (typeof record?.description === "string" && record.description.length > 0) {
+          optionDescriptions[id] = record.description;
+        }
+      }
+    }
     const defaultChoice = choices.find((choice) => unknownRecord(choice)?.isDefault === true);
     const defaultRecord = unknownRecord(defaultChoice);
     const defaultValue = typeof descriptor.currentValue === "string"
@@ -594,19 +613,29 @@ function providerOptionsForModel(modelRecord: Record<string, unknown>) {
       : typeof defaultRecord?.id === "string"
         ? defaultRecord.id
         : undefined;
+    const role = typeof descriptor.role === "string" ? descriptor.role : undefined;
+    const kind = typeof descriptor.type === "string"
+      ? descriptor.type
+      : typeof descriptor.kind === "string"
+        ? descriptor.kind
+        : undefined;
     return {
       ...descriptor,
       id: String(descriptor.id ?? "option"),
       label: String(descriptor.label ?? descriptor.id ?? "Option"),
       values,
       ...(defaultValue === undefined ? {} : { defaultValue }),
+      ...(role === undefined ? {} : { role }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(Object.keys(optionLabels).length === 0 ? {} : { optionLabels }),
+      ...(Object.keys(optionDescriptions).length === 0 ? {} : { optionDescriptions }),
     };
   });
 }
 
 function reasoningEffortOptionsForModel(modelRecord: Record<string, unknown>): readonly string[] {
   const descriptors = providerOptionDescriptorsOf(modelRecord);
-  const reasoning = descriptors.find((descriptor) => descriptor.role === "reasoning") ?? descriptors[0];
+  const reasoning = descriptors.find((descriptor) => isReasoningOptionDescriptor(descriptor));
   const values = Array.isArray(reasoning?.options)
     ? reasoning.options.flatMap((choice) => {
         const record = unknownRecord(choice);
@@ -626,22 +655,58 @@ function reasoningEffortOptionsForModel(modelRecord: Record<string, unknown>): r
 function providerOptionSelectionsFor(
   providerModel: ProviderModelOption | undefined,
   effort: string | undefined,
+  optionOverrides?: Readonly<Record<string, string | boolean>>,
 ): ModelSelection["options"] | undefined {
   const selections: Array<{ readonly id: string; readonly value: string | boolean }> = [];
+  const seen = new Set<string>();
   for (const descriptor of providerModel?.providerOptions ?? []) {
     const raw = unknownRecord(descriptor);
-    const role = raw?.role;
-    const type = raw?.type;
-    if (role === "reasoning" || selections.length === 0) {
-      const value = effort ?? descriptor.defaultValue;
-      if (value !== undefined) selections.push({ id: descriptor.id, value });
-    } else if (type === "boolean" && typeof raw?.currentValue === "boolean") {
-      selections.push({ id: descriptor.id, value: raw.currentValue });
-    } else if (typeof raw?.currentValue === "string") {
-      selections.push({ id: descriptor.id, value: raw.currentValue });
+    const isReasoning = isReasoningOptionDescriptor(raw);
+    const type = raw?.type ?? descriptor.kind;
+    const override = optionOverrides?.[descriptor.id];
+    if (isReasoning) {
+      const value =
+        typeof override === "string"
+          ? override
+          : effort ?? descriptor.defaultValue;
+      if (value !== undefined) {
+        selections.push({ id: descriptor.id, value });
+        seen.add(descriptor.id);
+      }
+    } else if (type === "boolean") {
+      const value =
+        typeof override === "boolean"
+          ? override
+          : typeof raw?.currentValue === "boolean"
+            ? raw.currentValue
+            : undefined;
+      if (value !== undefined) {
+        selections.push({ id: descriptor.id, value });
+        seen.add(descriptor.id);
+      }
+    } else {
+      const value =
+        typeof override === "string"
+          ? override
+          : typeof raw?.currentValue === "string"
+            ? raw.currentValue
+            : undefined;
+      if (value !== undefined) {
+        selections.push({ id: descriptor.id, value });
+        seen.add(descriptor.id);
+      }
     }
   }
-  if (selections.length === 0 && effort !== undefined) {
+  const hasProviderOptions = (providerModel?.providerOptions?.length ?? 0) > 0;
+  if (!hasProviderOptions && optionOverrides !== undefined) {
+    for (const [id, value] of Object.entries(optionOverrides)) {
+      if (!seen.has(id)) {
+        selections.push({ id, value });
+        seen.add(id);
+      }
+    }
+  }
+  if (selections.length === 0 && effort !== undefined && (!hasProviderOptions || providerModel?.supportsReasoningEffort === true)) {
     selections.push({ id: "effort", value: effort });
   }
   return selections.length === 0 ? undefined : selections;
@@ -828,14 +893,17 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     selectedProvider: undefined as string | undefined,
     selectedModel: undefined as string | undefined,
     selectedEffort: undefined as string | undefined,
+    selectedOptionOverrides: {} as Readonly<Record<string, string | boolean>>,
     runtimeMode: undefined as RuntimeMode | undefined,
     interactionMode: undefined as ComposerInteractionMode | undefined,
     workspaceBrowseQuery: "",
     activeEnvironmentId: undefined as string | undefined,
-    usageRange: (["7d", "30d", "90d", "all"].includes(String((initialClientSettings as { readonly usageRange?: unknown }).usageRange))
-      ? (initialClientSettings as { readonly usageRange?: "7d" | "30d" | "90d" | "all" }).usageRange
-      : "30d") as "7d" | "30d" | "90d" | "all",
+    usageRange: (["1d", "7d", "30d", "90d", "all"].includes(String((initialClientSettings as { readonly usageRange?: unknown }).usageRange))
+      ? (initialClientSettings as { readonly usageRange?: "1d" | "7d" | "30d" | "90d" | "all" }).usageRange
+      : "30d") as "1d" | "7d" | "30d" | "90d" | "all",
     statusMessage: undefined as string | undefined,
+    clientSettingsError: null as string | null,
+    serverSettingsError: null as string | null,
     clientSettings: initialClientSettings,
     toolCollapse: new Map<string, boolean>(),
   }).pipe(Atom.keepAlive);
@@ -1208,6 +1276,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     let pullRequestEntries: readonly unknown[] = [];
     let issueEntries: readonly unknown[] = [];
     let usageSummary: unknown = null;
+    let usageLoading = false;
     if (activeEnvironmentId !== undefined && (ui.activeView === "threads" || ui.activeView === "pull-requests" || detailsActiveForLists || ui.diffDrawerVisible)) {
       const pullRequestList = AsyncResult.getOrElse(
         get(pullRequests.list({ environmentId: activeEnvironmentId, input: { state: "open", limit: 100 } })),
@@ -1223,20 +1292,29 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       issueEntries = issueList?.entries ?? [];
     }
     if (activeEnvironmentId !== undefined && ui.activeView === "usage") {
-      const days = usageDaysBack(ui.usageRange === "7d" ? 7 : ui.usageRange === "90d" ? 90 : ui.usageRange === "all" ? 3650 : 30);
-      usageSummary = AsyncResult.getOrElse(
-        get(
-          server.usageSummary({
-            environmentId: activeEnvironmentId,
-            input: {
-              sinceDay: days.sinceDay as never,
-              untilDay: days.untilDay as never,
-              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-            },
-          }),
-        ),
-        () => null,
+      const days = usageDaysBack(
+        ui.usageRange === "1d"
+          ? 1
+          : ui.usageRange === "7d"
+            ? 7
+            : ui.usageRange === "90d"
+              ? 90
+              : ui.usageRange === "all"
+                ? 3650
+                : 30,
       );
+      const usageResult = get(
+        server.usageSummary({
+          environmentId: activeEnvironmentId,
+          input: {
+            sinceDay: days.sinceDay as never,
+            untilDay: days.untilDay as never,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          },
+        }),
+      );
+      usageLoading = AsyncResult.isInitial(usageResult) || AsyncResult.isWaiting(usageResult);
+      usageSummary = AsyncResult.getOrElse(usageResult, () => null);
     }
 
     const activeServerConfig = activeEnvironmentId === undefined
@@ -1244,10 +1322,31 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       : get(server.configValueAtom(activeEnvironmentId));
     const shellError = shellState === null ? undefined : errorText(Option.getOrNull(shellState.error));
     const connectionError = errorText(connectionState.lastFailure) ?? shellError;
-    const providerModels: ProviderModelOption[] = (activeServerConfig?.providers ?? []).flatMap((provider) => {
+    const rawProviders = activeServerConfig?.providers ?? [];
+    const driverInstanceCounts = new Map<string, number>();
+    for (const provider of rawProviders) {
+      const rec = provider as unknown as Record<string, unknown>;
+      if (rec.enabled === false) continue;
+      const driverKey = String(rec.driver ?? rec.provider ?? rec.instanceId ?? "");
+      if (driverKey) driverInstanceCounts.set(driverKey, (driverInstanceCounts.get(driverKey) ?? 0) + 1);
+    }
+    const providerModels: ProviderModelOption[] = rawProviders.flatMap((provider) => {
       const providerRecord = provider as unknown as Record<string, unknown>;
       const instanceId = String(providerRecord.instanceId ?? providerRecord.provider ?? providerRecord.driver ?? "default");
       const providerLabel = String(providerRecord.displayName ?? providerRecord.label ?? instanceId);
+      const driverKey = typeof providerRecord.driver === "string" ? providerRecord.driver : undefined;
+      const showInstanceBadge = driverKey !== undefined && (driverInstanceCounts.get(driverKey) ?? 0) > 1;
+      const providerAuthStatus = typeof providerRecord.authStatus === "string"
+        ? providerRecord.authStatus
+        : typeof providerRecord.status === "string"
+          ? providerRecord.status
+          : undefined;
+      const providerUnavailableReason =
+        providerRecord.enabled === false
+          ? "disabled"
+          : providerRecord.installed === false
+            ? "not installed"
+            : undefined;
       return (provider.models ?? []).map((model) => {
         const modelRecord = model as unknown as Record<string, unknown>;
         const capabilities = capabilityBadgesOf(modelRecord);
@@ -1258,18 +1357,41 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           : typeof modelRecord.contextWindowTokens === "number"
             ? modelRecord.contextWindowTokens
             : undefined;
-        const unavailableReason = typeof modelRecord.unavailableReason === "string"
-          ? modelRecord.unavailableReason
-          : typeof modelRecord.authRequired === "boolean" && modelRecord.authRequired
-            ? "authentication required"
-            : undefined;
+        const unavailableReason =
+          providerUnavailableReason ??
+          (typeof modelRecord.unavailableReason === "string"
+            ? modelRecord.unavailableReason
+            : typeof modelRecord.authRequired === "boolean" && modelRecord.authRequired
+              ? "authentication required"
+              : undefined);
+        const shortName = typeof modelRecord.shortName === "string" && modelRecord.shortName.length > 0
+          ? modelRecord.shortName
+          : undefined;
+        const badge = typeof modelRecord.badge === "string" && modelRecord.badge.length > 0
+          ? modelRecord.badge
+          : undefined;
+        const subProvider = typeof modelRecord.subProvider === "string" && modelRecord.subProvider.length > 0
+          ? modelRecord.subProvider
+          : undefined;
+        const subProviderLabel = typeof modelRecord.subProviderLabel === "string" && modelRecord.subProviderLabel.length > 0
+          ? modelRecord.subProviderLabel
+          : undefined;
+        const authStatus = typeof modelRecord.authStatus === "string"
+          ? modelRecord.authStatus
+          : providerAuthStatus;
         return {
           provider: instanceId,
           providerLabel,
           model: model.slug,
           label: String((model as { readonly name?: string }).name ?? model.slug),
+          ...(shortName === undefined ? {} : { shortName }),
+          ...(badge === undefined ? {} : { badge }),
+          ...(modelRecord.isLegacy === true ? { isLegacy: true } : {}),
+          ...(subProvider === undefined ? {} : { subProvider }),
+          ...(subProviderLabel === undefined ? {} : { subProviderLabel }),
+          ...(showInstanceBadge ? { instanceBadge: providerLabel } : {}),
           instanceId,
-          ...(typeof providerRecord.driver === "string" ? { driver: providerRecord.driver } : {}),
+          ...(driverKey === undefined ? {} : { driver: driverKey }),
           ...(typeof providerRecord.accentColor === "string" ? { accentColor: providerRecord.accentColor } : {}),
           ...(typeof providerRecord.acpRegistryAgentId === "string" ? { acpRegistryAgentId: providerRecord.acpRegistryAgentId } : {}),
           ...(typeof providerRecord.iconUrl === "string" ? { iconUrl: providerRecord.iconUrl } : {}),
@@ -1277,7 +1399,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           ...(capabilities.length === 0 ? {} : { capabilities, capabilityBadges: capabilities }),
           ...(effortOptions.length === 0 ? {} : { reasoningEffortOptions: effortOptions, effortOptions, supportsReasoningEffort: true }),
           ...(providerOptions.length === 0 ? {} : { providerOptions }),
-          ...(typeof modelRecord.authStatus === "string" ? { authStatus: modelRecord.authStatus } : {}),
+          ...(authStatus === undefined ? {} : { authStatus }),
           ...(unavailableReason === undefined ? {} : { isUnavailable: true, unavailableReason }),
           ...(modelRecord.isFavorite === true ? { isFavorite: true } : {}),
           ...(modelRecord.isPinned === true ? { isPinned: true } : {}),
@@ -1375,6 +1497,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       activeEnvironmentId: activeEnvironmentId === undefined ? null : String(activeEnvironmentId),
       rightPanel: stateRightPanelMarker,
       usageRange: ui.usageRange,
+      usageLoading,
+      clientSettingsError: ui.clientSettingsError,
+      serverSettingsError: ui.serverSettingsError,
       composerControls: (() => {
         const scoped = ui.controlsScope === composerControlsScope(ui.activeDraftThreadId, activeThreadSummary?.id)
           ? ui
@@ -1584,12 +1709,15 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly selectedProvider: string | undefined;
     readonly selectedModel: string | undefined;
     readonly selectedEffort: string | undefined;
+    readonly selectedOptionOverrides: Readonly<Record<string, string | boolean>>;
     readonly runtimeMode: RuntimeMode | undefined;
     readonly interactionMode: ComposerInteractionMode | undefined;
     readonly workspaceBrowseQuery: string;
     readonly activeEnvironmentId: string | undefined;
-    readonly usageRange: "7d" | "30d" | "90d" | "all";
+    readonly usageRange: "1d" | "7d" | "30d" | "90d" | "all";
     readonly statusMessage: string | undefined;
+    readonly clientSettingsError: string | null;
+    readonly serverSettingsError: string | null;
     readonly clientSettings: typeof initialClientSettings;
     readonly toolCollapse: Map<string, boolean>;
   };
@@ -1681,7 +1809,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
 
   const modelSelectionFor = (provider: string, model: string, effort: string | undefined): ModelSelection => {
     const providerModel = state.settings.providerModels?.find((entry) => entry.provider === provider && entry.model === model);
-    const options = providerOptionSelectionsFor(providerModel, effort);
+    const ui = registry.get(uiAtom);
+    const optionOverrides = ui.controlsScope === currentControlsScope(ui) ? ui.selectedOptionOverrides : undefined;
+    const options = providerOptionSelectionsFor(providerModel, effort, optionOverrides);
     return {
       instanceId: provider,
       model,
@@ -1701,7 +1831,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const currentControlsScope = (ui: UiState) => composerControlsScope(ui.activeDraftThreadId, state.activeThreadId);
   /** Writes composer control overrides, discarding overrides that belonged to a different draft/thread. */
   const updateComposerControls = (
-    patch: Partial<Pick<UiState, "selectedProvider" | "selectedModel" | "selectedEffort" | "runtimeMode" | "interactionMode">>,
+    patch: Partial<Pick<UiState, "selectedProvider" | "selectedModel" | "selectedEffort" | "selectedOptionOverrides" | "runtimeMode" | "interactionMode">>,
   ) => {
     updateUi((ui) => {
       const scope = currentControlsScope(ui);
@@ -1712,6 +1842,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
             selectedProvider: undefined,
             selectedModel: undefined,
             selectedEffort: undefined,
+            selectedOptionOverrides: {},
             runtimeMode: undefined,
             interactionMode: undefined,
           };
@@ -2037,6 +2168,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const effort = state.composerControls?.effort;
       updateComposerControls({
         selectedModel: model,
+        selectedOptionOverrides: {},
         ...(provider === undefined ? {} : { selectedProvider: provider }),
       });
       const { thread } = activeRefs();
@@ -2051,7 +2183,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
     selectProviderModel(provider, model) {
       const effort = state.composerControls?.effort;
-      updateComposerControls({ selectedProvider: provider, selectedModel: model });
+      updateComposerControls({ selectedProvider: provider, selectedModel: model, selectedOptionOverrides: {} });
       const { thread } = activeRefs();
       if (thread === undefined || activeDraftPending()) return;
       const target = commandTarget({
@@ -2299,21 +2431,30 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
     updateClientSettings(patch) {
       const result = saveClientSettingsOverride(patch, effectiveEnv);
+      const errMsg = result.errors.length > 0 ? result.errors.join("; ") : null;
       updateUi((ui) => ({
         ...ui,
         clientSettings: result.settings,
+        clientSettingsError: errMsg,
         diffLayout: toTuiDiffLayout(result.settings.diffLayout),
+        ...(errMsg === null ? {} : { statusMessage: `Settings save failed: ${errMsg}` }),
       }));
     },
     updateServerSettings(patch, environmentId) {
       assertSafeServerSettingsPatch(patch);
       const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
-      if (targetEnvironmentId === undefined) return Promise.resolve();
+      if (targetEnvironmentId === undefined) {
+        updateUi((ui) => ({ ...ui, serverSettingsError: "Reconnect to change server settings." }));
+        return Promise.resolve();
+      }
+      updateUi((ui) => ({ ...ui, serverSettingsError: null }));
       const operation = Effect.runPromise((server.updateSettings as never as { readonly run: (registry: AtomRegistry.AtomRegistry, target: never) => Effect.Effect<unknown, unknown> }).run(registry, {
         environmentId: targetEnvironmentId,
         input: { patch },
       } as never)).then(() => undefined);
       return operation.catch((error: unknown) => {
+        const message = errorText(error) ?? "Failed to update server settings.";
+        updateUi((ui) => ({ ...ui, serverSettingsError: message }));
         reportCommandFailure("Update server settings")(error);
         throw error;
       });
@@ -2324,6 +2465,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       voidCommand(server.mutateProviderInstance as never, {
         environmentId: targetEnvironmentId,
         input: { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId, instance } },
+      });
+    },
+    removeProviderInstance(instanceId, environmentId) {
+      const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
+      if (targetEnvironmentId === undefined) return;
+      voidCommand(server.mutateProviderInstance as never, {
+        environmentId: targetEnvironmentId,
+        input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
       });
     },
     upsertKeybinding(rule, environmentId) {
@@ -2713,7 +2862,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
     submitComposerPayload(payload) {
       const { thread } = activeRefs();
-      if (thread === undefined || payload.text.trim().length === 0) return;
+      const hasAttachments = Array.isArray(payload.attachments) && payload.attachments.length > 0;
+      if (thread === undefined || (payload.text.trim().length === 0 && !hasAttachments)) return;
       registry.set(composerDraftAtom, "");
       voidCommand(commands.startTurn as never, commandTarget({
         threadId: thread.id as ThreadId,
@@ -2729,6 +2879,158 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         interactionMode: state.composerControls?.interactionMode ?? "default",
         ...(payload.dispatchMode === undefined ? {} : { dispatchMode: payload.dispatchMode }),
       }));
+    },
+    setModelOption(optionId, value) {
+      updateUi((ui) => {
+        const scope = currentControlsScope(ui);
+        const prev = ui.controlsScope === scope ? ui.selectedOptionOverrides : {};
+        return {
+          ...ui,
+          controlsScope: scope,
+          selectedOptionOverrides: { ...prev, [optionId]: value },
+          ...(typeof value === "string" && (optionId === "effort" || optionId === "reasoningEffort" || optionId === "thought_level" || optionId === "reasoning")
+            ? { selectedEffort: value }
+            : {}),
+        };
+      });
+      const { thread } = activeRefs();
+      const selection = currentComposerModelSelection();
+      if (thread !== undefined && !activeDraftPending() && selection !== undefined) {
+        voidCommand(commands.setModelSelection as never, commandTarget({
+          threadId: thread.id as ThreadId,
+          modelSelection: selection,
+        }));
+      }
+    },
+    updateActiveDraft(patch) {
+      const currentDraft = state.activeDraft;
+      if (!currentDraft) return;
+      const next: ActiveDraftViewState = {
+        ...currentDraft,
+        ...patch,
+      };
+      applyActiveDraft(next);
+    },
+    setTerminalDrawerHeight(rows) {
+      const clamped = Math.max(5, Math.min(28, Math.round(rows)));
+      updateUi((ui) => ({ ...ui, terminalHeightRows: clamped }));
+    },
+    pinProject(projectId, pinned) {
+      const project = state.projects.find((candidate) => candidate.id === projectId);
+      if (!project) return;
+      voidCommand(projectCommands.update as never, {
+        environmentId: project.environmentId as EnvironmentId,
+        input: { projectId: project.id as ProjectId, pinned },
+      });
+    },
+    openProjectSettings() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "settings" } }));
+    },
+    openSettingsCategory() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "settings" } }));
+    },
+    dismissThreadError() {
+      updateUi((ui) => ({ ...ui, statusMessage: undefined }));
+    },
+    clearSession() {
+      const { thread } = activeRefs();
+      if (!thread) return;
+      const startFresh = (commands as Record<string, unknown>).startFreshSession ?? (commands as Record<string, unknown>).clearSession;
+      if (startFresh) {
+        voidCommand(startFresh as never, commandTarget({ threadId: thread.id as ThreadId }));
+      } else {
+        updateUi((ui) => ({ ...ui, statusMessage: "Fresh session requested." }));
+      }
+    },
+    restartSession() {
+      const { thread } = activeRefs();
+      if (!thread) return;
+      const restart = (commands as Record<string, unknown>).restartSession;
+      if (restart) {
+        voidCommand(restart as never, commandTarget({ threadId: thread.id as ThreadId }));
+      } else {
+        actions.stopActiveRun?.();
+      }
+    },
+    openEditor(targetPath) {
+      const cwd = targetPath ?? state.activeDraft?.workspaceRoot ?? state.projects.find((p) => p.id === state.activeProjectId)?.workspaceRoot;
+      if (!cwd) return;
+      try {
+        if (process.platform === "darwin") {
+          spawnSync("open", [cwd], { stdio: "ignore" });
+        } else {
+          spawnSync("xdg-open", [cwd], { stdio: "ignore" });
+        }
+        updateUi((ui) => ({ ...ui, statusMessage: `Opened ${cwd}` }));
+      } catch {
+        actions.copyToClipboard?.(cwd, "path");
+      }
+    },
+    runProjectScript(scriptId) {
+      updateUi((ui) => ({ ...ui, terminalDrawerVisible: true, statusMessage: `Run script: ${scriptId}` }));
+    },
+    refreshWorkspaceView(view) {
+      const envId = defaultEnvironmentId() as EnvironmentId | undefined;
+      if (!envId) return;
+      if (view === "usage") {
+        actions.refreshUsageRates?.(envId);
+      } else if (view === "pull-requests") {
+        registry.refresh(pullRequests.list({ environmentId: envId, input: { state: "open", limit: 100 } }));
+      } else if (view === "issues") {
+        registry.refresh(issues.list({ environmentId: envId, input: { state: "open", limit: 100 } }));
+      }
+    },
+    editQueuedRun(runId, text) {
+      const queued = state.activeQueueWorkflow?.queuedRuns?.find((run) => String((run as { readonly id?: unknown }).id) === runId);
+      const queuedRecord = unknownRecord(queued);
+      const promptText = text ?? (typeof queuedRecord?.prompt === "string"
+        ? queuedRecord.prompt
+        : typeof queuedRecord?.text === "string"
+          ? queuedRecord.text
+          : "");
+      if (promptText.length > 0) {
+        const existing = registry.get(composerDraftAtom);
+        registry.set(composerDraftAtom, existing.trim().length > 0 ? `${promptText}\n\n${existing}` : promptText);
+      }
+      actions.cancelQueuedRun?.(runId);
+    },
+    copyToClipboard(text, label) {
+      try {
+        if (process.platform === "darwin") {
+          spawnSync("pbcopy", [], { input: text, encoding: "utf8", stdio: ["pipe", "ignore", "ignore"] });
+        }
+        updateUi((ui) => ({ ...ui, statusMessage: label ? `Copied ${label}` : "Copied to clipboard" }));
+      } catch {
+        // Clipboard tool unavailable in headless environment.
+      }
+    },
+    runShellCommandInTerminal(command) {
+      updateUi((ui) => ({ ...ui, terminalDrawerVisible: true, statusMessage: `Terminal: ${command.slice(0, 60)}` }));
+    },
+    dismissWoke(threadId) {
+      const acknowledgeWoke = (commands as Record<string, unknown>).acknowledgeWoke ?? (commands as Record<string, unknown>).dismissWoke;
+      if (acknowledgeWoke) {
+        voidCommand(acknowledgeWoke as never, threadTargetById(threadId, {}));
+      }
+    },
+    setAutoSettleBehavior(threadId, mode) {
+      voidCommand(commands.updateMetadata as never, threadTargetById(threadId, { autoSettleMode: mode }));
+    },
+    createThreadFromIssue(issueKey, title, projectId) {
+      const targetProjectId = projectId ?? state.activeProjectId ?? state.projects[0]?.id;
+      if (!targetProjectId) return;
+      const project = state.projects.find((p) => p.id === targetProjectId);
+      if (!project) return;
+      openDraftForProject(project);
+      registry.set(composerDraftAtom, `Work on issue ${issueKey}: ${title}`);
+    },
+    createThreadFromPr(prNumber, title, projectId) {
+      const targetProjectId = projectId ?? state.activeProjectId ?? state.projects[0]?.id;
+      if (!targetProjectId) return;
+      const project = state.projects.find((p) => p.id === targetProjectId);
+      if (!project) return;
+      openDraftForProject(project);
+      registry.set(composerDraftAtom, `Review PR #${prNumber}: ${title}`);
     },
     reconnect() {
       const first = state.projects[0]?.environmentId ?? state.threads[0]?.environmentId;
