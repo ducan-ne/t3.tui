@@ -42,6 +42,23 @@ export interface T3ComposerAutocompleteSuggestion {
 
 export type T3ComposerAutocompleteInput = string | T3ComposerAutocompleteSuggestion;
 
+/**
+ * A muted, non-selectable row shown when `trigger` (`/`, `$`, `@`, `#`) is active but there are no suggestions,
+ * e.g. "Loading…" while skills are scanning or "No matching command.".
+ */
+export interface T3ComposerAutocompleteStatus {
+  readonly trigger: string;
+  readonly message: string;
+}
+
+/**
+ * The one cursor-aware trigger detector: composer, app, and projection all use it so a trigger is never
+ * assumed to sit at the end of the text. A missing or non-finite cursor means end-of-text.
+ */
+export function activeTriggerAtCursor(value: string, cursor?: number | null): ComposerTrigger | null {
+  return detectComposerTrigger(value, cursor === undefined || cursor === null ? value.length : clampIndex(value, cursor));
+}
+
 export interface T3ComposerProps extends RootProps {
   /** The text, controlled. Lines are separated by `\n`. */
   value?: string;
@@ -57,6 +74,8 @@ export interface T3ComposerProps extends RootProps {
   suggestions?: readonly T3ComposerAutocompleteInput[];
   /** Alias for `suggestions`, explicit at call sites that also use composer suggestions elsewhere. */
   autocompleteSuggestions?: readonly T3ComposerAutocompleteInput[];
+  /** Shown as a muted status row (popup stays open) when the active trigger has no suggestions. */
+  autocompleteStatus?: T3ComposerAutocompleteStatus | null;
   maxAutocompleteRows?: number;
   onAutocompleteAccept?: (
     suggestion: T3ComposerAutocompleteSuggestion,
@@ -448,13 +467,18 @@ const T3Composer = definePrimitive({
     function autocompleteState() {
       const value = currentValue();
       const cursor = clampIndex(value, state.cursor);
-      const trigger = detectComposerTrigger(value, cursor);
+      const trigger = activeTriggerAtCursor(value, cursor);
       const items = suggestions();
-      if (!trigger || items.length === 0) {
+      const given = context.props().autocompleteStatus;
+      const status =
+        trigger && items.length === 0 && given && given.trigger === autocompletePrefix(trigger) && given.message
+          ? given.message
+          : null;
+      if (!trigger || (items.length === 0 && status === null)) {
         state.autocompleteTriggerKey = null;
         state.dismissedAutocompleteTriggerKey = null;
         state.autocompleteIndex = 0;
-        return { open: false, trigger: null, items, index: 0 };
+        return { open: false, trigger: null, items, index: 0, status: null as string | null };
       }
       const key = `${trigger.kind}:${trigger.rangeStart}`;
       if (state.autocompleteTriggerKey !== key) {
@@ -464,7 +488,7 @@ const T3Composer = definePrimitive({
       const open = state.dismissedAutocompleteTriggerKey !== key;
       const index = Math.min(state.autocompleteIndex, items.length - 1);
       state.autocompleteIndex = Math.max(0, index);
-      return { open, trigger, items, index: state.autocompleteIndex };
+      return { open, trigger, items, index: state.autocompleteIndex, status };
     }
 
     function acceptAutocomplete(key: Key | null, itemIndex?: number): boolean {
@@ -533,6 +557,7 @@ const T3Composer = definePrimitive({
       state.selectionAnchor =
         restored.selectionAnchor === null ? null : clampIndex(restored.text, restored.selectionAnchor);
       state.goal = -1;
+      context.props().onCursorChange?.(state.cursor);
       context.redraw();
       return true;
     }
@@ -561,24 +586,26 @@ const T3Composer = definePrimitive({
           context.redraw();
           return true;
         }
-        if (key.name === "up" || key.name === "down") {
-          const count = active.items.length;
-          if (count > 0) {
+        const plainEnter =
+          key.name === "enter" && !key.shift && !key.alt && !key.ctrl && key.alone;
+        if (active.items.length === 0) {
+          // Status row ("Loading…", "No matching command."): Tab is a no-op, while plain Enter falls through to submit (matching web).
+          if (key.name === "tab" && !key.shift) return true;
+        } else {
+          if (key.name === "up" || key.name === "down") {
+            const count = active.items.length;
             state.autocompleteIndex =
               (active.index + (key.name === "down" ? 1 : count - 1)) % count;
             context.redraw();
+            return true;
           }
-          return true;
-        }
-        if ((key.name === "tab" && !key.shift) || (key.name === "right" && !key.shift && !key.alt && !key.ctrl)) return acceptAutocomplete(key);
-        if (
-          key.name === "enter" &&
-          !key.shift &&
-          !key.alt &&
-          !key.ctrl &&
-          key.alone
-        ) {
-          return acceptAutocomplete(key);
+          if (
+            (key.name === "tab" && !key.shift) ||
+            (key.name === "right" && !key.shift && !key.alt && !key.ctrl) ||
+            plainEnter
+          ) {
+            return acceptAutocomplete(key);
+          }
         }
       }
 
@@ -591,6 +618,7 @@ const T3Composer = definePrimitive({
         const value = currentValue();
         state.selectionAnchor = 0;
         state.cursor = value.length;
+        context.props().onCursorChange?.(state.cursor);
         context.redraw();
         return true;
       }
@@ -854,10 +882,10 @@ const T3Composer = definePrimitive({
       },
     });
 
-    function autocompleteLayout(frame: Frame, fieldRect: Rect, count: number, maxRows: number) {
+    function autocompleteLayout(frame: Frame, fieldRect: Rect, count: number, maxRows: number, wantColumns = 0) {
       const frameRect = frame.rect;
       if (count <= 0 || maxRows <= 0) return null;
-      const widthGuess = 42;
+      const widthGuess = Math.max(42, wantColumns);
       const columns = Math.max(18, Math.min(widthGuess, frameRect.columns - 2, Math.max(18, fieldRect.columns + 10)));
       const x = Math.max(frameRect.x, Math.min(fieldRect.x, frameRect.x + frameRect.columns - columns));
       const borderRows = 2;
@@ -882,9 +910,10 @@ const T3Composer = definePrimitive({
         const row = rows[Math.min(rows.length - 1, field.state.offset + mouse.y - field.rect.y)];
         if (!row) return false;
         field.state.cursor = indexAt(value, row, mouse.x - field.rect.x);
-        field.props.onCursorChange?.(field.state.cursor);
         field.state.selectionAnchor = null;
         field.state.goal = -1;
+        field.props.onCursorChange?.(field.state.cursor);
+        field.frame.redraw();
         return true;
       },
       draw: (field) => {
@@ -892,7 +921,13 @@ const T3Composer = definePrimitive({
         const { x, y, columns } = field.rect;
         const value = field.state.value.get();
         const cursor = clampIndex(value, field.state.cursor);
-        field.state.cursor = cursor;
+        if (cursor !== field.state.cursor) {
+          // The text shrank under the caret (external edit): keep listeners on the real position.
+          field.state.cursor = cursor;
+          field.props.onCursorChange?.(cursor);
+        } else {
+          field.state.cursor = cursor;
+        }
         field.state.columns = Math.max(1, columns);
         const placeholder = field.props.placeholder ?? "";
         const surfaceBg = field.props.surfaceBg;
@@ -970,12 +1005,13 @@ const T3Composer = definePrimitive({
         field.state.popupRect = null;
         field.state.popupHidden = false;
         // Only a focused field shows its popup: an unfocused `/…` draft must not draw or hijack anything.
-        if (!field.focused || !autocomplete.open || autocomplete.items.length === 0) return;
+        if (!field.focused || !autocomplete.open) return;
         const popup = autocompleteLayout(
           field.frame,
           field.rect,
-          autocomplete.items.length,
+          Math.max(1, autocomplete.items.length),
           Math.max(1, field.props.maxAutocompleteRows ?? 5),
+          autocomplete.items.length === 0 ? widthOf(autocomplete.status ?? "") + 4 : 0,
         );
         if (!popup) {
           field.state.popupHidden = true;
@@ -1004,6 +1040,12 @@ const T3Composer = definePrimitive({
                 drawText(field.frame, popup.x + popup.columns - 1, popup.y + row, "│", popover.border, popup);
               }
               const visible = popup.itemRows;
+              if (autocomplete.items.length === 0) {
+                const message = autocomplete.status ?? "";
+                const inner = Math.max(0, popup.columns - 4);
+                drawText(field.frame, popup.x + 2, popup.y + 1, truncate(message, inner), popover.muted, popup);
+                return;
+              }
               if (autocomplete.index < field.state.autocompleteOffset) field.state.autocompleteOffset = autocomplete.index;
               if (autocomplete.index >= field.state.autocompleteOffset + visible) {
                 field.state.autocompleteOffset = autocomplete.index - visible + 1;

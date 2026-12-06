@@ -218,12 +218,19 @@ describe("markdown Kitty annotations", () => {
   }
 
   test("emits file-type and agent overlays when frame.graphics is true", () => {
-    const result = render(source, 80, { graphics: true, workspaceCwd: "/repo" });
+    const result = render(source, 80, {
+      graphics: true,
+      workspaceCwd: "/repo",
+      resolveThreadLink: (threadId: string) =>
+        threadId === "thread-9" ? { title: "release", driver: "codex" } : undefined,
+    });
     const kinds = (result.imageOverlays ?? []).map((overlay) => overlay.source.kind);
     expect(kinds).toEqual(["file", "avatar"]);
     const file = result.imageOverlays?.[0];
     expect(file?.source).toEqual({ kind: "file", path: "/repo/src/index.ts" });
     expect(file?.columns).toBe(2);
+    const avatar = result.imageOverlays?.[1];
+    expect(avatar?.source).toEqual({ kind: "avatar", provider: "codex" });
     const row = textOf(result.lines[file?.lineIndex ?? 0] ?? []);
     expect(row.slice(file?.startCol, (file?.startCol ?? 0) + 2)).toBe("  ");
     expect(row).toContain("index");
@@ -460,7 +467,8 @@ describe("Load previous turns inside the scrollable transcript", () => {
   });
 
   test("an empty draft renders the hero above the composer", () => {
-    const { app } = mount({
+    const reopened: unknown[] = [];
+    const { app, harness } = mount({
       graphics: false,
       integrated: false,
       columns: 110,
@@ -478,12 +486,16 @@ describe("Load previous turns inside the scrollable transcript", () => {
         },
       },
     });
+    harness.actions.openNewThreadDialog = (options) => {
+      reopened.push(options);
+    };
     const screen = screenText(app);
-    expect(screen).toContain("What should we work on?");
-    expect(screen).toContain("t3code");
-    expect(screen).toContain("Worktree");
-    expect(screen).toContain("main");
+    expect(screen).toContain("What should we build in [t3code ▾]?");
     expect(screen).not.toContain("Connected to T3 Code");
+    const pill = app.find("[t3code ▾]");
+    expect(pill).not.toBeNull();
+    app.click(pill!.x, pill!.y);
+    expect(reopened).toEqual([{ forcePicker: true, retargetDraftId: "d1", initialProjectId: "p1" }]);
   });
 
   test("error history banner renders a single [Retry] button without [[Retry] and dispatches loadEarlierHistory", () => {
@@ -556,12 +568,12 @@ describe("Load previous turns inside the scrollable transcript", () => {
 });
 
 describe("glyph hygiene", () => {
-  test("generated file icons are 24x24 RGBA", () => {
+  test("generated file icons are 32x32 RGBA", () => {
     for (const kind of ["ts", "js", "rs", "json", "md", "py", "css", "html", "sh", "yml", "folder", "file"] as const) {
       const image = getFileIconImage(kind);
-      expect(image.width).toBe(24);
-      expect(image.height).toBe(24);
-      expect(image.pixels.length).toBe(24 * 24 * 4);
+      expect(image.width).toBe(32);
+      expect(image.height).toBe(32);
+      expect(image.pixels.length).toBe(32 * 32 * 4);
       expect(Array.from(image.pixels).some((value, index) => index % 4 === 3 && value > 0)).toBe(true);
     }
   });

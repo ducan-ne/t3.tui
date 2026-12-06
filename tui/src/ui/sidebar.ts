@@ -1288,8 +1288,8 @@ const SidebarList = definePrimitive({
           ? currentEntry.project.id
           : undefined;
       const projectId =
-        props.activeProjectId ??
         currentProjectId ??
+        props.activeProjectId ??
         entries().find((entry) => entry.kind === "project" || entry.kind === "thread")?.project.id;
       if (projectId) props.onCreateThread(projectId);
     }
@@ -2543,9 +2543,9 @@ export function renderSidebar(
         const footerRuleY = inner.y + inner.rows - 2;
         const footerY = inner.y + inner.rows - 1;
 
-        const createFromControls = () => {
+        const createFromControls = (shiftKey = false) => {
           if (actions.openNewThreadDialog) {
-            actions.openNewThreadDialog();
+            actions.openNewThreadDialog({ shiftKey });
             return;
           }
           const projectId = state.activeProjectId
@@ -2679,7 +2679,7 @@ export function renderSidebar(
               onMouse: (key) => {
                 const mouse = key.mouse;
                 if (mouse?.action !== "press" || mouse.button !== "left") return false;
-                createFromControls();
+                createFromControls(Boolean(key.shift));
                 return true;
               },
             },

@@ -219,8 +219,8 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
     {
       value: "command:settings",
       label: "Open settings",
-      detail: "preferences, projects, diagnostics",
-      keywords: ["settings preferences configure"],
+      detail: "preferences, providers, TUI",
+      keywords: ["settings preferences configure tui"],
       closeModal: false,
       run: () => actions.setModal({ kind: "settings" }),
     },
@@ -288,18 +288,30 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       run: () => actions.stopActiveRun?.(),
     });
   }
+  commands.push({
+    value: "command:new-thread-picker",
+    label: "New thread in…",
+    detail: "ctrl+n · choose project",
+    keywords: ["create new thread project picker choose"],
+    closeModal: false,
+    run: () => {
+      // Close the palette first: opening a draft or the project picker replaces it with the next modal.
+      closeModal(actions);
+      if (actions.openNewThreadDialog) actions.openNewThreadDialog({ forcePicker: true });
+      else if (state.activeProjectId) actions.createThread(state.activeProjectId);
+    },
+  });
   if (state.activeProjectId) {
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
     commands.push({
       value: "command:new-thread",
       label: "New thread in active project",
-      detail: `ctrl+n${project ? ` · ${project.title}` : ""}`,
-      keywords: ["create new thread project draft"],
+      detail: `ctrl+shift+n${project ? ` · ${project.title}` : ""}`,
+      keywords: ["create new thread project draft local"],
       closeModal: false,
       run: () => {
-        // Close the palette first: opening a draft or the project picker replaces it with the next modal.
         closeModal(actions);
-        if (actions.openNewThreadDialog) actions.openNewThreadDialog();
+        if (actions.openNewThreadDialog) actions.openNewThreadDialog({ shiftKey: true });
         else if (state.activeProjectId) actions.createThread(state.activeProjectId);
       },
     });
@@ -1106,6 +1118,136 @@ export function renderConfirmThreadOperationDialog(
   );
 }
 
+const revertConfirmFocusIndex = new WeakMap<Frame, { key: string; index: number }>();
+
+export function renderRevertConfirmDialog(
+  frame: Frame,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  styles: T3Styles,
+): void {
+  if (state.modal.kind !== "revert-confirm") return;
+  const modal = state.modal;
+  const modalKey = `${modal.threadId}:${modal.messageId}:${modal.turnCount}`;
+  let focusEntry = revertConfirmFocusIndex.get(frame);
+  if (!focusEntry || focusEntry.key !== modalKey) {
+    focusEntry = { key: modalKey, index: 0 };
+    revertConfirmFocusIndex.set(frame, focusEntry);
+  }
+
+  const revert = (restoreFiles: boolean) => {
+    actions.revertCheckpoint?.({
+      threadId: modal.threadId,
+      turnCount: modal.turnCount,
+      restoreFiles,
+      ...(modal.checkpointId === undefined ? {} : { checkpointId: modal.checkpointId }),
+      ...(modal.scopeId === undefined ? {} : { scopeId: modal.scopeId }),
+      restorePromptText: modal.promptText,
+    });
+    closeModal(actions);
+  };
+  const cancel = () => closeModal(actions);
+
+  const actionsList = [
+    { id: "t3-revert-confirm-files", label: "[Revert files too]", run: () => revert(true), style: styles.surfaces.modal.danger },
+    { id: "t3-revert-confirm-keep", label: "[Revert and keep changes]", run: () => revert(false), style: styles.surfaces.modal.accent },
+    { id: "t3-revert-confirm-cancel", label: "[Cancel]", run: cancel, style: styles.surfaces.modal.muted },
+  ] as const;
+
+  Dialog.Root(
+    frame,
+    {
+      id: "t3-revert-confirm",
+      label: "Edit from here?",
+      title: "Edit from here?",
+      defaultOpen: true,
+      onOpenChange: (open) => {
+        if (!open) cancel();
+      },
+    },
+    (dialog) => {
+      const rect = center(
+        frame.rect,
+        Math.min(frame.rect.columns, Math.max(58, Math.min(74, frame.rect.columns - 4))),
+        Math.min(frame.rect.rows, Math.max(10, Math.min(13, frame.rect.rows - 4))),
+      );
+      renderDialogBackdrop(frame, rect, "t3-revert-confirm-backdrop", cancel, "Dismiss revert confirmation");
+      Dialog.Content(dialog, rect, () => {
+        paintOpaqueDialogSurface(frame, rect, styles, "Edit from here?");
+        renderDialogCloseButton(frame, rect, "t3-revert-confirm-close", cancel, styles);
+        ModalShortcutTrap.Root(
+          frame,
+          {
+            id: "t3-revert-confirm-trap",
+            onKey: (key) => {
+              if (key.event === "release") return false;
+              if (key.ctrl || key.alt) return false;
+              if (key.name === "escape" && key.alone) {
+                cancel();
+                return true;
+              }
+              if (key.name === "left" || (key.name === "tab" && key.shift)) {
+                focusEntry.index = (focusEntry.index + actionsList.length - 1) % actionsList.length;
+                return true;
+              }
+              if (key.name === "right" || (key.name === "tab" && !key.shift)) {
+                focusEntry.index = (focusEntry.index + 1) % actionsList.length;
+                return true;
+              }
+              if (key.name === "enter" && key.alone) {
+                actionsList[focusEntry.index]?.run();
+                return true;
+              }
+              return false;
+            },
+          },
+          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+        );
+
+        const content = { x: rect.x + 2, y: rect.y + 2, columns: Math.max(8, rect.columns - 4), rows: Math.max(1, rect.rows - 4) };
+        const description = "Rewind thread to this message and restore it into the composer.";
+        const descLines = wrap(description, content.columns).slice(0, 2);
+        let y = content.y;
+        for (const line of descLines) {
+          if (y >= rect.y + rect.rows - 3) break;
+          text(frame, content.x, y, line, styles.surfaces.modal.muted, content);
+          y += 1;
+        }
+        const previewText = modal.promptText.trim();
+        if (previewText.length > 0 && y < rect.y + rect.rows - 2) {
+          y += 1;
+          const previewLines = wrap(previewText, Math.max(8, content.columns - 2)).slice(0, 3);
+          for (const line of previewLines) {
+            if (y >= rect.y + rect.rows - 2) break;
+            text(frame, content.x, y, "│", styles.surfaces.modal.border, content);
+            text(frame, content.x + 2, y, line, styles.surfaces.modal.text, content);
+            y += 1;
+          }
+        }
+
+        const footerY = rect.y + rect.rows - 2;
+        let buttonX = content.x;
+        actionsList.forEach((action, index) => {
+          const width = widthOf(action.label) + 1;
+          if (buttonX + width > content.x + content.columns + 1) return;
+          const btnRect = { x: buttonX, y: footerY, columns: width, rows: 1 };
+          const selected = focusEntry.index === index;
+          if (selected) paint(frame, btnRect, styles.popoverSelected);
+          renderModalPressButton(
+            frame,
+            btnRect,
+            action.id,
+            action.label,
+            action.run,
+            selected ? styles.popoverSelected : action.style,
+          );
+          buttonX += width + 1;
+        });
+      });
+    },
+  );
+}
+
 export function renderActiveModal(
   frame: Frame,
   state: TuiAppState,
@@ -1118,5 +1260,6 @@ export function renderActiveModal(
   else if (state.modal.kind === "connect") renderConnectDialog(frame, state, actions, styles);
   else if (state.modal.kind === "diff") renderDiffModal(frame, state, actions, styles, options);
   else if (state.modal.kind === "confirm-thread-operation") renderConfirmThreadOperationDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "revert-confirm") renderRevertConfirmDialog(frame, state, actions, styles);
   else if (state.modal.kind === "add-project") renderAddProjectDialog(frame, state, actions, styles);
 }

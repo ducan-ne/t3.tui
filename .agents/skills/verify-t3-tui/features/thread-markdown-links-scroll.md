@@ -11,7 +11,10 @@
 - Assistant and user transcript rendering:
   - Assistant markdown with headings, lists, tables, task lists, footnotes, native `rune-highlights` fenced code blocks, and Vietnamese/English word wrapping.
   - Tool-call cards, run folds, proposed plans, queued runs, prompts, and unified 2-row subagent/delegated-task cards (Lucide icon mapping, no raw `"hammer"` label, `Idle · resumable`, `Updated` without trailing dot).
-- Kitty Graphics overlays in supporting terminals (`TERM_PROGRAM=rex`, Kitty, Ghostty, WezTerm): file icons, provider avatars, and local PNG attachment previews with vertical scroll cropping.
+- Per-message action rows (`ui/threadFeed/render.ts`, `ui/threadView.ts`):
+  - User messages: `[Copy]` (via `copyToSystemClipboard` with `pbcopy` fallback -> briefly `[Copied]`), `[Edit]` (opens `"Edit from here?"` `revert-confirm` modal with `[Revert files too]`, `[Revert and keep changes]`, `[Cancel]`), and `[Link]` (copies prompt link).
+  - Assistant messages: `[Copy]`, `[Fork]` (calls `forkFromRun` when available), and `[Reply]` (quotes response into composer).
+- Kitty Graphics overlays in supporting terminals (`TERM_PROGRAM=rex`, Kitty, Ghostty, WezTerm): 32×32 aspect-ratio-compensated file icons (`t3_tty_cell_aspect` + `padSquareRgbaForSlot`), provider avatars (resolved via real thread/subagent metadata, never guessed from title/UUID), and local PNG attachment previews with vertical scroll cropping.
 - OSC 8 hyperlinks (`ESC ] 8 ; ;`) and copyable/openable URLs.
 - Thread Find (`Ctrl+F`, `ui/threadFind.ts`): opens top row `Find: Find in thread` with `[↑/↓] [Esc]` on the right; match counter `M/N` appears after typing a query (`Enter`, `n`, `N` step matches; `Escape` dismisses).
 - Transcript scrolling (`PageUp`, `PageDown`, keyboard scroll, mouse wheel), `[↓ Jump to latest]` button when scrolled away from bottom, drag-select + `c`/`Ctrl+C` copy, and per-thread scroll retention.

@@ -21,6 +21,7 @@ export interface UiIcons {
   readonly more: string;
   readonly categoryGeneral: string;
   readonly categoryAppearance: string;
+  readonly categoryChat: string;
   readonly categoryProviders: string;
   readonly categoryKeybindings: string;
   readonly categoryDiffs: string;
@@ -29,9 +30,11 @@ export interface UiIcons {
   readonly categoryThreads: string;
   readonly categoryProjects: string;
   readonly categoryEnvironments: string;
+  readonly categoryMaintenance: string;
   readonly categoryLabs: string;
   readonly categoryDiagnostics: string;
   readonly categoryAbout: string;
+  readonly categoryTui: string;
 }
 
 /**
@@ -59,6 +62,7 @@ export const UNICODE_UI_ICONS: UiIcons = Object.freeze({
   more: "…",
   categoryGeneral: "⚙",
   categoryAppearance: "◐",
+  categoryChat: "◧",
   categoryProviders: "◆",
   categoryKeybindings: "⌨",
   categoryDiffs: "⊞",
@@ -67,9 +71,11 @@ export const UNICODE_UI_ICONS: UiIcons = Object.freeze({
   categoryThreads: "≡",
   categoryProjects: "◫",
   categoryEnvironments: "◈",
+  categoryMaintenance: "◎",
   categoryLabs: "✦",
   categoryDiagnostics: "◎",
   categoryAbout: "ℹ",
+  categoryTui: "❯",
 });
 
 export const NERD_UI_ICONS: UiIcons = Object.freeze({
@@ -93,6 +99,7 @@ export const NERD_UI_ICONS: UiIcons = Object.freeze({
   more: "\uEA7C",
   categoryGeneral: "\uEB51",
   categoryAppearance: "\uEB60",
+  categoryChat: "\uEA6B",
   categoryProviders: "\u{F06A9}",
   categoryKeybindings: "\uEA65",
   categoryDiffs: "\uEAE1",
@@ -101,9 +108,11 @@ export const NERD_UI_ICONS: UiIcons = Object.freeze({
   categoryThreads: "\uEA6B",
   categoryProjects: "\uEA83",
   categoryEnvironments: "\uEBA3",
+  categoryMaintenance: "\uEB95",
   categoryLabs: "\uEA79",
   categoryDiagnostics: "\uEB95",
   categoryAbout: "\uEA74",
+  categoryTui: "\uEA85",
 });
 
 let activeUiIconStyle: UiIconStyle = "unicode";

@@ -21,17 +21,19 @@ import { createHarness, createUiTestApp, screenText, type UiHarness } from "./te
 const CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 type Category = keyof typeof CATEGORY_INDEX;
@@ -191,26 +193,32 @@ describe("settings two-pane redesigned shell", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     const screen = screenText(app);
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    expect(screen).toContain("/ Search settings...");
+    expect(screen).toContain("/ Search");
+    expect(screen).not.toContain("Search settings...");
     expect(screen).toContain("Settings / General");
     expect(screen).toContain("[× Close]");
     for (const expected of [
       "⚙ General",
       "◐ Appearance",
-      "◆ Providers & Models",
+      "◧ Chat",
+      "⊞ Diffs & pull requests",
       "⌨ Keybindings",
-      "⊞ Diffs",
-      "⎇ Worktrees",
-      "⑂ Source Control",
+      "◆ Providers",
       "≡ Threads",
       "◫ Projects",
+      "⑂ Source control & issues",
+      "⎇ Worktrees",
       "◈ Environments",
+      "◎ Maintenance",
       "✦ Labs",
-      "◎ Diagnostics",
       "ℹ About",
+      "❯ TUI",
     ]) {
       expect(screen).toContain(expected);
     }
+    for (const heading of ["Agents", "Code", "Connections"]) expect(screen).toContain(heading);
+    for (const removed of ["Preferences", "Workspace", "System", "↑↓ categories", "Scope:"]) expect(screen).not.toContain(removed);
+    expect(screen).not.toMatch(/[A-Za-z] +\d+ *│/);
 
     clickText(app, "[× Close]");
     expect(harness.state.modal).toEqual({ kind: "none" });
@@ -224,7 +232,7 @@ describe("settings two-pane redesigned shell", () => {
     expect(screen).not.toContain("Preferred Editor");
     expect(screen).not.toContain("On [On]");
     expect(screen).not.toContain("Off [Off]");
-    expect(screen).not.toContain("Connection");
+    expect(screen).not.toContain("Connection phase");
     expect(screen).not.toContain("Reconnect now");
     expect(screen).not.toContain("Browser Access");
   });
@@ -247,9 +255,10 @@ describe("settings two-pane redesigned shell", () => {
     app.press("/");
     app.type("session storage");
     expect(screenText(app)).toContain("No settings found");
-    expect(screenText(app)).not.toContain("[Environments]");
+    expect(screenText(app)).not.toContain("[TUI]");
     clickTextOnLine(app, "/ session storage", "[×]");
-    expect(screenText(app)).toContain("/ Search settings...");
+    expect(screenText(app)).toContain("/ Search");
+    expect(screenText(app)).not.toContain("/ session storage");
     expect(screenText(app)).toContain("Settings / Worktrees");
 
     app.press("escape");
@@ -259,7 +268,27 @@ describe("settings two-pane redesigned shell", () => {
     expect(result).not.toBeNull();
     app.click(result!.x, result!.y);
     expect(screenText(app)).toContain("Settings / Appearance");
-    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    expect(app.focused()).toBe("t3-settings-appearance-rows/content");
+  });
+
+  test("category search for hidden-heading groups never prints an undefined group label", () => {
+    const harness = createSettingsHarness();
+    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
+    app.press("/");
+    app.type("maintenance");
+    expect(screenText(app)).not.toContain("undefined");
+    expect(screenText(app)).toContain("[Maintenance]");
+  });
+
+  test("idle settings show rows directly under the breadcrumb with no scope line or extra rule", () => {
+    const harness = createSettingsHarness();
+    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
+    const lines = app.screen();
+    const crumb = lines.findIndex((line) => line.includes("Settings / General"));
+    expect(crumb).toBeGreaterThanOrEqual(0);
+    expect(lines[crumb + 1]).toMatch(/─{10,}/);
+    expect(lines[crumb + 2]).toContain("Notifications");
+    expect(screenText(app)).not.toContain("Scope:");
   });
 });
 
@@ -283,7 +312,7 @@ describe("settings two-pane correctness and editing", () => {
     harness.actions.setTuiThemePolarity = (polarity) => {
       harness.calls.push(["setTuiThemePolarity", polarity]);
     };
-    const app = openCategory(harness, "appearance");
+    const app = openCategory(harness, "tui");
     app.press("tab");
     app.press("right");
     expect(harness.calls).toContainEqual(["setTuiThemePolarity", "light"]);
@@ -312,28 +341,31 @@ describe("settings two-pane correctness and editing", () => {
     expectNoForbiddenServerPatchKeys(harness);
   });
 
-  test("numeric editing validates invalid input inline, then saves a valid unlimited value", () => {
-    const harness = createSettingsHarness({ serverConfig: serverConfig({ usageHistoryRetentionDays: 30 }) });
-    const app = openCategory(harness, "diagnostics");
-    app.press("tab");
-    app.press("down");
-    app.press("enter");
+  test("numeric editing validates invalid input inline, then saves a valid value", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ sidebarAutoSettleAfterDays: 30 }) });
+    const app = openCategory(harness, "threads");
+    activate(app, "Days of inactivity before auto-settle");
     expect(screenText(app)).toContain("Editing inline");
     app.press("ctrl+u");
     app.type("30abc");
     app.press("enter");
-    expect(screenText(app)).toContain("Enter a whole number or unlimited.");
+    expect(screenText(app)).toContain("Enter a whole number.");
     expect(screenText(app)).toContain("Editing inline");
     expect(serverPatches(harness)).toEqual([]);
     app.press("ctrl+u");
-    app.type("unlimited");
+    app.type("120");
+    app.press("enter");
+    expect(screenText(app)).toContain("Enter at most 90.");
+    expect(serverPatches(harness)).toEqual([]);
+    app.press("ctrl+u");
+    app.type("14");
     app.press("enter");
     expect(harness.calls).toContainEqual([
       "updateServerSettings",
-      { usageHistoryRetentionDays: "unlimited" },
+      { sidebarAutoSettleAfterDays: 14 },
       "env",
     ]);
-    expect(screenText(app)).not.toContain("Enter a whole number or unlimited.");
+    expect(screenText(app)).not.toContain("Enter a whole number.");
   });
 
   test("inline edit Save and Cancel buttons are mouse-clickable", () => {
@@ -365,7 +397,6 @@ describe("settings two-pane correctness and editing", () => {
     });
     const app = openCategory(harness, "worktrees");
     app.press("tab");
-    app.press("down");
     app.press("down");
     app.press("down");
     app.press("down");
@@ -548,13 +579,13 @@ describe("settings providers, models, keybindings, and mouse controls", () => {
     const app = openCategory(harness, "diffs");
     app.press("tab");
     app.press("down");
-    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
     const before = screenText(app);
     app.wheel(80, 15, "down");
     app.wheel(80, 15, "down");
     app.wheel(80, 15, "up");
-    expect(screenText(app)).toContain("Settings / Diffs");
-    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
+    expect(app.focused()).toBe("t3-settings-diffs-rows/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["updateClientSettings", { diffIgnoreWhitespace: false }]);
     expect(before).toContain("Diff Ignore Whitespace");
@@ -571,7 +602,7 @@ function selectedRowSpans(app: TestApp): { readonly ys: number[]; readonly x0: n
   const x1 = close.x + "[× Close]".length - 2;
   const ys: number[] = [];
   let selectedBg: unknown = "";
-  for (let y = crumb.y + 4; y < app.screen().length - 3; y++) {
+  for (let y = crumb.y + 2; y < app.screen().length - 3; y++) {
     const bg = app.cell(x0 + 1, y).bg;
     if (bg !== modalBg) {
       ys.push(y);
@@ -597,7 +628,7 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
   test("choice, boolean, provider, model, and keybinding controls inherit the selected background", () => {
     const appearance = openCategory(createSettingsHarness(), "appearance");
     appearance.press("tab");
-    expect(screenText(appearance)).toContain("‹ System ›");
+    expect(screenText(appearance)).toContain("‹ Comfortable ›");
     expectSelectedRowUsesOnePalette(appearance);
 
     const general = openCategory(createSettingsHarness(), "general");
@@ -621,17 +652,15 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
   });
 
   test("inline edit controls, typed value, and validation error stay on the selected palette", () => {
-    const harness = createSettingsHarness({ serverConfig: serverConfig({ usageHistoryRetentionDays: 30 }) });
-    const app = openCategory(harness, "diagnostics");
-    app.press("tab");
-    app.press("down");
-    app.press("enter");
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ sidebarAutoSettleAfterDays: 30 }) });
+    const app = openCategory(harness, "threads");
+    activate(app, "Days of inactivity before auto-settle");
     expect(screenText(app)).toContain("[Save] [Cancel]");
     expectSelectedRowUsesOnePalette(app);
     app.press("ctrl+u");
     app.type("30abc");
     app.press("enter");
-    expect(screenText(app)).toContain("Enter a whole number or unlimited.");
+    expect(screenText(app)).toContain("Enter a whole number.");
     expect(screenText(app)).toContain("30abc");
     expectSelectedRowUsesOnePalette(app);
   });
@@ -646,17 +675,17 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
 
 describe("settings review fixes", () => {
   test("info rows never push select hit regions and never clobber the selection when clicked", () => {
-    const harness = createSettingsHarness({ serverConfig: serverConfig({ usageHistoryRetentionDays: 30 }) });
-    const app = openCategory(harness, "diagnostics");
+    const harness = createSettingsHarness({ serverConfig: serverConfig() });
+    const app = openCategory(harness, "environments");
     app.press("tab");
     const ui = debugSettingsUiState(harness.actions);
-    const before = ui.rowHighlights.diagnostics;
+    const before = ui.rowHighlights.environments;
     expect(before).toBeGreaterThanOrEqual(0);
     expect(ui.rowHits.some((hit) => ui.categoryRows[hit.rowIndex]?.kind === "info")).toBe(false);
     const info = app.find("Server version");
     expect(info).not.toBeNull();
     app.click(info!.x, info!.y);
-    expect(ui.rowHighlights.diagnostics).toBe(before);
+    expect(ui.rowHighlights.environments).toBe(before);
   });
 
   test("categories without actionable rows have no highlighted row", () => {
@@ -665,7 +694,7 @@ describe("settings review fixes", () => {
     app.press("tab");
     const ui = debugSettingsUiState(harness.actions);
     expect(ui.rowHighlights.about).toBe(-1);
-    const info = app.find("T3 TUI version");
+    const info = app.find("Version");
     expect(info).not.toBeNull();
     app.click(info!.x, info!.y);
     expect(ui.rowHighlights.about).toBe(-1);
@@ -694,7 +723,7 @@ describe("settings review fixes", () => {
     const harness = createSettingsHarness();
     const app = openCategory(harness, "keybindings");
     const lines = app.screen();
-    const footer = lines.find((line) => line.includes("categories"));
+    const footer = lines.find((line) => line.includes("Enter rebind"));
     expect(footer).toMatch(/\d+\/\d+/);
     const crumb = app.find("Settings / ");
     const close = app.find("[× Close]");
@@ -707,7 +736,7 @@ describe("settings review fixes", () => {
 
   test("footer divider closes with a ┴ junction", () => {
     const app = openCategory(createSettingsHarness(), "general");
-    const footer = app.screen().find((line) => line.includes("↑↓ categories")) ?? "";
+    const footer = app.screen().find((line) => line.includes("↑↓ navigate")) ?? "";
     expect(footer).toContain("┴");
     expect(footer).not.toContain("┼");
   });
@@ -769,21 +798,14 @@ describe("settings review fixes", () => {
     expect(noActive).not.toBe("Pretty Label");
   });
 
-  test("idle compaction resolves like upstream when unset, and merge/retention copy is honest", () => {
+  test("idle compaction resolves like upstream when unset, and merge copy is honest", () => {
     const unset = createSettingsHarness({ serverConfig: serverConfig({ compactIdleThreads: false, idleCompaction: undefined }) });
     expect(screenText(openCategory(unset, "threads"))).not.toContain("‹ Off ›");
-    const harness = createSettingsHarness({ serverConfig: serverConfig({ compactIdleThreads: true, idleCompaction: undefined, usageHistoryRetentionDays: "unlimited" }) });
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ compactIdleThreads: true, idleCompaction: undefined }) });
     const threads = openCategory(harness, "threads");
     threads.press("tab");
     threads.press("end");
     expect(screenText(threads)).toContain("Before cache expires");
-    const diagnostics = openCategory(
-      createSettingsHarness({ serverConfig: serverConfig({ usageHistoryRetentionDays: "unlimited" }) }),
-      "diagnostics",
-    );
-    expect(screenText(diagnostics)).not.toContain("unlimited days");
-    for (let count = 0; count < 12; count++) diagnostics.wheel(80, 15, "down");
-    expect(screenText(diagnostics)).toContain("Unlimited");
     const source = openCategory(createSettingsHarness({ serverConfig: serverConfig({ pullRequestMergeMethod: "rebase" }) }), "source-control");
     source.press("tab");
     source.press("enter");
@@ -812,7 +834,7 @@ describe("settings review fixes", () => {
       writeFileSync(join(dir, "theme-polarity.json"), JSON.stringify({ polarity: "light" }));
       process.env.T3_TUI_CONFIG_DIR = dir;
       delete process.env.T3_TUI_THEME;
-      const app = openCategory(createSettingsHarness(), "appearance");
+      const app = openCategory(createSettingsHarness(), "tui");
       expect(screenText(app)).toContain("‹ Light ›");
     } finally {
       if (previous === undefined) delete process.env.T3_TUI_CONFIG_DIR;
@@ -875,7 +897,7 @@ function threeProviderConfig(settingsPatch: Record<string, unknown> = {}): Serve
   return { ...live, providers } as ServerConfig;
 }
 
-describe("settings Providers & Models accordions, filter bar, and action pills", () => {
+describe("settings Providers accordions, filter bar, and action pills", () => {
   test("only the default provider is expanded by default; Expand all / Collapse all fold every provider", () => {
     const harness = createSettingsHarness({
       serverConfig: threeProviderConfig(),
@@ -982,21 +1004,21 @@ describe("settings Providers & Models accordions, filter bar, and action pills",
 });
 
 describe("settings Icon Style", () => {
-  test("Appearance cycles Nerd Font / Unicode live, persists in the TUI config dir, and rail icons come from the active set", () => {
+  test("TUI category cycles Nerd Font / Unicode live, persists in the TUI config dir, and rail icons come from the active set", () => {
     const dir = mkdtempSync(join(tmpdir(), "t3-icon-style-"));
     const previous = process.env.T3_TUI_CONFIG_DIR;
     try {
       process.env.T3_TUI_CONFIG_DIR = dir;
       setActiveUiIconStyle("unicode", { overrideEnv: false });
       const harness = createSettingsHarness();
-      const app = openCategory(harness, "appearance");
+      const app = openCategory(harness, "tui");
       expect(screenText(app)).toContain("‹ Unicode ›");
-      expect(screenText(app)).toContain(`${UNICODE_UI_ICONS.categoryProviders} Providers & Models`);
+      expect(screenText(app)).toContain(`${UNICODE_UI_ICONS.categoryProviders} Providers`);
       app.press("tab");
       app.press("down");
       app.press("enter");
       expect(screenText(app)).toContain("‹ Nerd Font ›");
-      expect(screenText(app)).toContain(`${NERD_UI_ICONS.categoryProviders} Providers & Models`);
+      expect(screenText(app)).toContain(`${NERD_UI_ICONS.categoryProviders} Providers`);
       expect(JSON.parse(readFileSync(join(dir, "icon-style.json"), "utf8"))).toEqual({ style: "nerd" });
       app.press("enter");
       expect(screenText(app)).toContain("‹ Unicode ›");
@@ -1061,7 +1083,7 @@ function accordionConfig(settingsPatch: Record<string, unknown> = {}): ServerCon
   );
 }
 
-describe("settings Providers & Models accordion", () => {
+describe("settings Providers accordion", () => {
   test("only the first enabled provider starts expanded and clicking a provider body folds its models inline", () => {
     const harness = createSettingsHarness({ serverConfig: accordionConfig() });
     const app = openCategory(harness, "providers");
@@ -1205,9 +1227,9 @@ describe("settings Providers & Models accordion", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     app.press("/");
     app.type("gemini-m3");
-    expect(screenText(app)).toContain("[Providers & Models]");
+    expect(screenText(app)).toContain("[Providers]");
     app.press("enter");
-    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(screenText(app)).toContain("Settings / Providers");
     expect(screenText(app)).toContain("gemini Model 3");
     const ui = debugSettingsUiState(harness.actions);
     const selected = ui.categoryRows[ui.rowHighlights.providers ?? -1];
@@ -1237,7 +1259,7 @@ describe("settings Icon Style persistence and live switching", () => {
       process.env.T3_TUI_CONFIG_DIR = dir;
       setActiveUiIconStyle("unicode", { overrideEnv: false });
       const harness = createSettingsHarness({ serverConfig: serverConfig() });
-      const app = openCategory(harness, "appearance");
+      const app = openCategory(harness, "tui");
       expect(screenText(app)).toContain("⚙ General");
       expect(screenText(app)).toContain("Icon Style");
       expect(screenText(app)).toContain("‹ Unicode ›");

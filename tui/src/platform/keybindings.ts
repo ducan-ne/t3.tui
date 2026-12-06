@@ -65,6 +65,8 @@ export const TUI_FALLBACK_KEYBINDINGS = Object.freeze([
   compileTuiRule("mod+d", "diff.toggle", "!terminalFocus"),
   compileTuiRule("mod+j", "terminal.toggle"),
   compileTuiRule("mod+n", "chat.new", "!terminalFocus"),
+  compileTuiRule("mod+shift+o", "chat.new", "!terminalFocus"),
+  compileTuiRule("mod+shift+n", "chat.newLocal", "!terminalFocus"),
   compileTuiRule("mod+.", "thread.stop"),
   compileTuiRule("mod+r", "connection.reconnect"),
   compileTuiRule("mod+,", "settings.toggle"),
@@ -78,12 +80,13 @@ export function effectiveTuiKeybindings(
   resolvedKeybindings?: ResolvedKeybindingsConfig | null,
 ): ResolvedKeybindingsConfig {
   const server = resolvedKeybindings ?? [];
-  const covered = commandsIn(server);
+  const serverCovered = commandsIn(server);
+  const covered = new Set(serverCovered);
   const additions: ResolvedKeybindingRule[] = [];
 
   for (const binding of TUI_FALLBACK_KEYBINDINGS) {
     const command = String(binding.command);
-    if (TUI_ONLY_COMMANDS.has(command as TuiOnlyKeybindingCommand) || !covered.has(command)) {
+    if (TUI_ONLY_COMMANDS.has(command as TuiOnlyKeybindingCommand) || !serverCovered.has(command)) {
       additions.push(binding);
       covered.add(command);
     }
@@ -473,11 +476,26 @@ export function invokeTuiKeybindingCommand(
     actions.toggleTerminalDrawer?.();
     return true;
   }
-  if (command === "chat.new" || command === "chat.newLocal" || command === "chat.newWithoutProject") {
+  if (command === "chat.new") {
+    if (actions.openNewThreadDialog) {
+      actions.openNewThreadDialog({ forcePicker: false });
+      return true;
+    }
     if (!state.activeProjectId) return false;
-    if (actions.openNewThreadDialog) actions.openNewThreadDialog();
-    else actions.createThread(state.activeProjectId);
+    actions.createThread(state.activeProjectId);
     return true;
+  }
+  if (command === "chat.newLocal") {
+    if (!state.activeProjectId) return false;
+    if (actions.openNewThreadDialog) {
+      actions.openNewThreadDialog({ shiftKey: true });
+      return true;
+    }
+    actions.createThread(state.activeProjectId);
+    return true;
+  }
+  if (command === "chat.newWithoutProject") {
+    return false;
   }
   if (command === "thread.stop") {
     actions.stopActiveRun?.();

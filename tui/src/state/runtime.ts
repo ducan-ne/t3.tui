@@ -62,6 +62,11 @@ import {
 } from "./index.ts";
 import { resolveNewDraftDefaults } from "./draftThreads.ts";
 import { createOlderSettledShelfUpstream } from "./olderSettledShelf.ts";
+import {
+  isProviderSkillsScanning,
+  resolveActiveWorkspaceCwd,
+  resolveEffectiveSkillProvider,
+} from "./providerSkills.ts";
 import { whenAstToExpression } from "../platform/keybindings.ts";
 import { assertSafeServerSettingsPatch } from "./serverSettingsSafety.ts";
 import { projectEnvironmentSummaries } from "./projections/environments.ts";
@@ -1111,31 +1116,62 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           );
     const activeProject = draftProject ?? projectsWithThreads.find((project) => project.id === activeProjectId);
     const activeWorkspaceCwd =
-      ui.activeDraft != null
-        ? ui.activeDraft.workspaceRoot ?? draftProject?.workspaceRoot ?? activeProject?.workspaceRoot ?? undefined
-        : activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
+      resolveActiveWorkspaceCwd({
+        activeDraft: ui.activeDraft,
+        activeThread: activeThreadSummary,
+        activeProject,
+        serverConfig,
+      }) ?? undefined;
     let workspaceFiles: readonly string[] = [];
     if (firstEnvironmentId !== undefined && activeProject !== undefined && activeWorkspaceCwd) {
-      const browseResult = AsyncResult.getOrElse(
-        get(
-          filesystem.browse({
-            environmentId: activeProject.environmentId as EnvironmentId,
-            input: {
-              partialPath: ui.workspaceBrowseQuery.trim() || ".",
-              cwd: activeWorkspaceCwd,
-            } as never,
-          }),
-        ),
-        () => null,
-      );
-      if (browseResult && Array.isArray(browseResult.entries)) {
-        const root = activeWorkspaceCwd.replace(/[\/]$/, "");
-        workspaceFiles = browseResult.entries.slice(0, 256).map((entry) => {
-          const fullPath = typeof entry.fullPath === "string" && entry.fullPath.length > 0 ? entry.fullPath : entry.name;
-          if (fullPath === root) return ".";
-          if (fullPath.startsWith(`${root}/`) || fullPath.startsWith(root + "\\")) return fullPath.slice(root.length + 1);
-          return fullPath;
-        });
+      const browseQuery = ui.workspaceBrowseQuery.trim();
+      const searchResult =
+        browseQuery.length > 0
+          ? AsyncResult.getOrElse(
+              get(
+                projectCommands.searchEntries({
+                  environmentId: activeProject.environmentId as EnvironmentId,
+                  input: {
+                    cwd: activeWorkspaceCwd,
+                    query: browseQuery,
+                    limit: 120,
+                  } as never,
+                }),
+              ),
+              () => null,
+            )
+          : null;
+      if (searchResult && Array.isArray((searchResult as { readonly entries?: unknown }).entries)) {
+        const entries = (searchResult as { readonly entries: readonly { readonly path?: string; readonly kind?: string }[] }).entries;
+        workspaceFiles = entries
+          .slice(0, 120)
+          .map((entry) => {
+            const path = typeof entry.path === "string" ? entry.path : "";
+            return entry.kind === "directory" && !path.endsWith("/") ? `${path}/` : path;
+          })
+          .filter((path) => path.length > 0);
+      } else {
+        const browseResult = AsyncResult.getOrElse(
+          get(
+            filesystem.browse({
+              environmentId: activeProject.environmentId as EnvironmentId,
+              input: {
+                partialPath: browseQuery || ".",
+                cwd: activeWorkspaceCwd,
+              } as never,
+            }),
+          ),
+          () => null,
+        );
+        if (browseResult && Array.isArray(browseResult.entries)) {
+          const root = activeWorkspaceCwd.replace(/[\/]$/, "");
+          workspaceFiles = browseResult.entries.slice(0, 256).map((entry) => {
+            const fullPath = typeof entry.fullPath === "string" && entry.fullPath.length > 0 ? entry.fullPath : entry.name;
+            if (fullPath === root) return ".";
+            if (fullPath.startsWith(`${root}/`) || fullPath.startsWith(root + "\\")) return fullPath.slice(root.length + 1);
+            return fullPath;
+          });
+        }
       }
     }
 
@@ -1277,6 +1313,37 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       checkpoints,
       activeRunActive,
       composerRunning: activeRunActive,
+      providerSkillsScanning: (() => {
+        const effectiveConfig = activeServerConfig ?? serverConfig;
+        if (!effectiveConfig || activeEnvironmentId === undefined || !activeWorkspaceCwd) return false;
+        const effectiveProvider = resolveEffectiveSkillProvider({
+          composerControls: { provider: ui.selectedProvider },
+          activeThread: activeThreadSummary,
+          settings: { defaultProvider: ui.selectedProvider },
+          serverConfig: effectiveConfig,
+        });
+        const matchedProvider = effectiveProvider
+          ? effectiveConfig.providers.find(
+              (p) =>
+                p.enabled &&
+                p.installed &&
+                (String(p.instanceId) === effectiveProvider || String(p.driver) === effectiveProvider),
+            )
+          : effectiveConfig.providers.find((p) => p.enabled && p.installed);
+        const waiting =
+          matchedProvider !== undefined
+            ? T3Features.ProviderSkills.isProviderWorkspaceSnapshotScanning(
+                get(
+                  providerWorkspaceSnapshotRefresh({
+                    environmentId: activeEnvironmentId,
+                    instanceId: matchedProvider.instanceId,
+                    cwd: activeWorkspaceCwd,
+                  }),
+                ),
+              )
+            : false;
+        return isProviderSkillsScanning(effectiveConfig.providers, activeWorkspaceCwd, waiting);
+      })(),
       canStopRun,
       hasEarlierHistory,
       historyLoading,
@@ -1372,14 +1439,16 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     for (const unmount of providerCatalogMounts.values()) unmount();
     providerCatalogMounts.clear();
   };
-  const refreshActiveProviderCatalog = (cwdOverride?: string | null) => {
+  const refreshActiveProviderCatalog = (cwdOverride?: string | null, forceRefresh = false) => {
     if (providerCatalogsDisposed) return;
     const current = state;
     const activeThread = current.threads.find((thread) => thread.id === current.activeThreadId);
     const activeProject = current.projects.find(
-      (project) => project.id === (activeThread?.projectId ?? current.activeProjectId),
+      (project) =>
+        project.id === (current.activeDraft?.projectId ?? activeThread?.projectId ?? current.activeProjectId),
     );
     const environmentId = (
+      current.activeDraft?.environmentId ??
       current.activeEnvironmentId ??
       activeThread?.environmentId ??
       activeProject?.environmentId ??
@@ -1397,10 +1466,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         : null;
     const cwd =
       explicitCwd ??
-      activeThread?.worktreePath ??
-      activeProject?.workspaceRoot ??
-      activeServerConfig?.cwd ??
-      null;
+      resolveActiveWorkspaceCwd({
+        activeDraft: current.activeDraft,
+        activeThread,
+        activeProject,
+        serverConfig: activeServerConfig,
+      });
     if (connectionState.phase !== "connected" || activeServerConfig == null || cwd === null) {
       unmountProviderCatalogs();
       return;
@@ -1413,18 +1484,18 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       ? String((rawActiveThread as { readonly providerInstanceId?: unknown } | undefined)?.providerInstanceId)
       : undefined;
     const threadProvider = typeof rawModelSelection?.instanceId === "string" ? rawModelSelection.instanceId : runtimeProvider ?? legacyProvider;
-    const providerCandidates = [current.composerControls?.provider, threadProvider];
-    let activeProvider = undefined;
-    for (const candidate of providerCandidates) {
-      if (candidate === undefined) continue;
-      const exact = usableProviders.find((provider) => String(provider.instanceId) === candidate);
-      const byDriver = usableProviders.find((provider) => String(provider.driver) === candidate);
-      const matched = exact ?? byDriver;
-      if (matched !== undefined) {
-        activeProvider = matched;
-        break;
-      }
-    }
+    const resolvedProviderKey = resolveEffectiveSkillProvider({
+      composerControls: current.composerControls,
+      activeThread: threadProvider ? { provider: threadProvider } : activeThread,
+      settings: current.settings,
+      serverConfig: activeServerConfig,
+    });
+    const activeProvider =
+      (resolvedProviderKey === null
+        ? undefined
+        : usableProviders.find((provider) => String(provider.instanceId) === resolvedProviderKey) ??
+          usableProviders.find((provider) => String(provider.driver) === resolvedProviderKey)) ??
+      usableProviders[0];
     const providers = activeProvider === undefined ? [] : [activeProvider];
     const desired = new Map(
       providers.map((provider) => [
@@ -1442,19 +1513,24 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const target = { environmentId, instanceId: provider.instanceId, cwd };
       if (!providerCatalogMounts.has(key)) {
         providerCatalogMounts.set(key, registry.mount(providerWorkspaceSnapshotRefresh(target)));
-      } else if (explicitCwd !== null) {
+      } else if (forceRefresh || explicitCwd !== null) {
         registry.refresh(providerWorkspaceSnapshotRefresh(target));
       }
     }
   };
   let providerCatalogRefreshQueued = false;
+  let providerCatalogRefreshForcePending = false;
   let providerCatalogsDisposed = false;
-  const queueProviderCatalogRefresh = () => {
-    if (providerCatalogsDisposed || providerCatalogRefreshQueued) return;
+  const queueProviderCatalogRefresh = (forceRefresh = false) => {
+    if (providerCatalogsDisposed) return;
+    if (forceRefresh) providerCatalogRefreshForcePending = true;
+    if (providerCatalogRefreshQueued) return;
     providerCatalogRefreshQueued = true;
     queueMicrotask(() => {
       providerCatalogRefreshQueued = false;
-      if (!providerCatalogsDisposed) refreshActiveProviderCatalog();
+      const shouldForce = providerCatalogRefreshForcePending;
+      providerCatalogRefreshForcePending = false;
+      if (!providerCatalogsDisposed) refreshActiveProviderCatalog(undefined, shouldForce);
     });
   };
 
@@ -1480,7 +1556,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     const sigil = composerTriggerSigil(draft);
     if (sigil === lastTriggerSigil) return;
     lastTriggerSigil = sigil;
-    queueProviderCatalogRefresh();
+    queueProviderCatalogRefresh(sigil === "/" || sigil === "$");
   });
   void randomUUID; // keeps Bun's crypto path warm; SecureRandom supplies command ids in normal use.
 
@@ -1752,16 +1828,15 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     );
   };
 
-  /** Where a new thread starts without asking: the single scoped/only project, else the current context's project. */
-  const contextualDraftProject = () => {
+  /** Upstream `shouldCreateNewThreadInCurrentProject`: go direct only for single-project scope, shift, or a single project. */
+  const contextualDraftProject = (shiftKey = false) => {
+    const live = state.projects.filter((project) => project.archived !== true);
     const scope = registry.get(activeProjectScopeAtom);
-    const scoped = scope == null ? [] : state.projects.filter((project) => scope.has(`${project.environmentId}:${project.id}`));
+    const scoped = scope == null ? [] : live.filter((project) => scope.has(`${project.environmentId}:${project.id}`));
     if (scoped.length === 1) return scoped[0];
-    if (scope == null || scope.size === 0) {
-      if (state.projects.length === 1) return state.projects[0];
-      if (state.activeThreadId !== null || state.activeDraft != null) {
-        return state.projects.find((project) => project.id === state.activeProjectId);
-      }
+    if (live.length === 1) return live[0];
+    if (shiftKey && live.length > 0) {
+      return live.find((project) => project.id === state.activeProjectId) ?? live[0];
     }
     return undefined;
   };
@@ -2354,13 +2429,123 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     openThreadSearch() {
       updateUi((ui) => ({ ...ui, modal: { kind: "thread-search" } }));
     },
-    openNewThreadDialog() {
-      const target = contextualDraftProject();
+    openNewThreadDialog(openOptions) {
+      if (openOptions?.retargetDraftId) {
+        updateUi((ui) => ({
+          ...ui,
+          modal: {
+            kind: "new-thread",
+            retargetDraftId: openOptions.retargetDraftId,
+            ...(openOptions.initialProjectId === undefined ? {} : { initialProjectId: openOptions.initialProjectId }),
+          },
+        }));
+        return;
+      }
+      if (openOptions?.forcePicker === true) {
+        const initialProjectId = openOptions.initialProjectId ?? state.activeProjectId ?? undefined;
+        updateUi((ui) => ({
+          ...ui,
+          modal: {
+            kind: "new-thread",
+            ...(initialProjectId === undefined ? {} : { initialProjectId }),
+          },
+        }));
+        return;
+      }
+      const target = contextualDraftProject(openOptions?.shiftKey === true);
       if (target === undefined) {
-        updateUi((ui) => ({ ...ui, modal: { kind: "new-thread" } }));
+        const initialProjectId = openOptions?.initialProjectId ?? state.activeProjectId ?? undefined;
+        updateUi((ui) => ({
+          ...ui,
+          modal: {
+            kind: "new-thread",
+            ...(initialProjectId === undefined ? {} : { initialProjectId }),
+          },
+        }));
         return;
       }
       openDraftForProject(target);
+    },
+    retargetDraftProject(draftId, projectId) {
+      const target = state.projects.find((project) => project.id === projectId);
+      if (target === undefined) return;
+      const currentDraft = state.activeDraft;
+      if (currentDraft === null || currentDraft === undefined || currentDraft.draftId !== draftId) {
+        openDraftForProject(target);
+        return;
+      }
+      const rawProject = state.rawProjects?.find(
+        (candidate) => candidate.id === target.id && candidate.environmentId === target.environmentId,
+      );
+      applyActiveDraft({
+        ...currentDraft,
+        projectId: target.id,
+        environmentId: target.environmentId,
+        projectTitle: target.title ?? rawProject?.title ?? target.id,
+        workspaceRoot: rawProject?.workspaceRoot ?? target.workspaceRoot ?? null,
+        branch: null,
+        worktreePath: null,
+      });
+    },
+    refreshProviderCatalogForTyping() {
+      queueProviderCatalogRefresh(true);
+    },
+    async revertCheckpoint(input) {
+      const targetThread = state.threads.find((candidate) => candidate.id === input.threadId);
+      const environmentId = (targetThread?.environmentId ?? state.activeEnvironmentId ?? state.environments?.[0]?.environmentId) as EnvironmentId | undefined;
+      updateUi((ui) => ({ ...ui, modal: { kind: "none" } }));
+      if (environmentId === undefined) return;
+      const result = await runProjectCommand(
+        commands.revertCheckpoint.run(registry, {
+          environmentId,
+          input: {
+            threadId: input.threadId as ThreadId,
+            turnCount: input.turnCount,
+            restoreFiles: input.restoreFiles,
+            ...(input.checkpointId === undefined ? {} : { checkpointId: input.checkpointId }),
+            ...(input.scopeId === undefined ? {} : { scopeId: input.scopeId }),
+          } as never,
+        }),
+      );
+      if (!result.ok) {
+        updateUi((ui) => ({ ...ui, statusMessage: `Rewind failed: ${result.error}` }));
+        return;
+      }
+      if (typeof input.restorePromptText === "string" && input.restorePromptText.length > 0) {
+        registry.set(composerDraftAtom, input.restorePromptText);
+      }
+    },
+    async forkFromRun(input) {
+      const targetThread = state.threads.find((candidate) => candidate.id === input.sourceThreadId);
+      const environmentId = (targetThread?.environmentId ?? state.activeEnvironmentId ?? state.environments?.[0]?.environmentId) as EnvironmentId | undefined;
+      if (environmentId === undefined) return;
+      const targetThreadId = randomUUID() as ThreadId;
+      const result = await runProjectCommand(
+        commands.forkFromRun.run(registry, {
+          environmentId,
+          input: {
+            sourceThreadId: input.sourceThreadId as ThreadId,
+            targetThreadId,
+            runId: input.runId,
+            ...(input.title === undefined ? {} : { title: input.title }),
+          } as never,
+        }),
+      );
+      if (!result.ok) {
+        updateUi((ui) => ({ ...ui, statusMessage: `Fork failed: ${result.error}` }));
+        return;
+      }
+      showCreatedThread(String(targetThreadId), String(environmentId), input.title);
+    },
+    replyToResponse(input) {
+      const firstLine = input.text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (!firstLine) return;
+      const snippet = firstLine.length > 140 ? `${firstLine.slice(0, 139)}…` : firstLine;
+      const quote = `> ${snippet}\n\n`;
+      registry.update(composerDraftAtom, (draft) => (draft.length > 0 ? `${quote}${draft}` : quote));
     },
     openDraftThread(projectId, openOptions) {
       if (openOptions?.openPicker === true) {

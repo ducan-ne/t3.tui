@@ -7,17 +7,19 @@ import { createHarness, createUiTestApp, screenText } from "./testUtils.ts";
 const CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 afterEach(() => setActiveTerminalPolarity(null));
@@ -50,21 +52,36 @@ function scrollRowsToBottom(app: ReturnType<typeof createUiTestApp>): void {
 }
 
 describe("settings full parity", () => {
-  test("appearance exposes theme polarity, chat width, wrapping, composer, and tool-call controls", () => {
+  test("appearance exposes the web Interface section and keeps TUI-only controls out", () => {
     const { app } = openCategory("appearance");
     expect(screenText(app)).toContain("Settings / Appearance");
-    for (const expected of ["Theme Polarity", "‹ System ›", "Chat Width", "Word Wrap", "Math Rendering", "Rich Text Composer"]) {
+    for (const expected of ["Interface", "Chat Width", "Word Wrap", "Math Rendering", "Sidebar Row Layout"]) {
       expect(screenText(app)).toContain(expected);
     }
     scrollRowsToBottom(app);
-    for (const expected of ["Send Shortcut", "Follow-Up Behavior", "Show Skills in / Menu", "Tool Call Visibility", "Screen Reader Announcements"]) {
-      expect(screenText(app)).toContain(expected);
+    expect(screenText(app)).toContain("Sidebar Branch Row");
+    for (const absent of ["Theme Polarity", "Icon Style", "Rich Text Composer"]) {
+      expect(screenText(app)).not.toContain(absent);
     }
-    expect(screenText(app)).toContain("Settings / Appearance");
   });
 
-  test("theme polarity cycles through the live TUI polarity action, not clientSettings.theme", () => {
-    const { harness, app } = openCategory("appearance");
+  test("chat exposes composer, follow-ups, activity, and screen reader controls", () => {
+    const { app } = openCategory("chat");
+    expect(screenText(app)).toContain("Settings / Chat");
+    for (const expected of ["Composer", "Rich Text Composer", "Send Shortcut", "Show Skills in / Menu", "Follow-ups", "Follow-Up Behavior"]) {
+      expect(screenText(app)).toContain(expected);
+    }
+    scrollRowsToBottom(app);
+    for (const expected of ["Activity", "Tool Call Visibility", "Screen reader", "Screen Reader Announcements", "Screen Reader Window Title"]) {
+      expect(screenText(app)).toContain(expected);
+    }
+  });
+
+  test("theme polarity lives in the TUI category and cycles through the live TUI polarity action, not clientSettings.theme", () => {
+    const { harness, app } = openCategory("tui");
+    expect(screenText(app)).toContain("Settings / TUI");
+    expect(screenText(app)).toContain("Interface");
+    expect(screenText(app)).toContain("Icon Style");
     const target = app.find("‹ System ›");
     expect(target).not.toBeNull();
     app.click(target!.x + 3, target!.y);
@@ -93,9 +110,10 @@ describe("settings full parity", () => {
   test("environments expose connection status and the reconnect action", () => {
     const { harness, app } = openCategory("environments");
     expect(screenText(app)).toContain("Settings / Environments");
-    for (const expected of ["Status", "Server", "Environment", "Reconnect now"]) {
+    for (const expected of ["Connection", "Status", "Server", "Environment", "Reconnect now", "Server version", "Capabilities"]) {
       expect(screenText(app)).toContain(expected);
     }
+    expect(screenText(app)).not.toContain("Connection phase");
     app.press("tab");
     app.press("enter");
     expect(harness.calls).toContainEqual(["reconnect"]);
@@ -122,17 +140,26 @@ describe("settings full parity", () => {
     expect(harness.calls.filter(([name]) => name === "upsertKeybinding")).toHaveLength(savedCount);
   });
 
-  test("diagnostics report live connection, native backends, kitty probe, and the resolved config paths", () => {
-    const { app } = openCategory("diagnostics");
-    expect(screenText(app)).toContain("Settings / Diagnostics");
+  test("maintenance exposes only the background activity profile", () => {
+    const { app } = openCategory("maintenance");
+    expect(screenText(app)).toContain("Settings / Maintenance");
+    for (const expected of ["Background activity", "Background Activity Profile"]) {
+      expect(screenText(app)).toContain(expected);
+    }
+    expect(screenText(app)).not.toContain("Usage History Retention Days");
+  });
+
+  test("TUI category reports runtime, native backends, kitty probe, and the resolved config paths", () => {
+    const { app } = openCategory("tui");
+    expect(screenText(app)).toContain("Settings / TUI");
     const top = screenText(app);
-    for (const expected of ["Server version", "Connection phase", "Projects / threads", "Native backends", "rune-highlights"]) {
+    for (const expected of ["Interface", "Theme Polarity", "Icon Style", "Runtime", "TUI version", "Native backends", "rune-highlights"]) {
       expect(top).toContain(expected);
     }
     scrollRowsToBottom(app);
     const bottom = screenText(app);
     const configDir = resolveTuiConfigDir(process.env);
-    for (const expected of ["Kitty graphics", "Config dir", configDir, "local-session.json", "Cache dir"]) {
+    for (const expected of ["Storage", "Kitty graphics", "Config dir", configDir, "local-session.json", "Cache dir"]) {
       expect(bottom).toContain(expected);
     }
     expect(bottom).not.toContain("~/.t3/tui");

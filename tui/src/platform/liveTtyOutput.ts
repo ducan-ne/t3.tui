@@ -171,6 +171,7 @@ type FfiFunction = (...args: unknown[]) => unknown;
 
 interface NativeSymbolTable {
   readonly t3_tty_winsize?: FfiFunction;
+  readonly t3_tty_cell_aspect?: FfiFunction;
 }
 
 interface BunFfiLike {
@@ -182,6 +183,7 @@ interface BunFfiLike {
 
 export interface NativeWinsizeLibraryShape {
   readonly t3_tty_winsize?: unknown;
+  readonly t3_tty_cell_aspect?: unknown;
   readonly symbols?: unknown;
   readonly functions?: unknown;
 }
@@ -195,7 +197,12 @@ const sharedLibraryNames = [
   "librune_highlights_ffi.dll",
 ] as const;
 
+export const DEFAULT_TERMINAL_CELL_ASPECT_RATIO = 2.15;
+
 const nativeSymbolCache = new Map<string, FfiFunction | null>();
+const nativeCellAspectCache = new Map<string, FfiFunction | null>();
+let cachedTerminalCellAspectRatio: number | null = null;
+let testTerminalCellAspectRatioOverride: number | null = null;
 
 function validWinsize(columns: unknown, rows: unknown): TtyWinsize | null {
   if (typeof columns !== "number" || typeof rows !== "number") return null;
@@ -310,6 +317,84 @@ function loadDefaultWinsizeSymbol(): FfiFunction | null {
   return symbol;
 }
 
+function createBunCellAspectSymbol(ffi: BunFfiLike, libraryPath: string): FfiFunction | null {
+  try {
+    const library = ffi.dlopen(libraryPath, {
+      t3_tty_cell_aspect: { args: ["i32"], returns: "f64" },
+    });
+    return typeof library.symbols?.t3_tty_cell_aspect === "function" ? library.symbols.t3_tty_cell_aspect : null;
+  } catch {
+    return null;
+  }
+}
+
+function createPorfforCellAspectSymbol(ffi: PorfforNodeFfi, libraryPath: string): FfiFunction | null {
+  try {
+    const library = ffi.dlopen(libraryPath, {
+      t3_tty_cell_aspect: { arguments: ["int32"], return: "double" },
+    });
+    const symbol = library.functions.t3_tty_cell_aspect;
+    return typeof symbol === "function" ? symbol : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadDefaultCellAspectSymbol(): FfiFunction | null {
+  const libraryPath = resolveTtyWinsizeLibPath();
+  if (!libraryPath) return null;
+  const cached = nativeCellAspectCache.get(libraryPath);
+  if (cached !== undefined) return cached;
+
+  let symbol: FfiFunction | null = null;
+  const bunFfi = globalBunFfi();
+  if (bunFfi) symbol = createBunCellAspectSymbol(bunFfi, libraryPath);
+  if (!symbol) {
+    const nodeFfi = getNodeFfi();
+    if (nodeFfi) symbol = createPorfforCellAspectSymbol(nodeFfi, libraryPath);
+  }
+  nativeCellAspectCache.set(libraryPath, symbol);
+  return symbol;
+}
+
+function validCellAspectRatio(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Math.max(1.4, Math.min(3.2, value));
+}
+
+export function refreshTerminalCellAspectRatio(fd = 1): number {
+  if (testTerminalCellAspectRatioOverride !== null) return testTerminalCellAspectRatioOverride;
+  if (typeof process !== "undefined" && process.stdout?.isTTY !== true) {
+    cachedTerminalCellAspectRatio = null;
+    return DEFAULT_TERMINAL_CELL_ASPECT_RATIO;
+  }
+  const symbol = loadDefaultCellAspectSymbol();
+  if (!symbol) {
+    cachedTerminalCellAspectRatio = null;
+    return DEFAULT_TERMINAL_CELL_ASPECT_RATIO;
+  }
+  try {
+    const nativeFd = Number.isFinite(fd) ? Math.max(0, Math.floor(fd)) : 1;
+    const ratio = validCellAspectRatio(symbol(nativeFd));
+    cachedTerminalCellAspectRatio = ratio;
+    return ratio ?? DEFAULT_TERMINAL_CELL_ASPECT_RATIO;
+  } catch {
+    cachedTerminalCellAspectRatio = null;
+    return DEFAULT_TERMINAL_CELL_ASPECT_RATIO;
+  }
+}
+
+export function resolveTerminalCellAspectRatio(): number {
+  if (testTerminalCellAspectRatioOverride !== null) return testTerminalCellAspectRatioOverride;
+  if (cachedTerminalCellAspectRatio !== null) return cachedTerminalCellAspectRatio;
+  return refreshTerminalCellAspectRatio();
+}
+
+export function setTerminalCellAspectRatioForTests(ratio: number | null): void {
+  testTerminalCellAspectRatioOverride = ratio === null ? null : validCellAspectRatio(ratio);
+  if (ratio === null) cachedTerminalCellAspectRatio = null;
+}
+
 // `t3_tty_winsize(fd, out_cols, out_rows)` writes native-endian u16 values and returns 1, or returns 0 when unavailable.
 export function createNativeWinsizeReader(ffiLoader?: NativeWinsizeFfiLoader): NativeTtyWinsizeReader {
   let attempted = false;
@@ -389,10 +474,13 @@ function defaultBaseOutput(): TerminalOutput {
 
 class LiveTtyOutputImpl implements LiveTtyOutput {
   private readonly baseOutput: TerminalOutput;
+  private readonly fd: number;
+  private readonly hasCustomReader: boolean;
   private readonly readWinsize: () => TtyWinsize;
   private readonly listeners = new Set<() => void>();
   private readonly timer: ReturnType<typeof setInterval> | null = null;
   private readonly resizeHandler: () => void;
+  private readonly signalResizeHandler: () => void;
   private readonly mouseTranslator: MouseTrackingTranslator;
   private currentColumns: number;
   private currentRows: number;
@@ -405,7 +493,9 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
     this.baseOutput = options.baseOutput ?? defaultBaseOutput();
     const nativeReader = createNativeWinsizeReader();
     const fd = options.fd ?? outputFd(options.baseOutput);
+    this.fd = fd;
     const customReader = options.readWinsize;
+    this.hasCustomReader = Boolean(customReader);
     this.readWinsize = () => {
       if (customReader) {
         try {
@@ -420,23 +510,28 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
       return baseWinsize(this.baseOutput);
     };
 
+    if (!this.hasCustomReader) refreshTerminalCellAspectRatio(this.fd);
     const initial = this.readWinsize();
     this.currentColumns = initial.columns;
     this.currentRows = initial.rows;
     this.resizeHandler = () => {
       this.checkResizeNow();
     };
+    this.signalResizeHandler = () => {
+      if (!this.hasCustomReader) refreshTerminalCellAspectRatio(this.fd);
+      this.checkResizeNow();
+    };
 
     if (typeof this.baseOutput.on === "function") {
       try {
-        this.baseOutput.on("resize", this.resizeHandler);
+        this.baseOutput.on("resize", this.signalResizeHandler);
         this.baseSubscribed = true;
       } catch {}
     }
 
     if (typeof process !== "undefined" && typeof process.on === "function") {
       try {
-        process.on("SIGWINCH", this.resizeHandler);
+        process.on("SIGWINCH", this.signalResizeHandler);
         this.processSubscribed = true;
       } catch {}
     }
@@ -484,6 +579,7 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
       return false;
     }
     if (next.columns === this.currentColumns && next.rows === this.currentRows) return false;
+    if (!this.hasCustomReader) refreshTerminalCellAspectRatio(this.fd);
     this.currentColumns = next.columns;
     this.currentRows = next.rows;
     for (const listener of Array.from(this.listeners)) listener();
@@ -505,8 +601,8 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
 
     if (this.baseSubscribed) {
       try {
-        if (typeof this.baseOutput.off === "function") this.baseOutput.off("resize", this.resizeHandler);
-        else if (typeof this.baseOutput.removeListener === "function") this.baseOutput.removeListener("resize", this.resizeHandler);
+        if (typeof this.baseOutput.off === "function") this.baseOutput.off("resize", this.signalResizeHandler);
+        else if (typeof this.baseOutput.removeListener === "function") this.baseOutput.removeListener("resize", this.signalResizeHandler);
       } catch {}
       this.baseSubscribed = false;
     }
@@ -514,7 +610,7 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
     if (this.processSubscribed) {
       try {
         if (typeof process !== "undefined" && typeof process.removeListener === "function") {
-          process.removeListener("SIGWINCH", this.resizeHandler);
+          process.removeListener("SIGWINCH", this.signalResizeHandler);
         }
       } catch {}
       this.processSubscribed = false;

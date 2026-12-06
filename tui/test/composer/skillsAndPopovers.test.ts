@@ -128,7 +128,7 @@ describe("provider skills projection and composer popovers", () => {
       localSlashCommands: [{ value: "model", label: "/model", replacement: "/model ", description: "Choose model" }],
       showSkillsInSlashMenu: true,
     });
-    expect(all.map((suggestion) => suggestion.label)).toEqual(["/model", "/compact", "$Review Changes"]);
+    expect(all.map((suggestion) => suggestion.label)).toEqual(["/model", "/compact", "/skill:review"]);
   });
 
   test("Escape dismisses the popover and leaves composer editing active", () => {

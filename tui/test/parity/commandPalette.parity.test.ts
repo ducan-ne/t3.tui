@@ -70,7 +70,7 @@ describe("command palette behavior parity", () => {
 
     expect(harness.state.modal.kind).toBe("settings");
     expect(screenText(app)).toContain("Settings");
-    expect(screenText(app)).toContain("Search settings");
+    expect(screenText(app)).toContain("Search");
   });
 
   test("executes project and thread switch actions", () => {

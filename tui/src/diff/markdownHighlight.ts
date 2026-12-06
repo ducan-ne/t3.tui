@@ -12,9 +12,10 @@ import {
   type Theme,
 } from "tui";
 import { resolveTerminalPolarity, type T3ThemeModeInput, type TerminalPolarity } from "../platform/terminalTheme.ts";
-import { resolveLocalImage, type OverlaySource } from "../ui/graphics/fileIcons.ts";
+import { resolveLocalImage, subagentAvatarStatus, type OverlaySource } from "../ui/graphics/fileIcons.ts";
 import { uiIcons } from "../ui/icons.ts";
 import { createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
+import type { ResolvedThreadLinkMetadata } from "../ui/types.ts";
 import {
   compileHighlightedTokenLines,
   wrapHighlightedLine,
@@ -48,6 +49,7 @@ import {
   type T3MarkdownSpan,
   type T3MarkdownTableAlignment,
 } from "./t3MarkdownLinks.ts";
+import { T3State } from "../t3-bridge/index.ts";
 import {
   CodexArtifactTemplates,
   CodexArtifactTemplatesCopy,
@@ -66,6 +68,8 @@ export interface T3MarkdownInlineSkill {
 
 export interface ChatMarkdownLinesOptions extends NativeMarkdownLinesOptions {
   readonly skills?: readonly T3MarkdownInlineSkill[];
+  readonly resolveThreadLink?: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
+  readonly threadLinkVersion?: string;
 }
 
 export interface ChatMarkdownRenderer extends NativeHighlightedMarkdown {
@@ -122,6 +126,7 @@ interface RenderContext {
   readonly detailsOpenState: Readonly<Record<string, boolean>>;
   readonly citationNumbers: Map<string, number>;
   readonly completed?: boolean;
+  readonly resolveThreadLink?: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
 }
 
 let nextCopyCallbackId = 1;
@@ -486,15 +491,39 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
   const base = baseSpanInput(span, context);
   const target = resolveTarget(span, context);
   if (target.kind === "thread") {
+    const resolved = context.resolveThreadLink?.(target.threadId, target.environmentId);
     const written = span.text.trim();
-    const label = written && !written.includes("t3-thread://") ? written : target.threadId;
-    const title = label || "Thread";
+    const rawTitle =
+      resolved?.title?.trim() ||
+      (written && !written.includes("t3-thread://") ? written : "") ||
+      target.threadId ||
+      "Thread";
+    const shouldNormalizeSubagent =
+      resolved?.isSubagent === true ||
+      /^subagent:\s*/i.test(rawTitle) ||
+      /^delegated task\b/i.test(rawTitle) ||
+      /^\/root\/(?:[^/]+\/)*[^/]+\/?$/u.test(rawTitle);
+    const title = shouldNormalizeSubagent
+      ? T3State.SubagentDisplayState.formatSubagentDisplayTitle(rawTitle)
+      : rawTitle;
+    const provider = resolved?.driver?.trim() || resolved?.providerInstanceId?.trim() || "";
+    const status = resolved?.status?.trim();
+    const hasAvatar = context.graphics && provider.length > 0;
+    const prefix = hasAvatar ? "  " : `${uiIcons().thread} `;
     return [{
-      text: `${iconPrefix(context, uiIcons().thread)}${title}`,
+      text: `${prefix}${title}`,
       input: targetInput({ ...base, bold: true }, target, span.href),
       target,
       glue: 2,
-      ...(context.graphics ? { overlay: { kind: "avatar", provider: title } as const } : {}),
+      ...(hasAvatar
+        ? {
+            overlay: {
+              kind: "avatar",
+              provider,
+              ...(status ? { status: subagentAvatarStatus(status) } : {}),
+            } as const,
+          }
+        : {}),
     }];
   }
   if (target.kind === "citation") {
@@ -1196,6 +1225,7 @@ export function createNativeHighlightedMarkdown(
       copyScopePrefix: renderOptions.messageId ?? renderOptions.copyScope ?? copyScope,
       detailsOpenState: renderOptions.detailsOpenState ?? {},
       citationNumbers: new Map(),
+      ...(renderOptions.resolveThreadLink === undefined ? {} : { resolveThreadLink: renderOptions.resolveThreadLink }),
     };
     const outputs: RenderOutput[] = [];
     if (frontmatter) outputs.push(renderFrontmatterCard(source, width, context));
@@ -1218,7 +1248,9 @@ export function createNativeHighlightedMarkdown(
       const skillKey = (renderOptions.skills ?? []).map((skill) => skill.name).join("\u0001");
       const copyState = activeMarkdownCodeCopyKeys();
       const detailsKey = JSON.stringify(renderOptions.detailsOpenState ?? {});
-      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
+      const graphicsKey = renderOptions.graphics === true ? 1 : 0;
+      const threadLinkVersion = renderOptions.threadLinkVersion ?? "";
+      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${graphicsKey}\0${threadLinkVersion}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;

@@ -1024,15 +1024,17 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
     expect(apiRef.current?.isOpen()).toBe(false);
   });
 
-  test("new-thread [Cancel], [Start draft] and branch [Done] are clickable", () => {
+  test("new-thread project picker rows, [×], and [+ Add project] are clickable", () => {
     const registry = AtomRegistry.make();
     const projects = [{ projectId: "p1", environmentId: "env", title: "t3code" }];
     const confirmed: string[] = [];
+    const added: number[] = [];
     const controller = createNewThreadDialogController({
       registry,
       store: createDraftThreadStore(registry),
       projects,
       models: [],
+      onAddProject: () => added.push(1),
       onConfirmDraft: (draft) => {
         confirmed.push(String(draft.draftId));
       },
@@ -1046,26 +1048,26 @@ describe("wave 6B: splitter, snooze, new-thread, live tty", () => {
         renderNewThreadDialog(frame, frame.rect, controller, registry, projects, [], createT3Styles(frame));
       },
     });
-    const branch = app.find("Branch");
-    expect(branch).not.toBeNull();
-    app.click(branch!.x, branch!.y);
-    expect(registry.get(controller.stateAtom).editingBranch).toBe(true);
-    const done = app.find("[Done]");
-    expect(done).not.toBeNull();
-    app.click(done!.x, done!.y);
-    expect(registry.get(controller.stateAtom).editingBranch).toBe(false);
-
-    const cancel = app.find("[Cancel]");
-    expect(cancel).not.toBeNull();
-    app.click(cancel!.x, cancel!.y);
+    const addProject = app.find("[+ Add project]");
+    expect(addProject).not.toBeNull();
+    app.click(addProject!.x, addProject!.y);
+    expect(added).toHaveLength(1);
     expect(registry.get(controller.stateAtom).open).toBe(false);
 
     controller.open();
     app.frame.redraw();
     app.settle();
-    const create = app.find("[Start draft]");
-    expect(create).not.toBeNull();
-    app.click(create!.x, create!.y);
+    const close = app.find("[×]");
+    expect(close).not.toBeNull();
+    app.click(close!.x, close!.y);
+    expect(registry.get(controller.stateAtom).open).toBe(false);
+
+    controller.open();
+    app.frame.redraw();
+    app.settle();
+    const projectRow = app.find("t3code");
+    expect(projectRow).not.toBeNull();
+    app.click(projectRow!.x, projectRow!.y);
     expect(confirmed).toHaveLength(1);
     expect(registry.get(controller.stateAtom).open).toBe(false);
   });
@@ -1507,11 +1509,6 @@ describe("wave 7A2: new thread dialog closes and picks projects", () => {
       expect(close).not.toBeNull();
       app.click(close!.x, close!.y);
     }],
-    ["[Cancel]", (app: ReturnType<typeof createTestApp>) => {
-      const cancel = app.find("[Cancel]");
-      expect(cancel).not.toBeNull();
-      app.click(cancel!.x, cancel!.y);
-    }],
     ["outside click", (app: ReturnType<typeof createTestApp>) => clickOutside(app)],
     ["Escape", (app: ReturnType<typeof createTestApp>) => app.press("escape")],
   ])("%s closes the dialog once and notifies onClose", (_name, dismiss) => {
@@ -1535,19 +1532,16 @@ describe("wave 7A2: new thread dialog closes and picks projects", () => {
     expect(registry.get(controller.stateAtom).open).toBe(false);
   });
 
-  test("workspace pills and keyboard cycling change the draft workspace", () => {
-    const { app, registry, controller } = mountDialog();
-    const worktree = app.find("Worktree");
-    expect(worktree).not.toBeNull();
-    app.click(worktree!.x, worktree!.y);
-    expect(registry.get(controller.stateAtom).envMode).toBe("worktree");
-    const local = app.find("Local");
-    expect(local).not.toBeNull();
-    app.click(local!.x, local!.y);
-    expect(registry.get(controller.stateAtom).envMode).toBe("local");
+  test("keyboard down/enter selects a project in the picker", () => {
+    const { app, registry, controller, confirmed } = mountDialog();
+    app.press("down");
+    expect(registry.get(controller.stateAtom).projectIndex).toBe(1);
+    app.press("enter");
+    expect(confirmed).toEqual(["p2"]);
+    expect(registry.get(controller.stateAtom).open).toBe(false);
   });
 
-  test.each(["[×]", "[Cancel]", "outside", "escape"] as const)(
+  test.each(["[×]", "outside", "escape"] as const)(
     "integrated app: %s closes New thread on the first action and never re-opens it",
     (how) => {
       const harness = createParityHarness();
@@ -1574,17 +1568,14 @@ describe("wave 7A2: new thread dialog closes and picks projects", () => {
     },
   );
 
-  test("integrated app: updating providerModels while New thread is open preserves branch editing, and Esc cancels branch edit", () => {
+  test("integrated app: updating providerModels while New thread is open preserves search query, and Esc closes dialog", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 130, rows: 30 });
     harness.setState((state) => ({ ...state, modal: { kind: "new-thread" } }));
     app.frame.redraw();
     app.settle();
-    const branchBtn = app.find("[Branch:");
-    expect(branchBtn).not.toBeNull();
-    app.click(branchBtn!.x, branchBtn!.y);
-    app.type("feat");
-    expect(screenText(app)).toContain("[Branch: feat▏]");
+    app.type("web");
+    expect(screenText(app)).toContain("web▏");
 
     harness.setState((state) => ({
       ...state,
@@ -1598,12 +1589,8 @@ describe("wave 7A2: new thread dialog closes and picks projects", () => {
     }));
     app.frame.redraw();
     app.settle();
-    expect(screenText(app)).toContain("[Branch: feat▏]");
+    expect(screenText(app)).toContain("web▏");
 
-    // Escape cancels branch edit (reverts branch and stays in dialog), second Escape closes dialog.
-    app.press("escape");
-    expect(harness.state.modal.kind).toBe("new-thread");
-    expect(screenText(app)).toContain("[Branch: default]");
     app.press("escape");
     expect(harness.state.modal.kind).toBe("none");
     app.dispose();

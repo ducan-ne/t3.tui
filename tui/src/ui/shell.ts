@@ -151,13 +151,11 @@ export function layoutTopBar(
   const rightEdge = rect.x + rect.columns;
   const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId) ?? null;
   const terminalAvailable = options.terminalAvailable !== false && rect.columns >= 48;
-  const settingsLabel = `[${icons.settings}]`;
   const panelLabel = state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]";
   const terminalLabel = "[Term]";
   const detailsLabel = "[Details ▾]";
   let actionX = rightEdge - 1;
-  const settings = { x: actionX - widthOf(settingsLabel) + 1, y: rect.y, columns: widthOf(settingsLabel), rows: 1 };
-  actionX -= widthOf(settingsLabel) + 1;
+  const settings = { x: rightEdge, y: rect.y, columns: 0, rows: 1 };
   const panel = { x: actionX - widthOf(panelLabel) + 1, y: rect.y, columns: widthOf(panelLabel), rows: 1 };
   actionX -= widthOf(panelLabel) + 1;
   const terminal = terminalAvailable
@@ -179,23 +177,8 @@ export function layoutTopBar(
   const brand = rect.columns >= 44 ? "◆ t3.tui" : rect.columns >= 24 ? "◆ t3" : "◆";
   const showBrand = x + widthOf(brand) + 1 <= actionX - 1;
   if (showBrand) x += widthOf(brand) + 1;
-  const environmentName = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
-  const fullLabel = `[Env: ${environmentName} ▾]`;
-  const compactLabel = `[${environmentName} ▾]`;
-  const minimumEnvWidth = widthOf("[·· ▾]");
-  const availableEnv = Math.min(28, actionX - x - 2);
-  const environmentFits = availableEnv >= minimumEnvWidth;
-  const environmentLabel = !environmentFits
-    ? ""
-    : rect.columns < 34
-      ? truncate(compactLabel, availableEnv)
-      : widthOf(fullLabel) <= availableEnv
-        ? fullLabel
-        : truncate(compactLabel, availableEnv);
-  const environment = environmentFits
-    ? placeLeft(x, environmentLabel, rect.y)
-    : { x, y: rect.y, columns: 0, rows: 1 };
-  if (environmentFits) x += widthOf(environmentLabel) + 3;
+  const environmentLabel = "";
+  const environment = { x, y: rect.y, columns: 0, rows: 1 };
 
   const draft = state.activeDraft ?? null;
   const project =
@@ -702,10 +685,6 @@ export function renderTopBar(
           });
           const brandX = layout.actions.sidebar.x + layout.actions.sidebar.columns + 1;
           text(frame, brandX, rect.y, layout.brand, styles.headerAccent, rect);
-          if (layout.actions.environment.columns > 0) {
-            const dotX = layout.actions.environment.x + layout.actions.environment.columns + 1;
-            text(frame, dotX, rect.y, "●", styles.connection[connectionKind(state.connection.phase)], rect);
-          }
 
           const button = (
             key: string,
@@ -744,7 +723,8 @@ export function renderTopBar(
                   if (breadcrumbPopoverApi?.isOpen()) breadcrumbPopoverApi.close(frame);
                   else breadcrumbPopoverApi?.open(anchor, frame);
                 } else if (segment.kind === "project") {
-                  actions.selectProject(segment.id);
+                  if (actions.openDraftThread) actions.openDraftThread(segment.id);
+                  else actions.createThread(segment.id);
                   actions.setActiveView?.("threads");
                 } else if (segment.kind === "parent") {
                   actions.selectThread(segment.id);
@@ -766,12 +746,6 @@ export function renderTopBar(
 
           button("sidebar", `[${icons.menu}]`, layout.actions.sidebar, () => actions.toggleSidebar());
           button(
-            "environment",
-            layout.environmentLabel,
-            layout.actions.environment,
-            (anchor) => menuApi?.open(anchor, frame),
-          );
-          button(
             "details",
             "[Details ▾]",
             layout.actions.details,
@@ -786,7 +760,6 @@ export function renderTopBar(
             () => actions.toggleDiffDrawer(),
             state.diffDrawerVisible,
           );
-          button("settings", `[${icons.settings}]`, layout.actions.settings, () => actions.setModal({ kind: "settings" }));
 
           const drawOverlays = () => {
             if (menu.api.isOpen()) {
@@ -823,67 +796,22 @@ export function renderTopBar(
   );
 }
 
-interface FooterPillSpec {
-  readonly key: string;
-  readonly label: string;
-  readonly active: boolean;
-  readonly onPress: () => void;
-}
-
 /**
- * Mouse-first footer action pills. Rendered at the bottom row of the shell:
- * every pill activates with a single left click and mouse movement over the
- * footer never consumes events. Status text stays right-aligned and subtle.
+ * Renders the single-line bottom status toast only when `state.statusMessage` is non-empty.
+ * No redundant action pills are rendered at rest.
  */
 export function renderMouseFooter(
   frame: Frame,
   state: TuiAppState,
-  actions: TuiAppActions,
+  _actions: TuiAppActions,
   styles: T3Styles,
   rect?: Rect,
 ): void {
+  const status = state.statusMessage?.trim() ?? "";
+  if (status.length === 0) return;
   const row = rect ?? { x: frame.rect.x, y: frame.rect.y + frame.rect.rows - 1, columns: frame.rect.columns, rows: 1 };
   if (row.rows <= 0 || row.columns < 8 || row.y < frame.rect.y) return;
   paint(frame, row, styles.header);
-
-  const status = state.statusMessage ?? "";
-  const statusWidth = status ? Math.min(widthOf(status), Math.max(0, row.columns - 30)) : 0;
-  const reserve = statusWidth > 0 ? statusWidth + 2 : 0;
-  let x = row.x + 1;
-  const rightLimit = row.x + row.columns - reserve - 1;
-
-  const pills: FooterPillSpec[] = [
-    { key: "commands", label: "[Commands]", active: false, onPress: () => actions.setModal({ kind: "command-palette" }) },
-    { key: "sidebar", label: "[Sidebar]", active: state.sidebarVisible !== false, onPress: () => actions.toggleSidebar() },
-    { key: "panel", label: "[Panel]", active: state.diffDrawerVisible === true, onPress: () => actions.toggleDiffDrawer() },
-    ...(actions.toggleTerminalDrawer
-      ? [{ key: "terminal", label: "[Terminal]", active: state.terminalDrawerVisible === true, onPress: () => actions.toggleTerminalDrawer?.() } as const]
-      : []),
-    { key: "settings", label: "[Settings]", active: false, onPress: () => (actions.openSettings ? actions.openSettings() : actions.setModal({ kind: "settings" })) },
-  ];
-
-  for (const pill of pills) {
-    const width = widthOf(pill.label);
-    if (x + width > rightLimit) continue;
-    const pillRect = { x, y: row.y, columns: width, rows: 1 };
-    TopBarButton.Root(
-      frame,
-      {
-        id: `t3-footer-${pill.key}`,
-        label: pill.label,
-        labelText: pill.label,
-        active: pill.active,
-        muted: false,
-        styles,
-        onPress: () => pill.onPress(),
-      },
-      (root) => TopBarButton.Button(root, pillRect, null, { value: pill.key, label: pill.label }),
-    );
-    x += width + 1;
-  }
-
-  if (statusWidth > 0) {
-    const shown = truncate(status, statusWidth);
-    text(frame, row.x + row.columns - widthOf(shown) - 1, row.y, shown, styles.headerMuted, row);
-  }
+  const shown = truncate(status, Math.max(0, row.columns - 2));
+  text(frame, row.x + 1, row.y, shown, styles.headerMuted, row);
 }

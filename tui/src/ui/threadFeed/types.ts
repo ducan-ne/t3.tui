@@ -1,4 +1,4 @@
-import type { Line } from "tui";
+import type { Frame, Line } from "tui";
 
 import type { RunId, ThreadId, TurnItemId } from "../../t3-bridge/index.ts";
 import type { OverlaySource } from "../graphics/fileIcons.ts";
@@ -10,12 +10,27 @@ export type ThreadFeedAction =
   | { readonly kind: "open-child-thread"; readonly threadId: ThreadId }
   | { readonly kind: "stop-subagent"; readonly itemId: TurnItemId }
   | { readonly kind: "copy-text"; readonly text: string; readonly label: string }
+  | { readonly kind: "copy-message"; readonly text: string; readonly messageId: string }
+  | { readonly kind: "copy-prompt-link"; readonly text: string; readonly messageId: string }
+  | {
+      readonly kind: "edit-from-here";
+      readonly messageId: string;
+      readonly turnCount: number;
+      readonly checkpointId?: string;
+      readonly scopeId?: string;
+      readonly promptText: string;
+    }
+  | { readonly kind: "fork-from-response"; readonly runId: string; readonly messageId: string; readonly title?: string }
+  | { readonly kind: "reply-to-response"; readonly messageId: string; readonly text: string }
   | { readonly kind: "open-url"; readonly url: string };
 
 export interface ThreadFeedActionRow {
   readonly action: ThreadFeedAction;
   readonly start: number;
   readonly rows: number;
+  /** First cell and width of the hit target; the whole row when omitted. */
+  readonly column?: number;
+  readonly columns?: number;
 }
 
 /** A Kitty graphics image anchored to a feed line; `column` counts cells from the left of the line. */
@@ -40,4 +55,36 @@ export function markdownDetailsStateRecord(): Record<string, boolean> {
 
 export function toggleMarkdownDetailsOpen(detailsKey: string, currentlyOpen: boolean): void {
   markdownDetailsOpenState.set(detailsKey, !currentlyOpen);
+}
+
+// ── Message action copy flash ───────────────────────────────────────────────
+// `[Copy]` under a message reads `Copied` for a moment after a click. Flashes live per app frame.
+
+const MESSAGE_COPY_FLASH_MS = 1500;
+const messageCopyFlashes = new WeakMap<Frame, Map<string, ReturnType<typeof setTimeout>>>();
+
+/** Marks `key` (`copy:<messageId>` / `link:<messageId>`) as just copied and calls `done` once the flash ends. */
+export function flashMessageCopied(frame: Frame, key: string, done: () => void): void {
+  let flashes = messageCopyFlashes.get(frame);
+  if (flashes === undefined) {
+    flashes = new Map();
+    messageCopyFlashes.set(frame, flashes);
+  }
+  const previous = flashes.get(key);
+  if (previous !== undefined) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    flashes.delete(key);
+    done();
+  }, MESSAGE_COPY_FLASH_MS);
+  timer.unref?.();
+  flashes.set(key, timer);
+}
+
+export function isMessageCopied(frame: Frame, key: string): boolean {
+  return messageCopyFlashes.get(frame)?.has(key) === true;
+}
+
+/** Changes whenever the set of flashing copy buttons does, so cached feed lines can invalidate on it. */
+export function messageCopyFlashSignature(frame: Frame): string {
+  return [...(messageCopyFlashes.get(frame)?.keys() ?? [])].join("|");
 }

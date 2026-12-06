@@ -1,6 +1,7 @@
 import {
   controllable,
   definePrimitive,
+  drawBox,
   paint,
   scrollIntoView,
   text,
@@ -3550,13 +3551,27 @@ function rightPanelPresentationRect(frame: Frame, rect: Rect, mode: RightPanelDo
   if (mode === "inline" || sameAsFrame) return rect;
   if (mode === "maximized") return { ...frame.rect };
   const columns = Math.min(frame.rect.columns, Math.max(rect.columns, Math.floor(frame.rect.columns * 0.82)));
-  const rows = Math.min(frame.rect.rows, Math.max(rect.rows, Math.floor(frame.rect.rows * 0.82)));
+  const rows = Math.min(frame.rect.rows, Math.max(Math.min(12, frame.rect.rows), Math.floor(frame.rect.rows * 0.82)));
   return {
     x: frame.rect.x + Math.max(0, Math.floor((frame.rect.columns - columns) / 2)),
     y: frame.rect.y + Math.max(0, Math.floor((frame.rect.rows - rows) / 2)),
     columns,
     rows,
   };
+}
+
+function pointInsideRect(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+export function resolveRightPanelDockMode(
+  state: TuiAppState,
+  actions: TuiAppActions,
+  rightPanelStore?: RightPanelStore,
+): RightPanelDockMode {
+  const integrationStore = rightPanelStore ?? getRightPanelStoreForIntegrationKey(actions);
+  return integrationStore.thread(rightPanelThreadKeyFor(state)).mode;
 }
 
 export function renderRightPanel(
@@ -3567,9 +3582,41 @@ export function renderRightPanel(
   options: RightPanelRenderOptions = {},
 ): void {
   if (rect.columns <= 0 || rect.rows <= 0) return;
-  const integrationStore = options.rightPanelStore ?? getRightPanelStoreForIntegrationKey(actions);
-  const dockMode = integrationStore.thread(rightPanelThreadKeyFor(state)).mode;
+  const dockMode = resolveRightPanelDockMode(state, actions, options.rightPanelStore ?? state.rightPanelStore);
   const panelRect = rightPanelPresentationRect(frame, rect, dockMode);
+  const isSheetOverlay =
+    dockMode === "sheet" &&
+    !(frame.rect.x === rect.x && frame.rect.y === rect.y && frame.rect.columns === rect.columns && frame.rect.rows === rect.rows);
+  if (isSheetOverlay) {
+    renderOverlayBackdrop(
+      frame,
+      "t3-right-panel-sheet-backdrop",
+      () => {
+        if (!pointInsideRect(frame, panelRect)) actions.toggleDiffDrawer();
+      },
+      {
+        label: "Dismiss right panel",
+        onKey: (key) => {
+          if (key.event === "release") return false;
+          const lower = key.text.toLowerCase();
+          if (key.ctrl && key.alt && !key.shift && lower === "e") {
+            if (actions.toggleRightPanelDockMode) actions.toggleRightPanelDockMode();
+            else {
+              const store = options.rightPanelStore ?? state.rightPanelStore ?? getRightPanelStoreForIntegrationKey(actions);
+              store.cycleMode(rightPanelThreadKeyFor(state));
+              frame.redraw();
+            }
+            return true;
+          }
+          if (key.ctrl && !key.alt && !key.shift && (lower === "w" || lower === "d")) {
+            actions.toggleDiffDrawer();
+            return true;
+          }
+          return false;
+        },
+      },
+    );
+  }
   RightPanel.Root(
     frame,
     {
@@ -3593,21 +3640,32 @@ export function renderRightPanel(
     (root) => {
       const mode = options.colorMode ?? inferAdaptiveDiffColorMode(state.settings.themeName);
       const styles = paletteStyles(frame, mode);
-      paint(frame, panelRect, styles.background);
-      RightPanel.TabBar(root, { x: panelRect.x, y: panelRect.y, columns: panelRect.columns, rows: 1 });
-      if (panelRect.rows === 1) return;
-      drawGitHeader(frame, { x: panelRect.x, y: panelRect.y + 1, columns: panelRect.columns, rows: 1 }, root, styles);
-      if (panelRect.rows === 2) return;
-      const separatorY = panelRect.y + 2;
-      text(frame, panelRect.x, separatorY, "─".repeat(panelRect.columns), styles.border, panelRect);
+      let contentRect = panelRect;
+      if (isSheetOverlay) {
+        const t3Styles = createT3Styles(frame, resolveT3ThemeMode({ theme: (state.clientSettings as { readonly theme?: unknown } | undefined)?.theme }));
+        paint(frame, panelRect, t3Styles.modalFrame);
+        contentRect = drawBox(frame.cells, panelRect, {
+          border: "rounded",
+          style: t3Styles.surfaces.modal.border,
+        });
+      } else {
+        paint(frame, panelRect, styles.background);
+      }
+      if (contentRect.columns <= 0 || contentRect.rows <= 0) return;
+      RightPanel.TabBar(root, { x: contentRect.x, y: contentRect.y, columns: contentRect.columns, rows: 1 });
+      if (contentRect.rows === 1) return;
+      drawGitHeader(frame, { x: contentRect.x, y: contentRect.y + 1, columns: contentRect.columns, rows: 1 }, root, styles);
+      if (contentRect.rows === 2) return;
+      const separatorY = contentRect.y + 2;
+      text(frame, contentRect.x, separatorY, "─".repeat(contentRect.columns), styles.border, contentRect);
       const body: Rect = {
-        x: panelRect.x,
-        y: panelRect.y + 3,
-        columns: panelRect.columns,
-        rows: Math.max(0, panelRect.rows - 3),
+        x: contentRect.x,
+        y: contentRect.y + 3,
+        columns: contentRect.columns,
+        rows: Math.max(0, contentRect.rows - 3),
       };
       if (body.rows > 0) RightPanel.Body(root, body);
-      if (!frame.focused) {
+      if (!frame.focused || ((dockMode === "sheet" || dockMode === "maximized") && !frame.focused.startsWith(`${root.core.id}/`))) {
         frame.focused = `${root.core.id}/body`;
         root.state.lastFocusId = frame.focused;
       }

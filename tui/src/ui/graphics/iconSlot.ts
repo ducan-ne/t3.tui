@@ -109,3 +109,54 @@ export class LruCache<V> {
     this.entries.clear();
   }
 }
+
+export interface PaddedRgbaSlot {
+  readonly width: number;
+  readonly height: number;
+  readonly rgba: Uint8Array;
+}
+
+/** Quantizes a terminal cell aspect ratio (`cell_h / cell_w`) for icon cache keys. */
+export function cellAspectCacheKey(cellAspectRatio: number): number {
+  return Math.round(cellAspectRatio * 20);
+}
+
+/**
+ * Pads a square `size x size` RGBA buffer with transparent rows or columns so that when Kitty
+ * stretches it to fill `columns x rows` terminal cells (each of aspect `cellAspectRatio = h / w`),
+ * the inner square renders at 1:1 proportions.
+ */
+export function padSquareRgbaForSlot(
+  rgba: Uint8Array,
+  size: number,
+  cellAspectRatio: number,
+  columns = ICON_COLUMNS,
+  rows = 1,
+): PaddedRgbaSlot {
+  if (
+    size <= 0
+    || columns <= 0
+    || rows <= 0
+    || !Number.isFinite(cellAspectRatio)
+    || cellAspectRatio <= 0
+    || rgba.length < size * size * 4
+  ) {
+    return { width: size, height: size, rgba };
+  }
+  const slotAspect = columns / (rows * cellAspectRatio);
+  const targetWidth = slotAspect > 1 ? Math.max(size, Math.round(size * slotAspect)) : size;
+  const targetHeight = slotAspect < 1 ? Math.max(size, Math.round(size / slotAspect)) : size;
+  if (targetWidth === size && targetHeight === size) {
+    return { width: size, height: size, rgba };
+  }
+  const padded = new Uint8Array(targetWidth * targetHeight * 4);
+  const offsetX = Math.floor((targetWidth - size) / 2);
+  const offsetY = Math.floor((targetHeight - size) / 2);
+  const rowBytes = size * 4;
+  for (let y = 0; y < size; y += 1) {
+    const srcStart = y * rowBytes;
+    const dstStart = ((offsetY + y) * targetWidth + offsetX) * 4;
+    padded.set(rgba.subarray(srcStart, srcStart + rowBytes), dstStart);
+  }
+  return { width: targetWidth, height: targetHeight, rgba: padded };
+}

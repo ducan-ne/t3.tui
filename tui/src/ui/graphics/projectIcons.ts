@@ -2,8 +2,9 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
 import { createImage, drawImage, text, type Color, type Frame, type Image, type Rect } from "tui";
+import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
 import { blendPixel, compositeOntoSurface, createPixels, hexChannels, isHexColor6, paintShape16, roundedRect, type Rgb } from "./brandAssets.ts";
-import { applyImageSurfaceBg, ICON_COLUMNS, LruCache } from "./iconSlot.ts";
+import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 import type { ProjectSummary } from "../types.ts";
 
 export type ProjectIconPolarity = "light" | "dark";
@@ -502,11 +503,18 @@ function getProjectIconImageForFrame(frame: Frame, input: ProjectIconInput, pola
     projectFrameImageCache.set(frame, cache);
   }
   const favicon = locateFor(input);
-  const key = `${cacheKey(input, polarity, favicon)}:${typeof surfaceBg === "string" ? surfaceBg : ""}`;
-  return (
-    cache.get(key) ??
-    cache.set(key, createImage(compositeOntoSurface(renderProjectPixels(input, polarity, favicon), surfaceBg), SIZE, SIZE))
+  const cellAspectRatio = resolveTerminalCellAspectRatio();
+  const key = `${cacheKey(input, polarity, favicon)}:${typeof surfaceBg === "string" ? surfaceBg : ""}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const padded = padSquareRgbaForSlot(
+    renderProjectPixels(input, polarity, favicon),
+    SIZE,
+    cellAspectRatio,
+    ICON_COLUMNS,
+    1,
   );
+  return cache.set(key, createImage(compositeOntoSurface(padded.rgba, surfaceBg), padded.width, padded.height));
 }
 
 /**

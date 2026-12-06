@@ -151,7 +151,9 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     clickInRow(app, 0, "Parent mission");
     clickInRow(app, 0, "Implement TUI shell");
 
-    expect(harness.calls).toContainEqual(["selectProject", "p1"]);
+    // Wave 9 parity: the project breadcrumb starts a new draft in that project instead of selecting it.
+    expect(harness.calls).toContainEqual(["createThread", "p1"]);
+    expect(harness.calls.some(([name]) => name === "selectProject")).toBe(false);
     expect(harness.calls).toContainEqual(["selectThread", "parent"]);
     expect(harness.calls).toContainEqual(["toggleThreadDetails"]);
   });
@@ -175,7 +177,8 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     clickInRow(app, 0, "t3code");
     clickInRow(app, 0, "Implement TUI shell");
 
-    expect(harness.calls).toContainEqual(["selectProject", "p1"]);
+    expect(harness.calls).toContainEqual(["createThread", "p1"]);
+    expect(harness.calls.some(([name]) => name === "selectProject")).toBe(false);
     expect(harness.calls).toContainEqual(["setActiveView", "threads"]);
     expect(harness.calls).toContainEqual(["toggleThreadDetails"]);
   });
@@ -340,55 +343,48 @@ describe("composer card integration", () => {
 });
 
 describe("narrow TopBar layout and shell footer", () => {
-  test("TopBar never overlaps right controls at 36 columns", () => {
+  test("TopBar never overlaps right controls at 36 columns and has no duplicate Settings button", () => {
     const harness = createHarness({ sidebarVisible: false });
     installActions(harness);
     const app = createUiTestApp(harness, { columns: 36, rows: 18 });
     const topRow = app.screen()[0] ?? "";
-    const settingsX = topRow.lastIndexOf("[⚙]");
-    expect(settingsX).toBeGreaterThanOrEqual(0);
+    expect(topRow).not.toContain("[⚙]");
+    expect(topRow).not.toContain("[Env:");
     const panelX = topRow.lastIndexOf("[Panel");
     expect(panelX).toBeGreaterThanOrEqual(0);
-    expect(panelX + widthOf("[Panel ▸]")).toBeLessThanOrEqual(settingsX);
+    // Panel is the right-most control, flush with the right edge.
+    expect(panelX + widthOf("[Panel ▸]")).toBeLessThanOrEqual(36);
+    expect(topRow.slice(panelX + widthOf("[Panel ▸]")).trim()).toBe("");
     for (const row of app.screen()) expect(widthOf(row)).toBeLessThanOrEqual(36);
   });
 
-  test("footer pills dispatch shell actions with a single click", () => {
+  test("bottom footer pill bar is gone at rest and the row renders only the status message when present", () => {
     const harness = createHarness({ sidebarVisible: false });
     installActions(harness);
-    harness.actions.setModal = (modal) => {
-      harness.calls.push(["setModal", modal]);
-    };
-    harness.actions.toggleSidebar = () => {
-      harness.calls.push(["toggleSidebar"]);
-    };
-    harness.actions.toggleDiffDrawer = () => {
-      harness.calls.push(["toggleDiffDrawer"]);
-    };
     harness.calls.length = 0;
-    const app = createUiTestApp(harness, {
-      columns: 100,
-      rows: 24,
-      renderOptions: {
-        renderOverlays: (frame, overlayState, overlayActions) => {
-          renderMouseFooter(frame, overlayState, overlayActions, createT3Styles(frame));
-        },
+    const renderOptions = {
+      renderOverlays: (frame: Parameters<typeof renderMouseFooter>[0], overlayState: TuiAppState, overlayActions: Parameters<typeof renderMouseFooter>[2]) => {
+        renderMouseFooter(frame, overlayState, overlayActions, createT3Styles(frame));
       },
-    });
-    const footerRow = app.screen().length - 1;
-    const line = app.screen()[footerRow] ?? "";
-    for (const [label, call] of [
-      ["[Commands]", "setModal"],
-      ["[Sidebar]", "toggleSidebar"],
-      ["[Panel]", "toggleDiffDrawer"],
-      ["[Settings]", "setModal"],
-    ] as const) {
-      const x = line.indexOf(label);
-      expect(x).toBeGreaterThanOrEqual(0);
-      harness.calls.length = 0;
-      app.click(widthOf(line.slice(0, x)) + 1, footerRow);
-      expect(harness.calls.some(([name]) => name === call)).toBe(true);
+    };
+    const app = createUiTestApp(harness, { columns: 100, rows: 24, renderOptions });
+    const restScreen = screenText(app);
+    for (const label of ["[Commands]", "[Sidebar]", "[Panel]", "[Terminal]", "[Settings]"]) {
+      expect(restScreen).not.toContain(label);
     }
+    // The reclaimed bottom row belongs to the composer at rest, not to an action-pill footer.
+    expect(app.screen()[app.screen().length - 1] ?? "").toContain("Ask anything");
+
+    harness.state = { ...harness.state, statusMessage: "Copied to clipboard" };
+    const withStatus = createUiTestApp(harness, { columns: 100, rows: 24, renderOptions });
+    const footerLine = withStatus.screen()[withStatus.screen().length - 1] ?? "";
+    expect(footerLine).toContain("Copied to clipboard");
+    for (const label of ["[Commands]", "[Sidebar]", "[Panel]", "[Terminal]", "[Settings]"]) {
+      expect(footerLine).not.toContain(label);
+    }
+    // The status row is informational only: clicking it dispatches nothing.
+    withStatus.click(widthOf(footerLine.slice(0, footerLine.indexOf("Copied"))) + 1, withStatus.screen().length - 1);
+    expect(harness.calls).toEqual([]);
   });
 
   test("No thread selected renders without dropdown marker or click action", () => {

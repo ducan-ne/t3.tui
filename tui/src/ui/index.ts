@@ -7,6 +7,7 @@ import {
   type RootProps,
   text,
 } from "tui";
+import { resolveRightPanelDockMode } from "../diff/rightPanel.ts";
 import { resolveAppLayout } from "./layout.ts";
 import { renderActiveModal, renderDiffDrawer } from "./modals.ts";
 import { renderDeferredSidebarOverlays, renderSidebar } from "./sidebar.ts";
@@ -174,7 +175,12 @@ export function renderT3App(
     renderThreadView(frame, layout.thread, state, actions, styles, options);
   }
 
-  if (layout.diffMode !== "hidden") {
+  const rightPanelDockMode = layout.diffMode !== "hidden"
+    ? resolveRightPanelDockMode(state, actions, state.rightPanelStore)
+    : "inline";
+  const rightPanelOverlay = layout.diffMode !== "hidden" && (rightPanelDockMode === "sheet" || rightPanelDockMode === "maximized");
+
+  if (layout.diffMode !== "hidden" && !rightPanelOverlay) {
     renderDiffDrawer(frame, layout.diff, state, actions, styles, options);
   }
   if (layout.sidebarMode !== "hidden") {
@@ -215,10 +221,19 @@ export function renderT3App(
     },
   );
 
-  renderMouseFooter(frame, state, actions, styles);
+  if (layout.footer.rows > 0) {
+    renderMouseFooter(frame, state, actions, styles, layout.footer);
+  }
   renderDeferredTopBarOverlays(frame);
   renderDeferredSidebarOverlays(frame);
   options.renderFloatingPopover?.(frame, state, actions);
+  if (rightPanelOverlay) {
+    if (options.renderDiff) {
+      options.renderDiff(frame, layout.diff, state, actions);
+    } else {
+      renderDiffDrawer(frame, layout.diff, state, actions, styles, options);
+    }
+  }
   // While a modal is open nothing underneath (sidebar, thread, top bar, footer, splitter) may receive
   // mouse events: drop every region drawn so far so only the modal's own regions exist.
   if (state.modal.kind !== "none") frame.regions.length = 0;

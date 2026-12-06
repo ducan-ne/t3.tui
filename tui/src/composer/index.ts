@@ -11,11 +11,16 @@ export * from "./controlsBar.ts";
 export * from "./composer.ts";
 export type {
   T3ComposerAutocompleteInput,
+  T3ComposerAutocompleteStatus,
   T3ComposerAutocompleteSuggestion,
   T3ComposerProps,
 } from "./widget.ts";
-export { T3Composer } from "./T3Composer.ts";
-export { buildProviderAutocompleteSuggestions } from "./T3Composer.ts";
+export {
+  T3Composer,
+  activeTriggerAtCursor,
+  buildProviderAutocompleteSuggestions,
+  composerAutocompleteStatus,
+} from "./T3Composer.ts";
 export * from "./modelPicker.ts";
 
 /** Compatibility export used by the scaffold smoke test and simple shell integration. */

@@ -72,7 +72,8 @@ function sidebarText(app: ReturnType<typeof createUiTestApp>, columns = 26): str
 
 function findSidebarText(app: ReturnType<typeof createUiTestApp>, value: string): { x: number; y: number } {
   const rows = app.screen();
-  for (let y = 0; y < rows.length; y += 1) {
+  // Row 0 is the TopBar (breadcrumb includes the project name); the sidebar starts at row 1.
+  for (let y = 1; y < rows.length; y += 1) {
     const line = rows[y] ?? "";
     if (line.includes("Projects & Threads")) continue;
     const x = line.indexOf(value);
@@ -93,7 +94,7 @@ function rightClickSidebarText(app: ReturnType<typeof createUiTestApp>, value: s
 
 function sidebarRow(app: ReturnType<typeof createUiTestApp>, value: string): string {
   const rows = app.screen();
-  const index = rows.findIndex((line) => line.slice(0, 26).includes(value));
+  const index = rows.findIndex((line, y) => y >= 1 && line.slice(0, 26).includes(value));
   expect(index, `missing sidebar row containing ${value}\n${screenText(app)}`).toBeGreaterThanOrEqual(0);
   return rows
     .slice(Math.max(0, index - 1), index + 1)

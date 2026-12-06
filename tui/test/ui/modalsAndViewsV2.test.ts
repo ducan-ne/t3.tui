@@ -186,17 +186,19 @@ describe("ranked command palette v2", () => {
 const SETTINGS_CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 function navigateSettingsCategories(
@@ -211,21 +213,23 @@ describe("expanded settings dialog v2", () => {
     const harness = createV2Harness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     const lines = app.screen();
-    const headings = ["Preferences", "Workspace", "System"];
+    const headings = ["Agents", "Code", "Connections"];
     const labels = [
       "General",
       "Appearance",
-      "Providers & Models",
+      "Chat",
+      "Diffs & pull requests",
       "Keybindings",
-      "Diffs",
-      "Worktrees",
-      "Source Control",
+      "Providers",
       "Threads",
       "Projects",
+      "Source control & issues",
+      "Worktrees",
       "Environments",
+      "Maintenance",
       "Labs",
-      "Diagnostics",
       "About",
+      "TUI",
     ];
     const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label}(\\s+\\d+)?\\s{2,}`).test(line.slice(0, 40) + "  "));
     for (const heading of headings) expect(navLine(heading), `${heading} heading is visible`).toBeGreaterThanOrEqual(0);
@@ -264,7 +268,7 @@ describe("expanded settings dialog v2", () => {
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
     navigateSettingsCategories(app, "providers");
-    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(screenText(app)).toContain("Settings / Providers");
     expect(screenText(app)).toContain("OpenAI · GPT-5");
     expect(screenText(app)).toContain("Anthropic · Claude Sonnet");
     // Offline fallback rows carry the default indicator and slug metadata too.
@@ -288,19 +292,19 @@ describe("expanded settings dialog v2", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
     navigateSettingsCategories(app, "appearance");
     expect(screenText(app)).toContain("Settings / Appearance");
-    expect(screenText(app)).toContain("Theme Polarity");
     expect(screenText(app)).toContain("Chat Width");
+    expect(screenText(app)).toContain("Word Wrap");
+    expect(screenText(app)).not.toContain("Theme Polarity");
     expect(screenText(app)).not.toContain("Sidebar width");
     expect(screenText(app)).not.toContain("Show terminal drawer");
 
     app.press("down");
     app.press("down");
-    app.press("down");
-    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
     expect(screenText(app)).toContain("Diff Layout");
     expect(screenText(app)).toContain("‹ Stacked ›");
     app.press("tab");
-    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    expect(app.focused()).toBe("t3-settings-diffs-rows/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
   });
@@ -323,7 +327,7 @@ describe("expanded settings dialog v2", () => {
     expect(harness.state.modal).toEqual({ kind: "none" });
   });
 
-  test("renders diagnostics from server config, runtime state, and the resolved config dir", () => {
+  test("renders server diagnostics in Environments and terminal diagnostics in TUI", () => {
     const serverConfig = {
       environment: {
         label: "test-env",
@@ -349,18 +353,27 @@ describe("expanded settings dialog v2", () => {
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    navigateSettingsCategories(app, "diagnostics");
-    const screen = screenText(app);
-    expect(screen).toContain("Settings / Diagnostics");
-    expect(screen).toMatch(/Server version\s+2\.4\.6/);
-    expect(screen).toMatch(/Capabilities\s+3/);
-    expect(screen).toMatch(/Connection phase\s+connected/);
-    expect(screen).toMatch(/Projects \/ threads\s+2 \/ 3 loaded/);
-    for (let count = 0; count < 12; count++) app.wheel(80, 15, "down");
+    navigateSettingsCategories(app, "environments");
+    const envScreen = screenText(app);
+    expect(envScreen).toContain("Settings / Environments");
+    expect(envScreen).toMatch(/Status\s+connected/);
+    expect(envScreen).toMatch(/Server version\s+2\.4\.6/);
+    expect(envScreen).toMatch(/Capabilities\s+3/);
+
+    for (let count = 0; count < 4; count++) app.press("down");
+    const tuiScreen = screenText(app);
+    expect(tuiScreen).toContain("Settings / TUI");
+    expect(tuiScreen).toContain("Theme Polarity");
+    expect(tuiScreen).toContain("Icon Style");
+    expect(tuiScreen).toContain("Native backends");
+    expect(tuiScreen).toContain("Kitty graphics");
+    for (let count = 0; count < 8; count++) app.wheel(80, 15, "down");
     const bottom = screenText(app);
     expect(bottom).toContain("Config dir");
     expect(bottom).toContain(resolveTuiConfigDir(process.env));
+    expect(bottom).toContain("Session storage");
     expect(bottom).toContain("local-session.json");
+    expect(bottom).toContain("Cache dir");
   });
 });
 

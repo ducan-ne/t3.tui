@@ -93,23 +93,23 @@ function appFor(h: ReturnType<typeof harness>, selected: string[] = []) {
 }
 
 describe("shell header toggles", () => {
-  test("renders and clicks sidebar, terminal, panel, and settings controls", () => {
+  test("renders and clicks sidebar, terminal, and panel controls without duplicate Settings or Env switcher", () => {
     const h = harness();
     const app = appFor(h);
     const screen = () => app.screen().join("\n");
     expect(screen()).toContain("[≡]");
     expect(screen()).toContain("◆ t3.tui");
-    expect(screen()).toContain("[Env: Local ▾]");
     expect(screen()).toContain("[Term]");
     expect(screen()).toContain("[Panel ▸]");
-    expect(screen()).toContain("[⚙]");
     expect(screen()).toContain("Header thread");
+    // Wave 9 parity: Settings lives in the sidebar footer, Ctrl+, and the palette; Environments live in Settings.
+    expect(screen()).not.toContain("[⚙]");
+    expect(screen()).not.toContain("[Env:");
 
     for (const [label, call] of [
       ["[≡]", "toggleSidebar"],
       ["[Term]", "toggleTerminalDrawer"],
       ["[Panel ▸]", "toggleDiffDrawer"],
-      ["[⚙]", "setModal:settings"],
     ] as const) {
       const target = app.find(label);
       expect(target).not.toBeNull();
@@ -117,43 +117,27 @@ describe("shell header toggles", () => {
       expect(h.calls).toContain(call);
     }
     expect(screen()).toContain("[Panel ▾]");
+    expect(h.calls.some((call) => call.startsWith("setModal"))).toBe(false);
   });
 
-  test("opens the environment menu and selects an environment", () => {
+  test("TopBar has no environment switcher: layout reserves no environment or settings rect and env menu never opens", () => {
     const h = harness();
-    const selected: string[] = [];
-    const app = appFor(h, selected);
-    const pill = app.find("[Env: Local ▾]");
-    expect(pill).not.toBeNull();
-    app.click(pill!.x, pill!.y);
-    expect(app.screen().join("\n")).toContain("Environments");
-    expect(app.screen().join("\n")).toContain("Remote Box");
-    const remote = app.find("Remote Box");
-    expect(remote).not.toBeNull();
-    app.click(remote!.x, remote!.y);
-    expect(selected).toEqual(["remote"]);
-    expect(app.screen().join("\n")).not.toContain("Environments");
-  });
+    const app = appFor(h);
+    const layout = layoutTopBar({ x: 0, y: 0, columns: 110, rows: 1 }, h.current.state);
+    expect(layout.environmentLabel).toBe("");
+    expect(layout.actions.environment.columns).toBe(0);
+    expect(layout.actions.settings.columns).toBe(0);
 
-  test("supports environment menu keyboard selection, escape, and connect action", () => {
-    const h = harness();
-    const selected: string[] = [];
-    const app = appFor(h, selected);
-    const pill = app.find("[Env: Local ▾]");
-    expect(pill).not.toBeNull();
-    app.click(pill!.x, pill!.y);
-    app.press("down");
-    app.press("enter");
-    expect(selected).toEqual(["remote"]);
-
-    app.click(pill!.x, pill!.y);
-    app.press("escape");
-    expect(app.screen().join("\n")).not.toContain("Environments");
-
-    app.click(pill!.x, pill!.y);
-    app.press("end");
-    app.press("enter");
-    expect(h.calls).toContain("setModal:connect");
+    const before = app.screen().join("\n");
+    expect(before).not.toContain("[Env:");
+    // Clicking where the old pill used to sit (right after the brand) must not open an Environments menu.
+    const brand = app.find("◆ t3.tui");
+    expect(brand).not.toBeNull();
+    app.click(brand!.x + widthOf("◆ t3.tui") + 1, 0);
+    const after = app.screen().join("\n");
+    expect(after).not.toContain("Environments");
+    expect(after).not.toContain("Remote Box");
+    expect(h.calls.some((call) => call.startsWith("setModal"))).toBe(false);
   });
 
   test("keeps diff ahead of long thread metadata and avoids duplicating title or panel in threadHeader", () => {
@@ -197,10 +181,9 @@ describe("shell header toggles", () => {
       const layout = layoutTopBar({ x: 0, y: 0, columns, rows: 1 }, current);
       const occupied = [
         layout.actions.sidebar,
-        layout.actions.environment,
         layout.actions.terminal,
+        layout.actions.details,
         layout.actions.panel,
-        layout.actions.settings,
       ].filter((rect) => rect !== null);
       for (const [index, left] of occupied.entries()) {
         for (const right of occupied.slice(index + 1)) {
@@ -212,7 +195,9 @@ describe("shell header toggles", () => {
         }
       }
       expect(layout.actions.panel.columns).toBeGreaterThan(0);
-      expect(layout.actions.settings.columns).toBeGreaterThan(0);
+      expect(layout.actions.sidebar.columns).toBeGreaterThan(0);
+      expect(layout.actions.environment.columns).toBe(0);
+      expect(layout.actions.settings.columns).toBe(0);
     }
     expect(layoutTopBar({ x: 0, y: 0, columns: 40, rows: 1 }, current).actions.terminal).toBeNull();
   });
@@ -361,16 +346,17 @@ describe("shell header toggles", () => {
       const app = appFor(h);
       const row = app.screen()[0] ?? "";
       expect(row).toContain(`[${NERD_UI_ICONS.menu}]`);
-      expect(row).toContain(`[${NERD_UI_ICONS.settings}]`);
+      // Settings button was removed from the TopBar (sidebar footer owns it), even with the Nerd icon style.
+      expect(row).not.toContain(`[${NERD_UI_ICONS.settings}]`);
       const layout = layoutTopBar({ x: 0, y: 0, columns: 110, rows: 1 }, h.current.state);
       expect(layout.actions.sidebar.columns).toBe(3);
-      expect(layout.actions.settings.columns).toBe(3);
+      expect(layout.actions.settings.columns).toBe(0);
     } finally {
       setActiveUiIconStyle("unicode");
     }
   });
 
-  test("renders BreadcrumbPopover and EnvironmentMenu visibly above panes in full renderT3App", () => {
+  test("renders BreadcrumbPopover visibly above panes in full renderT3App and exposes no Env pill", () => {
     const h = harness({
       projects: [{ id: "p1", environmentId: "local", title: "Very Long Project Name", workspaceRoot: "/work/repo", threadIds: ["t-parent", "t1"] }],
       threads: [
@@ -416,12 +402,8 @@ describe("shell header toggles", () => {
     app.press("escape");
     expect(app.screen().join("\n")).not.toContain("Breadcrumb Path");
 
-    const envBtn = app.find("[Env: Local ▾]");
-    expect(envBtn).not.toBeNull();
-    app.click(envBtn!.x, envBtn!.y);
-    const envScreen = app.screen().join("\n");
-    expect(envScreen).toContain("Remote Box");
-    app.press("escape");
+    expect(app.find("[Env: Local ▾]")).toBeNull();
+    expect(app.find("[Env:")).toBeNull();
     expect(app.screen().join("\n")).not.toContain("Remote Box");
   });
 });

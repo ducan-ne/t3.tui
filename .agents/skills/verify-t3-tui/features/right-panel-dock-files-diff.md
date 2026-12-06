@@ -31,7 +31,7 @@ Press `Ctrl+D` or click `[Panel ▸]` in the top bar to open the right panel. Cl
 
 ## Driving it with verify-tui-pty.py
 
-Offline mode proves full right-panel chrome (`local:workspace`), Add Surface menu hints/disabled states, dock mode cycling via the `[dock]` / `[sheet]` / `[max]` button (`col 112, row 3` at 120×32), `Ctrl+W` close, and tab windowing at 120 cols:
+Offline mode proves full right-panel chrome (`local:workspace`), Add Surface menu hints/disabled states, dock mode cycling via `Ctrl+Alt+E` (or clicking `[dock]` / `[sheet]` / `[max]`), framed `sheet` overlay above sidebar, `Ctrl+W` close, and tab windowing at 120 cols:
 
 ```json
 [
@@ -39,10 +39,10 @@ Offline mode proves full right-panel chrome (`local:workspace`), Add Surface men
   {"type":"key","name":"ctrl+d"},
   {"type":"wait_text","contains":"No changed files","timeout_ms":2500},
   {"type":"snapshot","name":"right-panel-open-120"},
-  {"type":"click","col":112,"row":3,"button":0},
+  {"type":"key","name":"ctrl+alt+e"},
   {"type":"wait_text","contains":"[sheet]","timeout_ms":2000},
   {"type":"snapshot","name":"right-panel-sheet"},
-  {"type":"click","col":103,"row":3,"button":0},
+  {"type":"key","name":"ctrl+alt+e"},
   {"type":"wait_text","contains":"[max]","timeout_ms":2000},
   {"type":"snapshot","name":"right-panel-max"},
   {"type":"key","name":"ctrl+w"},
@@ -61,5 +61,4 @@ Connected mode with workspace changes is required to verify Files filtering (`/`
 - At 120 terminal columns the docked side pane is ~38 columns wide, so the default `Diff (0) Files (0) Turns (0)` strip already windows with `›`, and Diff toolbar buttons beyond `[ignore-ws]` require wider panes (`[hide-tests]` ~54 cols; `[collapse-all]` and `[↑ Hunk]`/`[↓ Hunk]` ~81 cols, i.e. `[sheet]` or `[max]`).
 - Split diff falls back to unified when the diff viewport is under 100 columns.
 - `[open modal]` and the Diff toolbar only appear when at least one changed file exists; `Diff (0)` with `No changed files` is valid user data, not an error.
-- Offline mode (`createLocalTuiStore`) does not wire global `toggleRightPanelDockMode` (`Ctrl+Alt+E`) or `reopenRightPanelTab` (`Ctrl+Shift+T`) actions on the store; click `[dock]`/`[sheet]`/`[max]` on the tab bar to cycle dock mode offline, and use live mode to test the global `Ctrl+Alt+E` / `Ctrl+Shift+T` shortcuts.
-- Offline mode verifies right-panel chrome, dock cycling, Add menu hints, and tab management, but cannot prove real workspace files, diffs, PRs, issues, or workflows.
+- Offline mode verifies right-panel chrome, `Ctrl+Alt+E` / `Ctrl+Shift+T` / `Ctrl+W`, framed `sheet`/`maximized` z-order above sidebar, Add menu hints, and tab management, but cannot prove real workspace files, diffs, PRs, issues, or workflows.

@@ -3,13 +3,16 @@
 ## Sub-features
 
 - **Two-pane Settings modal (`Ctrl+,`, `/settings`, palette `Open settings`, sidebar footer `Settings`)**:
-  - Left category rail with `/ Search settings...` input (`/` or `Ctrl+F` focuses search; typing any printable character while the rail has focus also starts search) and 13 categories in 3 groups (`ui/settings/catalog.ts`, `twoPane.ts`):
-    - **Preferences**: `General`, `Appearance`.
-    - **Workspace**: `Providers & Models`, `Keybindings`, `Diffs`, `Worktrees`, `Source Control`, `Threads`, `Projects`.
-    - **System**: `Environments`, `Labs`, `Diagnostics`, `About`.
-  - Right detail pane: breadcrumb `Settings / <Category>` (or `Settings / Search`), `[× Close]`, editable rows (`boolean`, `choice`, `text`, `action`, `provider`, `model`, `keybinding`, `project`, `environment`, `info`), and footer hints (`↑↓ navigate · Enter edit · ←/→ cycle · / search · Esc close`).
+  - Left category rail with `/ Search` input (`/` or `Ctrl+F` focuses search; typing any printable character while the rail has focus also starts search; no per-category counts and no nav footer) and 15 categories in 5 T3 Code Web groups (`ui/settings/catalog.ts`, `twoPane.ts`):
+    - *(Preferences — hidden heading)*: `General`, `Appearance`, `Chat`, `Diffs & pull requests`, `Keybindings`.
+    - **Agents**: `Providers`, `Threads`.
+    - **Code**: `Projects`, `Source control & issues`, `Worktrees`.
+    - **Connections**: `Environments`.
+    - *(More — hidden heading)*: `Maintenance`, `Labs`, `About`, **`TUI`** (single dedicated TUI config category).
+  - Right detail pane: breadcrumb `Settings / <Category>` (or `Settings / Search`), `[× Close]`, rows starting directly below the breadcrumb (no `Scope: device + env` line when idle; transient status row appears only during capture/edit/search/error), and footer hints (`↑↓ navigate · Enter edit · ←/→ cycle · / search · Esc close`).
   - `Escape` unwinds in order: shortcut capture -> inline text edit -> search filter -> close modal. `Ctrl+,` also toggles Settings closed.
-  - Display & behavior locations: Time format and Confirmations live in `General`; Tool Call Visibility, Send Shortcut, Theme Polarity, and Icon Style live in `Appearance`; Diff Layout lives in `Diffs`; Connection details live inside `Environments`.
+  - Category placement matching T3 Code Web: Time format and Confirmations in `General`; Chat Width, Word Wrap, Math Rendering, Sidebar Row Layout, and Sidebar Branch Row in `Appearance`; Composer (`Rich Text Composer`, `Send Shortcut`, `Show Skills in / Menu`), Follow-ups, `Tool Call Visibility`, and Screen reader in `Chat`; Diffs and Pull requests in `Diffs & pull requests`; Connection (`Status`, `Server`, `Environment`, `Reconnect`), `Server version`, and `Capabilities` in `Environments`; `Background Activity Profile` in `Maintenance`.
+- **Dedicated `TUI` category**: holds all TUI-only preferences and runtime diagnostics — **Interface** (`Theme Polarity`, `Icon Style`), **Runtime** (`TUI version`, `Runtime`, `Native backends`, `Kitty graphics`), and **Storage** (`Config dir`, `Session storage`, `Cache dir`).
 - **P0 Settings Safety (`state/serverSettingsSafety.ts`, `ui/settings/shared.ts`, `tui/test/ui/settingsSafety.test.ts`)**:
   - Server-scoped rows pass through `assertSafeServerSettingsPatch` (allowlist of scalar keys + `setModelFavorites`, `setModelsHidden`, `setProviderModelOrder`; blocks 17 forbidden container keys including `providerInstances`, `favorites`, `providerModelPreferences`, `projectSettingsOverrides`, `mcpServers`, `backgroundActivity`).
   - Enabling/disabling a provider in `Providers & Models` (`Space` or `t`; `Enter` folds models; `f` favorite; `h` hide) calls `actions.upsertProviderInstance` (`server.mutateProviderInstance`), NEVER `server.updateSettings`.
@@ -21,7 +24,7 @@
   - Priority: `T3_TUI_THEME` (`light`/`dark`/`system`) > `clientSettings.theme` > `system`.
   - `system` polarity order: OSC 11 background probe (60 ms timeout, skipped on non-TTY / `T3_TUI_TEST`) -> `COLORFGBG` -> macOS `AppleInterfaceStyle` -> `dark`.
   - Elevated modals/popovers render with solid hex surface palettes (`styles.surfaces.modal`, `styles.surfaces.popover`) instead of terminal-default inverse fills.
-- **Diagnostics & About**: Diagnostics reports server version, capabilities, connection phase, project/thread counts, `Native backends` (`rune-highlights`, `ghostty-vt`), `Kitty graphics` probe status, `Config dir`, session storage, and cache dir.
+- **About**: `Version` and `License`.
 - **Usage dashboard (`ui/workspace/usageView.ts`, sidebar footer `Usage`, palette `Switch view: Usage`, `/usage`)**:
   - Header controls: `[refresh rates]`, `Range [7d] [30d] [90d] [all]` (`all` queries 3650 days and persists `usageRange` to `client-settings.json`), optional `[model: … ×]` chip, and `Environment: … · Model filter: … · since → until`.
   - Connected cards/sections: `Total Cost`, `Total Tokens`, `Cache Hit %`, `Active Window`, `Daily cost & tokens`, `Pooled rate limits` (or `No provider rate-limit windows reported.`), plus Provider/Model/Project tables.
@@ -33,14 +36,14 @@ Press `Ctrl+,`, type `/settings`, click the sidebar footer settings button, or o
 
 ## Driving it with verify-tui-pty.py
 
-Deterministic offline scenario verifying two-pane Settings (`Ctrl+,` and palette), fuzzy search, Appearance `Theme Polarity`, and `Diagnostics` (always pass scratch `--config-dir` when testing mutations):
+Deterministic offline scenario verifying two-pane Settings (`Ctrl+,`), fuzzy search, and the dedicated `TUI` category (`Theme Polarity`, `Icon Style`, `Native backends`, `Config dir`) — always pass scratch `--config-dir` when testing mutations:
 
 ```json
 [
   {"type":"wait_text","contains":"Ask anything...","timeout_ms":5000},
   {"type":"key","name":"ctrl+,"},
   {"type":"wait_text","contains":"Settings / General","timeout_ms":2500},
-  {"type":"wait_text","contains":"Preferences","timeout_ms":1500},
+  {"type":"wait_text","contains":"Agents","timeout_ms":1500},
   {"type":"snapshot","name":"settings-general"},
   {"type":"type","text":"/Theme"},
   {"type":"wait_text","contains":"Settings / Search","timeout_ms":2000},
@@ -48,11 +51,12 @@ Deterministic offline scenario verifying two-pane Settings (`Ctrl+,` and palette
   {"type":"snapshot","name":"settings-search"},
   {"type":"key","name":"escape"},
   {"type":"wait_text","contains":"Settings / General","timeout_ms":2000},
-  {"type":"type","text":"/Diagnostics"},
-  {"type":"wait_text","contains":"Diagnostics","timeout_ms":2000},
+  {"type":"type","text":"/TUI"},
+  {"type":"wait_text","contains":"TUI","timeout_ms":2000},
   {"type":"key","name":"enter"},
+  {"type":"wait_text","contains":"Settings / TUI","timeout_ms":2000},
   {"type":"wait_text","contains":"Native backends","timeout_ms":2000},
-  {"type":"snapshot","name":"settings-diagnostics"},
+  {"type":"snapshot","name":"settings-tui"},
   {"type":"key","name":"escape"},
   {"type":"wait","ms":250},
   {"type":"snapshot","name":"settings-closed"}

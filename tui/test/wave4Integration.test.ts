@@ -57,31 +57,37 @@ function wave4ShelfThread(id: string, settledDay: number) {
 }
 
 describe("Wave 4 integrated app shell", () => {
-  test("TopBar controls render over the shell and panel/settings buttons dispatch", () => {
+  test("TopBar renders sidebar/panel controls without Settings or Env duplicates; Panel dispatches", () => {
     const harness = createParityHarness();
     installWave4Actions(harness);
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    const screen = screenText(app);
-    expect(screen).toContain("≡");
-    expect(screen).toContain("Env:");
-    expect(screen).toContain("Panel");
-    expect(screen).toContain("⚙");
+    const topBar = app.screen()[0] ?? "";
+    expect(topBar).toContain("≡");
+    expect(topBar).toContain("Panel");
+    // Wave 9 parity: no duplicate [⚙] and no invented [Env: name ▾] switcher in the TopBar.
+    expect(topBar).not.toContain("⚙");
+    expect(topBar).not.toContain("Env:");
+    expect(screenText(app)).not.toContain("Env:");
     clickText(app, "Panel");
     expect(harness.state.diffDrawerVisible).toBe(true);
-    clickText(app, "⚙");
-    expect(harness.state.modal?.kind).toBe("settings");
+    expect(harness.state.modal?.kind).not.toBe("settings");
   });
 
-  test("environment switcher opens from TopBar and selects an environment", () => {
+  test("Settings opens from the sidebar footer [⚙] and Ctrl+, instead of a TopBar button", () => {
     const harness = createParityHarness();
     installWave4Actions(harness);
-    harness.setState((state) => ({ ...state, activeEnvironmentId: "env-local" }));
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    clickText(app, "Env:");
-    expect(screenText(app)).toContain("Local");
-    const row = screenText(app).split("\n").findIndex((line) => line.includes("Local"));
-    expect(row).toBeGreaterThanOrEqual(0);
-    app.press("escape");
+    const rows = app.screen();
+    const footerRow = rows.findIndex((line, y) => y >= 1 && line.slice(0, 40).includes("⚙"));
+    expect(footerRow).toBeGreaterThan(0);
+    app.click(widthOf(rows[footerRow]!.slice(0, rows[footerRow]!.indexOf("⚙"))), footerRow);
+    expect(harness.state.modal?.kind).toBe("settings");
+
+    const second = createParityHarness();
+    installWave4Actions(second);
+    const secondApp = mountParityApp(second, { columns: 120, rows: 32 });
+    secondApp.press("ctrl+,");
+    expect(second.state.modal?.kind).toBe("settings");
   });
 
   test("command palette ArrowDown/ArrowUp + Enter executes the highlighted item on an opaque surface", () => {

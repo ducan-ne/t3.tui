@@ -113,6 +113,41 @@ export function measureInlineThreadDetailsWidth(
   return resolveThreadDetailsInlineOpen(state, actions) ? cardWidth + 1 : 0;
 }
 
+/**
+ * The static, content-sized card pinned to the top-right of `containerRect`, below `topInset` rows
+ * (the Thread Find bar). Upstream's `ThreadDetailsCard` shrink-wraps its rows; it never spans the full height.
+ */
+function inlineCardRect(
+  containerRect: Rect,
+  state: TuiAppState,
+  cardWidth: number,
+  topInset: number,
+): Rect {
+  const density = resolveThreadDetailsCardDensity(containerRect.rows);
+  const contentRows = buildThreadDetailsPanelRows(state, { density }).length;
+  const maxCardRows = Math.max(6, containerRect.rows - topInset - 1);
+  const rows = Math.min(maxCardRows, Math.max(3, contentRows + 2));
+  return {
+    x: containerRect.x + containerRect.columns - cardWidth,
+    y: containerRect.y + topInset,
+    columns: cardWidth,
+    rows,
+  };
+}
+
+/** The rect of the open inline card, or null when it is closed, has no thread, or the layout is too narrow for it. */
+export function measureInlineThreadDetailsRect(
+  containerRect: Rect,
+  state: TuiAppState,
+  actions: TuiAppActions,
+  topInset = 0,
+): Rect | null {
+  const { cardWidth, fits } = computeInlineLayout(containerRect);
+  lastFitsInline.set(actions, fits);
+  if (!fits || !hasThreadDetailsTarget(state) || !resolveThreadDetailsInlineOpen(state, actions)) return null;
+  return inlineCardRect(containerRect, state, cardWidth, topInset);
+}
+
 function isInlineMode(actions: TuiAppActions, frame?: Frame): boolean {
   const recorded = lastFitsInline.get(actions);
   if (recorded !== undefined) return recorded;
@@ -1328,6 +1363,7 @@ export function renderThreadDetailsPanel(
   actions: TuiAppActions,
   styles: T3Styles,
   open?: boolean,
+  topInset = 0,
 ): void {
   const { cardWidth, fits } = computeInlineLayout(containerRect);
   lastFitsInline.set(actions, fits);
@@ -1374,13 +1410,12 @@ export function renderThreadDetailsPanel(
       }
 
       const cardRect: Rect = fits
-        ? {
-            x: containerRect.x + containerRect.columns - cardWidth,
-            y: containerRect.y,
-            columns: cardWidth,
-            rows: containerRect.rows,
-          }
-        : threadDetailsPanelRect(containerRect);
+        ? inlineCardRect(containerRect, state, cardWidth, topInset)
+        : threadDetailsPanelRect({
+            ...containerRect,
+            y: containerRect.y + topInset,
+            rows: Math.max(1, containerRect.rows - topInset),
+          });
 
       if (popoverOpen) {
         const close = () => {

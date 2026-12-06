@@ -87,7 +87,7 @@ describe("server settings mutation safety", () => {
     };
 
     const app = createUiTestApp(harness, { columns: 110, rows: 32 });
-    const modelsTab = app.find("Models");
+    const modelsTab = app.find("Providers");
     expect(modelsTab).not.toBeNull();
     app.click(modelsTab!.x, modelsTab!.y);
 

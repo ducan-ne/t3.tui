@@ -12,17 +12,19 @@ import { createHarness, createUiTestApp, screenText, type UiHarness } from "./te
 const CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 function clientSettings(patch: Partial<ClientSettings> = {}): ClientSettings {
@@ -127,7 +129,7 @@ describe("editable client settings parity v3", () => {
   test("diff layout invokes both the layout action and the persisted client patch", () => {
     const harness = createSettingsHarness();
     const app = openCategory(harness, "diffs");
-    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
     expect(screenText(app)).toContain("‹ Stacked ›");
     clickText(app, "‹ Stacked ›");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
@@ -146,21 +148,22 @@ describe("editable client settings parity v3", () => {
       ["Chat Width", { chatWidth: "wide" }],
       ["Word Wrap", { wordWrap: defaults.wordWrap !== true }],
       ["Math Rendering", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
-      ["Tool Call Visibility", { toolCallVisibility: "hideSuccessful" }],
     ];
     for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
   });
 
-  test("composer preference rows write exact ClientSettings patch keys", () => {
+  test("chat preference rows write exact ClientSettings patch keys", () => {
     const harness = createSettingsHarness();
-    const app = openCategory(harness, "appearance");
+    const app = openCategory(harness, "chat");
+    expect(screenText(app)).toContain("Settings / Chat");
     const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
     const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
       ["Send Shortcut", { sendShortcut: "mod-enter-multiline" }],
       ["Follow-Up Behavior", { followUpBehavior: "queue" }],
       ["Show Skills in / Menu", { showSkillsInSlashMenu: defaults.showSkillsInSlashMenu !== true }],
       ["Rich Text Composer", { composerRichTextEnabled: defaults.composerRichTextEnabled !== true }],
+      ["Tool Call Visibility", { toolCallVisibility: "hideSuccessful" }],
     ];
     for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
@@ -210,17 +213,19 @@ describe("live server settings and keybindings parity v3", () => {
   test("server settings rows call updateServerSettings with exact patches", () => {
     const harness = createSettingsHarness({
       serverConfig: serverConfig({
-        enableAgentBrowserAccess: true,
-        enablePreviewTunnel: false,
+        workflowsEnabled: true,
+        promptSuggestionsEnabled: false,
       }),
     });
     const app = openCategory(harness, "labs");
     expect(screenText(app)).toContain("Settings / Labs");
-    expect(screenText(app)).toContain("Agent Browser Access");
-    activateSetting(app, "Agent Browser Access");
-    expect(serverPatches(harness)).toContainEqual({ enableAgentBrowserAccess: false });
-    activateSetting(app, "Preview Tunnel");
-    expect(serverPatches(harness)).toContainEqual({ enablePreviewTunnel: true });
+    expect(screenText(app)).toContain("Beta");
+    expect(screenText(app)).not.toContain("Agent Browser Access");
+    expect(screenText(app)).not.toContain("Preview Tunnel");
+    activateSetting(app, "Workflows");
+    expect(serverPatches(harness)).toContainEqual({ workflowsEnabled: false });
+    activateSetting(app, "Suggest Next Prompt");
+    expect(serverPatches(harness)).toContainEqual({ promptSuggestionsEnabled: true });
   });
 
   test("synchronous server mutation failures surface inline without destroying the overlay", () => {
@@ -229,7 +234,7 @@ describe("live server settings and keybindings parity v3", () => {
       throw new Error("managed by organizational policy");
     };
     const app = openCategory(harness, "labs");
-    activateSetting(app, "Agent Browser Access");
+    activateSetting(app, "Workflows");
     expect(screenText(app)).toContain("Server settings update failed: managed by organizational policy");
     expect(screenText(app)).toContain("Projects & Threads");
   });
@@ -287,7 +292,7 @@ describe("live server settings and keybindings parity v3", () => {
     expect(screen).toContain("Command palette");
     for (let count = 0; count < 120; count++) app.wheel(80, 15, "down");
     expect(screenText(app)).toContain("usage.period.quarter");
-    expect(screenText(app)).toContain("96/96");
+    expect(screenText(app)).toMatch(/\b(\d+)\/\1\b/);
   });
 });
 
@@ -299,19 +304,21 @@ describe("settings overlay structure v3", () => {
     const labels = [
       "General",
       "Appearance",
-      "Providers & Models",
+      "Chat",
+      "Diffs & pull requests",
       "Keybindings",
-      "Diffs",
-      "Worktrees",
-      "Source Control",
+      "Providers",
       "Threads",
       "Projects",
+      "Source control & issues",
+      "Worktrees",
       "Environments",
+      "Maintenance",
       "Labs",
-      "Diagnostics",
       "About",
+      "TUI",
     ];
-    const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label}(\\s+\\d+)?\\s{2,}`).test(line.slice(0, 40) + "  "));
+    const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s{2,}`).test(line.slice(0, 40) + "  "));
     const positions = labels.map(navLine);
     for (const [index, label] of labels.entries()) {
       expect(positions[index], `${label} is visible in the settings sidebar`).toBeGreaterThanOrEqual(0);
@@ -320,7 +327,10 @@ describe("settings overlay structure v3", () => {
       expect(positions[index]).toBeGreaterThan(positions[index - 1] ?? -1);
     }
     const screen = lines.join("\n");
-    for (const heading of ["Preferences", "Workspace", "System"]) expect(screen).toContain(heading);
+    for (const heading of ["Agents", "Code", "Connections"]) expect(screen).toContain(heading);
+    for (const hidden of ["Preferences", "Workspace", "System"]) expect(screen).not.toContain(hidden);
+    expect(screen).not.toContain("↑↓ categories");
+    expect(screen).not.toContain("Scope:");
     expect(app.focused()).toBe("t3-settings-tabs/list");
   });
 
@@ -332,7 +342,7 @@ describe("settings overlay structure v3", () => {
     expect(screen).toContain("◆ t3.tui");
     expect(screen).toContain("Projects & Threads");
     expect(screen).toContain("Implement TUI shell");
-    expect(screen).toContain("❯ Ask T3 Code anything");
+    expect(screen).toContain("❯ Ask anything...");
 
     const topIndex = lines.findIndex((line) => line.includes("╭ Settings"));
     expect(topIndex).toBeGreaterThan(0);

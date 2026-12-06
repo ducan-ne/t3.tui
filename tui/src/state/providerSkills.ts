@@ -41,7 +41,10 @@ export interface ProviderSkillsProjectionInput {
   readonly activeThreadWorktreePath?: string | null;
   readonly includeLocalFallback?: boolean;
   readonly localSkillDirectories?: readonly string[];
+  /** Defaults to `true` when undefined, matching T3 Code web. */
   readonly showSkillsInSlashMenu?: boolean;
+  /** Forces `scanning` while a workspace snapshot request is in flight (e.g. `state.providerSkillsScanning`). */
+  readonly scanning?: boolean;
 }
 
 export interface ProviderSkillsProjection {
@@ -64,13 +67,104 @@ function providerIsUsable(provider: ServerProvider): boolean {
   return provider.enabled && provider.installed;
 }
 
+function nonEmpty(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+export interface ActiveWorkspaceCwdInput {
+  readonly activeDraft?: { readonly workspaceRoot?: string | null } | null;
+  readonly activeThread?: { readonly worktreePath?: string | null } | null;
+  readonly activeProject?: { readonly workspaceRoot?: string | null } | null;
+  readonly serverConfig?: { readonly cwd?: string | null } | null;
+}
+
+/**
+ * The single workspace-cwd key the composer, runtime snapshot refresh, and projection all share:
+ * `activeDraft.workspaceRoot ?? activeThread.worktreePath ?? activeProject.workspaceRoot ?? serverConfig.cwd`.
+ */
+export function resolveActiveWorkspaceCwd(input: ActiveWorkspaceCwdInput): string | null {
+  return (
+    nonEmpty(input.activeDraft?.workspaceRoot) ??
+    nonEmpty(input.activeThread?.worktreePath) ??
+    nonEmpty(input.activeProject?.workspaceRoot) ??
+    nonEmpty(input.serverConfig?.cwd) ??
+    null
+  );
+}
+
+export interface EffectiveSkillProviderInput {
+  readonly composerControls?: { readonly provider?: string | null } | null;
+  readonly activeThread?: { readonly provider?: string | null } | null;
+  readonly activeDraft?: { readonly provider?: string | null } | null;
+  readonly settings?: { readonly defaultProvider?: string | null } | null;
+  readonly serverConfig?: { readonly providers?: readonly ServerProvider[] } | null;
+}
+
+/**
+ * Same fallback chain as the controls bar: composer controls -> thread provider -> draft provider ->
+ * `settings.defaultProvider` -> first usable provider. Draft threads with no explicit provider still resolve one.
+ */
+export function resolveEffectiveSkillProvider(input: EffectiveSkillProviderInput): string | null {
+  return (
+    nonEmpty(input.composerControls?.provider) ??
+    nonEmpty(input.activeThread?.provider) ??
+    nonEmpty(input.activeDraft?.provider) ??
+    nonEmpty(input.settings?.defaultProvider) ??
+    (input.serverConfig?.providers ?? []).find(providerIsUsable)?.instanceId ??
+    null
+  );
+}
+
 function workspaceCwd(input: ProviderSkillsProjectionInput): string | null {
   return (
-    input.workspaceCwd ??
-    input.activeThreadWorktreePath ??
-    input.activeProjectRoot ??
-    input.serverConfig?.cwd ??
+    nonEmpty(input.workspaceCwd) ??
+    nonEmpty(input.activeThreadWorktreePath) ??
+    nonEmpty(input.activeProjectRoot) ??
+    nonEmpty(input.serverConfig?.cwd) ??
     null
+  );
+}
+
+/** True while any provider still has a pending workspace snapshot for `cwd`. */
+export function isProviderSkillsScanning(
+  providers: readonly ServerProvider[],
+  cwd: string | null,
+  forced = false,
+): boolean {
+  return (
+    forced ||
+    (cwd !== null &&
+      providers.some(
+        (provider) =>
+          provider.workspaceSnapshots?.some(
+            (snapshot) => snapshot.cwd === cwd && isProviderWorkspaceSnapshotPending(snapshot),
+          ) === true,
+      ))
+  );
+}
+
+/**
+ * True when no usable provider has a workspace snapshot (pending or complete) for `cwd`: before snapshot
+ * hydration, or offline, local skill folders may supplement the (then empty) server catalog.
+ */
+export function shouldIncludeLocalSkillFallback(
+  serverConfig: { readonly providers?: readonly ServerProvider[] } | null | undefined,
+  cwd: string | null,
+): boolean {
+  if (cwd === null) return true;
+  return !(serverConfig?.providers ?? []).some(
+    (provider) =>
+      providerIsUsable(provider) && provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd) === true,
+  );
+}
+
+function matchesProviderSelector(provider: ServerProvider, selector: string): boolean {
+  const loose = provider as ServerProvider & { readonly provider?: string; readonly id?: string };
+  return (
+    provider.instanceId === selector ||
+    provider.driver === selector ||
+    loose.provider === selector ||
+    loose.id === selector
   );
 }
 
@@ -221,17 +315,13 @@ export function collectProviderSkillsAndCommands(
 ): ProviderSkillsProjection {
   const cwd = workspaceCwd(input);
   const usableProviders = (input.serverConfig?.providers ?? []).filter(providerIsUsable);
-  const selectedProvider = input.selectedProvider == null
+  const selector = nonEmpty(input.selectedProvider);
+  const selectedProvider = selector === null
     ? undefined
-    : usableProviders.find(
-        (provider) =>
-          provider.instanceId === input.selectedProvider || provider.driver === input.selectedProvider,
-      );
-  const providers = (
-    input.selectedProvider != null
-      ? selectedProvider === undefined ? [] : [selectedProvider]
-      : usableProviders
-  )
+    : usableProviders.find((provider) => provider.instanceId === selector) ??
+      usableProviders.find((provider) => matchesProviderSelector(provider, selector));
+  // An empty or unmatched selection never hides every provider: fall back to all usable ones.
+  const providers = (selectedProvider === undefined ? usableProviders : [selectedProvider])
     .slice()
     .sort((left, right) => Number(right === selectedProvider) - Number(left === selectedProvider));
   const rawSkills = providers.flatMap((provider) =>
@@ -261,10 +351,12 @@ export function collectProviderSkillsAndCommands(
       return [commandFromServer(command, provider)];
     }),
   );
-  const explicitOffline = input.serverConfig == null || input.includeLocalFallback === true;
-  const localSkills = !explicitOffline || input.includeLocalFallback === false || skills.length > 0
-    ? []
-    : discoverLocalProviderSkills(cwd, { directories: input.localSkillDirectories ?? [] });
+  // Server snapshots stay authoritative; local skill folders only add names the server did not report.
+  const wantsLocal = input.includeLocalFallback !== false &&
+    (input.serverConfig == null || input.includeLocalFallback === true);
+  const localSkills = wantsLocal
+    ? discoverLocalProviderSkills(cwd, { directories: input.localSkillDirectories ?? [] })
+    : [];
   const mergedSkills = [...skills];
   const mergedNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
   for (const skill of localSkills) {
@@ -278,11 +370,7 @@ export function collectProviderSkillsAndCommands(
     skills: mergedSkills,
     providerSlashCommands,
     providers,
-    scanning: providers.some((provider) =>
-      provider.workspaceSnapshots?.some(
-        (snapshot) => snapshot.cwd === cwd && isProviderWorkspaceSnapshotPending(snapshot),
-      ) === true,
-    ),
+    scanning: isProviderSkillsScanning(providers, cwd, input.scanning === true),
   };
 }
 

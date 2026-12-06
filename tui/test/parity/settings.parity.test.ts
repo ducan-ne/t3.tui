@@ -12,17 +12,19 @@ import {
 const SETTINGS_CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 function navigateSettingsCategories(
@@ -40,7 +42,9 @@ describe("settings two-pane parity", () => {
     app.press("ctrl+,");
     expect(harness.state.modal.kind).toBe("settings");
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    expect(screenText(app)).toContain("/ Search settings...");
+    expect(screenText(app)).toContain("/ Search");
+    expect(screenText(app)).not.toContain("Search settings...");
+    expect(screenText(app)).not.toContain("Scope:");
     expect(screenText(app)).toContain("Settings / General");
     expect(screenText(app)).toContain("[× Close]");
 
@@ -48,17 +52,19 @@ describe("settings two-pane parity", () => {
     const labels = [
       "⚙ General",
       "◐ Appearance",
-      "◆ Providers & Models",
+      "◧ Chat",
+      "⊞ Diffs & pull requests",
       "⌨ Keybindings",
-      "⊞ Diffs",
-      "⎇ Worktrees",
-      "⑂ Source Control",
+      "◆ Providers",
       "≡ Threads",
       "◫ Projects",
+      "⑂ Source control & issues",
+      "⎇ Worktrees",
       "◈ Environments",
+      "◎ Maintenance",
       "✦ Labs",
-      "◎ Diagnostics",
       "ℹ About",
+      "❯ TUI",
     ];
     const positions = labels.map((label) => lines.findIndex((line) => line.includes(label)));
     for (const [index, label] of labels.entries()) {
@@ -69,9 +75,9 @@ describe("settings two-pane parity", () => {
     }
 
     navigateSettingsCategories(app, "diffs");
-    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
     app.press("tab");
-    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    expect(app.focused()).toBe("t3-settings-diffs-rows/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
     expect(harness.state.settings.diffLayout).toBe("split");
@@ -88,31 +94,31 @@ describe("settings two-pane parity", () => {
     expect(screenText(app)).not.toContain("/ /▏");
     app.type("claude-sonnet");
     expect(screenText(app)).toContain("claude-sonnet-4.5");
-    expect(screenText(app)).toContain("[Providers & Models]");
+    expect(screenText(app)).toContain("[Providers]");
     app.press("enter");
 
-    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(screenText(app)).toContain("Settings / Providers");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
     expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
-    expect(screenText(app)).toContain("Default model");
+    expect(screenText(app)).not.toContain("Default model");
     expect(screenText(app)).toContain("claude-sonnet-4.5");
   });
 
-  test("Providers & Models opens with the filter bar, a provider accordion, and model action pills", () => {
+  test("Providers opens with the filter bar, a provider accordion, and model action pills", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     navigateSettingsCategories(app, "providers");
 
     const screen = screenText(app);
-    expect(screen).toContain("Settings / Providers & Models");
+    expect(screen).toContain("Settings / Providers");
     expect(screen).toContain("/ Filter models…");
     expect(screen).toMatch(/[▸▾]/);
     expect(screen).toMatch(/\[(Set default|Hide|☆|★)\]|✓ Default/);
   });
 
-  test("offline Providers & Models quick filter narrows the flat model list and never writes settings", () => {
+  test("offline Providers quick filter narrows the flat model list and never writes settings", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     navigateSettingsCategories(app, "providers");
@@ -138,7 +144,7 @@ describe("settings two-pane parity", () => {
       setActiveUiIconStyle("unicode");
       const harness = createParityHarness({ modal: { kind: "settings" } });
       const app = mountParityApp(harness, { columns: 120, rows: 30 });
-      navigateSettingsCategories(app, "appearance");
+      navigateSettingsCategories(app, "tui");
       expect(screenText(app)).toContain("‹ Unicode ›");
       expect(screenText(app)).toContain("⚙ General");
 

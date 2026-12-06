@@ -3,18 +3,18 @@
 ## Sub-features
 
 - **Thread Details surface (`ui/threadDetails/panel.ts`, `projection.ts`)**:
-  - Toggled via `Ctrl+I` (`key.ctrl && i` via CSI-u `\x1b[105;5u`, not Tab `0x09`).
-  - Responsive presentation:
-    - **Inline docked card** on wide layouts when `containerRect.columns - cardWidth - 2 >= 54` and `rows >= 10` (`cardWidth` clamped 28–34 columns, ~28% of thread container width).
-    - **Trapped narrow popover** on narrower viewports; `Escape` closes the popover (inline card stays open until toggled with `Ctrl+I`).
+  - Toggled via `Ctrl+I` (`key.ctrl && i` via CSI-u `\x1b[105;5u`, not Tab `0x09`) or TopBar `[Details ▾]`.
+  - Responsive presentation (matches T3 Code Web's static `ThreadDetailsCard`, NOT a full-height layout panel):
+    - **Static content-sized top-right floating card** on wide layouts: height shrink-wraps to `Math.min(maxCardRows, Math.max(3, contentRows + 2))`, pinned top-right below the Thread Find bar (`y = inner.y + topInset`), while the centered chat/composer lane (`maxChatColumns = 108`) stays full-width below it and only nudges left horizontally when colliding with the card.
+    - **Trapped narrow popover** on narrower viewports; `Escape` closes the popover (static inline card stays open until toggled with `Ctrl+I`).
   - Customize menu: right-click inside Thread Details (`button: 2`) or press `m` while focused to open `Show in thread details`, toggling visibility of individual blocks and resetting defaults.
   - Block reordering: press `[` or `]` while focused on a block in Thread Details to move it earlier/later.
   - Persistence: saves `threadDetailsItems` into `T3_TUI_CONFIG_DIR/client-settings.json` using atomic key replacement (`ATOMIC_REPLACE_KEYS = {"threadDetailsItems"}` in `platform/clientSettings.ts`) so disabled/reordered keys do not merge back stale defaults.
   - Inline data fetches & actions: shows thread metadata, context/token meters, task progress, pull requests, issues, and diff stats; activating PR, issue, or diff rows opens the matching surface in the Right Panel (`openRightPanelSurface`).
 - **Draft Thread Hero (`state/draftThreads.ts`, `ui/threadView.ts`)**:
-  - Creating a new thread (`Ctrl+N` -> `Enter` on a project, or `[+]` in sidebar) opens an immediate Draft Thread without waiting for a server round-trip.
-  - Focus automatically lands in `t3-composer/field` with a per-draft key (`draft:<draftId>`).
-  - Empty canvas renders the centered Draft Hero (`What should we work on?` and `Project · Local/Worktree · Branch` pill bar).
+  - `Ctrl+N` / `[+]` opens the clean `"New thread in…"` project picker whenever multiple projects exist (going direct only for a single project, single-project scope, or `Shift` / `Ctrl+Shift+N`).
+  - Selecting a project opens an immediate Draft Thread focused in `t3-composer/field` (`draft:<draftId>`).
+  - Empty draft canvas renders the interactive Draft Hero: `What should we build in [<project> ▾]?` where clicking the project pill opens `"Switch project"` (`retargetDraftId`) to retarget the draft in-place; with zero projects it renders `What should we work on?`, `Add a project to start your first thread.`, and clickable `[+ Add project]`.
   - Pressing `Enter` on an empty draft is a safe no-op; attachments and context chips carry into the first submitted turn.
 - **Add Project routing (`ui/addProjectDialog.ts`)**:
   - Reachable from sidebar empty state `[+ Add project]`, `ProjectScopePopover` pinned `[+ Add project]`, palette `Add project`, or pressing `Enter` in `New thread` when zero projects exist.
@@ -26,13 +26,13 @@ Open a thread in connected mode and press `Ctrl+I` to toggle Thread Details. On 
 
 ## Driving it with verify-tui-pty.py
 
-Offline mode can verify the `Add project` routing from the sidebar `[]`/`[+]` new-thread button (`col 26, row 3` at 120×32 -> `New thread` -> `Enter` routes to `Add project`), plus safe no-op handling of `Ctrl+I` when no thread is selected:
+Offline mode can verify `Ctrl+N` (`New thread in…` -> `Enter` routes cleanly to `Add project` with zero projects), plus safe no-op handling of `Ctrl+I` when no thread is selected:
 
 ```json
 [
   {"type":"wait_text","contains":"[+ Add project]","timeout_ms":5000},
-  {"type":"click","col":26,"row":3,"button":0},
-  {"type":"wait_text","contains":"New thread","timeout_ms":2000},
+  {"type":"key","name":"ctrl+n"},
+  {"type":"wait_text","contains":"New thread in","timeout_ms":2000},
   {"type":"snapshot","name":"new-thread-offline"},
   {"type":"key","name":"enter"},
   {"type":"wait_text","contains":"Folder browsing unavailable offline","timeout_ms":2000},

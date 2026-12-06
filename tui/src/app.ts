@@ -19,6 +19,8 @@ import {
   ComposerPromptHistory,
   ComposerStashStore,
   T3Composer,
+  activeTriggerAtCursor,
+  composerAutocompleteStatus,
   detectComposerTrigger,
   normalizeComposerRuntimeMode,
   renderComposerControlsBar,
@@ -26,6 +28,7 @@ import {
   renderT3ComposerCard,
   buildProviderAutocompleteSuggestions,
   type ComposerStashEntry,
+  type T3ComposerAutocompleteStatus,
   type T3ComposerAutocompleteSuggestion,
   type T3ComposerProps,
 } from "./composer/index.ts";
@@ -60,7 +63,12 @@ import { resolveUiIconStyle, setActiveUiIconStyle } from "./ui/icons.ts";
 import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
 import { createOlderSettledShelfController, type OlderSettledShelfSnapshot } from "./state/olderSettledShelf.ts";
 import { projectComposerState } from "./state/composerProjection.ts";
-import { createProviderSkillsProjectionValue } from "./state/providerSkills.ts";
+import {
+  createProviderSkillsProjectionValue,
+  resolveActiveWorkspaceCwd,
+  resolveEffectiveSkillProvider,
+  shouldIncludeLocalSkillFallback,
+} from "./state/providerSkills.ts";
 import { createGhosttyVtTerminalEmulator } from "./terminal/ghosttyBackend.ts";
 import {
   createInitialAppState,
@@ -248,46 +256,81 @@ export function formatCliHelp(): string {
   ].join("\n");
 }
 
-function buildComposerSuggestions(state: TuiAppState, cursor = state.composerDraft.length): readonly T3ComposerAutocompleteSuggestion[] {
-  const trigger = detectComposerTrigger(state.composerDraft, cursor);
-  if (!trigger) return [];
+function isExactLocalSlashCommand(trigger: ReturnType<typeof activeTriggerAtCursor>): boolean {
+  if (!trigger || trigger.kind !== "slash-command") return false;
+  const query = trigger.query.trim().toLowerCase();
+  return query.length > 0 && LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query);
+}
+
+function buildComposerSuggestions(
+  state: TuiAppState,
+  cursor = state.composerDraft.length,
+): {
+  readonly suggestions: readonly T3ComposerAutocompleteSuggestion[];
+  readonly status: T3ComposerAutocompleteStatus | null;
+} {
+  const trigger = activeTriggerAtCursor(state.composerDraft, cursor);
+  if (!trigger) return { suggestions: [], status: null };
   const query = trigger.query.trim().toLowerCase();
 
   if (trigger.kind === "slash-command" || trigger.kind === "skill") {
-    if (
-      trigger.kind === "slash-command" &&
-      LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query)
-    ) {
-      return [];
+    if (isExactLocalSlashCommand(trigger)) {
+      return { suggestions: [], status: null };
     }
     const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
-    const activeProject = state.projects.find((project) => project.id === (activeThread?.projectId ?? state.activeProjectId));
+    const activeProject = state.projects.find(
+      (project) => project.id === (state.activeDraft?.projectId ?? activeThread?.projectId ?? state.activeProjectId),
+    );
+    const cwd = resolveActiveWorkspaceCwd({
+      activeDraft: state.activeDraft,
+      activeThread,
+      activeProject,
+      serverConfig: state.serverConfig ?? null,
+    });
+    const selectedProvider = resolveEffectiveSkillProvider({
+      composerControls: state.composerControls,
+      activeThread,
+      settings: state.settings,
+      serverConfig: state.serverConfig ?? null,
+    });
     const providerProjection = createProviderSkillsProjectionValue({
       serverConfig: state.serverConfig ?? null,
-      workspaceCwd: activeThread?.worktreePath ?? activeProject?.workspaceRoot ?? null,
+      workspaceCwd: cwd,
       activeProjectRoot: activeProject?.workspaceRoot ?? null,
       activeThreadWorktreePath: activeThread?.worktreePath ?? null,
-      selectedProvider: state.composerControls?.provider ?? null,
+      selectedProvider,
       showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
+      includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig ?? null, cwd),
+      scanning: state.providerSkillsScanning === true,
     });
-    const modelCommands = state.settings.availableModels.map((model) => ({
-      value: `model ${model}`,
-      label: `/model ${model}`,
-      replacement: `/model ${model} `,
-      description: "Switch model",
-    }));
-    return buildProviderAutocompleteSuggestions({
+    const suggestions = buildProviderAutocompleteSuggestions({
       trigger,
       skills: providerProjection.skills,
       providerSlashCommands: providerProjection.providerSlashCommands,
-      localSlashCommands: [...LOCAL_SLASH_COMMANDS, ...modelCommands],
+      localSlashCommands: LOCAL_SLASH_COMMANDS,
       showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
     });
+    const status =
+      suggestions.length === 0
+        ? composerAutocompleteStatus(trigger, { scanning: providerProjection.scanning })
+        : null;
+    return { suggestions, status };
   }
 
   if (trigger.kind === "path" || trigger.kind === "pull-request") {
-    const unified = projectComposerState(state, { localSlashCommands: LOCAL_SLASH_COMMANDS }).suggestions;
-    if (unified.length > 0) return unified;
+    const projected = projectComposerState(state, {
+      cursor,
+      localSlashCommands: LOCAL_SLASH_COMMANDS,
+    });
+    if (projected.suggestions.length > 0) {
+      return { suggestions: projected.suggestions, status: null };
+    }
+    if (trigger.kind === "pull-request") {
+      return {
+        suggestions: [],
+        status: projected.autocompleteStatus ?? composerAutocompleteStatus(trigger),
+      };
+    }
   }
 
   if (trigger.kind === "path") {
@@ -314,27 +357,13 @@ function buildComposerSuggestions(state: TuiAppState, cursor = state.composerDra
         description: "workspace",
       });
     }
-    return results.slice(0, 20);
+    return {
+      suggestions: results,
+      status: results.length === 0 ? composerAutocompleteStatus(trigger) : null,
+    };
   }
 
-  if (trigger.kind === "pull-request") {
-    return state.threads
-      .filter(
-        (thread) =>
-          query.length === 0 ||
-          thread.id.toLowerCase().includes(query) ||
-          thread.title.toLowerCase().includes(query),
-      )
-      .slice(0, 12)
-      .map((thread) => ({
-        value: thread.id,
-        label: `#${thread.title}`,
-        replacement: `#${thread.id} `,
-        description: thread.status,
-      }));
-  }
-
-  return [];
+  return { suggestions: [], status: null };
 }
 
 interface LocalSlashCommandContext {
@@ -566,7 +595,28 @@ export function createIntegratedRenderOptions(
       lastDraftViewId = view.draftId;
       pendingFocusComposer = true;
     }
-    if (activeDraftSession !== null && String(activeDraftSession.draftId) === view.draftId) return;
+    if (activeDraftSession !== null && String(activeDraftSession.draftId) === view.draftId) {
+      const targetChanged =
+        String(activeDraftSession.projectId) !== view.projectId ||
+        String(activeDraftSession.environmentId) !== view.environmentId ||
+        activeDraftSession.envMode !== view.envMode ||
+        activeDraftSession.branch !== view.branch ||
+        activeDraftSession.worktreePath !== view.worktreePath;
+      if (targetChanged) {
+        const reconfigured = Effect.runSync(
+          draftThreadStore.configureDraft(activeDraftSession.draftId, {
+            projectId: view.projectId,
+            environmentId: view.environmentId,
+            envMode: view.envMode,
+            branch: view.branch,
+            worktreePath: view.worktreePath,
+            ...(view.startFromOrigin === undefined ? {} : { startFromOrigin: view.startFromOrigin }),
+          }).pipe(Effect.orElseSucceed(() => null)),
+        );
+        if (reconfigured !== null) activeDraftSession = reconfigured;
+      }
+      return;
+    }
     if (activeDraftSession !== null) {
       discardIfEmptyDraft(activeDraftSession);
     }
@@ -613,15 +663,17 @@ export function createIntegratedRenderOptions(
   });
 
   const newThreadProjectsFor = (state: TuiAppState) =>
-    state.projects.map((project) => ({
-      projectId: project.id,
-      environmentId: project.environmentId,
-      title: project.title,
-      ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
-      ...(project.faviconPath === undefined ? {} : { faviconPath: project.faviconPath }),
-      ...(project.projectIcon === undefined ? {} : { projectIcon: project.projectIcon }),
-      ...(project.iconUrl === undefined ? {} : { iconUrl: project.iconUrl }),
-    }));
+    state.projects
+      .filter((project) => project.archived !== true)
+      .map((project) => ({
+        projectId: project.id,
+        environmentId: project.environmentId,
+        title: project.title,
+        ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+        ...(project.faviconPath === undefined ? {} : { faviconPath: project.faviconPath }),
+        ...(project.projectIcon === undefined ? {} : { projectIcon: project.projectIcon }),
+        ...(project.iconUrl === undefined ? {} : { iconUrl: project.iconUrl }),
+      }));
   const newThreadModelsFor = (state: TuiAppState) =>
     (state.settings.providerModels ?? []).map((option) => ({
       label: `${option.provider} · ${option.model}`,
@@ -862,16 +914,22 @@ export function createIntegratedRenderOptions(
         if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
         else actions.submitComposer(payload.text);
       };
+      const activeCursor = composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length;
+      const composerAutocomplete = buildComposerSuggestions(state, activeCursor);
       const composerProps: T3ComposerProps = {
         id: "t3-composer",
         label: "Composer",
         value: state.composerDraft,
         placeholder: "Ask anything...",
         submitShortcut: config.submitShortcut ?? "enter",
-        suggestions: buildComposerSuggestions(state, composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length),
+        suggestions: composerAutocomplete.suggestions,
+        autocompleteStatus: composerAutocomplete.status,
         maxAutocompleteRows: 5,
         autocompleteStyle: surfaces.popoverSurface,
         autocompleteHighlightStyle: surfaces.popoverSelected,
+        onCursorChange: (cursor) => {
+          composerCursorByThread.set(threadKey, cursor);
+        },
         onValueChange: (value, details) => {
           const cause =
             details.reason === "paste"
@@ -892,6 +950,12 @@ export function createIntegratedRenderOptions(
             { text: value, cursor, selectionAnchor: null },
             { cause },
           );
+          const nextTrigger = activeTriggerAtCursor(value, cursor);
+          if (nextTrigger?.kind === "path") {
+            actions.searchWorkspaceFiles?.(nextTrigger.query);
+          } else if (nextTrigger?.kind === "slash-command" || nextTrigger?.kind === "skill") {
+            actions.refreshProviderCatalogForTyping?.();
+          }
           actions.updateComposerDraft(value);
         },
         onSubmit: submitComposerValue,
@@ -1142,7 +1206,21 @@ export function createIntegratedRenderOptions(
         newThreadWasOpenLastFrame = false;
         actions.setModal({ kind: "none" });
       } else if (state.modal.kind === "new-thread" && !dialogOpen) {
-        dialogController.open(frame);
+        const retargetDraftId = state.modal.retargetDraftId;
+        const initialProjectId = state.modal.initialProjectId ?? state.activeProjectId ?? undefined;
+        dialogController.open(frame, {
+          ...(retargetDraftId === undefined ? {} : { retargetDraftId }),
+          ...(initialProjectId === undefined ? {} : { initialProjectId }),
+          ...(retargetDraftId === undefined
+            ? {}
+            : {
+                onSelectProject: (projectId) => {
+                  actions.retargetDraftProject?.(retargetDraftId, projectId);
+                  actions.setModal({ kind: "none" });
+                  pendingFocusComposer = true;
+                },
+              }),
+        });
       } else if (state.modal.kind !== "new-thread" && dialogOpen) {
         dialogController.close(frame);
       }

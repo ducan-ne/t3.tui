@@ -344,6 +344,45 @@ pub unsafe extern "C" fn t3_tty_winsize(fd: i32, out_cols: *mut u16, out_rows: *
     .unwrap_or(0)
 }
 
+fn cell_aspect_from_winsize(winsize: &Winsize) -> f64 {
+    if winsize.ws_col == 0
+        || winsize.ws_row == 0
+        || winsize.ws_xpixel == 0
+        || winsize.ws_ypixel == 0
+    {
+        return 0.0;
+    }
+    let cell_w = winsize.ws_xpixel as f64 / winsize.ws_col as f64;
+    let cell_h = winsize.ws_ypixel as f64 / winsize.ws_row as f64;
+    if cell_w <= 0.0 || cell_h <= 0.0 {
+        return 0.0;
+    }
+    (cell_h / cell_w).clamp(1.4, 3.2)
+}
+
+/// Returns the terminal cell pixel aspect ratio (`cell_height / cell_width`, clamped to
+/// `1.4..=3.2`) for `fd` via POSIX `ioctl(TIOCGWINSZ)`, or `0.0` when unavailable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn t3_tty_cell_aspect(fd: i32) -> f64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if fd < 0 || TIOCGWINSZ == 0 {
+            return 0.0;
+        }
+        let mut winsize = Winsize {
+            ws_row: 0,
+            ws_col: 0,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let result = unsafe { ioctl(fd, TIOCGWINSZ, &mut winsize as *mut Winsize) };
+        if result != 0 {
+            return 0.0;
+        }
+        cell_aspect_from_winsize(&winsize)
+    }))
+    .unwrap_or(0.0)
+}
+
 /// Reads a raw UTF-8 slice for immediate use. The returned borrow must not outlive the call site.
 unsafe fn utf8_from_raw<'a>(data: *const u8, len: usize) -> Option<&'a str> {
     if len == 0 {
@@ -673,6 +712,53 @@ mod tests {
         assert_eq!(unsafe { t3_tty_winsize(-1, &mut cols, &mut rows) }, 0);
         assert_eq!(unsafe { t3_tty_winsize(1, ptr::null_mut(), &mut rows) }, 0);
         assert_eq!(unsafe { t3_tty_winsize(1, &mut cols, ptr::null_mut()) }, 0);
+    }
+
+    #[test]
+    fn cell_aspect_computes_and_clamps_correctly() {
+        assert_eq!(unsafe { t3_tty_cell_aspect(-1) }, 0.0);
+        assert_eq!(
+            cell_aspect_from_winsize(&Winsize {
+                ws_row: 0,
+                ws_col: 80,
+                ws_xpixel: 1280,
+                ws_ypixel: 720,
+            }),
+            0.0
+        );
+        assert_eq!(
+            cell_aspect_from_winsize(&Winsize {
+                ws_row: 24,
+                ws_col: 80,
+                ws_xpixel: 0,
+                ws_ypixel: 720,
+            }),
+            0.0
+        );
+
+        let retina = cell_aspect_from_winsize(&Winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 1920,
+            ws_ypixel: 1408,
+        });
+        assert!((retina - 2.2).abs() < 1e-9);
+
+        let clamped_low = cell_aspect_from_winsize(&Winsize {
+            ws_row: 10,
+            ws_col: 10,
+            ws_xpixel: 100,
+            ws_ypixel: 110,
+        });
+        assert_eq!(clamped_low, 1.4);
+
+        let clamped_high = cell_aspect_from_winsize(&Winsize {
+            ws_row: 10,
+            ws_col: 10,
+            ws_xpixel: 100,
+            ws_ypixel: 450,
+        });
+        assert_eq!(clamped_high, 3.2);
     }
 
     #[test]

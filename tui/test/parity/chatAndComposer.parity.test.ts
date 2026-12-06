@@ -109,14 +109,28 @@ describe("chat transcript and composer behavior parity", () => {
     expect(composerCalls(harness.calls)).toEqual(["@src/example.ts inspect this diff"]);
   });
 
-  test("completes a # thread reference autocomplete", () => {
-    const harness = createParityHarness();
+  test("completes a # pull request reference autocomplete", () => {
+    const harness = createParityHarness({
+      pullRequestEntries: [
+        {
+          projectId: "project-t3",
+          repository: "acme/t3.tui",
+          number: 42,
+          title: "Fix approval prompt focus",
+          url: "https://github.com/acme/t3.tui/pull/42",
+          host: "github.com",
+          state: "open",
+          isDraft: false,
+          updatedAt: 1,
+        } as never,
+      ],
+    });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    app.type("#approval");
-    expect(screenText(app)).toContain("Fix approval prompt focus");
+    app.type("#42");
+    expect(screenText(app)).toContain("#42 Fix approval prompt focus");
     app.press("enter");
-    expect(harness.state.composerDraft).toBe("#thread-approval ");
+    expect(harness.state.composerDraft).toBe("#42 ");
   });
 
   test("executes exact local slash commands /diff /settings /sidebar /model and /clear", () => {

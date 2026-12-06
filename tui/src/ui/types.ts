@@ -231,7 +231,12 @@ export type ActiveModal =
   | { readonly kind: "connect" }
   | { readonly kind: "diff"; readonly filePath?: string }
   | { readonly kind: "thread-search" }
-  | { readonly kind: "new-thread" }
+  | {
+      readonly kind: "new-thread";
+      /** When set, picking a project retargets this existing draft instead of creating a fresh draft. */
+      readonly retargetDraftId?: string;
+      readonly initialProjectId?: string;
+    }
   | { readonly kind: "snooze"; readonly threadId: string }
   | {
       readonly kind: "confirm-thread-operation";
@@ -239,6 +244,15 @@ export type ActiveModal =
       readonly threadId: string;
       readonly title: string;
       readonly message: string;
+    }
+  | {
+      readonly kind: "revert-confirm";
+      readonly threadId: string;
+      readonly messageId: string;
+      readonly turnCount: number;
+      readonly checkpointId?: string;
+      readonly scopeId?: string;
+      readonly promptText: string;
     }
   | {
       readonly kind: "add-project";
@@ -350,6 +364,7 @@ export interface TuiAppState {
   readonly composerAttachments?: readonly ChatAttachment[];
   readonly composerCitations?: readonly AssistantCitation[];
   readonly workspaceEntries?: readonly { readonly path: string; readonly kind?: "file" | "directory"; readonly parentPath?: string; readonly modifiedAt?: number }[];
+  readonly providerSkillsScanning?: boolean;
   readonly composerRunning?: boolean;
   readonly composerCanSteer?: boolean;
   /** Effective environment used by workspace surfaces and the TopBar environment switcher. */
@@ -440,9 +455,34 @@ export interface TuiAppActions {
   reopenRightPanelTab?(): void;
   toggleRightPanelDockMode?(): void;
   openThreadSearch?(): void;
-  openNewThreadDialog?(): void;
+  openNewThreadDialog?(options?: {
+    readonly forcePicker?: boolean;
+    readonly shiftKey?: boolean;
+    readonly retargetDraftId?: string;
+    readonly initialProjectId?: string;
+  }): void;
   openDraftThread?(projectId?: string, options?: { readonly openPicker?: boolean }): void;
+  retargetDraftProject?(draftId: string, projectId: string): void;
   setActiveDraft?(draft: ActiveDraftViewState | null): void;
+  refreshProviderCatalogForTyping?(): void;
+  revertCheckpoint?(input: {
+    readonly threadId: string;
+    readonly turnCount: number;
+    readonly restoreFiles: boolean;
+    readonly checkpointId?: string;
+    readonly scopeId?: string;
+    readonly restorePromptText?: string;
+  }): Promise<void> | void;
+  forkFromRun?(input: {
+    readonly sourceThreadId: string;
+    readonly runId: string;
+    readonly title?: string;
+  }): Promise<void> | void;
+  replyToResponse?(input: {
+    readonly threadId: string;
+    readonly messageId: string;
+    readonly text: string;
+  }): void;
   openAddProjectModal?(options?: { readonly environmentId?: string; readonly draftId?: string }): void;
   addProject?(input: {
     readonly environmentId: string;
@@ -482,6 +522,15 @@ export interface SyntaxHighlighter {
   highlightCodeToLines(code: string, lang: string | undefined, styles: Styles): Line[];
 }
 
+export interface ResolvedThreadLinkMetadata {
+  readonly title?: string;
+  readonly driver?: string;
+  readonly providerInstanceId?: string;
+  readonly isSubagent?: boolean;
+  readonly status?: string;
+  readonly projectId?: string;
+}
+
 export interface RenderMarkdownLineOptions {
   readonly streaming?: boolean;
   readonly workspaceCwd?: string;
@@ -489,6 +538,8 @@ export interface RenderMarkdownLineOptions {
   readonly copyScope?: string;
   readonly detailsOpenState?: Readonly<Record<string, boolean>>;
   readonly skills?: readonly { readonly name: string; readonly displayName?: string }[];
+  readonly resolveThreadLink?: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
+  readonly threadLinkVersion?: string;
 }
 
 export type RenderMarkdownLines = (

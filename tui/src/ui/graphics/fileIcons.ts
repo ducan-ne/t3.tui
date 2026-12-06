@@ -3,12 +3,13 @@ import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { createImage, drawImage, type Color, type Frame, type Image, type Rect } from "tui";
-import { blendPixel, hexChannels, type Contains, type Rgb } from "./brandAssets.ts";
-import { applyImageSurfaceBg, ICON_COLUMNS, LruCache } from "./iconSlot.ts";
+import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
+import { blendPixel, compositeOntoSurface, hexChannels, type Contains, type Rgb } from "./brandAssets.ts";
+import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 import { getProviderIconImage, resolveProviderIconKind, type ProviderIconPolarity } from "./providerIcons.ts";
 
 /** File-type badges and subagent avatars are generated at this size, then scaled by the terminal. */
-export const FILE_ICON_SIZE = 24;
+export const FILE_ICON_SIZE = 32;
 const AVATAR_SIZE = 32;
 const SAMPLES = 3;
 
@@ -115,7 +116,7 @@ function rounded(x0: number, y0: number, width: number, height: number, radius: 
 }
 
 function drawLabel(pixels: Uint8Array, size: number, label: string, ink: Rgb): void {
-  const scale = 2;
+  const scale = Math.max(2, Math.round(size / 11));
   const glyphWidth = 3 * scale;
   const total = label.length * glyphWidth + (label.length - 1) * scale;
   let x0 = Math.round((size - total) / 2);
@@ -140,22 +141,22 @@ function renderFileIcon(kind: FileIconKind): Uint8Array {
   const size = FILE_ICON_SIZE;
   const pixels = new Uint8Array(size * size * 4);
   if (kind === "folder") {
-    fill(pixels, size, rounded(1.5, 4, 10, 6, 2), hexChannels("#d97706"));
-    fill(pixels, size, rounded(1.5, 7, 21, 14, 3), hexChannels("#f59e0b"));
-    fill(pixels, size, rounded(1.5, 7, 21, 4, 2), hexChannels("#fbbf24"), 0.55);
+    fill(pixels, size, rounded(2, 5, 13.5, 8, 2.5), hexChannels("#d97706"));
+    fill(pixels, size, rounded(2, 9.5, 28, 18.5, 4), hexChannels("#f59e0b"));
+    fill(pixels, size, rounded(2, 9.5, 28, 5.5, 2.5), hexChannels("#fbbf24"), 0.55);
     return pixels;
   }
   if (kind === "file") {
-    const page = rounded(4, 1.5, 16, 21, 2.5);
-    const cut: Contains = (x, y) => x > 14 && y < 7.5 && x - 14 > y - 1.5;
+    const page = rounded(5, 3, 22, 26, 3.2);
+    const cut: Contains = (x, y) => x > 19.5 && y < 10.5 && x - 19.5 > y - 3;
     fill(pixels, size, (x, y) => page(x, y) && !cut(x, y), hexChannels("#64748b"));
-    fill(pixels, size, (x, y) => x >= 14 && y <= 7.5 && x - 14 <= y - 1.5 && page(x, y), hexChannels("#cbd5e1"));
-    for (const y of [11, 14.5, 18]) fill(pixels, size, rounded(7.5, y, 9, 1.4, 0.6), hexChannels("#e2e8f0"), 0.9);
+    fill(pixels, size, (x, y) => x >= 19.5 && y <= 10.5 && x - 19.5 <= y - 3 && page(x, y), hexChannels("#cbd5e1"));
+    for (const y of [14.5, 19, 23.5]) fill(pixels, size, rounded(9.5, y, 13, 1.8, 0.8), hexChannels("#e2e8f0"), 0.9);
     return pixels;
   }
   const badge = BADGES[kind];
-  fill(pixels, size, rounded(1, 1, 22, 22, 5.5), hexChannels(badge.color));
-  fill(pixels, size, rounded(1, 1, 22, 9, 5), hexChannels("#ffffff"), 0.12);
+  fill(pixels, size, rounded(1.5, 1.5, 29, 29, 7.5), hexChannels(badge.color));
+  fill(pixels, size, rounded(1.5, 1.5, 29, 12, 6.5), hexChannels("#ffffff"), 0.12);
   drawLabel(pixels, size, badge.label, hexChannels(badge.ink ?? "#ffffff"));
   return pixels;
 }
@@ -258,6 +259,23 @@ export interface DrawOverlayOptions {
   readonly crop?: OverlayVerticalCrop;
 }
 
+const slotImageCache = new LruCache<Image>(192);
+
+function slotAdjustedSquareImage(
+  cacheKeyPrefix: string,
+  base: Image,
+  surfaceBg?: Color,
+  cellAspectRatio = resolveTerminalCellAspectRatio(),
+): Image {
+  const bgKey = typeof surfaceBg === "string" ? surfaceBg : "";
+  const key = `${cacheKeyPrefix}:${bgKey}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const cached = slotImageCache.get(key);
+  if (cached !== undefined) return cached;
+  const padded = padSquareRgbaForSlot(base.pixels, base.width, cellAspectRatio, ICON_COLUMNS, 1);
+  const composited = compositeOntoSurface(padded.rgba, typeof surfaceBg === "string" || typeof surfaceBg === "number" ? surfaceBg : undefined);
+  return slotImageCache.set(key, createImage(composited, padded.width, padded.height));
+}
+
 function slot(rect: Rect): Rect {
   return { x: rect.x, y: rect.y, columns: Math.min(rect.columns, ICON_COLUMNS), rows: Math.min(rect.rows, 1) };
 }
@@ -265,7 +283,9 @@ function slot(rect: Rect): Rect {
 export function drawFileIcon(frame: Frame, rect: Rect, path: string, options: DrawOverlayOptions & { readonly directory?: boolean } = {}): void {
   if (rect.columns < ICON_COLUMNS || rect.rows <= 0) return;
   const target = slot(rect);
-  drawImage(frame, target, getFileIconImage(fileIconKind(path, options.directory)));
+  const kind = fileIconKind(path, options.directory);
+  const image = slotAdjustedSquareImage(`file:${kind}`, getFileIconImage(kind), options.surfaceBg);
+  drawImage(frame, target, image);
   applyImageSurfaceBg(frame, target, options.surfaceBg);
 }
 
@@ -278,7 +298,15 @@ export function drawSubagentAvatar(
 ): void {
   if (rect.columns < ICON_COLUMNS || rect.rows <= 0) return;
   const target = slot(rect);
-  drawImage(frame, target, subagentAvatarImage(providerOrTitle, status, options.polarity ?? "dark"));
+  const polarity = options.polarity ?? "dark";
+  const kind = resolveProviderIconKind(providerOrTitle);
+  const resolved = subagentAvatarStatus(status);
+  const image = slotAdjustedSquareImage(
+    `avatar:${kind}:${resolved}:${polarity}`,
+    subagentAvatarImage(providerOrTitle, status, polarity),
+    options.surfaceBg,
+  );
+  drawImage(frame, target, image);
   applyImageSurfaceBg(frame, target, options.surfaceBg);
 }
 
@@ -296,7 +324,14 @@ export function drawOverlaySource(frame: Frame, rect: Rect, source: OverlaySourc
       }
       // Without a status the plain provider logo is drawn, e.g. for a thread link.
       const target = slot(rect);
-      drawImage(frame, target, getProviderIconImage(resolveProviderIconKind(source.provider), options.polarity ?? "dark"));
+      const polarity = options.polarity ?? "dark";
+      const kind = resolveProviderIconKind(source.provider);
+      const image = slotAdjustedSquareImage(
+        `provider:${kind}:${polarity}`,
+        getProviderIconImage(kind, polarity),
+        options.surfaceBg,
+      );
+      drawImage(frame, target, image);
       applyImageSurfaceBg(frame, target, options.surfaceBg);
       return;
     }
@@ -607,11 +642,12 @@ export function resolveSafeLocalPngPath(src: string, workspaceCwd: string | unde
 
 /** Decodes (once) the PNG at an already validated real path into a bounded, cached Kitty image. */
 export function getLocalImage(realPath: string): LocalImage | null {
+  const cellAspect = resolveTerminalCellAspectRatio();
   let stamp: string;
   try {
     const info = statSync(realPath);
     if (!info.isFile() || info.size > MAX_PNG_BYTES) return null;
-    stamp = `${realPath}\0${info.size}\0${info.mtimeMs}`;
+    stamp = `${realPath}\0${info.size}\0${info.mtimeMs}\0${cellAspectCacheKey(cellAspect)}`;
   } catch {
     return null;
   }
@@ -621,15 +657,14 @@ export function getLocalImage(realPath: string): LocalImage | null {
   try {
     const bounded = decodePngInternal(readFileSync(realPath), MAX_IMAGE_PIXELS_WIDE, MAX_IMAGE_PIXELS_TALL);
     if (bounded !== null) {
-      // A cell is about twice as tall as wide, so the box is `columns` x `rows * 2` in width units.
       const scale = Math.min(
         MAX_INLINE_IMAGE_COLUMNS / bounded.sourceWidth,
-        (MAX_INLINE_IMAGE_ROWS * 2) / bounded.sourceHeight,
+        (MAX_INLINE_IMAGE_ROWS * cellAspect) / bounded.sourceHeight,
       );
       loaded = {
         image: createImage(bounded.pixels, bounded.width, bounded.height),
         columns: Math.max(1, Math.min(MAX_INLINE_IMAGE_COLUMNS, Math.round(bounded.sourceWidth * scale))),
-        rows: Math.max(1, Math.min(MAX_INLINE_IMAGE_ROWS, Math.round((bounded.sourceHeight * scale) / 2))),
+        rows: Math.max(1, Math.min(MAX_INLINE_IMAGE_ROWS, Math.round((bounded.sourceHeight * scale) / cellAspect))),
       };
     }
   } catch {

@@ -15,12 +15,15 @@ import {
 } from "../t3-bridge/index.ts";
 import {
   composerRequiresModifier,
-  detectComposerTrigger,
   type ComposerTrigger,
 } from "../composer/logic.ts";
 import {
+  activeTriggerAtCursor,
+  buildProviderAutocompleteItems,
+  composerAutocompleteStatus,
   T3Composer,
   type T3ComposerAutocompleteInput,
+  type T3ComposerAutocompleteStatus,
   type T3ComposerAutocompleteSuggestion,
 } from "../composer/T3Composer.ts";
 import {
@@ -29,7 +32,9 @@ import {
 } from "../composer/controlsBar.ts";
 import {
   collectProviderSkillsAndCommands,
-  searchProviderSkills,
+  resolveActiveWorkspaceCwd,
+  resolveEffectiveSkillProvider,
+  shouldIncludeLocalSkillFallback,
 } from "./providerSkills.ts";
 import {
   buildComposerContextChips,
@@ -284,6 +289,13 @@ function fileReplacement(path: string): string {
   return `${/\s|[()[\]@]/.test(path) ? T3Shared.ComposerTrigger.serializeComposerFileLink(path) : `@${path}`} `;
 }
 
+const DEFAULT_SLASH_BUILTINS: readonly T3ComposerAutocompleteSuggestion[] = [
+  { value: "model", label: "/model", replacement: "/model ", description: "Select model" },
+  { value: "side", label: "/side", replacement: "/side ", description: "Send as side chat" },
+  { value: "btw", label: "/btw", replacement: "/btw ", description: "Send as background side chat" },
+  { value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session" },
+];
+
 export interface UnifiedComposerSuggestionInput {
   readonly trigger: ComposerTrigger | null;
   readonly environmentId?: EnvironmentId | null;
@@ -297,8 +309,14 @@ export interface UnifiedComposerSuggestionInput {
   readonly diffFiles?: readonly { path: string; additions?: number; deletions?: number }[];
   readonly serverConfig?: ServerConfig | null;
   readonly selectedProvider?: string | null;
+  /** Provider used to resolve `/` and `$` skills; defaults to `selectedProvider`. Unmatched values fall back to all usable providers. */
+  readonly skillProvider?: string | null;
   readonly workspaceCwd?: string | null;
   readonly showSkillsInSlashMenu?: boolean;
+  /** Merge local skill folders into the server catalog (see `shouldIncludeLocalSkillFallback`). */
+  readonly includeLocalFallback?: boolean;
+  /** Forces the provider-skills `scanning` state while a workspace snapshot request is in flight. */
+  readonly providerSkillsScanning?: boolean;
   readonly pullRequestEntries?: readonly ComposerPullRequestEntry[];
   readonly threadPullRequests?: ComposerPullRequestLinks;
   readonly pullRequestProjectId?: string | null;
@@ -430,81 +448,22 @@ export function buildUnifiedComposerSuggestions(
     return out.slice(0, 20);
   }
 
-  if (trigger.kind === "slash-command") {
+  if (trigger.kind === "slash-command" || trigger.kind === "skill") {
     const providerProjection = collectProviderSkillsAndCommands({
       serverConfig: input.serverConfig ?? null,
       workspaceCwd: input.workspaceCwd ?? null,
-      selectedProvider: input.selectedProvider ?? null,
+      selectedProvider: input.skillProvider ?? input.selectedProvider ?? null,
+      showSkillsInSlashMenu: input.showSkillsInSlashMenu,
+      ...(input.includeLocalFallback === undefined ? {} : { includeLocalFallback: input.includeLocalFallback }),
+      ...(input.providerSkillsScanning === undefined ? {} : { scanning: input.providerSkillsScanning }),
+    });
+    return buildProviderAutocompleteItems({
+      trigger,
+      skills: providerProjection.skills,
+      providerSlashCommands: providerProjection.providerSlashCommands,
+      localSlashCommands: input.localSlashCommands ?? DEFAULT_SLASH_BUILTINS,
       showSkillsInSlashMenu: input.showSkillsInSlashMenu,
     });
-    const visibleSkills = input.showSkillsInSlashMenu !== false;
-    const skillItems = visibleSkills ? providerProjection.skills : [];
-    const providerCommands = providerProjection.providerSlashCommands;
-    const builtins: UnifiedComposerSuggestion[] = [
-      { id: "slash:model", type: "slash-command", value: "model", label: "/model", replacement: "/model ", description: "Select model" },
-      { id: "slash:side", type: "slash-command", value: "side", label: "/side", replacement: "/side ", description: "Send as side chat" },
-      { id: "slash:btw", type: "slash-command", value: "btw", label: "/btw", replacement: "/btw ", description: "Send as background side chat" },
-      { id: "slash:clear", type: "slash-command", value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session" },
-    ];
-    const locals = (input.localSlashCommands ?? []).map((item) => ({
-      ...item,
-      id: `local:${item.value}`,
-      type: "slash-command" as const,
-    }));
-    const providersOut: UnifiedComposerSuggestion[] = providerCommands.map((command) => ({
-      id: `provider-slash:${command.provider}:${command.name}`,
-      type: "provider-slash-command",
-      value: command.name,
-      label: `/${command.name}`,
-      replacement: `/${command.name} `,
-      description: command.description ?? command.inputHint ?? "provider command",
-      payload: command.raw ?? command,
-    }));
-    const skillsOut: UnifiedComposerSuggestion[] = skillItems.map((skill) => ({
-      id: `skill:${skill.provider}:${skill.name}`,
-      type: "skill",
-      value: skill.name,
-      label: `$${skill.displayName?.trim() || skill.name}`,
-      replacement: `$${skill.name} `,
-      description: skill.shortDescription ?? skill.description ?? "skill",
-      payload: skill.raw ?? skill,
-    }));
-    const haystack = [...builtins, ...locals, ...providersOut, ...skillsOut];
-    const normalized = query.trim().toLowerCase();
-    const rank = (item: UnifiedComposerSuggestion) => {
-      if (normalized.length === 0) return 0;
-      const value = item.value.toLowerCase();
-      const label = item.label?.toLowerCase() ?? "";
-      if (value === normalized || label === normalized || label === `/${normalized}` || label === `$${normalized}`) return 0;
-      if (value.startsWith(normalized) || label.startsWith(`/${normalized}`) || label.startsWith(`$${normalized}`)) return 1;
-      if (value.includes(normalized) || label.includes(normalized)) return 2;
-      return null;
-    };
-    return haystack
-      .flatMap((item, index) => {
-        const score = rank(item);
-        return score === null ? [] : [{ item, score, index }];
-      })
-      .sort((left, right) => left.score - right.score || left.index - right.index)
-      .slice(0, 20)
-      .map(({ item }) => item);
-  }
-
-  if (trigger.kind === "skill") {
-    const providerProjection = collectProviderSkillsAndCommands({
-      serverConfig: input.serverConfig ?? null,
-      workspaceCwd: input.workspaceCwd ?? null,
-      selectedProvider: input.selectedProvider ?? null,
-    });
-    return searchProviderSkills(providerProjection.skills, query, 20).map((skill) => ({
-      id: `skill:${skill.provider}:${skill.name}`,
-      type: "skill",
-      value: skill.name,
-      label: `$${skill.displayName?.trim() || skill.name}`,
-      replacement: `$${skill.name} `,
-      description: skill.shortDescription ?? skill.description ?? "skill",
-      payload: skill.raw ?? skill,
-    }));
   }
 
   const entries = input.pullRequestEntries ?? [];
@@ -582,6 +541,8 @@ export interface ComposerProjection {
   readonly modelSelection: EffectiveComposerModelSelection;
   readonly trigger: ComposerTrigger | null;
   readonly suggestions: UnifiedComposerSuggestion[];
+  /** Status row for the active trigger when it has no suggestions (`null` otherwise). */
+  readonly autocompleteStatus: T3ComposerAutocompleteStatus | null;
   readonly promptSuggestion: ComposerPromptSuggestionState | null;
   readonly contextChips: ComposerContextChip[];
   readonly submission: ComposerSubmissionResolution;
@@ -593,9 +554,11 @@ export function projectComposerState(
     readonly key?: Pick<Key, "ctrl" | "alt" | "shift"> | null;
     readonly now?: number;
     readonly localSlashCommands?: readonly T3ComposerAutocompleteSuggestion[];
+    /** Real caret offset; defaults to end-of-draft. Drives `@`, `#`, `/`, `$` trigger detection. */
+    readonly cursor?: number | null;
   } = {},
 ): ComposerProjection {
-  const trigger = detectComposerTrigger(state.composerDraft, state.composerDraft.length);
+  const trigger = activeTriggerAtCursor(state.composerDraft, options.cursor);
   const modelSelection = deriveEffectiveComposerModelSelection({
     activeThreadId: state.activeThreadId,
     rawThreadShells: (state.rawThreadShells ?? []) as never,
@@ -610,6 +573,22 @@ export function projectComposerState(
     pullRequestEntries.find((entry) => entry.projectId === state.activeProjectId && entry.repository.length > 0)?.repository ??
     pullRequestEntries[0]?.repository ??
     null;
+  const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
+  const activeProject = state.projects.find((project) => project.id === (activeThread?.projectId ?? state.activeProjectId));
+  const workspaceCwd = resolveActiveWorkspaceCwd({
+    activeDraft: state.activeDraft,
+    activeThread,
+    activeProject,
+    serverConfig: state.serverConfig,
+  });
+  const skillProvider =
+    resolveEffectiveSkillProvider({
+      composerControls: state.composerControls,
+      activeThread,
+      activeDraft: state.activeDraft as { readonly provider?: string | null } | null | undefined,
+      settings: state.settings,
+      serverConfig: state.serverConfig,
+    }) ?? modelSelection.provider;
   const suggestions = buildUnifiedComposerSuggestions({
     trigger,
     environmentId: state.environments?.[0]?.environmentId as EnvironmentId | undefined,
@@ -622,11 +601,11 @@ export function projectComposerState(
     diffFiles: state.diffFiles,
     serverConfig: state.serverConfig,
     selectedProvider: modelSelection.provider,
-    workspaceCwd:
-      state.threads.find((thread) => thread.id === state.activeThreadId)?.worktreePath ??
-      state.projects.find((project) => project.id === state.activeProjectId)?.workspaceRoot ??
-      null,
+    skillProvider,
+    workspaceCwd,
     showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
+    includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig, workspaceCwd),
+    providerSkillsScanning: state.providerSkillsScanning === true,
     pullRequestEntries,
     threadPullRequests,
     pullRequestProjectId: state.activeProjectId,
@@ -642,6 +621,10 @@ export function projectComposerState(
     modelSelection,
     trigger,
     suggestions,
+    autocompleteStatus:
+      suggestions.length === 0
+        ? composerAutocompleteStatus(trigger, { scanning: state.providerSkillsScanning === true })
+        : null,
     promptSuggestion,
     contextChips: buildComposerContextChips({
       pendingContextReferences: state.pendingContextReferences,

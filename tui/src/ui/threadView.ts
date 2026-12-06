@@ -31,7 +31,7 @@ import {
   collectProviderSkillsAndCommands,
 } from "../state/providerSkills.ts";
 import {
-  measureInlineThreadDetailsWidth,
+  measureInlineThreadDetailsRect,
   renderThreadDetailsPanel,
   resolveThreadDetailsOpen,
   toggleThreadDetailsOpen,
@@ -44,6 +44,7 @@ import {
 } from "../state/feedProjection.ts";
 import {
   buildThreadFeedLines,
+  emptyThreadNoticeLines,
   threadFeedCommandOutputSignature,
   threadFeedHasLiveSpinner,
 } from "./threadFeed/render.ts";
@@ -58,7 +59,12 @@ import {
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
 import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedLines } from "./threadFeed/types.ts";
-import { markdownDetailsStateRecord, toggleMarkdownDetailsOpen } from "./threadFeed/types.ts";
+import {
+  flashMessageCopied,
+  markdownDetailsStateRecord,
+  messageCopyFlashSignature,
+  toggleMarkdownDetailsOpen,
+} from "./threadFeed/types.ts";
 import { scheduleThrottledSpinnerRedraw, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
 import {
@@ -630,11 +636,7 @@ export function buildTranscriptLines(
   const width = Math.max(8, columns);
 
   if (state.messages.length === 0) {
-    out.push([
-      { text: "◆ ", style: styles.assistantRole },
-      { text: "Connected to T3 Code. Ask anything in the composer below.", style: styles.muted },
-    ]);
-    return { lines: out, toolRows: metadata };
+    return { lines: emptyThreadNoticeLines(state, styles), toolRows: metadata };
   }
 
   const checkpointByMessageId = checkpointsByMessageId(state);
@@ -1260,6 +1262,14 @@ interface FeedLinesCacheKey {
   readonly copyVersion: number;
   readonly expansionVersion: number;
   readonly copyFlash: string;
+  readonly checkpoints: TuiAppState["checkpoints"];
+  readonly projectionCheckpoints: unknown;
+  readonly hasEarlierHistory: boolean;
+  readonly activeRunActive: boolean;
+  readonly threads: TuiAppState["threads"];
+  readonly rawThreadShells: TuiAppState["rawThreadShells"];
+  readonly subagents: unknown;
+  readonly messageActions: string;
   readonly commandOutput: string;
   readonly spinnerTick: number;
 }
@@ -1299,7 +1309,19 @@ function memoizedThreadFeedLines(
     detailsVersion,
     copyVersion,
     expansionVersion,
-    copyFlash: activeMarkdownCodeCopyKeys(),
+    copyFlash: `${activeMarkdownCodeCopyKeys()}\0${messageCopyFlashSignature(frame)}`,
+    checkpoints: state.checkpoints,
+    projectionCheckpoints: state.activeThreadProjection?.checkpoints,
+    hasEarlierHistory: state.hasEarlierHistory === true,
+    activeRunActive: state.activeRunActive === true,
+    threads: state.threads,
+    rawThreadShells: state.rawThreadShells,
+    subagents: state.activeTurnSubagents ?? state.activeThreadProjection?.subagents ?? null,
+    messageActions: [
+      input.actions?.forkFromRun !== undefined,
+      input.actions?.replyToResponse !== undefined,
+      input.actions?.insertComposerText !== undefined,
+    ].join(","),
     commandOutput: threadFeedCommandOutputSignature(state, projection),
     spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(Date.now() / SPINNER_TICK_MS) : 0,
   };
@@ -1357,7 +1379,48 @@ function runThreadFeedAction(
       }
       return;
     case "copy-text":
-      frame.copy(action.text);
+      copyToSystemClipboard(frame, action.text);
+      return;
+    case "copy-message":
+    case "copy-prompt-link": {
+      copyToSystemClipboard(frame, action.text);
+      const flashKey = `${action.kind === "copy-message" ? "copy" : "link"}:${action.messageId}`;
+      flashMessageCopied(frame, flashKey, () => {
+        copyVersion += 1;
+        frame.redraw();
+      });
+      copyVersion += 1;
+      frame.redraw();
+      return;
+    }
+    case "edit-from-here":
+      if (state.activeThreadId === null) return;
+      actions.setModal({
+        kind: "revert-confirm",
+        threadId: state.activeThreadId,
+        messageId: action.messageId,
+        turnCount: action.turnCount,
+        promptText: action.promptText,
+        ...(action.checkpointId === undefined ? {} : { checkpointId: action.checkpointId }),
+        ...(action.scopeId === undefined ? {} : { scopeId: action.scopeId }),
+      });
+      return;
+    case "fork-from-response":
+      if (state.activeThreadId === null) return;
+      void actions.forkFromRun?.({
+        sourceThreadId: state.activeThreadId,
+        runId: action.runId,
+        ...(action.title === undefined ? {} : { title: action.title }),
+      });
+      return;
+    case "reply-to-response":
+      if (actions.replyToResponse) {
+        if (state.activeThreadId === null) return;
+        actions.replyToResponse({ threadId: state.activeThreadId, messageId: action.messageId, text: action.text });
+      } else {
+        const quoted = action.text.split("\n").map((row) => `> ${row}`.trimEnd()).join("\n");
+        actions.insertComposerText?.(`${quoted}\n\n`);
+      }
       return;
     case "open-url": {
       if (options.onOpenExternalUrl) {
@@ -1366,7 +1429,7 @@ function runThreadFeedAction(
       }
       const opener = (frame as Frame & { open?: (url: string) => void }).open;
       if (opener) opener(action.url);
-      else frame.copy(action.url);
+      else copyToSystemClipboard(frame, action.url);
       return;
     }
   }
@@ -1400,7 +1463,7 @@ function runMarkdownLinkTarget(
       } else if (options.onOpenExternalUrl) {
         options.onOpenExternalUrl(pathToFileURL(target.path).href);
       } else {
-        frame.copy(target.path);
+        copyToSystemClipboard(frame, target.path);
       }
       return;
     }
@@ -1429,7 +1492,7 @@ function runMarkdownLinkTarget(
   const url = target.kind === "external-url" ? target.url : "";
   if (!url) return;
   if (options.onOpenExternalUrl) options.onOpenExternalUrl(url);
-  else frame.copy(url);
+  else copyToSystemClipboard(frame, url);
 }
 
 // ── Scrollable "Load previous turns" banner ─────────────────────────────────
@@ -1484,33 +1547,120 @@ function linesWithBanner(lines: Line[], banner: HistoryBanner): Line[] {
 
 // ── Draft hero ──────────────────────────────────────────────────────────────
 
-function centeredLine(parts: readonly (readonly [string, number])[], columns: number): Line {
-  const used = parts.reduce((sum, [value]) => sum + widthOf(value), 0);
-  const pad = Math.max(0, Math.floor((columns - used) / 2));
-  return [...(pad > 0 ? [{ text: " ".repeat(pad), style: 0 }] : []), ...parts.map(([text, style]) => ({ text, style }))];
+interface HeroTarget {
+  readonly line: number;
+  readonly column: number;
+  readonly columns: number;
+  readonly label: string;
+  readonly press: () => void;
 }
 
-/** The upstream empty-draft hero: a prompt line and the Project · Environment · Branch pill bar. */
-function draftHeroLines(draft: ActiveDraftViewState, columns: number, rows: number, styles: T3Styles): Line[] {
-  const icons = uiIcons();
-  const project = truncate(draft.projectTitle || "Project", Math.max(8, columns - 34));
-  const pills = [
-    ` ${icons.folder} ${project} `,
-    draft.envMode === "worktree" ? ` ${icons.branch} Worktree ` : " Local ",
-    ` ${icons.branch} ${truncate(draft.branch ?? "current branch", 24)} `,
-  ];
-  const bar: (readonly [string, number])[] = [];
-  pills.forEach((pill, index) => {
-    if (index > 0) bar.push([" · ", styles.muted]);
-    bar.push([pill, styles.pillSurface]);
-  });
-  const top = Math.max(0, Math.floor((rows - 3) / 2) - 1);
-  return [
-    ...Array.from({ length: top }, (): Line => []),
-    centeredLine([["What should we work on?", styles.accent]], columns),
-    [],
-    centeredLine(bar, columns),
-  ];
+interface HeroLines {
+  readonly lines: Line[];
+  readonly targets: HeroTarget[];
+}
+
+/** Lays out centered hero rows, recording where each clickable part landed. */
+function layoutHero(
+  rows: readonly (readonly { readonly text: string; readonly style: number; readonly press?: () => void; readonly label?: string }[])[],
+  columns: number,
+  height: number,
+): HeroLines {
+  const top = Math.max(0, Math.floor((height - rows.length) / 2) - 1);
+  const lines: Line[] = Array.from({ length: top }, (): Line => []);
+  const targets: HeroTarget[] = [];
+  for (const parts of rows) {
+    const used = parts.reduce((sum, part) => sum + widthOf(part.text), 0);
+    const pad = Math.max(0, Math.floor((columns - used) / 2));
+    let column = pad;
+    for (const part of parts) {
+      const width = widthOf(part.text);
+      if (part.press !== undefined) {
+        targets.push({ line: lines.length, column, columns: width, label: part.label ?? part.text, press: part.press });
+      }
+      column += width;
+    }
+    lines.push([...(pad > 0 ? [{ text: " ".repeat(pad), style: 0 }] : []), ...parts.map(({ text, style }) => ({ text, style }))]);
+  }
+  return { lines, targets };
+}
+
+/** The upstream empty-draft hero: `What should we build in [Project ▾]?`, the pill reopening the project picker. */
+function draftHeroLines(
+  draft: ActiveDraftViewState,
+  actions: TuiAppActions,
+  columns: number,
+  rows: number,
+  styles: T3Styles,
+): HeroLines {
+  const press = () =>
+    actions.openNewThreadDialog?.({
+      forcePicker: true,
+      retargetDraftId: draft.draftId,
+      initialProjectId: draft.projectId,
+    });
+  const lead = "What should we build in ";
+  const roomForTitle = Math.max(4, columns - widthOf(lead) - 5);
+  const pillFor = (room: number) => `[${truncate(draft.projectTitle || "Project", room)} ▾]`;
+  const pill = pillFor(roomForTitle);
+  const pillPart = { text: pill, style: styles.pillSurface, press, label: `Project ${draft.projectTitle}` };
+  if (widthOf(lead) + widthOf(pill) + 1 <= columns && roomForTitle >= widthOf(draft.projectTitle || "Project")) {
+    return layoutHero([[{ text: lead, style: styles.accent }, pillPart, { text: "?", style: styles.accent }]], columns, rows);
+  }
+  return layoutHero(
+    [
+      [{ text: "What should we build?", style: styles.accent }],
+      [{ ...pillPart, text: pillFor(Math.max(4, columns - 6)) }],
+    ],
+    columns,
+    rows,
+  );
+}
+
+/** Shown when there is nothing to work in yet: no project, no thread, no draft. */
+function noProjectsHeroLines(
+  actions: TuiAppActions,
+  columns: number,
+  rows: number,
+  styles: T3Styles,
+): HeroLines {
+  const addProject = () => {
+    if (actions.openAddProjectModal) actions.openAddProjectModal();
+    else actions.setModal({ kind: "add-project" });
+  };
+  return layoutHero(
+    [
+      [{ text: "What should we work on?", style: styles.accent }],
+      [{ text: "Add a project to start your first thread.", style: styles.muted }],
+      [],
+      [{ text: "[+ Add project]", style: styles.pillSurface, press: addProject, label: "Add project" }],
+    ],
+    columns,
+    rows,
+  );
+}
+
+/** Honest status for an app that is not connected yet; never claims a connection. */
+function offlineHeroLines(
+  state: TuiAppState,
+  actions: TuiAppActions,
+  columns: number,
+  rows: number,
+  styles: T3Styles,
+): HeroLines {
+  const { phase } = state.connection;
+  const settled = phase === "error" || phase === "disconnected";
+  const notice = emptyThreadNoticeLines(state, styles).map((line) => line.map((span) => ({ ...span, text: span.text.trim() })));
+  return layoutHero(
+    [
+      ...notice,
+      ...(settled
+        ? [[], [{ text: "[Reconnect]", style: styles.pillSurface, press: () => actions.reconnect(), label: "Reconnect" }]]
+        : []),
+    ],
+    columns,
+    rows,
+  );
 }
 
 // ── Kitty overlays ──────────────────────────────────────────────────────────
@@ -1543,6 +1693,16 @@ function collectVisibleOverlays(
   return visible;
 }
 
+const RGB_FLAG = 0x1000000;
+
+/** The opaque `#rrggbb` background already painted under an overlay (a selection, a card), if any; the transparent canvas has none. */
+function paintedSurfaceBg(frame: Frame, rect: Rect): `#${string}` | undefined {
+  if (rect.x < 0 || rect.y < 0 || rect.x >= frame.cells.columns || rect.y >= frame.cells.rows) return undefined;
+  const value = frame.styles.backgrounds[frame.cells.styles[rect.y * frame.cells.columns + rect.x] ?? 0];
+  if (value === undefined || value < 0 || (value & RGB_FLAG) === 0) return undefined;
+  return `#${(value & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
 function drawOverlays(
   frame: Frame,
   viewport: Rect,
@@ -1566,13 +1726,30 @@ function drawOverlays(
     };
     const isPartial = clippedStart > overlay.line || visibleRows < overlay.rows;
     if (isPartial && overlay.source.kind !== "image") continue;
+    const surfaceBg = paintedSurfaceBg(frame, rect);
     drawOverlaySource(frame, rect, overlay.source, {
       polarity: styles.polarity,
+      ...(surfaceBg === undefined ? {} : { surfaceBg }),
       ...(isPartial
         ? { crop: { startRow: clippedStart - overlay.line, visibleRows, totalRows: overlay.rows } }
         : {}),
     });
   }
+}
+
+/** Upstream `chatCanvasLayout`: the chat lane is capped and centered on the canvas. */
+const MAX_CHAT_COLUMNS = 108;
+const DETAILS_CARD_CLEARANCE = 2;
+
+/** The centered chat lane, pushed left of the Thread Details card when they would meet. */
+function chatLane(inner: Rect, card: Rect | null): { readonly x: number; readonly columns: number } {
+  const columns = Math.min(inner.columns, MAX_CHAT_COLUMNS);
+  const centered = inner.x + Math.floor((inner.columns - columns) / 2);
+  if (card === null) return { x: centered, columns };
+  const right = card.x - DETAILS_CARD_CLEARANCE;
+  if (centered + columns <= right) return { x: centered, columns };
+  const width = Math.max(20, Math.min(columns, right - inner.x));
+  return { x: Math.max(inner.x, Math.min(centered, right - width)), columns: width };
 }
 
 export function renderThreadView(
@@ -1589,30 +1766,29 @@ export function renderThreadView(
   const inner: Rect = { x: rect.x + 1, y: rect.y, columns: Math.max(0, rect.columns - 2), rows: rect.rows };
   if (inner.columns < 4 || inner.rows < 4) return;
 
-  const detailsWidth = measureInlineThreadDetailsWidth(inner, state, actions);
-  const work = {
-    x: inner.x,
-    y: inner.y,
-    columns: Math.max(20, inner.columns - detailsWidth),
-    rows: inner.rows,
-  };
-
   const latest = latestAssistantText(state);
   const copyLatest = () => {
-    if (latest) frame.copy(latest);
+    if (latest) copyToSystemClipboard(frame, latest);
   };
   const allTools = state.messages.flatMap((message) => message.tools ?? []);
   const feedProjection = deriveThreadFeedProjection(state);
   const useUpstreamFeed = (state.feedEntries?.length ?? 0) > 0 || feedProjection.entries.length > 0;
 
   ThreadFind.Root(frame, { id: "t3-thread-find-controller", label: "Thread find" }, (find) => {
+    const findRows = find.state.open ? 1 : 0;
+    // Thread Details is a static, content-sized card at the top-right; the chat lane steps aside for it only where they meet.
+    const detailsRect = measureInlineThreadDetailsRect(inner, state, actions, findRows);
+    const fullLane = chatLane(inner, null);
+    const cardLane = chatLane(inner, detailsRect);
+    const laneAt = (y: number) => (detailsRect !== null && y < detailsRect.y + detailsRect.rows ? cardLane : fullLane);
+    const work = { x: fullLane.x, y: inner.y, columns: fullLane.columns, rows: inner.rows };
     Textarea.Root(
       frame,
       {
         id: "composer",
         label: "Composer",
         value: state.composerDraft,
-        placeholder: "Ask T3 Code anything…",
+        placeholder: "Ask anything...",
         onValueChange: (value) => actions.updateComposerDraft(value),
         onSubmit: (value) => {
           actions.submitComposer(value);
@@ -1620,19 +1796,26 @@ export function renderThreadView(
         },
       },
       (composer) => {
-        const inputColumns = Math.max(10, work.columns - 5);
-        const defaultRows = composer.api.rows(inputColumns);
         const customRows =
           typeof options.composerRows === "function"
             ? options.composerRows(state)
             : (options.composerRows ?? 3);
-        const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
         const maximumComposerRows = Math.max(1, Math.min(7, work.rows));
         const minimumComposerRows = options.renderComposer
           ? Math.min(5, maximumComposerRows)
           : Math.min(2, maximumComposerRows);
-        const composerRows = clamp(desiredRows, minimumComposerRows, maximumComposerRows);
-        const findRows = find.state.open ? 1 : 0;
+        const composerRowsFor = (columns: number) => {
+          const defaultRows = composer.api.rows(Math.max(10, columns - 5));
+          const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
+          return clamp(desiredRows, minimumComposerRows, maximumComposerRows);
+        };
+        // The composer keeps the full lane when it sits below the card, and narrows only if it would meet it.
+        let composerLane = fullLane;
+        let composerRows = composerRowsFor(composerLane.columns);
+        if (laneAt(inner.y + inner.rows - composerRows) !== fullLane) {
+          composerLane = cardLane;
+          composerRows = composerRowsFor(composerLane.columns);
+        }
         const queuedRuns = feedProjection.queueWorkflow
           ? feedProjection.queueWorkflow.queuedRuns
           : [];
@@ -1645,35 +1828,37 @@ export function renderThreadView(
           Math.max(0, work.rows - composerRows - chromeRows - 3),
         );
         const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - chromeRows);
-        const findRect = { x: work.x, y: work.y, columns: work.columns, rows: findRows };
+        const findRect = { x: fullLane.x, y: work.y, columns: fullLane.columns, rows: findRows };
         const queuedRect = {
-          x: work.x,
+          x: cardLane.x,
           y: work.y + findRows,
-          columns: work.columns,
+          columns: cardLane.columns,
           rows: queuedRows,
         };
         const runtimeErrorRect = {
-          x: work.x,
+          x: cardLane.x,
           y: work.y + findRows + queuedRows,
-          columns: work.columns,
+          columns: cardLane.columns,
           rows: runtimeErrorRows,
         };
         const transcriptRect = {
-          x: work.x,
+          x: cardLane.x,
           y: work.y + chromeRows,
-          columns: work.columns,
+          columns: cardLane.columns,
           rows: transcriptRows,
         };
+        const promptsY = work.y + chromeRows + transcriptRows;
+        const promptsLane = laneAt(promptsY);
         const promptsRect = {
-          x: work.x,
-          y: work.y + chromeRows + transcriptRows,
-          columns: work.columns,
+          x: promptsLane.x,
+          y: promptsY,
+          columns: promptsLane.columns,
           rows: promptRows,
         };
         const composerRect = {
-          x: work.x,
+          x: composerLane.x,
           y: work.y + chromeRows + transcriptRows + promptRows,
-          columns: work.columns,
+          columns: composerLane.columns,
           rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows),
         };
 
@@ -1729,7 +1914,7 @@ export function renderThreadView(
             onToggle: (toolId) => actions.toggleToolCard(toolId),
             onCopyTool: (toolId) => {
               const textToCopy = toolCopyText(allTools.find((tool) => tool.id === toolId));
-              if (textToCopy) frame.copy(textToCopy);
+              if (textToCopy) copyToSystemClipboard(frame, textToCopy);
             },
             onCopyLatest: copyLatest,
             onWheel: (key) => scrollTranscriptWheel(key, state, frame),
@@ -1745,15 +1930,24 @@ export function renderThreadView(
                   styles,
                   options,
                   renderMarkdown: renderMarkdownLines,
+                  actions,
                 })
               : null;
             const transcriptColumns = Math.max(8, transcriptRect.columns - 1);
-            const draftHero =
-              state.activeDraft != null && state.messages.length === 0 && feedProjection.entries.length === 0
-                ? draftHeroLines(state.activeDraft, transcriptColumns, transcriptRect.rows, styles)
-                : null;
+            const emptyFeed = state.messages.length === 0 && feedProjection.entries.length === 0;
+            const heroColumns = transcriptColumns;
+            const draftHero: HeroLines | null =
+              !emptyFeed
+                ? null
+                : state.activeDraft != null
+                  ? draftHeroLines(state.activeDraft, actions, heroColumns, transcriptRect.rows, styles)
+                  : state.activeThreadId === null && state.connection.phase !== "connected"
+                    ? offlineHeroLines(state, actions, heroColumns, transcriptRect.rows, styles)
+                    : state.activeThreadId === null && state.projects.length === 0
+                      ? noProjectsHeroLines(actions, heroColumns, transcriptRect.rows, styles)
+                      : null;
             const baseTranscript = draftHero
-              ? { lines: draftHero, toolRows: [] as readonly ToolRowMetadata[] }
+              ? { lines: draftHero.lines, toolRows: [] as readonly ToolRowMetadata[] }
               : feedLines
                 ? { lines: feedLines.lines, toolRows: [] as readonly ToolRowMetadata[] }
                 : buildTranscriptLines(
@@ -2007,6 +2201,26 @@ export function renderThreadView(
                       );
                     }
                   }
+                  for (const [index, target] of (draftHero?.targets ?? []).entries()) {
+                    if (target.line < offset || target.line >= offset + viewport.rect.rows) continue;
+                    ThreadFeedHitArea.Root(
+                      frame,
+                      {
+                        id: `t3-hero-action-${index}`,
+                        label: target.label,
+                        onPress: target.press,
+                        onWheel: wheelScroll,
+                        onMouse: (key) => selectionMouse(key, target.press),
+                      },
+                      (hit) =>
+                        ThreadFeedHitArea.FocusableArea(hit, {
+                          x: viewport.rect.x + target.column,
+                          y: viewport.rect.y + target.line - offset,
+                          columns: Math.max(1, Math.min(target.columns, viewport.rect.columns - target.column)),
+                          rows: 1,
+                        }),
+                    );
+                  }
                   for (const [index, row] of feedActionRows.entries()) {
                     const first = Math.max(row.start, offset);
                     const last = Math.min(row.start + row.rows, offset + viewport.rect.rows);
@@ -2023,9 +2237,9 @@ export function renderThreadView(
                       },
                       (hit) =>
                         ThreadFeedHitArea.FocusableArea(hit, {
-                          x: viewport.rect.x,
+                          x: viewport.rect.x + (row.column ?? 0),
                           y: viewport.rect.y + first - offset,
-                          columns: viewport.rect.columns,
+                          columns: Math.max(1, Math.min(row.columns ?? viewport.rect.columns, viewport.rect.columns - (row.column ?? 0))),
                           rows: last - first,
                         }),
                     );
@@ -2037,7 +2251,7 @@ export function renderThreadView(
                     const y = viewport.rect.y + lineIndex - offset;
                     for (const [copyIndex, copyHit] of markdownCodeCopyLineTargets(line).entries()) {
                       const copyCode = () => {
-                        activateMarkdownCodeCopyTarget(copyHit.target, (code) => frame.copy(code));
+                        activateMarkdownCodeCopyTarget(copyHit.target, (code) => copyToSystemClipboard(frame, code));
                         copyVersion += 1;
                         frame.redraw();
                       };
@@ -2162,7 +2376,7 @@ export function renderThreadView(
 
       },
     );
-    renderThreadDetailsPanel(frame, inner, state, actions, styles);
+    renderThreadDetailsPanel(frame, inner, state, actions, styles, undefined, findRows);
     const dragSelection = transcriptSelectionFor(frame, transcriptThreadKey(state));
     if (dragSelection.dragging) {
       // While a drag is held, take drag/release anywhere on screen so leaving the viewport still

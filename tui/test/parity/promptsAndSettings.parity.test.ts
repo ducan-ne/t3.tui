@@ -102,17 +102,19 @@ describe("pending approval and user-input prompt parity", () => {
 const SETTINGS_CATEGORY_INDEX = {
   general: 0,
   appearance: 1,
-  providers: 2,
-  keybindings: 3,
-  diffs: 4,
-  worktrees: 5,
-  "source-control": 6,
-  threads: 7,
-  projects: 8,
-  environments: 9,
-  labs: 10,
-  diagnostics: 11,
-  about: 12,
+  chat: 2,
+  diffs: 3,
+  keybindings: 4,
+  providers: 5,
+  threads: 6,
+  projects: 7,
+  "source-control": 8,
+  worktrees: 9,
+  environments: 10,
+  maintenance: 11,
+  labs: 12,
+  about: 13,
+  tui: 14,
 } as const;
 
 function navigateSettingsCategories(
@@ -136,20 +138,27 @@ describe("settings and connection dialog parity", () => {
 
     app.press("down");
     expect(screenText(app)).toContain("Settings / Appearance");
-    expect(screenText(app)).toContain("Theme Polarity");
+    expect(screenText(app)).toContain("Chat Width");
+    expect(screenText(app)).not.toContain("Theme Polarity");
     app.press("down");
-    expect(screenText(app)).toContain("Settings / Providers & Models");
-    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
+    expect(screenText(app)).toContain("Settings / Chat");
+    expect(screenText(app)).toContain("Send Shortcut");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
+    expect(screenText(app)).toContain("Diff Layout");
+    expect(screenText(app)).toContain("‹ Stacked ›");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Keybindings");
     expect(screenText(app)).toContain("Command palette");
     app.press("down");
-    expect(screenText(app)).toContain("Settings / Diffs");
-    expect(screenText(app)).toContain("Diff Layout");
-    expect(screenText(app)).toContain("‹ Stacked ›");
+    expect(screenText(app)).toContain("Settings / Providers");
+    expect(screenText(app)).not.toContain("Default model");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Threads");
+    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
   });
 
-  test("switches the default model from Providers & Models", () => {
+  test("switches the default model from Providers", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
@@ -161,17 +170,16 @@ describe("settings and connection dialog parity", () => {
 
     expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
     expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
-    expect(screenText(app)).toMatch(/Default model\s+claude-sonnet-4\.5/);
     expect(screenText(app)).toContain("[Default]");
   });
 
-  test("toggles diff layout unified to split from the Diffs category", () => {
+  test("toggles diff layout unified to split from the Diffs & pull requests category", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     navigateSettingsCategories(app, "diffs");
     app.press("tab");
-    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    expect(app.focused()).toBe("t3-settings-diffs-rows/content");
     app.press("enter");
 
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
@@ -186,7 +194,7 @@ describe("settings and connection dialog parity", () => {
     expect(screenText(app)).toContain("Status");
     expect(screenText(app)).toContain("http://127.0.0.1:3773");
     app.press("tab");
-    expect(app.focused()).toBe("t3-settings-connection-actions/content");
+    expect(app.focused()).toBe("t3-settings-environments-rows/content");
     app.press("enter");
     expect(harness.calls).toContainEqual(["reconnect"]);
     expect(harness.state.connection.phase).toBe("connecting");

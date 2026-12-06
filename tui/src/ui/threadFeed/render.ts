@@ -7,14 +7,26 @@ import {
   type ThreadFeedProjection,
 } from "../../state/feedProjection.ts";
 import { collectProviderSkillsAndCommands } from "../../state/providerSkills.ts";
-import { T3Shared, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
+import {
+  buildNewThreadLink,
+  PROMPT_LINK_MAX_PROMPT_LENGTH,
+  sanitizeLinkedPrompt,
+} from "@t3tools/shared/promptLinks";
+
+import { T3Shared, T3State, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
 import { resolveLocalImage, subagentAvatarStatus } from "../graphics/fileIcons.ts";
 import { uiIcons } from "../icons.ts";
 import type { T3Styles } from "../theme.ts";
 import { statusGlyph } from "../theme.ts";
-import type { RenderMarkdownLineOptions, T3AppRenderOptions, TuiAppState } from "../types.ts";
+import type {
+  RenderMarkdownLineOptions,
+  ResolvedThreadLinkMetadata,
+  T3AppRenderOptions,
+  TuiAppActions,
+  TuiAppState,
+} from "../types.ts";
 import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
-import { markdownDetailsStateRecord } from "./types.ts";
+import { isMessageCopied, markdownDetailsStateRecord } from "./types.ts";
 
 type FeedEntry = ThreadFeedProjection["entries"][number];
 type FeedActivity = Extract<FeedEntry, { readonly type: "activity-group" }>["activities"][number];
@@ -36,6 +48,8 @@ export interface BuildThreadFeedLinesInput {
   readonly styles: T3Styles;
   readonly options: T3AppRenderOptions;
   readonly renderMarkdown: RenderMarkdown;
+  /** Wired app actions; decides which message actions (`[Fork]`, `[Reply]`) are offered. */
+  readonly actions?: Pick<TuiAppActions, "forkFromRun" | "replyToResponse" | "insertComposerText"> | undefined;
 }
 
 function line(value: string, style: number): Line {
@@ -132,10 +146,165 @@ function workspaceCwdForState(state: TuiAppState): string | undefined {
   return thread?.worktreePath ?? project?.workspaceRoot ?? undefined;
 }
 
+interface RevertTarget {
+  readonly turnCount: number;
+  readonly checkpointId?: string;
+  readonly scopeId?: string;
+}
+
+interface MessageActionContext {
+  readonly revertTargets: ReadonlyMap<string, RevertTarget>;
+  readonly canEdit: boolean;
+  readonly canFork: boolean;
+  readonly canReply: boolean;
+}
+
 interface AssistantMarkdownContext {
   readonly cwd: string | undefined;
   readonly detailsOpenState: Record<string, boolean>;
   readonly skills: readonly { readonly name: string; readonly displayName?: string }[];
+  readonly resolveThreadLink: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
+  readonly threadLinkVersion: string;
+  readonly messageActions: MessageActionContext;
+}
+
+function hashString(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function subagentsOf(state: TuiAppState): readonly Record<string, unknown>[] {
+  const subagents = state.activeTurnSubagents?.subagents ?? state.activeThreadProjection?.subagents ?? [];
+  return subagents as unknown as readonly Record<string, unknown>[];
+}
+
+function findSubagent(
+  subagents: readonly Record<string, unknown>[],
+  ids: { readonly childThreadId?: string | undefined; readonly subagentId?: string | undefined },
+): Record<string, unknown> | undefined {
+  return subagents.find(
+    (subagent) =>
+      (ids.childThreadId !== undefined && subagent.childThreadId === ids.childThreadId) ||
+      (ids.subagentId !== undefined && subagent.id === ids.subagentId),
+  );
+}
+
+/** Resolves a thread id seen in markdown to its title and provider, from the thread list, shells, and subagents. */
+function createThreadLinkResolver(state: TuiAppState): AssistantMarkdownContext["resolveThreadLink"] {
+  const subagents = subagentsOf(state);
+  return (threadId, environmentId) => {
+    const thread = state.threads.find(
+      (candidate) => candidate.id === threadId && (environmentId === undefined || candidate.environmentId === environmentId),
+    );
+    const shell = state.rawThreadShells?.find(
+      (candidate) => String(candidate.id) === threadId && (environmentId === undefined || String(candidate.environmentId) === environmentId),
+    );
+    const subagent = findSubagent(subagents, { childThreadId: threadId });
+    if (thread === undefined && shell === undefined && subagent === undefined) return undefined;
+    const title = thread?.title ?? shell?.title ?? stringField(subagent, "title");
+    const driver = stringField(subagent, "driver") ?? thread?.provider;
+    const providerInstanceId = stringField(subagent, "providerInstanceId") ?? (shell === undefined ? undefined : String(shell.providerInstanceId));
+    const status = stringField(subagent, "status") ?? thread?.status;
+    const projectId = thread?.projectId ?? (shell === undefined ? undefined : String(shell.projectId));
+    return {
+      ...(title === undefined ? {} : { title }),
+      ...(driver === undefined ? {} : { driver }),
+      ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+      isSubagent: subagent !== undefined || (thread?.parentThreadId ?? null) !== null,
+      ...(status === undefined ? {} : { status }),
+      ...(projectId === undefined ? {} : { projectId }),
+    };
+  };
+}
+
+function threadLinkVersionOf(state: TuiAppState): string {
+  const parts = [
+    ...state.threads.map((thread) => `${thread.id}:${thread.title}:${thread.status}:${thread.provider ?? ""}`),
+    ...(state.rawThreadShells ?? []).map((shell) => `${String(shell.id)}:${shell.title}:${String(shell.providerInstanceId)}`),
+    ...subagentsOf(state).map((subagent) => `${String(subagent.childThreadId)}:${String(subagent.title)}:${String(subagent.status)}`),
+  ];
+  return hashString(parts.join("|"));
+}
+
+interface RevertProjection {
+  readonly checkpoints: readonly {
+    readonly id: string;
+    readonly scopeId: string;
+    readonly status: string;
+    readonly ordinalWithinScope: number;
+    readonly appRunOrdinal: number | null;
+  }[];
+  readonly checkpointScopes: readonly { readonly id: string; readonly repositoryPath?: unknown }[];
+}
+
+/** The thread's own rewind checkpoint for `turnCount`; a tracked repository's baseline is never a target. */
+function findRevertCheckpoint(projection: RevertProjection | null | undefined, turnCount: number) {
+  if (projection == null) return undefined;
+  const repositoryScopeIds = new Set(
+    projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string").map((scope) => scope.id),
+  );
+  return projection.checkpoints.findLast(
+    (checkpoint) =>
+      !repositoryScopeIds.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (turnCount === 0
+        ? checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null
+        : checkpoint.appRunOrdinal === turnCount),
+  );
+}
+
+/**
+ * Each user message's rewind target: the turn count of the run before it, so `[Edit]` rewinds to just before the prompt.
+ * Mirrors upstream `deriveRevertTurnCountByUserMessageId`.
+ */
+function deriveRevertTargets(input: BuildThreadFeedLinesInput): ReadonlyMap<string, RevertTarget> {
+  const { state, projection } = input;
+  const summaries = state.checkpoints ?? [];
+  const revertProjection = (state.activeThreadProjection ?? null) as unknown as RevertProjection | null;
+  const turnCountByRunId = new Map<string, number>();
+  for (const checkpoint of summaries) {
+    if (checkpoint.status !== "stale") turnCountByRunId.set(String(checkpoint.runId), checkpoint.checkpointTurnCount);
+  }
+  const threadStartAvailable =
+    state.hasEarlierHistory !== true && (revertProjection === null ? false : findRevertCheckpoint(revertProjection, 0) !== undefined);
+  const unsettledRunId =
+    projection.activeWorkStartedAt !== null && projection.latestRun !== null ? String(projection.latestRun.runId) : null;
+  const targetByRunId = new Map<string, number | undefined>();
+  const targets = new Map<string, RevertTarget>();
+  let previousRunId: string | null = null;
+  for (const entry of projection.feed) {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if ((message as { visibility?: string }).visibility === "inherited") continue;
+    if (message.runId === null || message.runId === undefined) continue;
+    const runId = String(message.runId);
+    if (!targetByRunId.has(runId)) {
+      targetByRunId.set(
+        runId,
+        previousRunId === null ? (threadStartAvailable ? 0 : undefined) : turnCountByRunId.get(previousRunId),
+      );
+      previousRunId = runId;
+    }
+    if (message.role !== "user" || runId === unsettledRunId) continue;
+    const intent = (message as { inputIntent?: string }).inputIntent;
+    if (intent !== "turn_start" && intent !== "queued_turn") continue;
+    const turnCount = targetByRunId.get(runId);
+    if (turnCount === undefined) continue;
+    const projected = findRevertCheckpoint(revertProjection, turnCount);
+    if (revertProjection !== null && projected === undefined) continue;
+    const summary = summaries.find((candidate) => candidate.checkpointTurnCount === turnCount);
+    const checkpointId = projected?.id ?? (summary?.checkpointId === undefined ? undefined : String(summary.checkpointId));
+    const scopeId = projected?.scopeId ?? (summary?.scopeId === undefined ? undefined : String(summary.scopeId));
+    targets.set(String(message.id), {
+      turnCount,
+      ...(checkpointId === undefined ? {} : { checkpointId }),
+      ...(scopeId === undefined ? {} : { scopeId }),
+    });
+  }
+  return targets;
 }
 
 function assistantMarkdownContext(input: BuildThreadFeedLinesInput): AssistantMarkdownContext {
@@ -152,11 +321,66 @@ function assistantMarkdownContext(input: BuildThreadFeedLinesInput): AssistantMa
         ...(skill.displayName === undefined ? {} : { displayName: skill.displayName }),
       }))
     : [];
-  return { cwd, skills, detailsOpenState: markdownDetailsStateRecord() };
+  const { actions } = input;
+  return {
+    cwd,
+    skills,
+    detailsOpenState: markdownDetailsStateRecord(),
+    resolveThreadLink: createThreadLinkResolver(input.state),
+    threadLinkVersion: threadLinkVersionOf(input.state),
+    messageActions: {
+      revertTargets: deriveRevertTargets(input),
+      canEdit: input.state.activeThreadId !== null && input.state.activeRunActive !== true,
+      canFork: actions?.forkFromRun !== undefined,
+      canReply: actions?.replyToResponse !== undefined || actions?.insertComposerText !== undefined,
+    },
+  };
+}
+
+/** A shareable `/new?prompt=` link for a prompt, or null when it is empty or too long for a link. */
+function promptLinkFor(prompt: string): string | null {
+  const trimmed = prompt.trim();
+  if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
+  return buildNewThreadLink({ prompt: trimmed });
+}
+
+interface InlineAction {
+  readonly label: string;
+  readonly action: ThreadFeedAction;
+}
+
+/** One muted row of clickable `[Label]` targets under a message; each records its own column range. */
+function appendInlineActions(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  styles: T3Styles,
+  inline: readonly InlineAction[],
+): void {
+  if (inline.length === 0) return;
+  const row = out.length;
+  const parts: Line = [{ text: "  ", style: 0 }];
+  let column = 2;
+  for (const [index, item] of inline.entries()) {
+    if (index > 0) {
+      parts.push({ text: "  ", style: 0 });
+      column += 2;
+    }
+    const width = widthOf(item.label);
+    parts.push({ text: item.label, style: styles.muted });
+    actions.push({ action: item.action, start: row, rows: 1, column, columns: width });
+    column += width;
+  }
+  out.push(parts);
+}
+
+function copyLabel(frame: Frame, key: string): string {
+  return isMessageCopied(frame, key) ? "[Copied]" : "[Copy]";
 }
 
 function appendMessage(
   out: Line[],
+  actions: ThreadFeedActionRow[],
   input: BuildThreadFeedLinesInput,
   markdownContext: AssistantMarkdownContext,
   entry: Extract<FeedEntry, { readonly type: "message" }>,
@@ -168,7 +392,7 @@ function appendMessage(
   // Assistant prose is the default voice of the thread: it carries no role header, only user and system rows do.
   if (message.role !== "assistant") out.push(spans([message.role === "user" ? "❯ " : "◆ ", roleStyle], [message.role, roleStyle]));
   if (message.role === "assistant") {
-    const { cwd, skills, detailsOpenState } = markdownContext;
+    const { cwd, skills, detailsOpenState, resolveThreadLink, threadLinkVersion } = markdownContext;
     const rows = indented(
       renderMarkdown(message.text, width, frame, options.highlighter, options.renderMarkdownLines, {
         streaming: message.streaming,
@@ -176,6 +400,8 @@ function appendMessage(
         messageId: String(message.id),
         copyScope: String(message.id),
         detailsOpenState,
+        resolveThreadLink,
+        threadLinkVersion,
         ...(cwd === undefined ? {} : { workspaceCwd: cwd }),
         ...(skills.length === 0 ? {} : { skills }),
       }),
@@ -195,7 +421,58 @@ function appendMessage(
   if (attachments) {
     out.push(line(`  [${attachments} attachment${attachments === 1 ? "" : "s"}]`, styles.muted));
   }
+  appendInlineActions(out, actions, styles, messageInlineActions(frame, message, markdownContext.messageActions));
   out.push([]);
+}
+
+function messageInlineActions(
+  frame: Frame,
+  message: Extract<FeedEntry, { readonly type: "message" }>["message"],
+  context: MessageActionContext,
+): InlineAction[] {
+  const messageId = String(message.id);
+  if (!message.text.trim()) return [];
+  if (message.role === "user") {
+    const revert = context.revertTargets.get(messageId);
+    const link = promptLinkFor(message.text);
+    return [
+      { label: copyLabel(frame, `copy:${messageId}`), action: { kind: "copy-message", text: message.text, messageId } },
+      ...(revert !== undefined && context.canEdit
+        ? [
+            {
+              label: "[Edit]",
+              action: {
+                kind: "edit-from-here",
+                messageId,
+                turnCount: revert.turnCount,
+                promptText: message.text,
+                ...(revert.checkpointId === undefined ? {} : { checkpointId: revert.checkpointId }),
+                ...(revert.scopeId === undefined ? {} : { scopeId: revert.scopeId }),
+              },
+            } satisfies InlineAction,
+          ]
+        : []),
+      ...(link === null
+        ? []
+        : [
+            {
+              label: isMessageCopied(frame, `link:${messageId}`) ? "[Copied link]" : "[Link]",
+              action: { kind: "copy-prompt-link", text: link, messageId },
+            } satisfies InlineAction,
+          ]),
+    ];
+  }
+  if (message.role !== "assistant" || message.streaming) return [];
+  const runId = message.runId === null || message.runId === undefined ? undefined : String(message.runId);
+  return [
+    { label: copyLabel(frame, `copy:${messageId}`), action: { kind: "copy-message", text: message.text, messageId } },
+    ...(runId !== undefined && context.canFork
+      ? [{ label: "[Fork]", action: { kind: "fork-from-response", runId, messageId } } satisfies InlineAction]
+      : []),
+    ...(context.canReply
+      ? [{ label: "[Reply]", action: { kind: "reply-to-response", messageId, text: message.text } } satisfies InlineAction]
+      : []),
+  ];
 }
 
 function appendSentMessage(out: Line[], input: BuildThreadFeedLinesInput, entry: Extract<FeedEntry, { type: "sent-message" }>): void {
@@ -391,13 +668,31 @@ function appendSubagentCard(
   const idle = !notification && rawStatus === "idle";
   const updated = notification && (outcome === "updated" || outcome === "unknown");
   const active = !notification && (activity.live === true || rawStatus === "running" || rawStatus === "waiting" || rawStatus === "pending");
-  const title = cleanSubagentTitle(
-    activity.summary || stringField(item, "title") || stringField(item, "prompt")?.split("\n", 1)[0] || stringField(item, "summary") || "Subagent",
+  const sourceChildThreadId = stringField(item, "childThreadId") ?? stringField(item.source, "childThreadId");
+  const knownSubagents = [
+    ...((input.projection.turnSubagents?.subagents ?? []) as unknown as readonly Record<string, unknown>[]),
+    ...((input.state.activeThreadProjection?.subagents ?? []) as unknown as readonly Record<string, unknown>[]),
+  ];
+  const taskIds = objectField(item.source, "taskIds");
+  const matched =
+    findSubagent(knownSubagents, {
+      childThreadId: sourceChildThreadId,
+      subagentId: stringField(item, "subagentId") ?? (notification ? undefined : stringField(item, "id")),
+    }) ??
+    (Array.isArray(taskIds)
+      ? knownSubagents.find((subagent) => typeof subagent.id === "string" && taskIds.includes(subagent.id))
+      : undefined);
+  const matchedTitle = stringField(matched, "title");
+  const title = T3State.SubagentDisplayState.formatSubagentDisplayTitle(
+    cleanSubagentTitle(
+      matchedTitle ??
+        (activity.summary || stringField(item, "title") || stringField(item, "prompt")?.split("\n", 1)[0] || stringField(item, "summary") || "Subagent"),
+    ),
   );
   const result = singleLinePreview(stringField(item, "result") ?? (notification ? stringField(item, "detail") : undefined));
   const progress = singleLinePreview(stringField(item, "progress"));
   const preview = active ? progress || result : result || progress;
-  const childThreadId = stringField(item, "childThreadId") ?? stringField(item.source, "childThreadId");
+  const childThreadId = sourceChildThreadId ?? stringField(matched, "childThreadId");
 
   const statusText = active
     ? "Working"
@@ -432,7 +727,12 @@ function appendSubagentCard(
         : active
           ? "running"
           : subagentAvatarStatus(rawStatus === "" ? "completed" : rawStatus);
-  const provider = stringField(item, "driver") ?? stringField(item, "providerInstanceId") ?? title;
+  const provider =
+    stringField(matched, "driver") ??
+    stringField(matched, "providerInstanceId") ??
+    stringField(item, "driver") ??
+    stringField(item, "providerInstanceId") ??
+    title;
   const row = out.length;
   const lead: Line = frame.graphics === true
     ? [{ text: "     ", style: 0 }]
@@ -604,6 +904,17 @@ function appendViewedImages(
   out.push([]);
 }
 
+/** What an empty thread says; it never claims a connection the app does not have. */
+export function emptyThreadNoticeLines(state: TuiAppState, styles: T3Styles): Line[] {
+  const { phase, errorMessage } = state.connection;
+  if (phase === "connected") return [line("◆ Ask anything in the composer below.", styles.muted)];
+  const status = phase === "error" || phase === "disconnected" ? "Not connected to T3 Code" : `${phase[0]?.toUpperCase()}${phase.slice(1)} to T3 Code…`;
+  return [
+    line(`◇ ${status}`, phase === "error" ? styles.status.error : styles.muted),
+    ...(errorMessage ? [line(`  ${errorMessage}`, styles.muted)] : []),
+  ];
+}
+
 export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFeedLines {
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
@@ -612,7 +923,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
   for (const entry of input.projection.entries) {
     switch (entry.type) {
       case "message":
-        appendMessage(out, input, markdownContext, entry);
+        appendMessage(out, actions, input, markdownContext, entry);
         break;
       case "sent-message":
         appendSentMessage(out, input, entry);
@@ -646,7 +957,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
   }
   while (out.length && (out[out.length - 1]?.length ?? 0) === 0) out.pop();
   return {
-    lines: out.length ? out : [line("◆ Connected to T3 Code. Ask anything in the composer below.", input.styles.muted)],
+    lines: out.length ? out : emptyThreadNoticeLines(input.state, input.styles),
     actionRows: actions,
     imageOverlays: overlays,
   };

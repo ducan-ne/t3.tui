@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { AtomRegistry } from "effect/reactivity";
+import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "./rightPanelStore.ts";
 import { DEFAULT_RUNTIME_MODE } from "../t3-bridge/index.ts";
 import { resolveNewDraftDefaults } from "./draftThreads.ts";
 import type {
@@ -170,10 +171,46 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
         modelLabel: null,
       });
     },
-    openNewThreadDialog() {
+    openNewThreadDialog(openOptions) {
+      if (openOptions?.retargetDraftId) {
+        setState((prev) => ({
+          ...prev,
+          modal: {
+            kind: "new-thread",
+            retargetDraftId: openOptions.retargetDraftId,
+            ...(openOptions.initialProjectId === undefined ? {} : { initialProjectId: openOptions.initialProjectId }),
+          },
+        }));
+        return;
+      }
+      if (openOptions?.forcePicker === true) {
+        setState((prev) => ({
+          ...prev,
+          modal: {
+            kind: "new-thread",
+            ...(openOptions.initialProjectId === undefined
+              ? prev.activeProjectId
+                ? { initialProjectId: prev.activeProjectId }
+                : {}
+              : { initialProjectId: openOptions.initialProjectId }),
+          },
+        }));
+        return;
+      }
       const current = state;
-      const contextual = current.activeThreadId !== null || current.activeDraft != null || current.projects.length === 1;
-      actions.openDraftThread?.(undefined, { openPicker: !contextual });
+      const live = current.projects.filter((project) => project.archived !== true);
+      const goDirect = live.length === 1 || (openOptions?.shiftKey === true && live.length > 0);
+      if (goDirect) {
+        actions.openDraftThread?.(undefined, { openPicker: false });
+      } else {
+        setState((prev) => ({
+          ...prev,
+          modal: {
+            kind: "new-thread",
+            ...(prev.activeProjectId ? { initialProjectId: prev.activeProjectId } : {}),
+          },
+        }));
+      }
     },
     openAddProjectModal(modalOptions) {
       setState((prev) => ({
@@ -372,6 +409,63 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
     insertComposerText(text: string) {
       setState((prev) => ({ ...prev, composerDraft: `${prev.composerDraft}${text}` }));
     },
+    retargetDraftProject(draftId: string, projectId: string) {
+      setState((prev) => {
+        const target = prev.projects.find((project) => project.id === projectId);
+        if (!target) return { ...prev, modal: { kind: "none" } };
+        const existing = prev.activeDraft;
+        return {
+          ...prev,
+          activeProjectId: target.id,
+          activeDraft:
+            existing && existing.draftId === draftId
+              ? {
+                  ...existing,
+                  projectId: target.id,
+                  environmentId: target.environmentId,
+                  projectTitle: target.title,
+                  workspaceRoot: target.workspaceRoot ?? null,
+                  branch: null,
+                  worktreePath: null,
+                }
+              : existing ?? null,
+          modal: { kind: "none" },
+        };
+      });
+    },
+    reopenRightPanelTab() {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      store.reopenLastClosedTab(rightPanelThreadKeyFor(state));
+      setState((prev) => ({ ...prev, diffDrawerVisible: true }));
+    },
+    toggleRightPanelDockMode() {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      store.cycleMode(rightPanelThreadKeyFor(state));
+      setState((prev) => ({ ...prev, diffDrawerVisible: true }));
+    },
+    revertCheckpoint(input) {
+      setState((prev) => ({
+        ...prev,
+        modal: { kind: "none" },
+        ...(typeof input.restorePromptText === "string" && input.restorePromptText.length > 0
+          ? { composerDraft: input.restorePromptText }
+          : {}),
+      }));
+    },
+    replyToResponse(input) {
+      const firstLine = input.text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (!firstLine) return;
+      const snippet = firstLine.length > 140 ? `${firstLine.slice(0, 139)}…` : firstLine;
+      const quote = `> ${snippet}\n\n`;
+      setState((prev) => ({
+        ...prev,
+        composerDraft: prev.composerDraft.length > 0 ? `${quote}${prev.composerDraft}` : quote,
+      }));
+    },
+    refreshProviderCatalogForTyping() {},
     setTuiThemePolarity() {},
     searchWorkspaceFiles() {},
     reconnect() {

@@ -338,9 +338,17 @@ describe("command palette, settings, connect, and diff overlays", () => {
     const harness = createHarness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    for (let index = 0; index < 2; index += 1) app.press("down");
-    expect(screenText(app)).toContain("Settings / Providers & Models");
-    expect(screenText(app)).toContain("Default model");
+    // Wave 9 parity: 15 categories in 5 groups; Providers is the 6th category (after General, Appearance, Chat, Diffs, Keybindings).
+    const initial = screenText(app);
+    for (const group of ["Agents", "Code", "Connections"]) expect(initial).toContain(group);
+    for (const label of ["General", "Appearance", "Chat", "Diffs & pull requests", "Keybindings", "Providers", "Threads", "Projects", "Source control & issues", "Worktrees", "Environments", "Maintenance", "Labs", "About"]) {
+      expect(initial).toContain(label);
+    }
+    expect(initial).toContain("/ Search");
+    expect(initial).not.toContain("Scope: device + env");
+    for (let index = 0; index < 5; index += 1) app.press("down");
+    expect(screenText(app)).toContain("Settings / Providers");
+    expect(screenText(app)).toContain("Models (3)");
     app.press("right");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("down");
@@ -352,8 +360,8 @@ describe("command palette, settings, connect, and diff overlays", () => {
   test("toggles diff layout from the Diffs settings category", () => {
     const harness = createHarness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
-    for (let index = 0; index < 4; index += 1) app.press("down");
-    expect(screenText(app)).toContain("Settings / Diffs");
+    for (let index = 0; index < 3; index += 1) app.press("down");
+    expect(screenText(app)).toContain("Settings / Diffs & pull requests");
     expect(screenText(app)).toContain("Diff Layout");
     const layout = app.find("‹ Stacked ›");
     expect(layout).not.toBeNull();

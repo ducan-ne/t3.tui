@@ -72,7 +72,10 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 export function resolveAppLayout(rect: Rect, state: TuiAppState): T3AppLayout {
-  const [header, body, footer] = split3(rect, "rows", [1, -1, 1]);
+  const hasStatusMessage = Boolean(state.statusMessage && state.statusMessage.trim().length > 0);
+  const [header, body, footer] = hasStatusMessage
+    ? split3(rect, "rows", [1, -1, 1])
+    : [...split2(rect, "rows", [1, -1]), EMPTY_RECT] as [Rect, Rect, Rect];
   const narrow = rect.columns < SIDEBAR_NARROW_BREAKPOINT;
   const wide = rect.columns >= THREE_PANE_BREAKPOINT;
   const sidebarMode: PaneMode = !state.sidebarVisible ? "hidden" : narrow ? "overlay" : "pane";

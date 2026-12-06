@@ -11,6 +11,7 @@ import {
   type RootProps,
   type StyleInput,
 } from "tui";
+import { createT3Styles } from "../ui/theme.ts";
 import { encodeKeyToVt } from "./keyEncoder.ts";
 import type { TerminalDrawerActions, TerminalDrawerState, TerminalSpanStyle } from "./types.ts";
 
@@ -224,7 +225,8 @@ export const TerminalDrawer = definePrimitive({
         // The rightmost columns belong to [×]; tabs and buttons never paint into them.
         const contentRight = drawerRect.x + Math.max(0, drawerRect.columns - closeWidth);
         let x = drawerRect.x;
-        const put = (value: string, style: StyleInput, hit?: Omit<Hit, "x0" | "x1">) => {
+        const t3Styles = createT3Styles(frame);
+        const put = (value: string, style: StyleInput | number, hit?: Omit<Hit, "x0" | "x1">) => {
           if (x >= contentRight) return;
           const clipped = truncate(value, contentRight - x);
           text(frame, x, drawerRect.y, clipped, style, drawerRect);
@@ -236,11 +238,12 @@ export const TerminalDrawer = definePrimitive({
         put(" ", {});
         for (const tab of props.state.tabs) {
           const active = tab.id === current?.id;
-          const style: StyleInput = active ? { inverse: true, bold: true } : { dim: true };
+          const style: StyleInput | number = active ? t3Styles.surfaces.popoverSelected.bold : { dim: true };
+          const closeStyle: StyleInput | number = active ? t3Styles.surfaces.popoverSelected.muted : { dim: true };
           const marker = tabMarker(tab);
           const label = `${marker === "" ? "" : `${marker} `}${truncate(tab.title, 18)}`;
           put(` ${label} `, style, { action: "select", tabId: tab.id });
-          put("x", { ...style, dim: !active }, { action: "close", tabId: tab.id });
+          put("x", closeStyle, { action: "close", tabId: tab.id });
           put(" ", {});
         }
         put("[clear]", { dim: true }, { action: "clear" });

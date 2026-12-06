@@ -1,4 +1,5 @@
 import { createImage, drawImage, text, type Color, type Frame, type Image, type Rect } from "tui";
+import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
 import {
   BRAND_ICON_SIZE,
   compositeOntoSurface,
@@ -6,7 +7,7 @@ import {
   type BrandIconKind,
   type IconPalette,
 } from "./brandAssets.ts";
-import { applyImageSurfaceBg, ICON_COLUMNS, LruCache } from "./iconSlot.ts";
+import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 
 export type ProviderIconKind = BrandIconKind;
 export type ProviderIconPolarity = "light" | "dark";
@@ -176,8 +177,25 @@ export function resolveProviderIconKind(input: ProviderIconInput): ProviderIconK
   return "generic";
 }
 
-function renderedProviderPixels(kind: ProviderIconKind, polarity: ProviderIconPolarity, accentColor?: string, surfaceBg?: string | number): Uint8Array {
-  return compositeOntoSurface(renderBrandIcon(kind, paletteFor(kind, polarity, accentColor), BRAND_ICON_SIZE), surfaceBg);
+function renderedProviderPixels(
+  kind: ProviderIconKind,
+  polarity: ProviderIconPolarity,
+  accentColor?: string,
+  surfaceBg?: string | number,
+  cellAspectRatio = resolveTerminalCellAspectRatio(),
+): { readonly width: number; readonly height: number; readonly pixels: Uint8Array } {
+  const padded = padSquareRgbaForSlot(
+    renderBrandIcon(kind, paletteFor(kind, polarity, accentColor), BRAND_ICON_SIZE),
+    BRAND_ICON_SIZE,
+    cellAspectRatio,
+    ICON_COLUMNS,
+    1,
+  );
+  return {
+    width: padded.width,
+    height: padded.height,
+    pixels: compositeOntoSurface(padded.rgba, surfaceBg),
+  };
 }
 
 /** Strict `#rgb` / `#rrggbb` accent, normalized to lowercase `#rrggbb`; anything else is rejected. */
@@ -251,11 +269,12 @@ function getProviderIconImageForFrame(
     cache = new LruCache<Image>();
     providerFrameImageCache.set(frame, cache);
   }
-  const key = `${kind}:${polarity}:${accentColor ?? ""}:${typeof surfaceBg === "string" ? surfaceBg : ""}`;
-  return (
-    cache.get(key) ??
-    cache.set(key, createImage(renderedProviderPixels(kind, polarity, accentColor, surfaceBg), BRAND_ICON_SIZE, BRAND_ICON_SIZE))
-  );
+  const cellAspectRatio = resolveTerminalCellAspectRatio();
+  const key = `${kind}:${polarity}:${accentColor ?? ""}:${typeof surfaceBg === "string" ? surfaceBg : ""}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const rendered = renderedProviderPixels(kind, polarity, accentColor, surfaceBg, cellAspectRatio);
+  return cache.set(key, createImage(rendered.pixels, rendered.width, rendered.height));
 }
 
 /**

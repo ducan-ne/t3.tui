@@ -92,7 +92,6 @@ interface RowsMemo {
   readonly allRows: readonly SettingRow[];
   /** Displayed rows only: model rows of collapsed providers are left out. */
   readonly rowsByCategory: ReadonlyMap<SettingsCategoryValue, readonly SettingRow[]>;
-  readonly counts: ReadonlyMap<SettingsCategoryValue, number>;
 }
 
 interface SettingsUiState {
@@ -131,7 +130,7 @@ function freshSettingsUiState(): SettingsUiState {
   return {
     lastGeneration: -1,
     category: "general",
-    rowsFocusId: "t3-settings-connection-actions/content",
+    rowsFocusId: `${rootIdForCategory("general")}/content`,
     allRows: [],
     categoryRows: [],
     providerExpansion: new Map(),
@@ -282,7 +281,7 @@ function highlightedRowIndex(ui: SettingsUiState, category: SettingsCategoryValu
   if (rows.length === 0) return -1;
   const stored = ui.rowHighlights[category];
   if (stored !== undefined && stored >= 0 && stored < rows.length && isActionable(rows[stored])) return stored;
-  // Opening a pane lands on its first setting (the first provider in Providers & Models, so Enter folds it
+  // Opening a pane lands on its first setting (the first provider in Providers, so Enter folds it
   // instead of changing the default model); the providers filter stays one Up (or click, or `/`) away.
   const provider = rows.findIndex((row) => row.kind === "provider");
   const preferred = provider >= 0 ? provider : rows.findIndex((row) => isActionable(row) && row.id !== PROVIDERS_FILTER_ROW_ID);
@@ -294,8 +293,6 @@ function highlightedRowIndex(ui: SettingsUiState, category: SettingsCategoryValu
 function rootIdForCategory(category: SettingsCategoryValue): string {
   if (category === "providers") return "t3-settings-model-list";
   if (category === "keybindings") return "t3-settings-keybindings-list";
-  if (category === "appearance" || category === "diffs") return "t3-settings-diff-layout";
-  if (category === "general" || category === "environments") return "t3-settings-connection-actions";
   return `t3-settings-${category}-rows`;
 }
 
@@ -320,7 +317,7 @@ type NavEntry =
   | { readonly kind: "category"; readonly label: string; readonly category: SettingsCategoryValue };
 
 const NAV_ENTRIES: readonly NavEntry[] = SETTINGS_CATEGORY_GROUPS.flatMap((group) => [
-  { kind: "heading" as const, label: group.heading },
+  ...("headingHidden" in group && group.headingHidden ? [] : [{ kind: "heading" as const, label: group.heading }]),
   ...group.categories.map((category) => ({
     kind: "category" as const,
     label: category.label,
@@ -1195,10 +1192,9 @@ function expansionKey(expansion: ReadonlyMap<string, boolean>): string {
   return key;
 }
 
-/** One O(N) pass: displayed rows grouped by category plus the nav counts, built once per memoized row build. */
-function partitionRows(allRows: readonly SettingRow[]): Pick<RowsMemo, "rowsByCategory" | "counts"> {
+/** One O(N) pass: displayed rows grouped by category, built once per memoized row build. */
+function partitionRows(allRows: readonly SettingRow[]): Pick<RowsMemo, "rowsByCategory"> {
   const rowsByCategory = new Map<SettingsCategoryValue, SettingRow[]>();
-  const counts = new Map<SettingsCategoryValue, number>();
   for (const row of allRows) {
     if (row.collapsed) continue;
     let bucket = rowsByCategory.get(row.category);
@@ -1207,9 +1203,8 @@ function partitionRows(allRows: readonly SettingRow[]): Pick<RowsMemo, "rowsByCa
       rowsByCategory.set(row.category, bucket);
     }
     bucket.push(row);
-    if (row.kind !== "section") counts.set(row.category, (counts.get(row.category) ?? 0) + 1);
   }
-  return { rowsByCategory, counts };
+  return { rowsByCategory };
 }
 
 /** Rebuilds the 200+ settings rows only when state, filter, provider folds, or icon style actually change. */
@@ -1255,7 +1250,7 @@ export function renderSettingsTwoPane(
   styles: T3Styles,
 ): void {
   const ui = settingsUiState(actions, frame);
-  const { allRows, rowsByCategory, counts: rowCounts } = settingsRowsMemo(ui, state, actions);
+  const { allRows, rowsByCategory } = settingsRowsMemo(ui, state, actions);
   const searching = ui.searchQuery.length > 0;
   const searchResults = settingsSearchResults(ui, state, actions, allRows);
   ui.allRows = allRows;
@@ -1289,7 +1284,6 @@ export function renderSettingsTwoPane(
     text(frame, dividerX, content.y + line, "│", styles.surfaces.modal.border, content);
   }
   text(frame, dividerX, content.y + 1, "┼", styles.surfaces.modal.border, content);
-  text(frame, dividerX, content.y + 3, "├", styles.surfaces.modal.border, content);
   let scrollPosition = "";
 
   const highlightIndex = highlightedRowIndex(ui, ui.category, categoryRows);
@@ -1330,7 +1324,7 @@ export function renderSettingsTwoPane(
   } }, (nav) => {
     NavPrimitive.List(nav, navRect, () => {
       ui.navHits = [{ kind: "search", y: navRect.y, x0: navRect.x, x1: navRect.x + navRect.columns - 1 }];
-      const query = ui.searchQuery || "Search settings...";
+      const query = ui.searchQuery || "Search";
       const suffix = ui.searchMode ? "▏" : "";
       const clear = ui.searchQuery.length > 0 ? " [×]" : "";
       text(frame, navRect.x + 1, navRect.y, truncate(`/ ${query}${suffix}`, Math.max(1, navRect.columns - 2 - widthOf(clear))), ui.searchMode || ui.searchQuery ? styles.surfaces.modal.text : styles.surfaces.modal.muted, navRect);
@@ -1361,13 +1355,9 @@ export function renderSettingsTwoPane(
           continue;
         }
         const active = entry.category === ui.category;
-        const count = rowCounts.get(entry.category) ?? 0;
         ui.navHits.push({ kind: "category", y, x0: navRect.x, x1: navRect.x + navRect.columns - 1, category: entry.category });
         paint(frame, itemRect, active ? styles.surfaces.modal.selected : styles.surfaces.modal.base);
-        const countText = String(count);
-        const labelColumns = Math.max(4, navRect.columns - widthOf(countText) - 5);
-        text(frame, navRect.x + 1, y, truncate(`${active ? "▎" : " "}${settingsCategoryIcon(entry.category)} ${entry.label}`, labelColumns), active ? styles.surfaces.modal.selected : styles.surfaces.modal.text, itemRect);
-        text(frame, navRect.x + navRect.columns - widthOf(countText) - 1, y, countText, active ? styles.surfaces.modal.selected : styles.surfaces.modal.muted, itemRect);
+        text(frame, navRect.x + 1, y, truncate(`${active ? "▎" : " "}${settingsCategoryIcon(entry.category)} ${entry.label}`, Math.max(4, navRect.columns - 2)), active ? styles.surfaces.modal.selected : styles.surfaces.modal.text, itemRect);
       }
     });
   });
@@ -1410,15 +1400,17 @@ export function renderSettingsTwoPane(
             ? `Server settings update failed: ${failure}`
             : searching
               ? `${searchResults.length} result${searchResults.length === 1 ? "" : "s"} · Enter opens · Esc clears`
-              : `Scope: device + env (${ui.environmentId ?? "local"})`;
-  text(frame, rightRect.x + 1, rightRect.y + 2, truncate(status, Math.max(1, rightRect.columns - 2)), ui.capture || ui.editing ? styles.surfaces.modal.accent : failure ? styles.surfaces.modal.danger : styles.surfaces.modal.muted, rightRect);
-  text(frame, rightRect.x, rightRect.y + 3, "─".repeat(Math.max(0, rightRect.columns)), styles.surfaces.modal.rule, rightRect);
+              : null;
+  if (status !== null) {
+    text(frame, rightRect.x + 1, rightRect.y + 2, truncate(status, Math.max(1, rightRect.columns - 2)), ui.capture || ui.editing ? styles.surfaces.modal.accent : failure ? styles.surfaces.modal.danger : styles.surfaces.modal.muted, rightRect);
+  }
+  const rowsTop = status === null ? 2 : 3;
 
   const rowsRect: Rect = {
     x: rightRect.x + 1,
-    y: rightRect.y + 4,
+    y: rightRect.y + rowsTop,
     columns: Math.max(1, rightRect.columns - 2),
-    rows: Math.max(0, rightRect.rows - 4),
+    rows: Math.max(0, rightRect.rows - rowsTop),
   };
 
   const RowsPrimitive = ui.capture ? SettingsRowsCapture : SettingsRows;
@@ -1559,7 +1551,5 @@ export function renderSettingsTwoPane(
   const footerColumns = Math.max(1, rightRect.columns - 2 - widthOf(positionLabel));
   text(frame, rightRect.x + 1, footerY, truncate(footer, footerColumns), styles.surfaces.modal.muted, content);
   if (positionLabel) text(frame, rightRect.x + rightRect.columns - widthOf(positionLabel) - 1, footerY, positionLabel, styles.surfaces.modal.muted, content);
-  const navFooter = "↑↓ categories";
-  text(frame, navRect.x + 1, footerY, truncate(navFooter, Math.max(1, navRect.columns - 2)), styles.surfaces.modal.muted, content);
   text(frame, dividerX, footerY, "┴", styles.surfaces.modal.border, content);
 }
