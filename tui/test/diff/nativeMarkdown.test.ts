@@ -203,20 +203,21 @@ describe("native Rust Markdown backend", () => {
     expect(renderedText(ambiguous)).toBe("and");
   });
 
-  test("streaming mode holds partial tables and still highlights unclosed fenced code", () => {
+  test("streaming mode preserves partial tables and still highlights unclosed fenced code", () => {
     const styles = createStyles();
     const markdown = createNativeHighlightedMarkdown(styles, defaultTheme);
 
     const headerOnly = markdown.lines("| Name | Value\n", 60, { streaming: true });
-    expect(renderedText(headerOnly)).toBe("");
+    expect(renderedText(headerOnly)).toContain("Name");
+    expect(renderedText(headerOnly)).toContain("Value");
     const delimiterOpen = markdown.lines("| Name | Value |\n| --- | ---", 60, { streaming: true });
-    expect(renderedText(delimiterOpen)).toBe("");
+    expect(renderedText(delimiterOpen)).toContain("Name");
+    expect(renderedText(delimiterOpen)).toContain("Value");
 
     const partialRow = markdown.lines("| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 |", 30, { streaming: true });
     const partialRendered = renderedText(partialRow);
     expect(partialRendered).toContain("│ 1");
-    expect(partialRendered).not.toContain("│ 3");
-    expect(partialRendered).not.toContain("| 3 |");
+    expect(partialRendered).toContain("3");
 
     const openFence = markdown.lines("```ts\nconst x: number = 1;\n", 60, { streaming: true });
     expect(renderedText(openFence)).toContain("const x: number = 1;");
@@ -251,5 +252,66 @@ describe("native Rust Markdown backend", () => {
     const markdown = createNativeHighlightedMarkdown(styles, defaultTheme, fallback, { backend: null });
     expect(markdown.backendName).toBe("fallback");
     expect(renderedText(markdown.lines("plain", 40))).toBe("fallback:plain");
+  });
+});
+
+describe("native Rust Markdown fence and <details> robustness", () => {
+  const KEYWORD_FG = "#ff7b72";
+
+  function tsFenceHighlighted(lines: readonly RenderedTerminalLine[]): boolean {
+    return lines.flat().some((span) => span.text.startsWith("const") && span.fg === KEYWORD_FG);
+  }
+
+  test("multibyte UTF-8 after an unclosed <details> never splits a char boundary", () => {
+    const backend = requireBackend();
+    const bodies = ["こんにちは 🎉 wörld", "éééééééééé", "日本語日本語日本語", "🎉🎉🎉🎉🎉"];
+    for (const body of bodies) {
+      // every prefix length around the 9-byte `</details` probe lands inside a multibyte sequence
+      for (const source of [
+        `<details>\n<summary>S</summary>\n\n${body}\n\n\`\`\`ts\nconst é = 1;`,
+        `<details>\n\n${body}`,
+        `<details>\n\n${body}</details`,
+        `<details><summary>${body}</summary>\n\n${body}`,
+      ]) {
+        for (const streaming of [true, false]) {
+          const rendered = backend.renderToLines(source, 40, { streaming });
+          expect(rendered).not.toBeNull();
+          expect(rawText(rendered ?? [])).toContain(body.slice(0, 2));
+        }
+      }
+    }
+    const withFence = backend.renderToLines(
+      "<details>\n<summary>日本語 ✓ résumé</summary>\n\nこんにちは 🎉 wörld\n\n```ts\nconst é = 1;",
+      60,
+      { streaming: true },
+    );
+    expect(rawText(withFence ?? [])).toContain("こんにちは 🎉 wörld");
+    expect(tsFenceHighlighted(withFence ?? [])).toBe(true);
+  });
+
+  test("a stray multibyte char directly after `</` is not mistaken for a details close", () => {
+    const backend = requireBackend();
+    const rendered = backend.renderToLines("<details>\n\n</é日本語é>\n\nstill inside\n", 60, { streaming: true });
+    expect(rendered).not.toBeNull();
+    expect(rawText(rendered ?? [])).toContain("still inside");
+  });
+
+  test("backticks inside indented code or <pre> do not count as fences before an unclosed ts fence", () => {
+    const backend = requireBackend();
+    const indented = backend.renderToLines("    indented ```\n    code\n\n```ts\nconst é = 1;", 60, { streaming: true }) ?? [];
+    expect(rawText(indented)).toContain("indented ```");
+    expect(rawText(indented)).toContain("const é = 1;");
+    expect(tsFenceHighlighted(indented)).toBe(true);
+
+    const pre = backend.renderToLines("<pre>\n```\nraw\n</pre>\n\n```ts\nconst é = 1;", 60, { streaming: true }) ?? [];
+    expect(rawText(pre)).toContain("const é = 1;");
+    expect(tsFenceHighlighted(pre)).toBe(true);
+  });
+
+  test("a closed fence followed by an unclosed one keeps only the last as streaming code", () => {
+    const backend = requireBackend();
+    const rendered = backend.renderToLines("```\nplain closed\n```\n\n```ts\nconst é = 1;", 60, { streaming: true }) ?? [];
+    expect(rawText(rendered)).toContain("plain closed");
+    expect(tsFenceHighlighted(rendered)).toBe(true);
   });
 });

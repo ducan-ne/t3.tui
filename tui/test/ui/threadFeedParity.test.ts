@@ -28,7 +28,7 @@ function everyKindFixture() {
     ({ type: "activity-group", id, createdAt: at, runId, activities }) as never;
   return [
     { type: "message", id: "user-1", createdAt: at, message: { id: "user-1", role: "user", text: "build it", attachments: [], runId: "run-1", streaming: false, visibility: "visible" } },
-    { type: "sent-message", id: "sent-1", createdAt: at, runId: "run-1", text: "externally sent", citations: [{}], attachments: [{}] },
+    { type: "sent-message", id: "sent-1", createdAt: at, runId: "run-1", text: "externally sent", attachments: [{}] },
     { type: "thinking", id: "think-1", createdAt: at, runId: null, label: "Thinking" },
     group("plan-group", null, [activity("plan-item", "proposed_plan", "Plan ready", { markdown: "1. Ship it" })]),
     group("subagent-group", null, [activity("subagent-item", "subagent", "Research worker", { prompt: "Research", childThreadId: "t2", result: "done" })]),
@@ -55,7 +55,7 @@ describe("upstream thread feed parity", () => {
     for (const expected of [
       "build it",
       "externally sent",
-      "1 citation · 1 attachment",
+      "1 attachment",
       "Plan ready",
       "[Implement Plan]",
       "Research worker",
@@ -92,13 +92,34 @@ describe("upstream thread feed parity", () => {
     expect(hidden.toolCallVisibility).toBe("hideAll");
   });
 
-  test("context window gauge renders from activeContextWindow", () => {
-    const harness = createHarness({
+  test("context window usage renders in thread details when enabled without header clutter", () => {
+    const defaultHarness = createHarness({
       sidebarVisible: false,
       activeContextWindow: { usedTokens: 42_000, maxTokens: 200_000, usedPercentage: 21, updatedAt: at } as never,
     });
-    const app = createUiTestApp(harness, { columns: 150, rows: 24 });
-    expect(screenText(app)).toContain("[ctx 42k/200k 21%]");
+    const defaultApp = createUiTestApp(defaultHarness, { columns: 150, rows: 34 });
+    const defaultDetails = defaultApp.find("[Details ▾]");
+    expect(defaultDetails).not.toBeNull();
+    defaultApp.click(defaultDetails!.x, defaultDetails!.y);
+    expect(screenText(defaultApp)).not.toContain("Context & Usage");
+
+    const harness = createHarness({
+      sidebarVisible: false,
+      activeContextWindow: { usedTokens: 42_000, maxTokens: 200_000, usedPercentage: 21, updatedAt: at } as never,
+      clientSettings: { threadDetailsItems: { usage: true } } as never,
+    });
+    const app = createUiTestApp(harness, { columns: 150, rows: 34 });
+    expect(app.screen()[2] ?? "").not.toContain("42k/200k");
+
+    const details = app.find("[Details ▾]");
+    expect(details).not.toBeNull();
+    app.click(details!.x, details!.y);
+
+    const screen = screenText(app);
+    expect(screen).not.toContain("[ctx 42k/200k 21%]");
+    expect(screen).toContain("Context & Usage");
+    expect(screen).toContain("42k/200k");
+    expect(screen).toContain("21%");
   });
 
   test("queued run bar invokes promoteQueuedRun and cancelQueuedRun", () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolveTuiConfigDir } from "../../src/platform/index.ts";
 import { createT3Styles, type T3AppRenderOptions, type TuiAppState } from "../../src/ui/index.ts";
 import { renderWorkspaceView } from "../../src/ui/workspaceViews.ts";
 import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
@@ -182,20 +183,63 @@ describe("ranked command palette v2", () => {
   });
 });
 
+const SETTINGS_CATEGORY_INDEX = {
+  general: 0,
+  appearance: 1,
+  providers: 2,
+  keybindings: 3,
+  diffs: 4,
+  worktrees: 5,
+  "source-control": 6,
+  threads: 7,
+  projects: 8,
+  environments: 9,
+  labs: 10,
+  diagnostics: 11,
+  about: 12,
+} as const;
+
+function navigateSettingsCategories(
+  app: ReturnType<typeof createUiTestApp>,
+  category: keyof typeof SETTINGS_CATEGORY_INDEX,
+): void {
+  for (let count = 0; count < SETTINGS_CATEGORY_INDEX[category]; count++) app.press("down");
+}
+
 describe("expanded settings dialog v2", () => {
-  test("shows all six tabs and preserves the first four in order", () => {
+  test("shows every grouped sidebar category in desktop order and navigates keybindings vertically", () => {
     const harness = createV2Harness({ modal: { kind: "settings" } });
-    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
-    const screen = screenText(app);
-    const tabsLine = app.screen().find((line) => line.includes("Connection") && line.includes("Diagnostics")) ?? "";
-    expect(tabsLine).toContain("Connection");
-    expect(tabsLine.indexOf("Connection")).toBeLessThan(tabsLine.indexOf("Models"));
-    expect(tabsLine.indexOf("Models")).toBeLessThan(tabsLine.indexOf("Display"));
-    expect(tabsLine.indexOf("Display")).toBeLessThan(tabsLine.indexOf("Keybindings"));
-    expect(tabsLine.indexOf("Keybindings")).toBeLessThan(tabsLine.indexOf("Projects"));
-    expect(tabsLine.indexOf("Projects")).toBeLessThan(tabsLine.indexOf("Diagnostics"));
+    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
+    const lines = app.screen();
+    const headings = ["Preferences", "Workspace", "System"];
+    const labels = [
+      "General",
+      "Appearance",
+      "Providers & Models",
+      "Keybindings",
+      "Diffs",
+      "Worktrees",
+      "Source Control",
+      "Threads",
+      "Projects",
+      "Environments",
+      "Labs",
+      "Diagnostics",
+      "About",
+    ];
+    const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label}(\\s+\\d+)?\\s{2,}`).test(line.slice(0, 40) + "  "));
+    for (const heading of headings) expect(navLine(heading), `${heading} heading is visible`).toBeGreaterThanOrEqual(0);
+    const positions = labels.map(navLine);
+    for (const [index, label] of labels.entries()) {
+      expect(positions[index], `${label} is visible in the settings sidebar`).toBeGreaterThanOrEqual(0);
+    }
+    for (let index = 1; index < positions.length; index++) {
+      expect(positions[index]).toBeGreaterThan(positions[index - 1] ?? -1);
+    }
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    for (let index = 0; index < 3; index++) app.press("right");
+
+    navigateSettingsCategories(app, "keybindings");
+    expect(screenText(app)).toContain("Settings / Keybindings");
     expect(screenText(app)).toContain("Ctrl+J");
     expect(screenText(app)).toContain("Stop active run");
   });
@@ -219,9 +263,14 @@ describe("expanded settings dialog v2", () => {
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
-    app.press("right");
-    expect(screenText(app)).toContain("OpenAI · gpt-5");
-    expect(screenText(app)).toContain("Anthropic · claude-sonnet");
+    navigateSettingsCategories(app, "providers");
+    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(screenText(app)).toContain("OpenAI · GPT-5");
+    expect(screenText(app)).toContain("Anthropic · Claude Sonnet");
+    // Offline fallback rows carry the default indicator and slug metadata too.
+    expect(screenText(app)).toContain("[Default]");
+    expect(screenText(app)).toContain("gpt-5 · OpenAI · Default");
+    expect(screenText(app)).toContain("claude-sonnet · Anthropic");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("down");
@@ -230,44 +279,43 @@ describe("expanded settings dialog v2", () => {
     expect(harness.calls.some(([name]) => name === "selectModel")).toBe(false);
   });
 
-  test("exposes sidebar resize, diff layout, and terminal drawer display controls", () => {
+  test("keeps layout controls in the header and exposes appearance and diff layout in Settings", () => {
     const harness = createV2Harness({
       modal: { kind: "settings" },
       sidebarWidth: 30,
       terminalDrawerVisible: false,
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
-    app.press("right");
-    app.press("right");
-    expect(screenText(app)).toContain("Sidebar width: 30");
-    expect(screenText(app)).toContain("Unified diff");
-    expect(screenText(app)).toContain("Split diff");
+    navigateSettingsCategories(app, "appearance");
+    expect(screenText(app)).toContain("Settings / Appearance");
+    expect(screenText(app)).toContain("Theme Polarity");
+    expect(screenText(app)).toContain("Chat Width");
+    expect(screenText(app)).not.toContain("Sidebar width");
+    expect(screenText(app)).not.toContain("Show terminal drawer");
+
+    app.press("down");
+    app.press("down");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Diff Layout");
+    expect(screenText(app)).toContain("‹ Stacked ›");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-diff-layout/content");
-    app.press("down");
-    app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["resizeSidebar", 27]);
-    expect(harness.state.sidebarWidth).toBe(27);
-
-    const terminalRow = app.find("Show terminal drawer");
-    expect(terminalRow).not.toBeNull();
-    app.click(terminalRow!.x, terminalRow!.y);
-    expect(harness.calls).toContainEqual(["toggleTerminalDrawer"]);
-    expect(harness.state.terminalDrawerVisible).toBe(true);
+    expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
   });
 
   test("lists projects with roots and thread counts and quick-jumps to a project", () => {
     const harness = createV2Harness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
-    for (let index = 0; index < 4; index++) app.press("right");
+    navigateSettingsCategories(app, "projects");
     const screen = screenText(app);
-    expect(screen).toContain("Loaded projects: 2");
+    expect(screen).toContain("Settings / Projects");
     expect(screen).toContain("t3code");
     expect(screen).toContain("/work/t3code");
     expect(screen).toContain("2 threads");
     app.press("tab");
-    expect(app.focused()).toBe("t3-settings-project-list/content");
+    expect(app.focused()).toBe("t3-settings-projects-rows/content");
     app.press("down");
     app.press("enter");
     expect(harness.calls).toContainEqual(["selectProject", "p2"]);
@@ -275,7 +323,7 @@ describe("expanded settings dialog v2", () => {
     expect(harness.state.modal).toEqual({ kind: "none" });
   });
 
-  test("renders diagnostics from server config, runtime state, and local config hint", () => {
+  test("renders diagnostics from server config, runtime state, and the resolved config dir", () => {
     const serverConfig = {
       environment: {
         label: "test-env",
@@ -300,19 +348,19 @@ describe("expanded settings dialog v2", () => {
         autoSyncEnabled: true,
       },
     });
-    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
-    for (let index = 0; index < 5; index++) app.press("right");
+    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
+    navigateSettingsCategories(app, "diagnostics");
     const screen = screenText(app);
-    expect(screen).toContain("Server version: 2.4.6");
-    expect(screen).toContain("Capabilities: 3");
-    expect(screen).toContain("Connection phase: connected");
-    expect(screen).toContain("Projects / threads: 2 / 3");
-    expect(screen).toContain("Providers / models: 1 / 1");
-    expect(screen).toContain("Runtime mode: sandbox");
-    expect(screen).toContain("Interaction mode: default");
-    expect(screen).toContain("Diff layout: split");
-    expect(screen).toContain("Active view: usage");
-    expect(screen).toContain("Config dir: ~/.t3/tui");
+    expect(screen).toContain("Settings / Diagnostics");
+    expect(screen).toMatch(/Server version\s+2\.4\.6/);
+    expect(screen).toMatch(/Capabilities\s+3/);
+    expect(screen).toMatch(/Connection phase\s+connected/);
+    expect(screen).toMatch(/Projects \/ threads\s+2 \/ 3 loaded/);
+    for (let count = 0; count < 12; count++) app.wheel(80, 15, "down");
+    const bottom = screenText(app);
+    expect(bottom).toContain("Config dir");
+    expect(bottom).toContain(resolveTuiConfigDir(process.env));
+    expect(bottom).toContain("local-session.json");
   });
 });
 

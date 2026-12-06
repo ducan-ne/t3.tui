@@ -16,6 +16,24 @@ export interface TuiStore<LiveServices = unknown> {
   dispose(): void;
 }
 
+export interface LocalUsageModelFilterSelection {
+  readonly filter: unknown | null;
+}
+
+const localUsageModelFilters = new WeakMap<TuiAppActions, LocalUsageModelFilterSelection>();
+
+export function localUsageModelFilterSelection(actions: TuiAppActions): LocalUsageModelFilterSelection | undefined {
+  return localUsageModelFilters.get(actions);
+}
+
+export function selectLocalUsageModelFilter(actions: TuiAppActions, filter: unknown): void {
+  localUsageModelFilters.set(actions, { filter });
+}
+
+export function clearLocalUsageModelFilter(actions: TuiAppActions): void {
+  localUsageModelFilters.set(actions, { filter: null });
+}
+
 export function createInitialAppState(): TuiAppState {
   return {
     connection: {
@@ -32,6 +50,9 @@ export function createInitialAppState(): TuiAppState {
     activeRunActive: false,
     canStopRun: false,
     hasEarlierHistory: false,
+    historyLoading: false,
+    historyError: null,
+    threadDetailsOpen: false,
     workspaceFiles: [],
     pendingApproval: null,
     pendingUserInput: null,
@@ -176,6 +197,12 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
       setState((prev) => ({ ...prev, activeRunActive: false, canStopRun: false }));
     },
     loadEarlierHistory() {},
+    toggleThreadDetails() {
+      setState((prev) => ({ ...prev, threadDetailsOpen: !(prev.threadDetailsOpen ?? false) }));
+    },
+    clearUsageModelFilter() {
+      clearLocalUsageModelFilter(actions);
+    },
     pinThread(threadId: string, pinned: boolean) {
       setState((prev) => ({
         ...prev,
@@ -242,6 +269,17 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
         },
       }));
     },
+    openThreadActions() {
+      setState((prev) => ({ ...prev, modal: { kind: "command-palette" } }));
+    },
+    stopSubagent() {},
+    openCheckpointsSurface() {
+      setState((prev) => ({ ...prev, diffDrawerVisible: true }));
+    },
+    insertComposerText(text: string) {
+      setState((prev) => ({ ...prev, composerDraft: `${prev.composerDraft}${text}` }));
+    },
+    setTuiThemePolarity() {},
     searchWorkspaceFiles() {},
     reconnect() {
       setState((prev) => ({ ...prev, connection: { ...prev.connection, phase: "connecting" } }));

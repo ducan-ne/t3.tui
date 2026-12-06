@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { drawLines, paint, scrollIntoView, text, truncate, widthOf, type Frame, type Key, type Line, type Rect } from "tui";
 import type { SyntaxHighlighter } from "../ui/types.ts";
@@ -9,6 +9,8 @@ export interface FileViewerContent {
   readonly language?: string;
   readonly truncated?: boolean;
   readonly error?: string;
+  /** Set when the file is binary; `text` is empty and callers must render a summary card instead. */
+  readonly binary?: { readonly sizeBytes: number };
 }
 
 export interface FileViewerStyles {
@@ -42,6 +44,100 @@ export interface FileViewerRenderInput {
 export type FileContentMap = Readonly<Record<string, string>> | ReadonlyMap<string, string>;
 
 const MAX_FILE_BYTES = 512 * 1024;
+const BINARY_SNIFF_BYTES = 8192;
+const BOUNDED_READ_CACHE_CAPACITY = 64;
+
+const MEDIA_FILE_KINDS: Readonly<Record<string, string>> = {
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  gif: "image",
+  webp: "image",
+  avif: "image",
+  bmp: "image",
+  ico: "image",
+  heic: "image",
+  tif: "image",
+  tiff: "image",
+  mp4: "video",
+  mov: "video",
+  webm: "video",
+  mkv: "video",
+  avi: "video",
+  mp3: "audio",
+  wav: "audio",
+  m4a: "audio",
+  ogg: "audio",
+  flac: "audio",
+  aac: "audio",
+  pdf: "document",
+};
+
+export function mediaKindForPath(path: string): string | undefined {
+  const extension = path.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  return extension === undefined ? undefined : MEDIA_FILE_KINDS[extension];
+}
+
+export type BoundedTextFile =
+  | { readonly kind: "text"; readonly text: string; readonly truncated: boolean; readonly sizeBytes: number }
+  | { readonly kind: "binary"; readonly sizeBytes: number; readonly reason: "nul" | "media" }
+  | { readonly kind: "not-file" };
+
+const boundedReadCache = new Map<string, BoundedTextFile>();
+
+function cacheBoundedRead(key: string, value: BoundedTextFile): void {
+  boundedReadCache.delete(key);
+  boundedReadCache.set(key, value);
+  if (boundedReadCache.size > BOUNDED_READ_CACHE_CAPACITY) {
+    const oldest = boundedReadCache.keys().next();
+    if (!oldest.done) boundedReadCache.delete(oldest.value);
+  }
+}
+
+/**
+ * Reads at most `maxBytes` of a file. Never loads more than the prefix, sniffs
+ * the first 8 KiB for NUL bytes (or a media extension) to classify binaries, and
+ * caches results by path + mtime + size in a bounded LRU.
+ */
+export function readBoundedTextFile(path: string, maxBytes = MAX_FILE_BYTES): BoundedTextFile {
+  const stats = statSync(path);
+  if (!stats.isFile()) return { kind: "not-file" };
+  const key = `${path}@${stats.mtimeMs}:${stats.size}:${maxBytes}`;
+  const cached = boundedReadCache.get(key);
+  if (cached !== undefined) {
+    cacheBoundedRead(key, cached);
+    return cached;
+  }
+  let result: BoundedTextFile;
+  if (mediaKindForPath(path) !== undefined) {
+    result = { kind: "binary", sizeBytes: stats.size, reason: "media" };
+  } else {
+    const length = Math.min(stats.size, maxBytes);
+    const bytes = new Uint8Array(length);
+    const fd = openSync(path, "r");
+    let read = 0;
+    try {
+      while (read < length) {
+        const count = readSync(fd, bytes, read, length - read, read);
+        if (count === 0) break;
+        read += count;
+      }
+    } finally {
+      closeSync(fd);
+    }
+    const content = bytes.subarray(0, read);
+    if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      result = { kind: "binary", sizeBytes: stats.size, reason: "nul" };
+    } else {
+      const truncated = stats.size > maxBytes;
+      // stream mode drops a multibyte sequence cut by the byte limit instead of emitting U+FFFD
+      const decoded = new TextDecoder("utf-8").decode(content, { stream: truncated });
+      result = { kind: "text", text: decoded, truncated, sizeBytes: stats.size };
+    }
+  }
+  cacheBoundedRead(key, result);
+  return result;
+}
 
 export function createFileViewerState(): FileViewerState {
   return {
@@ -118,15 +214,14 @@ export function readWorkspaceFile(workspaceRoot: string | undefined, relativePat
   const filename = safeWorkspacePath(workspaceRoot, relativePath);
   if (filename === null || !existsSync(filename)) return null;
   try {
-    const stats = statSync(filename);
-    if (!stats.isFile()) return { path: relativePath, text: "", error: "Not a regular file" };
-    const truncated = stats.size > MAX_FILE_BYTES;
-    const textValue = readFileSync(filename, "utf8").slice(0, MAX_FILE_BYTES);
+    const file = readBoundedTextFile(filename);
+    if (file.kind === "not-file") return { path: relativePath, text: "", error: "Not a regular file" };
+    if (file.kind === "binary") return { path: relativePath, text: "", binary: { sizeBytes: file.sizeBytes } };
     return {
       path: relativePath,
-      text: textValue,
+      text: file.text,
       language: languageForPath(relativePath),
-      ...(truncated ? { truncated: true } : {}),
+      ...(file.truncated ? { truncated: true } : {}),
     };
   } catch (error) {
     return {

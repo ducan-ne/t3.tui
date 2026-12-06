@@ -9,6 +9,22 @@ import { T3Shared } from "../../src/t3-bridge/index.ts";
 import type { TuiAppState } from "../../src/ui/index.ts";
 import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
 
+const CATEGORY_INDEX = {
+  general: 0,
+  appearance: 1,
+  providers: 2,
+  keybindings: 3,
+  diffs: 4,
+  worktrees: 5,
+  "source-control": 6,
+  threads: 7,
+  projects: 8,
+  environments: 9,
+  labs: 10,
+  diagnostics: 11,
+  about: 12,
+} as const;
+
 function clientSettings(patch: Partial<ClientSettings> = {}): ClientSettings {
   return { ...DEFAULT_CLIENT_SETTINGS, ...patch };
 }
@@ -53,8 +69,8 @@ function augmentHarness(harness: UiHarness): UiHarness {
   harness.actions.upsertKeybinding = (rule) => {
     harness.calls.push(["upsertKeybinding", rule]);
   };
-  harness.actions.removeKeybinding = (command) => {
-    harness.calls.push(["removeKeybinding", command]);
+  harness.actions.removeKeybinding = (target) => {
+    harness.calls.push(["removeKeybinding", target]);
   };
   return harness;
 }
@@ -71,10 +87,13 @@ function createSettingsHarness(initial: Partial<TuiAppState> = {}): UiHarness {
   );
 }
 
-function openDisplay(harness: UiHarness) {
-  const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-  app.press("right");
-  app.press("right");
+function openCategory(
+  harness: UiHarness,
+  category: keyof typeof CATEGORY_INDEX,
+  options: { columns?: number; rows?: number } = {},
+) {
+  const app = createUiTestApp(harness, { columns: options.columns ?? 110, rows: options.rows ?? 34 });
+  for (let count = 0; count < CATEGORY_INDEX[category]; count++) app.press("down");
   return app;
 }
 
@@ -84,78 +103,106 @@ function clickText(app: ReturnType<typeof createUiTestApp>, label: string): void
   app.click(position.x, position.y);
 }
 
+/** Jumps to a setting through search (independent of scroll position), then activates it from the rows pane. */
+function activateSetting(app: ReturnType<typeof createUiTestApp>, label: string): void {
+  app.press("/");
+  app.type(label);
+  app.press("enter");
+  app.press("enter");
+}
+
 function clientPatches(harness: UiHarness): Record<string, unknown>[] {
   return harness.calls.flatMap((call) =>
     call[0] === "updateClientSettings" ? [call[1] as Record<string, unknown>] : [],
   );
 }
 
+function serverPatches(harness: UiHarness): Record<string, unknown>[] {
+  return harness.calls.flatMap((call) =>
+    call[0] === "updateServerSettings" ? [call[1] as Record<string, unknown>] : [],
+  );
+}
+
 describe("editable client settings parity v3", () => {
   test("diff layout invokes both the layout action and the persisted client patch", () => {
     const harness = createSettingsHarness();
-    const app = openDisplay(harness);
-    clickText(app, "Split diff");
+    const app = openCategory(harness, "diffs");
+    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("‹ Stacked ›");
+    clickText(app, "‹ Stacked ›");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
     expect(harness.calls).toContainEqual(["updateClientSettings", { diffLayout: "split" }]);
-    clickText(app, "Unified diff");
+    clickText(app, "‹ Split ›");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "unified"]);
     expect(harness.calls).toContainEqual(["updateClientSettings", { diffLayout: "stacked" }]);
   });
 
-  test("display preference rows write exact ClientSettings patch keys", () => {
+  test("appearance preference rows write exact ClientSettings patch keys", () => {
     const harness = createSettingsHarness();
-    const app = openDisplay(harness);
-    const expectations = [
-      ["Sidebar Mode: Inbox", { boringSidebarEnabled: true }],
-      ["Working Shelf: On", { sidebarWorkingShelfEnabled: false }],
-      ["Diff Ignore Whitespace: On", { diffIgnoreWhitespace: false }],
-      ["Tool Call Visibility: showAll", { toolCallVisibility: "hideSuccessful" }],
-      ["Timestamp Format: locale", { timestampFormat: "12-hour" }],
-      ["Word Wrap: On", { wordWrap: false }],
-    ] as const;
-    for (const [label, patch] of expectations) clickText(app, label);
+    const app = openCategory(harness, "appearance");
+    expect(screenText(app)).toContain("Settings / Appearance");
+    const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
+    const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["Chat Width", { chatWidth: "wide" }],
+      ["Word Wrap", { wordWrap: defaults.wordWrap !== true }],
+      ["Math Rendering", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
+      ["Tool Call Visibility", { toolCallVisibility: "hideSuccessful" }],
+    ];
+    for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
   });
 
-  test("chat and composer preference rows write exact ClientSettings patch keys", () => {
+  test("composer preference rows write exact ClientSettings patch keys", () => {
     const harness = createSettingsHarness();
-    const app = openDisplay(harness);
-    const expectations = [
-      ["Send Shortcut: enter", { sendShortcut: "mod-enter-multiline" }],
-      ["Follow-Up Behavior: steer", { followUpBehavior: "queue" }],
-      ["Show Skills in / Menu: On", { showSkillsInSlashMenu: false }],
-      ["Confirm Thread Delete: On", { confirmThreadDelete: false }],
-      ["Confirm Thread Archive: Off", { confirmThreadArchive: true }],
-    ] as const;
-    for (const [label, patch] of expectations) clickText(app, label);
+    const app = openCategory(harness, "appearance");
+    const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
+    const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["Send Shortcut", { sendShortcut: "mod-enter-multiline" }],
+      ["Follow-Up Behavior", { followUpBehavior: "queue" }],
+      ["Show Skills in / Menu", { showSkillsInSlashMenu: defaults.showSkillsInSlashMenu !== true }],
+      ["Rich Text Composer", { composerRichTextEnabled: defaults.composerRichTextEnabled !== true }],
+    ];
+    for (const [label] of expectations) activateSetting(app, label);
+    for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
+  });
+
+  test("general confirmation and sidebar rows write exact ClientSettings patch keys", () => {
+    const harness = createSettingsHarness();
+    const app = openCategory(harness, "general");
+    const defaults = DEFAULT_CLIENT_SETTINGS as unknown as Record<string, unknown>;
+    const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["Delete confirmation", { confirmThreadDelete: defaults.confirmThreadDelete !== true }],
+      ["Archive confirmation", { confirmThreadArchive: defaults.confirmThreadArchive !== true }],
+      ["Unpin confirmation", { confirmThreadUnpin: defaults.confirmThreadUnpin !== true }],
+      ["Working section", { sidebarWorkingShelfEnabled: defaults.sidebarWorkingShelfEnabled !== true }],
+    ];
+    for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
   });
 
   test("boolean rows are live-editable in both directions", () => {
     const harness = createSettingsHarness();
-    const app = openDisplay(harness);
-    clickText(app, "Sidebar Mode: Inbox");
+    const app = openCategory(harness, "labs");
+    expect(screenText(app)).toContain("Boring Sidebar (Projects)");
+    expect(screenText(app)).not.toContain("Two-line Folder Rows");
+    activateSetting(app, "Boring Sidebar (Projects)");
     expect(clientPatches(harness)).toContainEqual({ boringSidebarEnabled: true });
-    expect(screenText(app)).toContain("Sidebar Mode: Projects (Boring)");
-    clickText(app, "Sidebar Mode: Projects (Boring)");
+    for (let count = 0; count < 12; count++) app.wheel(80, 15, "down");
+    expect(screenText(app)).toContain("Two-line Folder Rows");
+    activateSetting(app, "Boring Sidebar (Projects)");
     expect(clientPatches(harness)).toContainEqual({ boringSidebarEnabled: false });
   });
 
-  test("sidebar width and terminal drawer controls remain intact", () => {
+  test("sidebar width and terminal drawer controls stay out of Settings (header toggles own them)", () => {
     const harness = createSettingsHarness();
-    harness.actions.resizeSidebar = (columns) => {
-      harness.calls.push(["resizeSidebar", columns]);
-      harness.state = { ...harness.state, sidebarWidth: columns };
-    };
-    harness.actions.toggleTerminalDrawer = () => {
-      harness.calls.push(["toggleTerminalDrawer"]);
-      harness.state = { ...harness.state, terminalDrawerVisible: harness.state.terminalDrawerVisible !== true };
-    };
-    const app = openDisplay(harness);
-    clickText(app, "- Sidebar width");
-    expect(harness.calls).toContainEqual(["resizeSidebar", 27]);
-    clickText(app, "Show terminal drawer");
-    expect(harness.calls).toContainEqual(["toggleTerminalDrawer"]);
+    const app = openCategory(harness, "appearance");
+    for (const category of ["appearance", "general", "diffs"] as const) {
+      void category;
+      expect(screenText(app)).not.toContain("Sidebar width");
+      expect(screenText(app)).not.toContain("Show terminal drawer");
+      app.press("down");
+    }
+    expect(harness.calls.some(([name]) => name === "resizeSidebar" || name === "toggleTerminalDrawer")).toBe(false);
   });
 });
 
@@ -167,13 +214,13 @@ describe("live server settings and keybindings parity v3", () => {
         enablePreviewTunnel: false,
       }),
     });
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    expect(screenText(app)).toContain("Enable Agent Browser Access: On");
-    clickText(app, "Enable Agent Browser Access: On");
-    expect(harness.calls).toContainEqual(["updateServerSettings", { enableAgentBrowserAccess: false }]);
-    expect(screenText(app)).toContain("Enable Agent Browser Access: Off");
-    clickText(app, "Enable Preview Tunnel: Off");
-    expect(harness.calls).toContainEqual(["updateServerSettings", { enablePreviewTunnel: true }]);
+    const app = openCategory(harness, "labs");
+    expect(screenText(app)).toContain("Settings / Labs");
+    expect(screenText(app)).toContain("Agent Browser Access");
+    activateSetting(app, "Agent Browser Access");
+    expect(serverPatches(harness)).toContainEqual({ enableAgentBrowserAccess: false });
+    activateSetting(app, "Preview Tunnel");
+    expect(serverPatches(harness)).toContainEqual({ enablePreviewTunnel: true });
   });
 
   test("synchronous server mutation failures surface inline without destroying the overlay", () => {
@@ -181,25 +228,31 @@ describe("live server settings and keybindings parity v3", () => {
     harness.actions.updateServerSettings = () => {
       throw new Error("managed by organizational policy");
     };
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    clickText(app, "Enable Agent Browser Access");
+    const app = openCategory(harness, "labs");
+    activateSetting(app, "Agent Browser Access");
     expect(screenText(app)).toContain("Server settings update failed: managed by organizational policy");
     expect(screenText(app)).toContain("Projects & Threads");
   });
 
-  test("live resolved keybindings render in the Keybindings tab and reset overrides", () => {
+  test("live resolved keybindings render in the Keybindings category and reset overrides", () => {
     const custom = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
       { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
     ]);
     const harness = createSettingsHarness({ resolvedKeybindings: custom });
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    for (let index = 0; index < 3; index++) app.press("right");
+    const app = openCategory(harness, "keybindings");
     const screen = screenText(app);
-    expect(screen).toContain("live server keybindings");
+    expect(screen).toContain("Settings / Keybindings");
     expect(screen).toContain("Ctrl+X");
     expect(screen).toContain("Command palette");
-    expect(screen).toContain("custom override");
-    app.press("tab");
+    expect(screen).toContain("Custom");
+    expect(screen).toContain("[Reset]");
+
+    clickText(app, "[Reset]");
+    expect(harness.calls).toContainEqual([
+      "removeKeybinding",
+      { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
+    ]);
+
     expect(app.focused()).toBe("t3-settings-keybindings-list/content");
     app.press("enter");
     app.press("ctrl+alt+j");
@@ -209,9 +262,8 @@ describe("live server settings and keybindings parity v3", () => {
 
   test("default keybinding rows enter capture and save a replacement shortcut", () => {
     const harness = createSettingsHarness();
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    for (let index = 0; index < 3; index++) app.press("right");
-    expect(screenText(app)).toContain("[Rebind · Enter]");
+    const app = openCategory(harness, "keybindings");
+    expect(screenText(app)).toContain("[Rebind]");
     app.press("tab");
     app.press("enter");
     expect(screenText(app)).toContain("Press new shortcut");
@@ -226,28 +278,50 @@ describe("live server settings and keybindings parity v3", () => {
     });
   });
 
-  test("legacy informational shortcut rows stay visible behind the live table", () => {
+  test("TUI-local and server shortcut rows are listed in one scrollable table", () => {
     const harness = createSettingsHarness();
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    for (let index = 0; index < 3; index++) app.press("right");
+    const app = openCategory(harness, "keybindings");
     const screen = screenText(app);
     expect(screen).toContain("Ctrl+J");
     expect(screen).toContain("Stop active run");
-    expect(screen).toContain("Copy selected tool block");
     expect(screen).toContain("Command palette");
+    for (let count = 0; count < 120; count++) app.wheel(80, 15, "down");
+    expect(screenText(app)).toContain("usage.period.quarter");
+    expect(screenText(app)).toContain("96/96");
   });
 });
 
 describe("settings overlay structure v3", () => {
-  test("preserves all six tab labels in order", () => {
+  test("shows every grouped sidebar category in desktop order", () => {
     const harness = createSettingsHarness();
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    const tabsLine = app.screen().find((line) => line.includes("Connection") && line.includes("Diagnostics")) ?? "";
-    expect(tabsLine.indexOf("Connection")).toBeLessThan(tabsLine.indexOf("Models"));
-    expect(tabsLine.indexOf("Models")).toBeLessThan(tabsLine.indexOf("Display"));
-    expect(tabsLine.indexOf("Display")).toBeLessThan(tabsLine.indexOf("Keybindings"));
-    expect(tabsLine.indexOf("Keybindings")).toBeLessThan(tabsLine.indexOf("Projects"));
-    expect(tabsLine.indexOf("Projects")).toBeLessThan(tabsLine.indexOf("Diagnostics"));
+    const lines = app.screen();
+    const labels = [
+      "General",
+      "Appearance",
+      "Providers & Models",
+      "Keybindings",
+      "Diffs",
+      "Worktrees",
+      "Source Control",
+      "Threads",
+      "Projects",
+      "Environments",
+      "Labs",
+      "Diagnostics",
+      "About",
+    ];
+    const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label}(\\s+\\d+)?\\s{2,}`).test(line.slice(0, 40) + "  "));
+    const positions = labels.map(navLine);
+    for (const [index, label] of labels.entries()) {
+      expect(positions[index], `${label} is visible in the settings sidebar`).toBeGreaterThanOrEqual(0);
+    }
+    for (let index = 1; index < positions.length; index++) {
+      expect(positions[index]).toBeGreaterThan(positions[index - 1] ?? -1);
+    }
+    const screen = lines.join("\n");
+    for (const heading of ["Preferences", "Workspace", "System"]) expect(screen).toContain(heading);
+    expect(app.focused()).toBe("t3-settings-tabs/list");
   });
 
   test("remains a floating opaque overlay over the sidebar, thread, and header", () => {
@@ -273,8 +347,8 @@ describe("settings overlay structure v3", () => {
       .slice(topIndex + 1, bottomIndex)
       .map((line) => line.slice(left + 2, Math.max(left + 2, right - 1)))
       .join("\n");
-    expect(interior).toContain("Connection");
-    expect(interior).toContain("Status: connected");
+    expect(interior).toContain("Settings / General");
+    expect(interior).toContain("In-app notifications");
     for (const underlying of ["Projects & Threads", "Implement TUI shell", "❯ Ask T3 Code anything"]) {
       expect(interior).not.toContain(underlying);
     }

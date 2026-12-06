@@ -128,7 +128,7 @@ describe("T3Composer primitive", () => {
     expect(host.app.copied()).toEqual(["ab"]);
   });
 
-  test("opens autocomplete for a path trigger, navigates, accepts with Tab, and replaces the range", () => {
+  test("opens autocomplete for a path trigger, navigates, accepts with Right, and replaces the range", () => {
     const host = composerTestApp({
       suggestions: [
         { value: "src/a.ts", replacement: "@src/a.ts " },
@@ -140,7 +140,7 @@ describe("T3Composer primitive", () => {
     expect(popupText).toContain("src/a.ts");
     expect(popupText).toContain("src/b.ts");
     host.app.press("down");
-    host.app.press("tab");
+    host.app.press("right");
     expect(host.value).toBe("@src/b.ts ");
   });
 
@@ -159,7 +159,7 @@ describe("T3Composer primitive", () => {
     host.app.type(" ");
     host.app.type("@s");
     expect(host.app.screen().slice(0, 10).join("\n")).toContain("src/a.ts");
-    host.app.press("tab");
+    host.app.press("enter");
     expect(host.value).toBe("@s @src/a.ts ");
   });
 });

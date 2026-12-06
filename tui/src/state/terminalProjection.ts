@@ -231,10 +231,20 @@ export function createLiveTerminalController(
   const records = new Map<string, LiveTabRecord>();
   const metadataSubscriptions = new Map<string, MetadataSubscription>();
   let disposed = false;
+  let redrawQueued = false;
+
+  const requestRedraw = () => {
+    if (options.onRedraw === undefined || redrawQueued) return;
+    redrawQueued = true;
+    queueMicrotask(() => {
+      redrawQueued = false;
+      if (!disposed) options.onRedraw?.();
+    });
+  };
 
   const emitState = () => {
     registry.set(stateAtom, snapshotDrawerState(state));
-    options.onRedraw?.();
+    requestRedraw();
   };
 
   const resolveTarget = (): LiveTerminalTarget | null => {
@@ -579,16 +589,25 @@ export function createLiveTerminalController(
     stateAtom,
 
     setDrawerOpen(open, cols = options.defaultCols ?? 80, rows = options.defaultRows ?? 24) {
+      const width = clampGrid(cols, 80);
+      const height = clampGrid(rows, 24);
+      if (state.open === open && (!open || state.tabs.length > 0)) return;
+      // With no active thread or project there is nothing to attach a terminal to: keep the drawer
+      // open and empty instead of throwing, and stay quiet on repeat calls so frames never loop.
+      const noTarget = open && state.tabs.length === 0 && resolveTarget() === null;
+      if (noTarget && state.open) return;
       state.open = open;
-      if (open && state.tabs.length === 0) {
-        this.createTab(cols, rows);
+      if (open && state.tabs.length === 0 && !noTarget) {
+        this.createTab(width, height);
         return;
       }
       emitState();
     },
 
     setDrawerHeight(rows) {
-      state.heightRows = clampGrid(rows, state.heightRows);
+      const height = clampGrid(rows, state.heightRows);
+      if (state.heightRows === height) return;
+      state.heightRows = height;
       emitState();
     },
 
@@ -837,10 +856,19 @@ export function createOfflineTerminalController(
   const emulators = new Map<string, TerminalEmulator>();
   let nextTerminal = 1;
   let disposed = false;
+  let redrawQueued = false;
+  const requestRedraw = () => {
+    if (options.onRedraw === undefined || redrawQueued) return;
+    redrawQueued = true;
+    queueMicrotask(() => {
+      redrawQueued = false;
+      if (!disposed) options.onRedraw?.();
+    });
+  };
   const emit = () => {
     if (disposed) return;
     registry.set(stateAtom, snapshotDrawerState(state));
-    options.onRedraw?.();
+    requestRedraw();
   };
 
   return {
@@ -848,12 +876,17 @@ export function createOfflineTerminalController(
     state,
     stateAtom,
     setDrawerOpen(open, cols = options.defaultCols ?? 80, rows = options.defaultRows ?? 24) {
+      const width = clampGrid(cols, 80);
+      const height = clampGrid(rows, 24);
+      if (state.open === open && (!open || state.tabs.length > 0)) return;
       state.open = open;
-      if (open && state.tabs.length === 0) this.createTab(cols, rows);
+      if (open && state.tabs.length === 0) this.createTab(width, height);
       else emit();
     },
     setDrawerHeight(rows) {
-      state.heightRows = clampGrid(rows, state.heightRows);
+      const height = clampGrid(rows, state.heightRows);
+      if (state.heightRows === height) return;
+      state.heightRows = height;
       emit();
     },
     createTab(cols = options.defaultCols ?? 80, rows = options.defaultRows ?? 24, createOptions = {}) {

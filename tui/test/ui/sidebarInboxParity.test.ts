@@ -305,10 +305,18 @@ describe("sidebar inbox UI parity", () => {
     expect(sidebar).toContain("Active (1)");
     expect(sidebar).toContain("Snoozed (1)");
     expect(sidebar).toContain("Inbox active");
-    expect(sidebar).toContain("[Repo One]");
+    expect(sidebar).toContain("Repo One");
+    expect(sidebar).not.toContain("[Repo One]");
     expect(sidebar).not.toContain("▾ Repo One");
+    expect(sidebar).toContain("▾ Snoozed (1)");
+    expect(sidebar).toContain("Inbox snoozed");
+    expect(sidebar).toContain("∞");
 
     clickSidebarText(app, "Snoozed (1)");
+    expect(sidebarSlice(app)).toContain("▸ Snoozed (1)");
+    expect(sidebarSlice(app)).not.toContain("Inbox snoozed");
+    clickSidebarText(app, "Snoozed (1)");
+    expect(sidebarSlice(app)).toContain("▾ Snoozed (1)");
     expect(sidebarSlice(app)).toContain("Inbox snoozed");
     expect(sidebarSlice(app)).toContain("∞");
   });
@@ -321,9 +329,12 @@ describe("sidebar inbox UI parity", () => {
     const harness = createHarness(stateWithRaw([working], undefined, { activeThreadId: "working-visible" }));
     harness.actions.setActiveView = () => {};
     const app = createUiTestApp(harness, { columns: 120, rows: 30 });
-    const sidebar = sidebarSlice(app);
-    expect(sidebar).toContain("▸ Working (1)");
-    expect(sidebar).toContain("Working visible");
+    expect(sidebarSlice(app)).toContain("▾ Working (1)");
+
+    clickSidebarText(app, "Working (1)");
+    const collapsed = sidebarSlice(app);
+    expect(collapsed).toContain("▸ Working (1)");
+    expect(collapsed).toContain("Working visible");
   });
 
   test("settled shelf shows ten rows and Show more pages by twenty-five", () => {

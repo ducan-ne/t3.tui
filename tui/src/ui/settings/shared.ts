@@ -4,10 +4,9 @@ import {
   type ClientSettings,
   type ServerSettings,
 } from "../../t3-bridge/index.ts";
-import { paint, text, truncate, type Frame, type Rect } from "tui";
-import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import { activeEnvironmentId } from "../../state/workspaceProjection.ts";
+import { assertSafeServerSettingsPatch } from "../../state/serverSettingsSafety.ts";
 
 export function clientSettingsOf(state: TuiAppState): ClientSettings {
   return state.clientSettings ?? DEFAULT_CLIENT_SETTINGS;
@@ -34,13 +33,14 @@ export function onOff(value: boolean): string {
 }
 
 const serverSettingsFailures = new WeakMap<TuiAppActions, string>();
+const serverSettingsWriteGenerations = new WeakMap<TuiAppActions, number>();
 
 export function serverSettingsFailure(actions: TuiAppActions): string | undefined {
   return serverSettingsFailures.get(actions);
 }
 
 export function settingsEnvironmentId(state: TuiAppState): string {
-  return activeEnvironmentId(state) ?? state.settings.environmentName ?? "local";
+  return state.activeEnvironmentId ?? activeEnvironmentId(state) ?? "local";
 }
 
 export function updateServerSettings(
@@ -49,8 +49,24 @@ export function updateServerSettings(
   environmentId?: string,
 ): void {
   try {
-    actions.updateServerSettings?.(patch, environmentId);
-    serverSettingsFailures.delete(actions);
+    const generation = (serverSettingsWriteGenerations.get(actions) ?? 0) + 1;
+    serverSettingsWriteGenerations.set(actions, generation);
+    assertSafeServerSettingsPatch(patch);
+    const result = actions.updateServerSettings?.(patch, environmentId);
+    if (result && typeof (result as Promise<void>).then === "function") {
+      void (result as Promise<void>).then(
+        () => {
+          if (serverSettingsWriteGenerations.get(actions) === generation) serverSettingsFailures.delete(actions);
+        },
+        (error) => {
+          if (serverSettingsWriteGenerations.get(actions) === generation) {
+            serverSettingsFailures.set(actions, error instanceof Error ? error.message : String(error));
+          }
+        },
+      );
+    } else {
+      serverSettingsFailures.delete(actions);
+    }
   } catch (error) {
     serverSettingsFailures.set(actions, error instanceof Error ? error.message : String(error));
   }
@@ -58,14 +74,4 @@ export function updateServerSettings(
 
 export function unknownRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-export function paintSettingsSurface(frame: Frame, rect: Rect, styles: T3Styles): void {
-  paint(frame, rect, styles.text);
-}
-
-export function renderSettingsSectionTitle(frame: Frame, rect: Rect, title: string, detail: string, styles: T3Styles): void {
-  if (rect.rows <= 0) return;
-  text(frame, rect.x, rect.y, truncate(title, rect.columns), styles.paneTitle, rect);
-  if (rect.rows > 1) text(frame, rect.x, rect.y + 1, truncate(detail, rect.columns), styles.muted, rect);
 }

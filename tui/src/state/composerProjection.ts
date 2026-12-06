@@ -27,6 +27,10 @@ import {
   renderComposerControlsBar,
   } from "../composer/controlsBar.ts";
 import {
+  collectProviderSkillsAndCommands,
+  searchProviderSkills,
+} from "./providerSkills.ts";
+import {
   buildComposerContextChips,
   renderComposerContextStrip,
   type ComposerContextChip,
@@ -292,6 +296,7 @@ export interface UnifiedComposerSuggestionInput {
   readonly diffFiles?: readonly { path: string; additions?: number; deletions?: number }[];
   readonly serverConfig?: ServerConfig | null;
   readonly selectedProvider?: string | null;
+  readonly workspaceCwd?: string | null;
   readonly showSkillsInSlashMenu?: boolean;
   readonly pullRequestEntries?: readonly ComposerPullRequestEntry[];
   readonly threadPullRequests?: ComposerPullRequestLinks;
@@ -425,21 +430,15 @@ export function buildUnifiedComposerSuggestions(
   }
 
   if (trigger.kind === "slash-command") {
-    const provider = input.serverConfig?.providers.find(
-      (candidate) =>
-        candidate.instanceId === input.selectedProvider ||
-        (input.selectedProvider == null && candidate.enabled && candidate.installed),
-    );
+    const providerProjection = collectProviderSkillsAndCommands({
+      serverConfig: input.serverConfig ?? null,
+      workspaceCwd: input.workspaceCwd ?? null,
+      selectedProvider: input.selectedProvider ?? null,
+      showSkillsInSlashMenu: input.showSkillsInSlashMenu,
+    });
     const visibleSkills = input.showSkillsInSlashMenu !== false;
-    const skillItems = provider
-      ? T3Features.ProviderSkills.getProviderSkillsForSlashMenu(provider.skills ?? [], visibleSkills)
-      : [];
-    const providerCommands = provider
-      ? T3Features.ProviderSkills.getProviderSlashCommandsForSlashMenu(
-          provider.slashCommands ?? [],
-          skillItems,
-        )
-      : [];
+    const skillItems = visibleSkills ? providerProjection.skills : [];
+    const providerCommands = providerProjection.providerSlashCommands;
     const builtins: UnifiedComposerSuggestion[] = [
       { id: "slash:model", type: "slash-command", value: "model", label: "/model", replacement: "/model ", description: "Select model" },
       { id: "slash:side", type: "slash-command", value: "side", label: "/side", replacement: "/side ", description: "Send as side chat" },
@@ -452,46 +451,58 @@ export function buildUnifiedComposerSuggestions(
       type: "slash-command" as const,
     }));
     const providersOut: UnifiedComposerSuggestion[] = providerCommands.map((command) => ({
-      id: `provider-slash:${command.name}`,
+      id: `provider-slash:${command.provider}:${command.name}`,
       type: "provider-slash-command",
       value: command.name,
       label: `/${command.name}`,
       replacement: `/${command.name} `,
-      description: command.description ?? command.input?.hint ?? "provider command",
-      payload: command,
+      description: command.description ?? command.inputHint ?? "provider command",
+      payload: command.raw ?? command,
     }));
     const skillsOut: UnifiedComposerSuggestion[] = skillItems.map((skill) => ({
-      id: `skill:${skill.name}`,
+      id: `skill:${skill.provider}:${skill.name}`,
       type: "skill",
       value: skill.name,
-      label: `$${skill.name}`,
+      label: `$${skill.displayName?.trim() || skill.name}`,
       replacement: `$${skill.name} `,
-      description: skill.description ?? "skill",
-      payload: skill,
+      description: skill.shortDescription ?? skill.description ?? "skill",
+      payload: skill.raw ?? skill,
     }));
-    const haystack = [...builtins, ...providersOut, ...skillsOut, ...locals];
+    const haystack = [...builtins, ...locals, ...providersOut, ...skillsOut];
     const normalized = query.trim().toLowerCase();
-    return haystack.filter((item) =>
-      normalized.length === 0 ||
-      item.value.toLowerCase().includes(normalized) ||
-      item.label?.toLowerCase().includes(normalized),
-    ).slice(0, 20);
+    const rank = (item: UnifiedComposerSuggestion) => {
+      if (normalized.length === 0) return 0;
+      const value = item.value.toLowerCase();
+      const label = item.label?.toLowerCase() ?? "";
+      if (value === normalized || label === normalized || label === `/${normalized}` || label === `$${normalized}`) return 0;
+      if (value.startsWith(normalized) || label.startsWith(`/${normalized}`) || label.startsWith(`$${normalized}`)) return 1;
+      if (value.includes(normalized) || label.includes(normalized)) return 2;
+      return null;
+    };
+    return haystack
+      .flatMap((item, index) => {
+        const score = rank(item);
+        return score === null ? [] : [{ item, score, index }];
+      })
+      .sort((left, right) => left.score - right.score || left.index - right.index)
+      .slice(0, 20)
+      .map(({ item }) => item);
   }
 
   if (trigger.kind === "skill") {
-    const provider = input.serverConfig?.providers.find(
-      (candidate) =>
-        candidate.instanceId === input.selectedProvider ||
-        (input.selectedProvider == null && candidate.enabled && candidate.installed),
-    );
-    return (T3Features.ProviderSkills.getProviderSkillsForSlashMenu(provider?.skills ?? [], true).filter((skill) => query.trim().length === 0 || skill.name.toLowerCase().includes(query.trim().toLowerCase()) || (skill.description ?? "").toLowerCase().includes(query.trim().toLowerCase()))).map((skill) => ({
-      id: `skill:${skill.name}`,
+    const providerProjection = collectProviderSkillsAndCommands({
+      serverConfig: input.serverConfig ?? null,
+      workspaceCwd: input.workspaceCwd ?? null,
+      selectedProvider: input.selectedProvider ?? null,
+    });
+    return searchProviderSkills(providerProjection.skills, query, 20).map((skill) => ({
+      id: `skill:${skill.provider}:${skill.name}`,
       type: "skill",
       value: skill.name,
-      label: `$${skill.name}`,
+      label: `$${skill.displayName?.trim() || skill.name}`,
       replacement: `$${skill.name} `,
-      description: skill.description ?? "skill",
-      payload: skill,
+      description: skill.shortDescription ?? skill.description ?? "skill",
+      payload: skill.raw ?? skill,
     }));
   }
 
@@ -591,6 +602,13 @@ export function projectComposerState(
     serverConfig: state.serverConfig,
     composerControls: state.composerControls,
   });
+  const pullRequestEntries = (state.pullRequestEntries ?? []) as readonly ComposerPullRequestEntry[];
+  const threadPullRequests = state.activeThreadProjection?.thread.pullRequests ?? [];
+  const pullRequestRepository =
+    threadPullRequests.find((link) => typeof link.repository === "string" && link.repository.length > 0)?.repository ??
+    pullRequestEntries.find((entry) => entry.projectId === state.activeProjectId && entry.repository.length > 0)?.repository ??
+    pullRequestEntries[0]?.repository ??
+    null;
   const suggestions = buildUnifiedComposerSuggestions({
     trigger,
     environmentId: state.environments?.[0]?.environmentId as EnvironmentId | undefined,
@@ -603,10 +621,15 @@ export function projectComposerState(
     diffFiles: state.diffFiles,
     serverConfig: state.serverConfig,
     selectedProvider: modelSelection.provider,
+    workspaceCwd:
+      state.threads.find((thread) => thread.id === state.activeThreadId)?.worktreePath ??
+      state.projects.find((project) => project.id === state.activeProjectId)?.workspaceRoot ??
+      null,
     showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
-    pullRequestEntries: (state.pullRequestEntries ?? []) as readonly ComposerPullRequestEntry[],
-    threadPullRequests: state.activeThreadProjection?.thread.pullRequests ?? [],
+    pullRequestEntries,
+    threadPullRequests,
     pullRequestProjectId: state.activeProjectId,
+    pullRequestRepository,
     localSlashCommands: options.localSlashCommands,
     now: options.now,
   });

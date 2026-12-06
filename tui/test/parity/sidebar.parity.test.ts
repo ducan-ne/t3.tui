@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  clickSidebarText,
   createParityHarness,
   mountParityApp,
   screenText,
@@ -13,10 +12,16 @@ function sidebarText(app: ReturnType<typeof mountParityApp>, columns = 36): stri
     .join("\n");
 }
 
-function sidebarRow(app: ReturnType<typeof mountParityApp>, text: string): string {
-  const row = app.screen().find((line) => line.slice(0, 36).includes(text));
-  expect(row, `missing sidebar row containing ${text}\n${screenText(app)}`).toBeDefined();
-  return row ?? "";
+function clickSidebarText(app: ReturnType<typeof mountParityApp>, text: string): void {
+  const rows = app.screen();
+  for (let y = 4; y < rows.length; y++) {
+    const x = rows[y]?.indexOf(text) ?? -1;
+    if (x >= 0 && x < 36) {
+      app.click(x, y);
+      return;
+    }
+  }
+  throw new Error(`sidebar text not visible: ${text}\n${screenText(app)}`);
 }
 
 describe("sidebar behavior parity", () => {
@@ -34,12 +39,12 @@ describe("sidebar behavior parity", () => {
     expect(sidebar.indexOf("▾ website")).toBeLessThan(sidebar.indexOf("Answer deployment"));
     expect(sidebar.indexOf("▾ fleet-ops")).toBeLessThan(sidebar.indexOf("Repair flaky"));
 
-    expect(sidebarRow(app, "Implement terminal")).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
-    expect(sidebarRow(app, "Fix approval")).toContain("!");
-    expect(sidebarRow(app, "Document keyboard")).toContain("○");
-    expect(sidebarRow(app, "Answer deployment")).toContain("?");
-    expect(sidebarRow(app, "Landing page")).toContain("✓");
-    expect(sidebarRow(app, "Repair flaky")).toContain("✗");
+    expect(sidebar).toContain("● Working");
+    expect(sidebar).toContain("! Approval");
+    expect(sidebar).toContain("◉ Input");
+    expect(sidebar).toContain("● Error");
+    expect(sidebar).toContain("Document keyboard");
+    expect(sidebar).toContain("Landing page");
   });
 
   test("switches threads and projects with mouse clicks", () => {

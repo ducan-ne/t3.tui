@@ -127,6 +127,24 @@ async function exchangePairingToken(
   }
 }
 
+
+export const AUTO_ISSUE_LOCAL_TOKEN_DISABLE_ENV = "T3_TUI_NO_AUTO_ISSUE_TOKEN";
+export const AUTO_ISSUE_LOCAL_TOKEN_DISABLE_FLAG = "--no-auto-issue-token";
+export const READ_ONLY_LOCAL_TOKEN_MESSAGE =
+  "Read-only probe: no usable cached or explicit T3 session token; automatic local token issuance is disabled.";
+
+export function resolveAutoIssueLocalToken(input: {
+  readonly explicit?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly argv?: ReadonlyArray<string>;
+} = {}): boolean {
+  if (input.explicit === false) return false;
+  const env = input.env ?? process.env;
+  if ((env[AUTO_ISSUE_LOCAL_TOKEN_DISABLE_ENV] ?? "").trim() === "1") return false;
+  if ((input.argv ?? process.argv.slice(2)).includes(AUTO_ISSUE_LOCAL_TOKEN_DISABLE_FLAG)) return false;
+  return input.explicit ?? true;
+}
+
 interface LocalTokenCache {
   readonly version: 1;
   readonly tokens: Record<string, string>;
@@ -189,6 +207,7 @@ function findT3CliExecutable(baseDir: string): string | null {
  * a discovered local T3 server with no explicit or cached token.
  */
 export function issueLocalSessionTokenViaCli(baseDir: string): string | null {
+  if (!resolveAutoIssueLocalToken()) return null;
   const cli = findT3CliExecutable(baseDir);
   if (!cli) return null;
   try {
@@ -250,7 +269,7 @@ export async function buildLocalPlatformRegistration(
       const cached = readCachedLocalToken(tokenCachePath, cacheKey);
       if (cached && (await sessionTokenWorks(fetchImpl, discovery.httpBaseUrl, cached))) {
         bearerToken = cached;
-      } else if (options.autoIssueLocalToken !== false) {
+      } else if (resolveAutoIssueLocalToken({ explicit: options.autoIssueLocalToken })) {
         const minted = issueLocalSessionTokenViaCli(discovery.baseDir);
         if (minted && (await sessionTokenWorks(fetchImpl, discovery.httpBaseUrl, minted))) {
           bearerToken = minted;
@@ -353,9 +372,11 @@ export function makeLocalPlatformConnectionSourceLayer(
       if (discovery === null) return [];
       const registration = await buildLocalPlatformRegistration(discovery, fetchImpl, {
         configDir,
-        ...(options.autoIssueLocalToken === undefined
-          ? {}
-          : { autoIssueLocalToken: options.autoIssueLocalToken }),
+        autoIssueLocalToken: resolveAutoIssueLocalToken({
+        env: options.env ?? process.env,
+        argv: options.argv,
+        ...(options.autoIssueLocalToken === undefined ? {} : { explicit: options.autoIssueLocalToken }),
+      }),
       });
       return registration === null ? [] : [registration];
     },

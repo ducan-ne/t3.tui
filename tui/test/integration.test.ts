@@ -209,9 +209,9 @@ describe("t3.tui full 4-track integration", () => {
     expect(diffScreen).toContain("src/example.ts");
     expect(diffScreen).toContain("export const ready = true;");
 
-    // Slash command autocomplete: /set + Tab completes "/settings ", Enter opens Settings modal
+    // Slash command autocomplete: /set + Enter completes "/settings ", second Enter opens Settings modal
     app.type("/set");
-    app.press("tab");
+    app.press("enter");
     app.press("enter");
     expect(fixture.getState().modal.kind).toBe("settings");
     app.press("escape");

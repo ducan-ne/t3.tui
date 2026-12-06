@@ -12,19 +12,19 @@ function wave2Actions(harness: UiHarness): void {
 }
 
 describe("thread canvas v2 header actions and history", () => {
-  test("shows and clicks [stop] only when the active run can stop", () => {
+  test("shows and clicks [■ Stop] only when the active run can stop", () => {
     const harness = createHarness({ sidebarVisible: false, activeRunActive: true, canStopRun: true });
     wave2Actions(harness);
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
-    const stop = app.find("[stop]");
+    const stop = app.find("[■ Stop]");
     expect(stop).not.toBeNull();
     app.click(stop!.x, stop!.y);
     expect(harness.calls).toContainEqual(["stopActiveRun"]);
 
     const quiet = createHarness({ sidebarVisible: false, activeRunActive: true, canStopRun: false });
     const quietApp = createUiTestApp(quiet, { columns: 110, rows: 26 });
-    expect(screenText(quietApp)).not.toContain("[stop]");
+    expect(screenText(quietApp)).not.toContain("[■ Stop]");
   });
 
   test("clicking the diff stats pill toggles the diff drawer", () => {
@@ -38,7 +38,7 @@ describe("thread canvas v2 header actions and history", () => {
     expect(harness.state.diffDrawerVisible).toBe(true);
   });
 
-  test("shows provider/model, branch and worktree badges in the thread header", () => {
+  test("keeps provider, model, branch, and worktree badges out of the thread header", () => {
     const harness = createHarness({ sidebarVisible: false });
     harness.state = {
       ...harness.state,
@@ -49,18 +49,22 @@ describe("thread canvas v2 header actions and history", () => {
       ),
     };
     const app = createUiTestApp(harness, { columns: 130, rows: 26 });
-    const screen = screenText(app);
-    expect(screen).toContain("[main]");
-    expect(screen).toContain("[wt:parity-shell]");
-    expect(screen).toContain("[codex·gpt-5]");
+    const topBar = app.screen()[0] ?? "";
+    const header = app.screen()[2] ?? "";
+    expect(topBar).toContain("t3code / Implement TUI shell");
+    expect(header).not.toContain("Implement TUI shell");
+    expect(header).not.toContain("[main]");
+    expect(header).not.toContain("[wt:");
+    expect(header).not.toContain("codex");
+    expect(header).not.toContain("gpt-5");
   });
 
-  test("clicking Load earlier messages invokes the history action", () => {
+  test("clicking Load previous turns invokes the history action", () => {
     const harness = createHarness({ sidebarVisible: false, hasEarlierHistory: true });
     wave2Actions(harness);
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
-    const banner = app.find("↑ Load earlier messages");
+    const banner = app.find("↑ Load previous turns");
     expect(banner).not.toBeNull();
     app.click(banner!.x, banner!.y);
     expect(harness.calls).toContainEqual(["loadEarlierHistory"]);
@@ -211,7 +215,7 @@ describe("multi-select and mouse prompt parity", () => {
     app.press(" ");
     expect(screenText(app)).toContain("[x] 2 Beta");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "multi-1", "alpha,beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "multi-1", "Alpha,Beta"]);
   });
 
   test("mouse click toggles a multi-select choice", () => {
@@ -233,7 +237,7 @@ describe("multi-select and mouse prompt parity", () => {
     app.click(beta!.x, beta!.y);
     expect(screenText(app)).toContain("[x] 2 Beta");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "multi-mouse", "beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "multi-mouse", "Beta"]);
   });
 
   test("mouse click submits approval options and single-select input choices", () => {
@@ -269,7 +273,7 @@ describe("multi-select and mouse prompt parity", () => {
     const beta = inputApp.find("2 Beta");
     expect(beta).not.toBeNull();
     inputApp.click(beta!.x, beta!.y);
-    expect(input.calls).toContainEqual(["respondUserInput", "single-mouse", "beta"]);
+    expect(input.calls).toContainEqual(["respondUserInput", "single-mouse", "Beta"]);
   });
 });
 

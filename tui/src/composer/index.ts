@@ -8,6 +8,7 @@ export * from "./draftStore.ts";
 export * from "./promptHistory.ts";
 export * from "./stashStore.ts";
 export * from "./controlsBar.ts";
+export * from "./composer.ts";
 export type {
   T3ComposerAutocompleteInput,
   T3ComposerAutocompleteSuggestion,

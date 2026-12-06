@@ -74,14 +74,14 @@ function controlsHarness(): UiHarness {
   return harness;
 }
 
-function controlsApp(harness: UiHarness) {
+function controlsApp(harness: UiHarness, barY = 16) {
   return createTestApp({
     columns: 104,
     rows: 24,
     mouse: true,
     view(frame) {
       textUnderneath(frame, 0, 3);
-      renderComposerControlsBar(frame, { x: 0, y: 12, columns: 104, rows: 1 }, harness.state, harness.actions);
+      renderComposerControlsBar(frame, { x: 0, y: barY, columns: 104, rows: 1 }, harness.state, harness.actions);
     },
   });
 }
@@ -110,7 +110,8 @@ describe("grouped searchable model picker parity", () => {
     expect(screen).toContain("Claude");
     expect(screen).toContain("Codex / OpenAI");
     expect(screen).toContain("Gemini");
-    expect(screen).toContain("✓ Sonnet 4");
+    // Without Kitty graphics the icon slot is a monogram glyph; the label still starts after a clean gap.
+    expect(screen).toMatch(/✓\S{0,2}\s+Sonnet 4/);
     expect(screen).toContain("200k reasoning");
     expect(screen).toContain("unavailable");
     const rowInsidePicker = app.screen()[5] ?? "";
@@ -146,6 +147,30 @@ describe("grouped searchable model picker parity", () => {
     expect(harness.calls).toContainEqual(["setEffort", "high"]);
     app.press("left");
     expect(harness.calls).toContainEqual(["setEffort", "medium"]);
+  });
+
+  test("short pickers stay above the bar and keep every provider and model row", () => {
+    const harness = controlsHarness();
+    const app = controlsApp(harness, 12);
+    openPicker(app);
+    const lines = app.screen();
+    const bottom = lines.findIndex((line) => line.includes("╰"));
+    expect(bottom).toBeLessThan(12);
+    expect(lines[12]).toContain("[Sonnet 4 ▾]");
+    expect(lines.join("\n")).toContain("Codex / OpenAI");
+  });
+
+  test("the wheel over the search box never synthesizes arrow keys", () => {
+    const harness = controlsHarness();
+    const app = controlsApp(harness);
+    openPicker(app);
+    const search = app.find("filter provider or model…");
+    expect(search).not.toBeNull();
+    app.wheel(search!.x, search!.y, "down");
+    app.wheel(search!.x, search!.y, "down");
+    app.press("enter");
+    expect(harness.calls).toContainEqual(["selectProviderModel", "claude", "claude-sonnet-4"]);
+    expect(harness.calls).not.toContainEqual(["selectProviderModel", "claude", "claude-opus-4"]);
   });
 
   test("Escape restores focus toward the composer/pill and mouse click selects a row", () => {

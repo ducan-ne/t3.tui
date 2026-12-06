@@ -28,7 +28,14 @@ export function projectThreadShellSummary(
 ): { readonly summary: ThreadSummary; readonly raw: T3State.ModelsState.EnvironmentThreadShell } {
   const listStatus = T3State.ThreadStatusState.resolveThreadListRowStatus(thread);
   const unseenCompletion = T3State.ThreadStatusState.hasUnseenCompletion(thread);
-  const provider = (thread.modelSelection as { readonly provider?: string } | null | undefined)?.provider;
+  const modelSelection = thread.modelSelection as { readonly instanceId?: unknown; readonly provider?: unknown } | null | undefined;
+  const provider = typeof modelSelection?.instanceId === "string" && modelSelection.instanceId.length > 0
+    ? modelSelection.instanceId
+    : typeof thread.runtime?.providerInstanceId === "string" && thread.runtime.providerInstanceId.length > 0
+      ? thread.runtime.providerInstanceId
+      : typeof modelSelection?.provider === "string" && modelSelection.provider.length > 0
+        ? modelSelection.provider
+        : thread.providerInstanceId;
   return {
     raw: thread,
     summary: {
@@ -48,6 +55,13 @@ export function projectThreadShellSummary(
       ...(thread.archivedAt != null ? { archived: true } : {}),
       ...(thread.snoozedUntil !== undefined ? { snoozedUntil: thread.snoozedUntil } : {}),
       ...(unseenCompletion ? { unseenCompletion: true } : {}),
+      ...(thread.latestRun?.completedAt === undefined ? {} : { completedAt: thread.latestRun.completedAt }),
+      ...(thread.latestUserMessageAt === undefined ? {} : { latestUserMessageAt: thread.latestUserMessageAt }),
+      ...(thread.latestRun?.completedAt != null && thread.lastVisitedAt != null && thread.latestRun.completedAt > thread.lastVisitedAt
+        ? { woke: true }
+        : thread.latestRun?.completedAt != null && thread.lastVisitedAt == null && unseenCompletion
+          ? { woke: true }
+          : {}),
       updatedAt: typeof thread.updatedAt === "string" ? thread.updatedAt : new Date().toISOString(),
       unreadCount: unseenCompletion ? 1 : 0,
     },

@@ -41,6 +41,8 @@ export interface T3MarkdownParagraphBlock {
 export interface T3MarkdownCodeBlock {
   readonly kind: "code_block";
   readonly lang: string | null;
+  readonly title?: string | null;
+  readonly closed?: boolean;
   readonly rawCode: string;
   readonly highlightedLines: readonly (readonly T3MarkdownHighlightedToken[])[];
 }
@@ -82,6 +84,13 @@ export interface T3MarkdownFootnoteBlock {
   readonly blocks: readonly T3MarkdownBlock[];
 }
 
+export interface T3MarkdownDetailsBlock {
+  readonly kind: "details";
+  readonly summary: readonly T3MarkdownSpan[];
+  readonly open: boolean;
+  readonly blocks: readonly T3MarkdownBlock[];
+}
+
 export type T3MarkdownBlock =
   | T3MarkdownHeadingBlock
   | T3MarkdownParagraphBlock
@@ -90,7 +99,8 @@ export type T3MarkdownBlock =
   | T3MarkdownListBlock
   | T3MarkdownTableBlock
   | T3MarkdownRuleBlock
-  | T3MarkdownFootnoteBlock;
+  | T3MarkdownFootnoteBlock
+  | T3MarkdownDetailsBlock;
 
 export interface T3MarkdownAstDocument {
   readonly blocks: readonly T3MarkdownBlock[];
@@ -108,6 +118,7 @@ export type T3MarkdownLinkTarget =
       readonly path: string;
       readonly line?: number;
       readonly column?: number;
+      readonly endLine?: number;
       readonly label: string;
     }
   | {
@@ -128,6 +139,17 @@ export type T3MarkdownLinkTarget =
       readonly url: string;
       readonly host: string;
     }
+  | {
+      readonly kind: "details-toggle";
+      readonly detailsKey: string;
+      readonly open: boolean;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "artifact-template";
+      readonly prompt: string;
+      readonly label: string;
+    }
   | { readonly kind: "none" };
 
 export interface T3MarkdownLinkTargetInput {
@@ -136,6 +158,7 @@ export interface T3MarkdownLinkTargetInput {
   readonly workspaceCwd?: string;
   readonly cwd?: string;
   readonly baseDir?: string;
+  readonly parentSuffixByPath?: ReadonlyMap<string, string>;
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -292,9 +315,21 @@ function parseBlock(value: unknown, depth = 0): T3MarkdownBlock | null {
         return null;
       }
       const highlightedLines = parseHighlightedLines(value.highlightedLines);
-      return highlightedLines === null
-        ? null
-        : { kind: "code_block", lang: value.lang, rawCode: value.rawCode, highlightedLines };
+      if (highlightedLines === null) return null;
+      if (
+        (value.title !== undefined && value.title !== null && typeof value.title !== "string") ||
+        (value.closed !== undefined && typeof value.closed !== "boolean")
+      ) {
+        return null;
+      }
+      return {
+        kind: "code_block",
+        lang: value.lang,
+        ...(value.title === undefined ? {} : { title: value.title }),
+        ...(value.closed === undefined ? {} : { closed: value.closed }),
+        rawCode: value.rawCode,
+        highlightedLines,
+      };
     }
     case "blockquote": {
       if (value.alert !== undefined && !isAlert(value.alert)) return null;
@@ -359,6 +394,14 @@ function parseBlock(value: unknown, depth = 0): T3MarkdownBlock | null {
       const blocks = parseNestedBlocks(value.blocks, depth);
       return blocks === null ? null : { kind: "footnote", label: value.label, blocks };
     }
+    case "details": {
+      if (typeof value.open !== "boolean") return null;
+      const summary = parseSpans(value.summary);
+      const blocks = parseNestedBlocks(value.blocks, depth);
+      return summary === null || blocks === null
+        ? null
+        : { kind: "details", summary, open: value.open, blocks };
+    }
     default:
       return null;
   }
@@ -395,18 +438,26 @@ function workspaceFileTarget(
   path: string,
   line: number | undefined,
   column: number | undefined,
+  endLine: number | undefined,
+  parentSuffixByPath: ReadonlyMap<string, string> = new Map(),
 ): T3MarkdownLinkTarget {
   const position = {
     path,
     ...(line === undefined ? {} : { line }),
     ...(column === undefined ? {} : { column }),
+    ...(endLine === undefined ? {} : { endLine }),
   };
+  const label =
+    line !== undefined && endLine !== undefined
+      ? `${FileLinks.fileLinkLabel({ path }, parentSuffixByPath)}#L${line}-${endLine}`
+      : FileLinks.fileLinkLabel(position, parentSuffixByPath);
   return {
     kind: "workspace-file",
     path,
     ...(line === undefined ? {} : { line }),
     ...(column === undefined ? {} : { column }),
-    label: FileLinks.fileLinkLabel(position, new Map()),
+    ...(endLine === undefined ? {} : { endLine }),
+    label,
   };
 }
 
@@ -414,10 +465,17 @@ function resolveWorkspaceFileTarget(
   href: string,
   cwd: string | undefined,
   baseDir: string | undefined,
+  parentSuffixByPath?: ReadonlyMap<string, string>,
 ): T3MarkdownLinkTarget | null {
   const resolved = MarkdownLinks.resolveMarkdownFileLink(href, cwd, baseDir);
   if (resolved === null) return null;
-  return workspaceFileTarget(resolved.position.path, resolved.position.line, resolved.position.column);
+  return workspaceFileTarget(
+    resolved.position.path,
+    resolved.position.line,
+    resolved.position.column,
+    resolved.position.endLine,
+    parentSuffixByPath,
+  );
 }
 
 function externalUrlTarget(href: string): T3MarkdownLinkTarget {
@@ -478,7 +536,7 @@ export function resolveT3MarkdownLinkTarget(
     };
   }
 
-  const fileTarget = resolveWorkspaceFileTarget(href, cwd, baseDir);
+  const fileTarget = resolveWorkspaceFileTarget(href, cwd, baseDir, resolvedInput.parentSuffixByPath);
   if (fileTarget !== null) return fileTarget;
 
   return externalUrlTarget(href);
@@ -487,8 +545,9 @@ export function resolveT3MarkdownLinkTarget(
 export function resolveT3InlineCodeLinkTarget(
   text: string,
   workspaceCwd?: string,
+  parentSuffixByPath?: ReadonlyMap<string, string>,
 ): T3MarkdownLinkTarget {
   const candidate = MarkdownLinks.inlineCodeFilePathCandidate(text);
   if (candidate === null) return { kind: "none" };
-  return resolveWorkspaceFileTarget(candidate, workspaceCwd, workspaceCwd) ?? { kind: "none" };
+  return resolveWorkspaceFileTarget(candidate, workspaceCwd, workspaceCwd, parentSuffixByPath) ?? { kind: "none" };
 }

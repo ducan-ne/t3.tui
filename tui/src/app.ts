@@ -1,8 +1,9 @@
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   runApp,
   text,
@@ -20,9 +21,14 @@ import {
   T3Composer,
   detectComposerTrigger,
   renderComposerControlsBar,
+  renderPendingComposerPopover,
+  renderT3ComposerCard,
   buildProviderAutocompleteSuggestions,
+  type ComposerStashEntry,
   type T3ComposerAutocompleteSuggestion,
+  type T3ComposerProps,
 } from "./composer/index.ts";
+import { readBoundedTextFile } from "./diff/fileViewer.ts";
 import {
   DiffView,
   createCachedHighlighter,
@@ -40,10 +46,16 @@ import {
   loadClientSettings,
   parseCliConnectionArgs,
   type CliConnectionArgs,
+  resolveTuiConfigDir,
 } from "./platform/index.ts";
 import { createLiveTtyOutput, resolveTtyWinsizeLibPath, type LiveTtyOutput } from "./platform/liveTtyOutput.ts";
+import {
+  probeKittyGraphicsApc,
+  resolveKittyGraphicsCapabilitySync,
+} from "./platform/kittyGraphics.ts";
 import { getNodeFfi } from "./platform/nodeFfi.ts";
-import { probeTerminalBackgroundOsc11 } from "./platform/terminalTheme.ts";
+import { loadPersistedTuiIconStyle, probeTerminalBackgroundOsc11 } from "./platform/terminalTheme.ts";
+import { resolveUiIconStyle, setActiveUiIconStyle } from "./ui/icons.ts";
 import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
 import { createOlderSettledShelfController, type OlderSettledShelfSnapshot } from "./state/olderSettledShelf.ts";
 import { projectComposerState } from "./state/composerProjection.ts";
@@ -90,15 +102,26 @@ import {
   type SyntaxHighlighter,
   type T3AppRenderOptions,
   type TuiAppActions,
+  type ComposerRuntimeMode,
   type TuiAppState,
 } from "./ui/index.ts";
 
 export interface TuiCliFlags extends CliConnectionArgs {
   readonly offline: boolean;
   readonly probeConnect: boolean;
+  readonly noAutoIssueToken: boolean;
   readonly probeTimeoutMs: number;
   readonly help: boolean;
   readonly rawArgv: readonly string[];
+}
+
+export interface ActiveDraftControls {
+  readonly draftId: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+  readonly modelSelection?: DraftThreadSession["modelSelection"];
+  readonly runtimeMode: DraftThreadSession["runtimeMode"];
+  readonly interactionMode: DraftThreadSession["interactionMode"];
 }
 
 export interface IntegratedRenderOptionsConfig {
@@ -117,6 +140,9 @@ export interface IntegratedRenderOptionsConfig {
   readonly terminalController?: LiveTerminalController;
   readonly olderSettledShelf?: OlderSettledShelfSnapshot;
   readonly onOpenExternalUrl?: (url: string) => void;
+  /** Notifies the live store when a draft thread becomes (or stops being) the composer's active scope. */
+  readonly onActiveDraftChange?: (draft: ActiveDraftControls | null) => void;
+  readonly tuiThemePolarity?: "system" | "light" | "dark";
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
   readonly submitShortcut?: "enter" | "mod+enter";
@@ -177,6 +203,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
   const connection = parseCliConnectionArgs(argv);
   let offline = false;
   let probeConnect = false;
+  let noAutoIssueToken = false;
   let probeTimeoutMs = 8_000;
   let help = false;
 
@@ -184,6 +211,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     const arg = argv[index];
     if (arg === "--offline") offline = true;
     else if (arg === "--probe-connect") probeConnect = true;
+    else if (arg === "--no-auto-issue-token") noAutoIssueToken = true;
     else if (arg === "-h" || arg === "--help") help = true;
     else if (arg?.startsWith("--probe-timeout-ms=")) {
       const parsed = Number.parseInt(arg.slice("--probe-timeout-ms=".length), 10);
@@ -201,6 +229,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     ...connection,
     offline,
     probeConnect,
+    noAutoIssueToken,
     probeTimeoutMs,
     help,
     rawArgv: argv,
@@ -219,13 +248,14 @@ export function formatCliHelp(): string {
     "  --base-dir <path>         Override T3 home directory (default: ~/.t3)",
     "  --offline                 Run in local offline UI mode without connecting",
     "  --probe-connect           Connect headlessly, print JSON status snapshot, and exit",
+    "  --no-auto-issue-token     Never mint a local session token (read-only verification)",
     "  --probe-timeout-ms <ms>   Timeout for --probe-connect (default: 8000)",
     "  -h, --help                Show this help message",
   ].join("\n");
 }
 
-function buildComposerSuggestions(state: TuiAppState): readonly T3ComposerAutocompleteSuggestion[] {
-  const trigger = detectComposerTrigger(state.composerDraft, state.composerDraft.length);
+function buildComposerSuggestions(state: TuiAppState, cursor = state.composerDraft.length): readonly T3ComposerAutocompleteSuggestion[] {
+  const trigger = detectComposerTrigger(state.composerDraft, cursor);
   if (!trigger) return [];
   const query = trigger.query.trim().toLowerCase();
 
@@ -421,12 +451,13 @@ function workspaceRootForState(state: TuiAppState): string | null {
 export function readWorkspaceFileSafely(relativePath: string, state: TuiAppState): string | null {
   const root = workspaceRootForState(state);
   if (root === null || relativePath.trim().length === 0) return null;
-  const rootPath = resolve(root);
-  const filePath = resolve(rootPath, relativePath);
-  if (filePath !== rootPath && !filePath.startsWith(`${rootPath}${sep}`)) return null;
   try {
-    const content = readFileSync(filePath, "utf8");
-    return content.length > 512_000 ? `${content.slice(0, 512_000)}\n… file truncated` : content;
+    const realRoot = realpathSync(root);
+    const realFile = realpathSync(resolve(realRoot, relativePath));
+    if (!isInsideDirectory(realRoot, realFile)) return null;
+    const loaded = readBoundedTextFile(realFile);
+    if (loaded.kind !== "text") return null;
+    return loaded.truncated ? `${loaded.text}\n… file truncated` : loaded.text;
   } catch {
     return null;
   }
@@ -466,10 +497,28 @@ export function createIntegratedRenderOptions(
   const configuredRightPanelStore = config.rightPanelStore;
   const draftThreadStore = config.draftThreadStore ?? createDraftThreadStore(integrationRegistry);
   let terminalWasOpen = false;
+  let terminalSync: { open: boolean; columns: number; rows: number; heightRows: number; targetKey: string } | null = null;
+  let composerCursorByThread = new Map<string, number>();
   let latestState: TuiAppState | null = null;
   let latestActions: TuiAppActions | null = null;
   let activeDraftSession: DraftThreadSession | null = null;
   let draftArmedThreadKey: string | null = null;
+  const setActiveDraftSession = (session: DraftThreadSession | null) => {
+    activeDraftSession = session;
+    draftArmedThreadKey = session === null ? null : latestState?.activeThreadId ?? "__default__";
+    config.onActiveDraftChange?.(
+      session === null
+        ? null
+        : {
+            draftId: String(session.draftId),
+            projectId: String(session.projectId),
+            environmentId: String(session.environmentId),
+            ...(session.modelSelection === undefined ? {} : { modelSelection: session.modelSelection }),
+            runtimeMode: session.runtimeMode,
+            interactionMode: session.interactionMode,
+          },
+    );
+  };
   let newThreadController: NewThreadDialogController | null = null;
   let newThreadSignature = "";
   let snoozeApiWasOpen = false;
@@ -494,33 +543,45 @@ export function createIntegratedRenderOptions(
       projectId: project.id,
       environmentId: project.environmentId,
       title: project.title,
+      ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+      ...(project.faviconPath === undefined ? {} : { faviconPath: project.faviconPath }),
+      ...(project.projectIcon === undefined ? {} : { projectIcon: project.projectIcon }),
+      ...(project.iconUrl === undefined ? {} : { iconUrl: project.iconUrl }),
     }));
   const newThreadModelsFor = (state: TuiAppState) =>
     (state.settings.providerModels ?? []).map((option) => ({
       label: `${option.provider} · ${option.model}`,
       modelSelection: { instanceId: option.provider, model: option.model } as never,
+      ...(option.driver === undefined ? {} : { driver: option.driver }),
+      ...(option.accentColor === undefined ? {} : { accentColor: option.accentColor }),
     }));
   const newThreadControllerFor = (state: TuiAppState): NewThreadDialogController => {
-    const signature = JSON.stringify([
-      state.projects.map((project) => `${project.environmentId}:${project.id}:${project.title}`),
-      (state.settings.providerModels ?? []).map((option) => `${option.provider}:${option.model}`),
-    ]);
-    if (newThreadController === null || newThreadSignature !== signature) {
-      const reopen = newThreadController !== null && integrationRegistry.get(newThreadController.stateAtom).open;
+    const projects = newThreadProjectsFor(state);
+    const models = newThreadModelsFor(state);
+    const signature = JSON.stringify([projects, models, state.activeProjectId ?? null]);
+    if (newThreadController === null) {
       newThreadSignature = signature;
       newThreadController = createNewThreadDialogController({
         registry: integrationRegistry,
         store: draftThreadStore,
-        projects: newThreadProjectsFor(state),
-        models: newThreadModelsFor(state),
+        projects,
+        models,
         initialProjectId: state.activeProjectId ?? undefined,
         onConfirmDraft: (draft) => {
-          activeDraftSession = draft;
-          draftArmedThreadKey = latestState?.activeThreadId ?? "__default__";
+          setActiveDraftSession(draft);
           latestActions?.setModal({ kind: "none" });
         },
+        onClose: () => {
+          if (latestState?.modal.kind === "new-thread") latestActions?.setModal({ kind: "none" });
+        },
       });
-      if (reopen) newThreadController.open();
+    } else if (newThreadSignature !== signature) {
+      newThreadSignature = signature;
+      newThreadController.updateOptions({
+        projects,
+        models,
+        initialProjectId: state.activeProjectId ?? undefined,
+      });
     }
     return newThreadController;
   };
@@ -568,6 +629,11 @@ export function createIntegratedRenderOptions(
   return {
     ...(config.olderSettledShelf === undefined ? {} : { olderSettledShelf: config.olderSettledShelf }),
     ...(config.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: config.onOpenExternalUrl }),
+    onOpenFile: (path, line) => {
+      const resolved = latestState ? resolveWorkspaceFilePath(latestState, path) : path;
+      openHostFileOrMedia(resolved, latestState ? workspaceRootForState(latestState) : null, line);
+    },
+    tuiThemePolarity: config.tuiThemePolarity ?? readPersistedTuiThemePolarity(),
     highlighter,
     renderMarkdownLines: (source, columns, frame, activeHighlighter, markdownOptions) =>
       (markdownFor(frame, activeHighlighter ?? highlighter) as {
@@ -580,7 +646,7 @@ export function createIntegratedRenderOptions(
           ? state.composerDraft
           : (draftStore.peek(threadKey)?.text ?? state.composerDraft);
       const lineCount = Math.max(1, textValue.split("\n").length);
-      return Math.max(3, Math.min(7, lineCount + 2));
+      return Math.max(5, Math.min(7, lineCount + 4));
     },
     renderComposer: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const styles = createT3Styles(frame);
@@ -590,8 +656,7 @@ export function createIntegratedRenderOptions(
         draftArmedThreadKey !== null &&
         threadKey !== draftArmedThreadKey
       ) {
-        activeDraftSession = null;
-        draftArmedThreadKey = null;
+        setActiveDraftSession(null);
       }
       if (lastThreadKey !== null && lastThreadKey !== threadKey) {
         const saved = draftStore.peek(threadKey)?.text ?? "";
@@ -600,6 +665,127 @@ export function createIntegratedRenderOptions(
         }
       }
       lastThreadKey = threadKey;
+
+      const surfaces = createT3ElevatedSurfaceInputs(styles.polarity);
+      const restoreStash = (entry: ComposerStashEntry) => {
+        draftStore.editCurrent(
+          threadKey,
+          { text: entry.text, cursor: entry.text.length, selectionAnchor: null },
+          { cause: "rewrite" },
+        );
+        actions.updateComposerDraft(entry.text);
+      };
+      const submitComposerValue = (value: string, key: Key | null) => {
+        if (
+          tryHandleLocalSlashCommand(value, state, actions, {
+            threadKey,
+            draftStore,
+            stashStore,
+          })
+        ) {
+          return;
+        }
+        if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
+        draftStore.clear(threadKey);
+        if (activeDraftSession !== null) {
+          const session = activeDraftSession;
+          Effect.runSync(
+            draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
+              Effect.sync(() => {
+                // The store resolves model/effort/modes from the draft's own controls while the draft is
+                // still active, so the first turn keeps effort; these are only explicit fallbacks.
+                const controls = latestState?.composerControls;
+                actions.createThreadWithOptions?.({
+                  projectId: String(input.projectId),
+                  environmentId: String(input.environmentId),
+                  title: input.title,
+                  ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+                  runtimeMode: controls?.runtimeMode ?? composerRuntimeModeOf(input.runtimeMode),
+                  interactionMode: controls?.interactionMode ?? (input.interactionMode === "plan" ? "plan" : "default"),
+                  branch: input.branch,
+                  worktreePath: input.worktreePath,
+                  initialPrompt: input.initialPrompt,
+                });
+                return true;
+              }),
+            ),
+          );
+          setActiveDraftSession(null);
+          return;
+        }
+        const resolution = resolveComposerSubmission({
+          prompt: value,
+          sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
+          key,
+          running: state.composerRunning ?? state.activeRunActive,
+          activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
+          canSteer: state.composerCanSteer ?? true,
+        });
+        const payload = buildComposerSubmissionPayload({
+          text: value,
+          pendingContextReferences: state.pendingContextReferences,
+          attachments: state.composerAttachments,
+          resolution,
+        });
+        if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
+        else actions.submitComposer(payload.text);
+      };
+      const composerProps: T3ComposerProps = {
+        id: "t3-composer",
+        label: "Composer",
+        value: state.composerDraft,
+        placeholder: "Ask anything...",
+        submitShortcut: config.submitShortcut ?? "enter",
+        suggestions: buildComposerSuggestions(state, composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length),
+        maxAutocompleteRows: 5,
+        autocompleteStyle: surfaces.popoverSurface,
+        autocompleteHighlightStyle: surfaces.popoverSelected,
+        onValueChange: (value, details) => {
+          const cause =
+            details.reason === "paste"
+              ? "paste"
+              : details.reason === "deletion"
+                ? "delete"
+                : details.reason === "autocomplete"
+                  ? "autocomplete"
+                  : "typing";
+          const previousText = state.composerDraft;
+          let prefix = 0;
+          while (prefix < Math.min(previousText.length, value.length) && previousText[prefix] === value[prefix]) prefix += 1;
+          const inserted = Math.max(0, value.length - previousText.length);
+          const cursor = Math.max(0, Math.min(value.length, prefix + inserted));
+          composerCursorByThread.set(threadKey, cursor);
+          draftStore.editCurrent(
+            threadKey,
+            { text: value, cursor, selectionAnchor: null },
+            { cause },
+          );
+          actions.updateComposerDraft(value);
+        },
+        onSubmit: submitComposerValue,
+      };
+      const controlOptions = {
+        webComposer: true,
+        deferPopover: true,
+        stashStore,
+        stashThreadId: threadKey,
+        onRestoreStash: restoreStash,
+        onSend: () => {
+          if (state.composerDraft.trim().length > 0) submitComposerValue(state.composerDraft, null);
+        },
+      };
+
+      if (rect.rows >= 5 && rect.columns >= 12) {
+        renderT3ComposerCard(frame, rect, {
+          state,
+          actions,
+          composerId: "t3-composer",
+          controlsId: "t3-composer-controls",
+          composerProps,
+          controls: controlOptions,
+        });
+        return;
+      }
 
       text(frame, rect.x, rect.y, "─".repeat(rect.columns), styles.paneBorder, rect);
       if (rect.rows <= 1) return;
@@ -612,90 +798,9 @@ export function createIntegratedRenderOptions(
         columns: Math.max(1, rect.columns - 3),
         rows: Math.max(1, rect.rows - (hasControlsRow ? 2 : 1)),
       };
-
-      const surfaces = createT3ElevatedSurfaceInputs(styles.polarity);
       T3Composer.Root(
         frame,
-        {
-          id: "t3-composer",
-          label: "Composer",
-          value: state.composerDraft,
-          placeholder: "Ask T3 Code anything… (/help, @file, #thread)",
-          submitShortcut: config.submitShortcut ?? "enter",
-          suggestions: buildComposerSuggestions(state),
-          maxAutocompleteRows: 5,
-          autocompleteStyle: surfaces.popoverSurface,
-          autocompleteHighlightStyle: surfaces.popoverSelected,
-          onValueChange: (value, details) => {
-            const cause =
-              details.reason === "paste"
-                ? "paste"
-                : details.reason === "deletion"
-                  ? "delete"
-                  : details.reason === "autocomplete"
-                    ? "autocomplete"
-                    : "typing";
-            draftStore.editCurrent(
-              threadKey,
-              { text: value, cursor: value.length, selectionAnchor: null },
-              { cause },
-            );
-            actions.updateComposerDraft(value);
-          },
-          onSubmit: (value, key) => {
-            if (
-              tryHandleLocalSlashCommand(value, state, actions, {
-                threadKey,
-                draftStore,
-                stashStore,
-              })
-            ) {
-              return;
-            }
-            if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
-            draftStore.clear(threadKey);
-            if (activeDraftSession !== null) {
-              const session = activeDraftSession;
-              activeDraftSession = null;
-              draftArmedThreadKey = null;
-              Effect.runSync(
-                draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
-                  Effect.sync(() => {
-                    actions.createThreadWithOptions?.({
-                      projectId: String(input.projectId),
-                      environmentId: String(input.environmentId),
-                      title: input.title,
-                      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-                      runtimeMode: input.runtimeMode as never,
-                      interactionMode: input.interactionMode as never,
-                      branch: input.branch,
-                      worktreePath: input.worktreePath,
-                      initialPrompt: input.initialPrompt,
-                    });
-                    return true;
-                  }),
-                ),
-              );
-              return;
-            }
-            const resolution = resolveComposerSubmission({
-              prompt: value,
-              sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
-              key,
-              running: state.composerRunning ?? state.activeRunActive,
-              activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
-              canSteer: state.composerCanSteer ?? true,
-            });
-            const payload = buildComposerSubmissionPayload({
-              text: value,
-              pendingContextReferences: state.pendingContextReferences,
-              attachments: state.composerAttachments,
-              resolution,
-            });
-            if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
-            else actions.submitComposer(payload.text);
-          },
-        },
+        composerProps,
         (composer) => {
           T3Composer.Field(composer, fieldRect);
         },
@@ -712,18 +817,7 @@ export function createIntegratedRenderOptions(
           },
           state,
           actions,
-          {
-            stashStore,
-            stashThreadId: threadKey,
-            onRestoreStash: (entry) => {
-              draftStore.editCurrent(
-                threadKey,
-                { text: entry.text, cursor: entry.text.length, selectionAnchor: null },
-                { cause: "rewrite" },
-              );
-              actions.updateComposerDraft(entry.text);
-            },
-          },
+          controlOptions,
         );
       }
     },
@@ -733,7 +827,10 @@ export function createIntegratedRenderOptions(
           id: "t3",
           highlighter,
           ...(configuredRightPanelStore === undefined ? {} : { rightPanelStore: configuredRightPanelStore }),
-          readFile: config.readFile ?? readWorkspaceFileSafely,
+          ...(config.readFile === undefined ? {} : { readFile: config.readFile }),
+          onOpenFile: (path, line) =>
+            openHostFileOrMedia(resolveWorkspaceFilePath(state, path), workspaceRootForState(state), line),
+          ...(config.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: config.onOpenExternalUrl }),
           renderTerminal:
             config.renderTerminal ??
             ((panelFrame, panelRect, terminalId, panelState) =>
@@ -768,8 +865,29 @@ export function createIntegratedRenderOptions(
     },
     renderTerminal: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const open = state.terminalDrawerVisible === true;
-      terminal.setDrawerOpen(open, Math.max(1, rect.columns), Math.max(1, rect.rows));
-      terminal.setDrawerHeight(Math.max(1, rect.rows));
+      const columns = Math.max(1, rect.columns);
+      const heightRows = Math.max(1, rect.rows);
+      const targetKey = open && terminal.state.tabs.length === 0
+        ? `${state.activeThreadId ?? ""}:${state.activeProjectId ?? ""}`
+        : (terminalSync?.targetKey ?? "");
+      const nextSync = { open, columns, rows: heightRows, heightRows, targetKey };
+      if (
+        terminalSync === null ||
+        terminalSync.open !== open ||
+        terminalSync.columns !== columns ||
+        terminalSync.rows !== heightRows ||
+        terminalSync.heightRows !== heightRows ||
+        terminalSync.targetKey !== targetKey
+      ) {
+        // Record the sync first so a failing controller can never re-throw on every frame.
+        terminalSync = nextSync;
+        try {
+          terminal.setDrawerOpen(open, columns, heightRows);
+          terminal.setDrawerHeight(heightRows);
+        } catch {
+          // No terminal target (no active thread/project): the drawer renders its empty state.
+        }
+      }
       const becameOpen = open && !terminalWasOpen;
       terminalWasOpen = open;
       void becameOpen;
@@ -783,7 +901,11 @@ export function createIntegratedRenderOptions(
             onInput: (tabId, data) => terminal.inputTab(tabId, data),
             onResize: (tabId, cols, rows) => terminal.resizeTab(tabId, cols, rows),
             onCreateTab: () => {
-              terminal.createTab(Math.max(1, rect.columns), Math.max(1, rect.rows - 1));
+              try {
+                terminal.createTab(Math.max(1, rect.columns), Math.max(1, rect.rows - 1));
+              } catch {
+                // No terminal target: nothing to create a tab for.
+              }
             },
             onCloseTab: (tabId) => terminal.closeTab(tabId),
             onSelectTab: (tabId) => terminal.selectTab(tabId),
@@ -799,6 +921,7 @@ export function createIntegratedRenderOptions(
     renderWorkspaceView: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame));
     },
+    renderFloatingPopover: (frame: Frame) => renderPendingComposerPopover(frame),
     renderOverlays: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => {
       latestState = state;
       latestActions = actions;
@@ -882,10 +1005,14 @@ export function createIntegratedRenderOptions(
 
       const dialogController = newThreadControllerFor(state);
       const dialogOpen = integrationRegistry.get(dialogController.stateAtom).open;
-      if (state.modal.kind === "new-thread" && !dialogOpen) dialogController.open(frame);
-      if (state.modal.kind !== "new-thread" && dialogOpen) dialogController.close(frame);
-      if (state.modal.kind === "new-thread" && !integrationRegistry.get(dialogController.stateAtom).open && newThreadWasOpenLastFrame) {
+      if (state.modal.kind === "new-thread" && !dialogOpen && newThreadWasOpenLastFrame) {
+        // The dialog closed itself (`[×]`, `[Cancel]`, backdrop, Escape, confirm): sync the modal BEFORE any re-open.
+        newThreadWasOpenLastFrame = false;
         actions.setModal({ kind: "none" });
+      } else if (state.modal.kind === "new-thread" && !dialogOpen) {
+        dialogController.open(frame);
+      } else if (state.modal.kind !== "new-thread" && dialogOpen) {
+        dialogController.close(frame);
       }
       newThreadWasOpenLastFrame = integrationRegistry.get(dialogController.stateAtom).open;
       renderNewThreadDialog(
@@ -908,7 +1035,14 @@ export function createGlobalKeyHandler(
   getState: () => TuiAppState,
   getActions: () => TuiAppActions,
 ): (key: Key) => boolean {
-  return createKeybindingAwareGlobalHandler(getState, getActions);
+  const delegate = createKeybindingAwareGlobalHandler(getState, getActions);
+  return (key) => {
+    if (key.event !== "release" && key.ctrl && !key.alt && !key.shift && key.name === "char" && key.text.toLowerCase() === "i") {
+      getActions().toggleThreadDetails?.();
+      return true;
+    }
+    return delegate(key);
+  };
 }
 
 function createFastBootStore(flags: TuiCliFlags, onQuit: () => void): TuiStore {
@@ -1021,6 +1155,104 @@ function nativeWinsizeSymbolLoaded(): boolean {
   return false;
 }
 
+/** Positive allowlist: only plain documents, source, data, images and media are ever handed to the OS opener. */
+const OPEN_SAFE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".txt", ".md", ".mdx", ".markdown", ".rst", ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".csv", ".tsv",
+  ".log", ".diff", ".patch", ".sql", ".graphql", ".gql", ".lock", ".xml", ".html", ".css", ".scss",
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go", ".java", ".kt", ".swift", ".rb", ".c", ".cpp", ".h", ".hpp",
+  ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".pdf",
+  ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".mp4", ".mov", ".webm", ".mkv",
+]);
+
+function hasOpenSafeExtension(filePath: string): boolean {
+  const name = basename(filePath).toLowerCase();
+  return name.endsWith(".env.example") || OPEN_SAFE_EXTENSIONS.has(extname(name));
+}
+
+function isInsideDirectory(directory: string, target: string): boolean {
+  const rel = relative(directory, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Resolves a path to the real file the OS may open, or null. Symlinks are resolved first, so a link can
+ * neither escape the allowed roots nor disguise a disallowed file; the target must be a non-executable
+ * regular file with an open-safe extension inside the workspace (or TUI config / temp dir for TUI-owned files).
+ */
+export function resolveSafeOpenPath(path: string, workspaceRoot: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!isAbsolute(path) || path.includes("\0") || !hasOpenSafeExtension(path)) return null;
+  try {
+    const real = realpathSync(path);
+    const stat = statSync(real);
+    if (!stat.isFile() || (stat.mode & 0o111) !== 0 || !hasOpenSafeExtension(real)) return null;
+    const roots = [workspaceRoot, resolveTuiConfigDir(env), tmpdir()].flatMap((root) => {
+      if (root === null) return [];
+      try {
+        return [realpathSync(root)];
+      } catch {
+        return [];
+      }
+    });
+    return roots.some((root) => isInsideDirectory(root, real)) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+function openHostFileOrMedia(path: string, workspaceRoot: string | null, line?: number): void {
+  void line;
+  if (process.env.NODE_ENV === "test" || process.env.BUN_TEST === "1" || process.stdout.isTTY !== true) return;
+  if (/^https?:\/\//i.test(path)) {
+    openExternalUrl(path);
+    return;
+  }
+  const safePath = resolveSafeOpenPath(path, workspaceRoot);
+  if (safePath === null) return;
+  // No shell on any platform: explorer.exe takes the path as one argument, so cmd metacharacters never apply.
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+  try {
+    spawn(command, [safePath], { detached: true, stdio: "ignore" }).unref();
+  } catch {}
+}
+
+function composerRuntimeModeOf(mode: DraftThreadSession["runtimeMode"]): ComposerRuntimeMode {
+  return mode === "approval-required" || mode === "full-access" ? mode : "sandbox";
+}
+
+function resolveWorkspaceFilePath(state: TuiAppState, path: string): string {
+  if (/^https?:\/\//i.test(path) || isAbsolute(path)) return path;
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
+  const rawCwd = thread?.worktreePath ?? project?.workspaceRoot;
+  if (rawCwd === undefined) return path;
+  const cwd = resolve(rawCwd);
+  const resolved = resolve(cwd, path);
+  return resolved === cwd || resolved.startsWith(cwd.endsWith(sep) ? cwd : cwd + sep) ? resolved : path;
+}
+
+export type TuiThemePolarity = "system" | "light" | "dark";
+
+function tuiThemePolarityPath(): string {
+  return join(resolveTuiConfigDir(process.env), "theme-polarity.json");
+}
+
+export function readPersistedTuiThemePolarity(): TuiThemePolarity {
+  try {
+    const parsed = JSON.parse(readFileSync(tuiThemePolarityPath(), "utf8")) as { readonly polarity?: unknown };
+    return parsed.polarity === "light" || parsed.polarity === "dark" ? parsed.polarity : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function saveTuiThemePolarity(polarity: TuiThemePolarity): void {
+  try {
+    const path = tuiThemePolarityPath();
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${JSON.stringify({ polarity }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch {}
+}
+
 function openExternalUrl(url: string): void {
   if (process.env.NODE_ENV === "test" || process.env.BUN_TEST === "1" || process.stdout.isTTY !== true) return;
   const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
@@ -1114,12 +1346,22 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     void runProbeConnect({
       argv: flags.rawArgv,
       probeTimeoutMs: flags.probeTimeoutMs,
+      autoIssueLocalToken: flags.noAutoIssueToken ? false : undefined,
     }).then((report) => {
       console.log(JSON.stringify(report, null, 2));
       process.exit(report.ok ? 0 : 1);
     });
     return;
   }
+
+  // Live TTY boot: Nerd Font icons unless the persisted setting or T3_TUI_ICONS says otherwise.
+  const persistedIconStyle = loadPersistedTuiIconStyle(process.env);
+  const iconEnvSet = (process.env.T3_TUI_ICONS?.trim() ?? "") !== "";
+  setActiveUiIconStyle(
+    persistedIconStyle === null && !iconEnvSet
+      ? "nerd"
+      : resolveUiIconStyle({ setting: persistedIconStyle ?? undefined }),
+  );
 
   let disposed = false;
   let scheduleRedraw: (() => void) | null = null;
@@ -1145,7 +1387,22 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
 
   let terminalController: LiveTerminalController = createOfflineTerminalController();
   let olderSettledShelf: OlderSettledShelfSnapshot | null = null;
-  let renderOptions = createIntegratedRenderOptions({ terminalController, onOpenExternalUrl: openExternalUrl });
+  let renderOptions = createIntegratedRenderOptions({
+    terminalController,
+    onOpenExternalUrl: openExternalUrl,
+    tuiThemePolarity: readPersistedTuiThemePolarity(),
+  });
+
+  const installThemePolarityAction = (store: TuiStore) => {
+    const upstream = store.actions.setTuiThemePolarity;
+    store.actions.setTuiThemePolarity = (polarity) => {
+      saveTuiThemePolarity(polarity);
+      upstream?.(polarity);
+      renderOptions = { ...renderOptions, tuiThemePolarity: polarity };
+      scheduleRedraw?.();
+    };
+  };
+  installThemePolarityAction(activeStore);
   void probeTerminalBackgroundOsc11({ timeoutMs: 60, redraw: () => scheduleRedraw?.() });
   const handleKey = createGlobalKeyHandler(
     () => activeStore.getState(),
@@ -1153,14 +1410,34 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   );
 
   const liveTtyOutput: LiveTtyOutput = createLiveTtyOutput();
+  const initialKitty = resolveKittyGraphicsCapabilitySync(process.env);
+  // runApp paints Frame 1 synchronously before returning, so graphics must be set inside the view.
+  let kittyGraphicsActive = initialKitty.kittyGraphics && liveTtyOutput.isTTY === true;
+  const colorTty = liveTtyOutput.isTTY === true &&
+    process.env.NO_COLOR === undefined &&
+    (process.env.TERM ?? "") !== "dumb";
   const handle = runApp({
     output: liveTtyOutput,
     mouse: true,
+    // A late APC reply can enable Kitty graphics after Frame 1, which needs a truecolor renderer.
+    colors: colorTty ? "truecolor" : undefined,
     view: (frame) => {
+      frame.graphics = kittyGraphicsActive;
       scheduleRedraw = frame.redraw;
       renderT3App(frame, activeStore.getState(), activeStore.actions, renderOptions);
     },
     keys: handleKey,
+  });
+  void probeKittyGraphicsApc({
+    output: liveTtyOutput,
+    timeoutMs: 80,
+    onCapability: (cap) => {
+      const next = cap.kittyGraphics && liveTtyOutput.isTTY === true;
+      const changed = next !== kittyGraphicsActive;
+      kittyGraphicsActive = next;
+      handle.frame.graphics = next;
+      if (changed) handle.redraw();
+    },
   });
 
   if (!flags.offline) {
@@ -1172,6 +1449,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         argv: flags.rawArgv,
         onQuit: shutdown,
       });
+      installThemePolarityAction(liveStore);
       if (prevDraft.length > 0) {
         liveStore.actions.updateComposerDraft(prevDraft);
       }
@@ -1206,6 +1484,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         olderSettledShelf,
         onOpenExternalUrl: openExternalUrl,
         registry: liveStore.registry,
+        onActiveDraftChange: (draft) => liveStore.liveServices?.setActiveDraft(draft),
         threadSearch:
           liveStore.liveServices?.orchestration?.threadSearch === undefined
             ? undefined

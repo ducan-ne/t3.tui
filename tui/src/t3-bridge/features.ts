@@ -7,3 +7,5 @@ export * as PullRequestList from "@t3tools/client-runtime/pull-request-list";
 export * as PullRequestChecks from "@t3tools/client-runtime/pull-request-checks";
 export * as IssueList from "@t3tools/client-runtime/issue-list";
 export * as IssuePresentation from "@t3tools/client-runtime/issue-presentation";
+export * as ThreadPullRequestsRuntime from "@t3tools/client-runtime/thread-pull-requests";
+export * as ThreadRowLayout from "@t3tools/client-runtime/thread-row-layout";

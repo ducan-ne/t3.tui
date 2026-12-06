@@ -1,4 +1,4 @@
-import { defaultTheme, type Frame, type StyleInput, type Theme } from "tui";
+import { defaultTheme, type Color, type Frame, type StyleInput, type Theme } from "tui";
 import {
   resolveTerminalPolarity,
   type T3ThemeModeInput,
@@ -11,6 +11,40 @@ import type { ThreadActivityStatus } from "./types.ts";
  * uses the terminal's own ANSI palette and default background (`bg: undefined`) so the
  * interface stays crisp on BOTH light and dark terminals with zero checkerboard artifacts.
  */
+export type T3SurfaceTone =
+  | "modalFrame"
+  | "popoverSurface"
+  | "popoverSelected"
+  | "codeBlockBg"
+  | "codeBlockHeader"
+  | "pillSurface";
+
+export interface T3SurfacePalette {
+  readonly bg: Color;
+  readonly base: number;
+  readonly text: number;
+  readonly muted: number;
+  readonly subtle: number;
+  readonly bold: number;
+  readonly accent: number;
+  readonly success: number;
+  readonly warning: number;
+  readonly danger: number;
+  readonly selected: number;
+  readonly match: number;
+  readonly border: number;
+  readonly rule: number;
+}
+
+export interface T3SurfacePalettes {
+  readonly modal: T3SurfacePalette;
+  readonly popover: T3SurfacePalette;
+  readonly popoverSelected: T3SurfacePalette;
+  readonly pill: T3SurfacePalette;
+  readonly codeBlock: T3SurfacePalette;
+  readonly codeHeader: T3SurfacePalette;
+}
+
 export interface T3Styles {
   background: number;
   header: number;
@@ -48,6 +82,7 @@ export interface T3Styles {
   codeBlockBg: number;
   codeBlockHeader: number;
   pillSurface: number;
+  surfaces: T3SurfacePalettes;
   polarity: TerminalPolarity;
   approval: number;
   inputPrompt: number;
@@ -115,10 +150,69 @@ export interface T3StyleHost {
   readonly styles: Pick<Frame["styles"], "style">;
 }
 
+export function styleOnSurface(
+  frame: T3StyleHost,
+  input: StyleInput,
+  surfaceBg: Color | undefined,
+): number {
+  return frame.styles.style(surfaceBg !== undefined ? { ...input, bg: surfaceBg } : input);
+}
+
+export function createSurfacePalette(
+  frame: T3StyleHost,
+  bg: Color,
+  polarity: TerminalPolarity,
+  selectedBg?: Color,
+): T3SurfacePalette {
+  const style = frame.styles.style;
+  const isLight = polarity === "light";
+  const fgText: Color = isLight ? "#1f2328" : "#e6edf3";
+  const fgMuted: Color = isLight ? "#57606a" : "#8b949e";
+  const fgSubtle: Color = isLight ? "#6e7781" : "#6e7681";
+  const fgAccent: Color = isLight ? "#0969da" : "#58a6ff";
+  const fgSuccess: Color = isLight ? "#1a7f37" : "#3fb950";
+  const fgWarning: Color = isLight ? "#9a6700" : "#d29922";
+  const fgDanger: Color = isLight ? "#cf222e" : "#f85149";
+  const fgBorder: Color = isLight ? "#afb8c1" : "#484f58";
+  const fgRule: Color = isLight ? "#d0d7de" : "#30363d";
+  const selBg: Color = selectedBg ?? (isLight ? "#dbeafe" : "#2d4a7a");
+  const selFg: Color = isLight ? "#1e3a8a" : "#ffffff";
+  return {
+    bg,
+    base: style({ bg, fg: fgText }),
+    text: style({ bg, fg: fgText }),
+    muted: style({ bg, fg: fgMuted }),
+    subtle: style({ bg, fg: fgSubtle }),
+    bold: style({ bg, fg: fgText, bold: true }),
+    accent: style({ bg, fg: fgAccent, bold: true }),
+    success: style({ bg, fg: fgSuccess, bold: true }),
+    warning: style({ bg, fg: fgWarning, bold: true }),
+    danger: style({ bg, fg: fgDanger, bold: true }),
+    selected: style({ bg: selBg, fg: selFg, bold: true }),
+    match: style({ bg, fg: fgWarning, bold: true, underline: true }),
+    border: style({ bg, fg: fgBorder }),
+    rule: style({ bg, fg: fgRule }),
+  };
+}
+
 export function createT3Styles(frame: T3StyleHost, mode?: T3ThemeModeInput): T3Styles {
   const style = frame.styles.style;
   const polarity = resolveTerminalPolarity(mode);
   const surfaces = createT3ElevatedSurfaceInputs(polarity);
+  const modalBg: Color = surfaces.modalFrame.bg ?? (polarity === "light" ? "#f4f5f7" : "#1c1f26");
+  const popoverBg: Color = surfaces.popoverSurface.bg ?? modalBg;
+  const popoverSelBg: Color = surfaces.popoverSelected.bg ?? (polarity === "light" ? "#dbeafe" : "#2d4a7a");
+  const pillBg: Color = surfaces.pillSurface.bg ?? (polarity === "light" ? "#e8ecf0" : "#262b36");
+  const codeBg: Color = surfaces.codeBlockBg.bg ?? (polarity === "light" ? "#f6f8fa" : "#161920");
+  const codeHeaderBg: Color = surfaces.codeBlockHeader.bg ?? (polarity === "light" ? "#eaeef2" : "#222732");
+  const surfacePalettes: T3SurfacePalettes = {
+    modal: createSurfacePalette(frame, modalBg, polarity, popoverSelBg),
+    popover: createSurfacePalette(frame, popoverBg, polarity, popoverSelBg),
+    popoverSelected: createSurfacePalette(frame, popoverSelBg, polarity, popoverSelBg),
+    pill: createSurfacePalette(frame, pillBg, polarity, popoverSelBg),
+    codeBlock: createSurfacePalette(frame, codeBg, polarity, popoverSelBg),
+    codeHeader: createSurfacePalette(frame, codeHeaderBg, polarity, popoverSelBg),
+  };
   return {
     background: style({}),
     header: style({}),
@@ -132,8 +226,8 @@ export function createT3Styles(frame: T3StyleHost, mode?: T3ThemeModeInput): T3S
     muted: style({ dim: true }),
     subtle: style({ dim: true }),
     accent: style({ fg: 4, bold: true }),
-    selected: style({ inverse: true }),
-    sidebarSelected: style({ inverse: true }),
+    selected: style(surfaces.popoverSelected),
+    sidebarSelected: style(surfaces.popoverSelected),
     sidebarActive: style({ fg: 4, bold: true }),
     sidebarProject: style({ bold: true }),
     sidebarMatch: style({ fg: 3, bold: true, underline: true }),
@@ -156,6 +250,7 @@ export function createT3Styles(frame: T3StyleHost, mode?: T3ThemeModeInput): T3S
     codeBlockBg: style(surfaces.codeBlockBg),
     codeBlockHeader: style(surfaces.codeBlockHeader),
     pillSurface: style(surfaces.pillSurface),
+    surfaces: surfacePalettes,
     polarity,
     approval: style({ fg: 3, bold: true }),
     inputPrompt: style({ fg: 6, bold: true }),
@@ -177,10 +272,40 @@ export function createT3Styles(frame: T3StyleHost, mode?: T3ThemeModeInput): T3S
 }
 
 const BRAILLE_SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+const SPINNER_CADENCE_MS = 125;
+
+interface SpinnerScheduler {
+  timer: ReturnType<typeof setTimeout> | null;
+  lastTickMs: number;
+}
+
+const spinnerSchedulers = new WeakMap<Frame, SpinnerScheduler>();
+
+export function scheduleThrottledSpinnerRedraw(frame: Frame): void {
+  if (typeof process !== "undefined" && (process.env.NODE_ENV === "test" || process.env.BUN_TEST === "1" || process.env.T3_TUI_TEST === "1")) {
+    return;
+  }
+  let scheduler = spinnerSchedulers.get(frame);
+  if (!scheduler) {
+    scheduler = { timer: null, lastTickMs: 0 };
+    spinnerSchedulers.set(frame, scheduler);
+  }
+  if (scheduler.timer !== null) return;
+  const now = Date.now();
+  const delay = Math.max(SPINNER_CADENCE_MS, SPINNER_CADENCE_MS - (now - scheduler.lastTickMs));
+  scheduler.timer = setTimeout(() => {
+    scheduler.timer = null;
+    scheduler.lastTickMs = Date.now();
+    frame.redraw();
+  }, delay);
+  (scheduler.timer as { unref?: () => void }).unref?.();
+}
 
 export function brailleSpinner(frame: Frame): string {
-  frame.animate();
-  const index = Math.floor(frame.time / 80) % BRAILLE_SPINNER.length;
+  // Never call frame.animate() (60 fps full-screen loop); use a throttled 125ms tick instead.
+  scheduleThrottledSpinnerRedraw(frame);
+  const now = frame.time > 0 ? frame.time : Date.now();
+  const index = Math.floor(now / SPINNER_CADENCE_MS) % BRAILLE_SPINNER.length;
   return BRAILLE_SPINNER[index] ?? "⠋";
 }
 

@@ -9,10 +9,38 @@ import {
   type RootProps,
   text,
   truncate,
+  widthOf,
 } from "tui";
 import { T3State } from "../t3-bridge/index.ts";
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import type { T3Styles } from "./theme.ts";
 import type { ThreadSummary, TuiAppActions } from "./types.ts";
+
+
+function pointInside(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+function renderMenuBackdrop(
+  frame: Frame,
+  rect: Rect,
+  id: string,
+  close: () => void,
+  forwardKey?: (key: Key) => boolean,
+): void {
+  renderOverlayBackdrop(frame, id, () => {
+    if (!pointInside(frame, rect)) close();
+  }, {
+    label: "Dismiss menu",
+    onKey: (key) => {
+      if (forwardKey?.(key) === true) return true;
+      if (key.name !== "escape" || !key.alone) return false;
+      close();
+      return true;
+    },
+  });
+}
 
 export type SidebarThreadMenuActionId =
   | "pin"
@@ -288,12 +316,12 @@ export const SidebarThreadMenu = definePrimitive({
         if (!menuItem) return;
         const highlighted = item.api.current() === item.value;
         const styles = item.props.styles;
-        if (highlighted) paint(item.frame, item.rect, styles.sidebarSelected);
+        if (highlighted) paint(item.frame, item.rect, styles.popoverSelected);
         const style = highlighted
-          ? styles.sidebarSelected
+          ? styles.popoverSelected
           : menuItem.destructive === true
-            ? styles.status.error
-            : styles.text;
+            ? styles.surfaces.popover.danger
+            : styles.surfaces.popover.text;
         const hotkey = menuItem.hotkey ? `${menuItem.hotkey} ` : "";
         text(
           item.frame,
@@ -306,7 +334,7 @@ export const SidebarThreadMenu = definePrimitive({
       },
     });
 
-    const Content = slot("content", {
+    const ContentSlot = slot("content", {
       focusable: true,
       trap: true,
       keys: (key, content) => {
@@ -354,17 +382,35 @@ export const SidebarThreadMenu = definePrimitive({
         const styles = content.props.styles;
         const thread = content.api.thread();
         if (!thread) return;
-        paint(content.frame, content.rect, styles.modalFrame);
+        paint(content.frame, content.rect, styles.popoverSurface);
         const body = drawBox(content.frame.cells, content.rect, {
           border: "rounded",
-          style: styles.paneBorderFocused,
-          title: truncate(thread.title, Math.max(0, content.rect.columns - 4)),
-          titleStyle: styles.paneTitle,
+          style: styles.surfaces.popover.border,
+          title: truncate(thread.title, Math.max(0, content.rect.columns - 6)),
+          titleStyle: styles.surfaces.popover.bold,
         });
+        const closeRect = { x: content.rect.x + Math.max(0, content.rect.columns - 4), y: content.rect.y, columns: Math.min(3, content.rect.columns), rows: 1 };
         if (content.api.isRenaming()) {
           const draft = content.api.renameDraft() ?? "";
-          text(content.frame, body.x, body.y, truncate("Rename thread", body.columns), styles.accent, body);
-          text(content.frame, body.x, body.y + 1, truncate(draft, body.columns), styles.text, body);
+          const saveLabel = "[Save]";
+          text(content.frame, body.x, body.y, truncate("Rename thread", body.columns), styles.surfaces.popover.accent, body);
+          text(content.frame, body.x, body.y + 1, truncate(draft, body.columns), styles.surfaces.popover.text, body);
+          renderOverlayCloseButton(
+            content.frame,
+            { x: body.x, y: body.y + Math.min(2, Math.max(0, body.rows - 1)), columns: Math.min(widthOf(saveLabel), body.columns), rows: 1 },
+            "t3-sidebar-thread-menu-save",
+            () => {
+              content.api.submitRename(content.frame);
+            },
+            { text: saveLabel, style: styles.surfaces.popover.accent, label: "Save thread title" },
+          );
+          renderOverlayCloseButton(
+            content.frame,
+            closeRect,
+            "t3-sidebar-thread-menu-close",
+            () => content.api.close(content.frame),
+            { style: styles.surfaces.popover.muted, label: "Close thread menu" },
+          );
           return;
         }
         const items = content.api.items();
@@ -378,8 +424,60 @@ export const SidebarThreadMenu = definePrimitive({
             { value: item.id, label: item.label },
           );
         }
+        renderOverlayCloseButton(
+          content.frame,
+          closeRect,
+          "t3-sidebar-thread-menu-close",
+          () => content.api.close(content.frame),
+          { style: styles.surfaces.popover.muted, label: "Close thread menu" },
+        );
       },
     });
+
+    // The backdrop is registered before the content so the content (and its wheel handling) sits on top.
+    const Content = (...args: Parameters<typeof ContentSlot>): ReturnType<typeof ContentSlot> => {
+      const [menu, rect] = args;
+      if (menu.api.thread() !== undefined) {
+        renderMenuBackdrop(
+          menu.frame,
+          rect,
+          "t3-sidebar-thread-menu-backdrop",
+          () => menu.api.close(menu.frame),
+          (key) => {
+            if (menu.api.isRenaming()) {
+              if (key.name === "escape" && key.alone) {
+                menu.api.close(menu.frame);
+                return true;
+              }
+              if (key.name === "enter" && key.alone) return menu.api.submitRename(menu.frame);
+              if (key.name === "backspace" && key.alone) {
+                const draft = menu.api.renameDraft() ?? "";
+                menu.state.renameDraft = draft.slice(0, -1);
+                menu.frame.redraw();
+                return true;
+              }
+              if ((key.name === "char" || key.base === "space") && key.alone && !key.ctrl && !key.alt) {
+                menu.state.renameDraft = `${menu.api.renameDraft() ?? ""}${key.text}`;
+                menu.frame.redraw();
+                return true;
+              }
+              return true;
+            }
+            if (menu.api.move(key)) return true;
+            const pressed =
+              key.name === "enter" ||
+              ((key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt);
+            if (pressed && key.alone) return menu.api.execute(menu.api.current(), menu.frame);
+            if (key.name === "char" && key.alone && !key.ctrl && !key.alt) {
+              const item = menu.api.items().find((candidate) => candidate.hotkey === key.text.toLowerCase());
+              if (item) return menu.api.execute(item.id, menu.frame);
+            }
+            return false;
+          },
+        );
+      }
+      return ContentSlot(...args);
+    };
 
     return { Root, Content, Item };
   },

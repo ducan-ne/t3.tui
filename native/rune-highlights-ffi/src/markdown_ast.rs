@@ -81,6 +81,8 @@ enum AstBlock {
     },
     CodeBlock {
         lang: Option<String>,
+        title: Option<String>,
+        closed: bool,
         raw_code: String,
     },
     Blockquote {
@@ -102,6 +104,75 @@ enum AstBlock {
         label: String,
         blocks: Vec<AstBlock>,
     },
+    Details {
+        summary: Vec<AstSpan>,
+        open: bool,
+        blocks: Vec<AstBlock>,
+    },
+}
+
+struct ParseState {
+    fence_closed: Vec<bool>,
+    fence_index: usize,
+    details_depth: usize,
+    pending_html: Vec<String>,
+}
+
+impl ParseState {
+    fn new(source: &str, details_depth: usize) -> Self {
+        Self {
+            fence_closed: fence_closed_states(source),
+            fence_index: 0,
+            details_depth,
+            pending_html: Vec::new(),
+        }
+    }
+
+    fn next_fence_closed(&mut self) -> bool {
+        let closed = self.fence_closed.get(self.fence_index).copied().unwrap_or(true);
+        self.fence_index += 1;
+        closed
+    }
+}
+
+fn ast_fence_marker(line: &str) -> Option<(u8, usize)> {
+    let trimmed = line.trim_start_matches([' ', '\t', '>']);
+    let first = trimmed.as_bytes().first().copied()?;
+    if first != b'`' && first != b'~' { return None; }
+    let count = trimmed.bytes().take_while(|&byte| byte == first).count();
+    (count >= 3).then_some((first, count))
+}
+
+fn fence_closing_line(marker: Option<(u8, usize)>, line: &str, opening: (u8, usize)) -> bool {
+    let Some((first, count)) = marker else { return false; };
+    let trimmed = line.trim_start_matches([' ', '\t', '>']);
+    first == opening.0
+        && count >= opening.1
+        && trimmed[count..].trim_matches([' ', '\t']).is_empty()
+}
+
+/// Whether a fenced block's own source range ends in a valid closing fence.
+fn fenced_block_closed(block_source: &str) -> bool {
+    let trimmed = block_source.trim_end_matches(['\n', '\r']);
+    let mut lines = trimmed.lines();
+    let Some(opening) = lines.next().and_then(ast_fence_marker) else { return true; };
+    let Some(last) = lines.next_back() else { return false; };
+    fence_closing_line(ast_fence_marker(last), last, opening)
+}
+
+/// Closedness of every fenced code block, in parser order, derived from
+/// pulldown-cmark's own block ranges so indented code and HTML blocks that
+/// merely contain backticks cannot be miscounted as fences.
+fn fence_closed_states(source: &str) -> Vec<bool> {
+    Parser::new_ext(source, parser_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                Some(source.get(range).is_none_or(fenced_block_closed))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 type MarkdownEvents<'a> = Peekable<Parser<'a>>;
@@ -306,25 +377,103 @@ fn finish_spans(spans: Vec<AstSpan>) -> Vec<AstSpan> {
     out
 }
 
+fn fence_language_token(info: &str) -> &str {
+    let mut first = info.trim().split_whitespace().next().unwrap_or("");
+    if let Some(inner) = first.strip_prefix('{').and_then(|text| text.strip_suffix('}')) {
+        first = inner;
+    }
+    first.strip_prefix('.').unwrap_or(first)
+}
+
 fn code_block_lang(kind: &CodeBlockKind<'_>) -> Option<String> {
     match kind {
         CodeBlockKind::Indented => None,
         CodeBlockKind::Fenced(info) => {
-            let mut first = info.trim().split_whitespace().next().unwrap_or("");
-            if let Some(inner) = first
-                .strip_prefix('{')
-                .and_then(|text| text.strip_suffix('}'))
-            {
-                first = inner;
-            }
-            first = first.strip_prefix('.').unwrap_or(first);
+            let first = fence_language_token(info);
             (!first.is_empty()).then(|| first.to_owned())
         }
     }
 }
 
-fn parse_code_block(events: &mut MarkdownEvents<'_>, kind: CodeBlockKind<'_>) -> AstBlock {
-    let lang = code_block_lang(&kind);
+fn info_tokens(info: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let bytes = info.as_bytes();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() { at += 1; }
+        if at >= bytes.len() { break; }
+        let start = at;
+        let mut quote = 0u8;
+        while at < bytes.len() {
+            let byte = bytes[at];
+            if quote != 0 {
+                if byte == quote { quote = 0; }
+            } else if byte == b'"' || byte == b'\'' {
+                quote = byte;
+            } else if byte.is_ascii_whitespace() {
+                break;
+            }
+            at += 1;
+        }
+        tokens.push(&info[start..at]);
+    }
+    tokens
+}
+
+fn unquote_info_value(value: &str) -> &str {
+    if value.len() >= 2 {
+        let bytes = value.as_bytes();
+        if (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'')
+        {
+            return &value[1..value.len() - 1];
+        }
+    }
+    value
+}
+
+fn fence_title_token(token: &str) -> bool {
+    let Some((name, extension)) = token.rsplit_once('.') else { return false; };
+    !name.is_empty()
+        && !extension.is_empty()
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && token.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'@' | b'.' | b'/' | b'-')
+        })
+}
+
+fn code_block_title(info: &str) -> Option<String> {
+    let tokens = info_tokens(info);
+    for token in &tokens {
+        for key in ["title", "filename", "file"] {
+            let Some((name, value)) = token.split_once('=') else { continue; };
+            if name.eq_ignore_ascii_case(key) {
+                let value = unquote_info_value(value).trim();
+                return (!value.is_empty()).then(|| value.to_owned());
+            }
+        }
+    }
+    let language = fence_language_token(info);
+    tokens
+        .iter()
+        .skip_while(|token| **token == language)
+        .find(|token| fence_title_token(token))
+        .map(|token| (*token).to_owned())
+}
+
+fn parse_code_block(
+    events: &mut MarkdownEvents<'_>,
+    kind: CodeBlockKind<'_>,
+    state: &mut ParseState,
+) -> AstBlock {
+    let (lang, title, closed) = match &kind {
+        CodeBlockKind::Indented => (None, None, true),
+        CodeBlockKind::Fenced(info) => (
+            code_block_lang(&kind),
+            code_block_title(info),
+            state.next_fence_closed(),
+        ),
+    };
     let mut code = String::new();
     while let Some(event) = events.next() {
         match event {
@@ -334,10 +483,10 @@ fn parse_code_block(events: &mut MarkdownEvents<'_>, kind: CodeBlockKind<'_>) ->
         }
     }
     let raw_code = code.strip_suffix('\n').unwrap_or(&code).to_owned();
-    AstBlock::CodeBlock { lang, raw_code }
+    AstBlock::CodeBlock { lang, title, closed, raw_code }
 }
 
-fn parse_list_item(events: &mut MarkdownEvents<'_>) -> AstListItem {
+fn parse_list_item(events: &mut MarkdownEvents<'_>, state: &mut ParseState) -> AstListItem {
     let mut checked = None;
     let mut blocks = Vec::new();
     while let Some(event) = events.next() {
@@ -361,9 +510,10 @@ fn parse_list_item(events: &mut MarkdownEvents<'_>) -> AstListItem {
                         checked = Some(value);
                     }
                 }
-                if let Some(block) = parse_block_from_start(tag, events) {
+                if let Some(block) = parse_block_from_start(tag, events, state) {
                     blocks.push(block);
                 }
+                drain_pending_html(events, state, &mut blocks);
             }
             _ => {}
         }
@@ -371,11 +521,11 @@ fn parse_list_item(events: &mut MarkdownEvents<'_>) -> AstListItem {
     AstListItem { checked, blocks }
 }
 
-fn parse_list(events: &mut MarkdownEvents<'_>, start: Option<u64>) -> AstBlock {
+fn parse_list(events: &mut MarkdownEvents<'_>, start: Option<u64>, state: &mut ParseState) -> AstBlock {
     let mut items = Vec::new();
     while let Some(event) = events.next() {
         match event {
-            Event::Start(Tag::Item) => items.push(parse_list_item(events)),
+            Event::Start(Tag::Item) => items.push(parse_list_item(events, state)),
             Event::End(TagEnd::List(_)) => break,
             _ => {}
         }
@@ -443,6 +593,369 @@ fn skip_until(events: &mut MarkdownEvents<'_>, end: TagEnd) {
     }
 }
 
+
+fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || from >= bytes.len() || bytes.len() - from < needle.len() {
+        return None;
+    }
+    (from..=bytes.len() - needle.len()).find(|index| bytes[*index..*index + needle.len()].eq_ignore_ascii_case(needle))
+}
+
+fn tag_end(html: &str, start: usize) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut quote = 0u8;
+    let mut at = start;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if quote != 0 {
+            if byte == quote { quote = 0; }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = byte;
+        } else if byte == b'>' {
+            return Some(at + 1);
+        }
+        at += 1;
+    }
+    None
+}
+
+fn is_details_open_delimiter(byte: u8) -> bool {
+    byte == b'>' || byte == b'/' || byte.is_ascii_whitespace()
+}
+
+fn is_details_close_delimiter(byte: u8) -> bool {
+    byte == b'>' || byte.is_ascii_whitespace()
+}
+
+fn find_details_open(html: &str, from: usize) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut at = from;
+    while let Some(pos) = find_ascii_ci(html, "<details", at) {
+        if bytes.get(pos + 8).is_some_and(|byte| is_details_open_delimiter(*byte)) {
+            return Some(pos);
+        }
+        at = pos + 8;
+    }
+    None
+}
+
+fn find_details_close(html: &str, from: usize) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut at = from;
+    while let Some(pos) = find_ascii_ci(html, "</details", at) {
+        if bytes.get(pos + 9).is_some_and(|byte| is_details_close_delimiter(*byte)) {
+            return Some(pos);
+        }
+        at = pos + 9;
+    }
+    None
+}
+
+fn matching_details_close(html: &str, from: usize) -> Option<(usize, usize)> {
+    let mut depth = 1usize;
+    let mut at = from;
+    loop {
+        let open = find_details_open(html, at);
+        let close = find_details_close(html, at);
+        let Some(close_start) = close else { return None; };
+        if open.is_some_and(|open_start| open_start < close_start) {
+            depth += 1;
+            let open_start = open.unwrap();
+            at = tag_end(html, open_start).unwrap_or(open_start + 8);
+            continue;
+        }
+        depth -= 1;
+        let close_end = tag_end(html, close_start)?;
+        if depth == 0 { return Some((close_start, close_end)); }
+        at = close_end;
+    }
+}
+
+fn find_unmatched_details_close(html: &str) -> Option<(usize, usize)> {
+    let mut depth = 0usize;
+    let mut at = 0usize;
+    loop {
+        let open = find_details_open(html, at);
+        let close = find_details_close(html, at);
+        let Some(close_start) = close else { return None; };
+        if open.is_some_and(|open_start| open_start < close_start) {
+            depth += 1;
+            let open_start = open.unwrap();
+            at = tag_end(html, open_start).unwrap_or(open_start + 8);
+            continue;
+        }
+        let close_end = tag_end(html, close_start)?;
+        if depth == 0 {
+            return Some((close_start, close_end));
+        }
+        depth -= 1;
+        at = close_end;
+    }
+}
+
+fn find_first_unmatched_details_open(html: &str) -> Option<usize> {
+    let mut opens = Vec::new();
+    let mut at = 0usize;
+    loop {
+        let open = find_details_open(html, at);
+        let close = find_details_close(html, at);
+        match (open, close) {
+            (Some(open_start), Some(close_start)) if open_start < close_start => {
+                opens.push(open_start);
+                at = tag_end(html, open_start).unwrap_or(open_start + 8);
+            }
+            (_, Some(close_start)) => {
+                opens.pop();
+                at = tag_end(html, close_start).unwrap_or(close_start + 9);
+            }
+            (Some(open_start), None) => {
+                opens.push(open_start);
+                at = tag_end(html, open_start).unwrap_or(open_start + 8);
+            }
+            (None, None) => break,
+        }
+    }
+    opens.first().copied()
+}
+
+fn decode_html_text(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn strip_html_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    while at < text.len() {
+        if text.as_bytes()[at] == b'<' {
+            if let Some(end) = tag_end(text, at) {
+                at = end;
+                continue;
+            }
+        }
+        let ch = text[at..].chars().next().unwrap();
+        out.push(ch);
+        at += ch.len_utf8();
+    }
+    decode_html_text(&out).trim().to_owned()
+}
+
+fn parse_summary_spans(text: &str) -> Vec<AstSpan> {
+    let plain = strip_html_tags(text);
+    if plain.is_empty() {
+        return vec![InlineState::default().span("Details")];
+    }
+    let parser = Parser::new_ext(&plain, parser_options());
+    let mut events = parser.peekable();
+    let mut spans = Vec::new();
+    let state = InlineState::default();
+    while let Some(event) = events.next() {
+        match event {
+            Event::Start(Tag::Paragraph) | Event::Start(Tag::Heading { .. }) => {}
+            Event::End(TagEnd::Paragraph) | Event::End(TagEnd::Heading(_)) => break,
+            event if is_loose_inline(&event) => handle_inline_event(event, &mut events, &state, &mut spans),
+            _ => {}
+        }
+    }
+    let spans = finish_spans(spans);
+    if spans.is_empty() { vec![InlineState::default().span(plain)] } else { spans }
+}
+
+fn details_open(tag: &str) -> bool {
+    let lower = tag.to_ascii_lowercase();
+    lower[7..].split(|ch: char| ch.is_ascii_whitespace() || ch == '>')
+        .any(|part| part == "open" || part.starts_with("open="))
+}
+
+fn summary_and_content(inner: &str) -> (Vec<AstSpan>, &str) {
+    let Some(summary_open) = find_ascii_ci(inner, "<summary", 0) else {
+        return (vec![InlineState::default().span("Details")], inner);
+    };
+    let Some(summary_open_end) = tag_end(inner, summary_open) else {
+        return (vec![InlineState::default().span("Details")], inner);
+    };
+    let Some(summary_close) = find_ascii_ci(inner, "</summary", summary_open_end) else {
+        return (vec![InlineState::default().span("Details")], inner);
+    };
+    let Some(summary_close_end) = tag_end(inner, summary_close) else {
+        return (vec![InlineState::default().span("Details")], inner);
+    };
+    (
+        parse_summary_spans(&inner[summary_open_end..summary_close]),
+        &inner[summary_close_end..],
+    )
+}
+
+fn details_block_from_parts(open: bool, summary: Vec<AstSpan>, content: &str, depth: usize) -> Option<AstBlock> {
+    if depth > 16 { return None; }
+    let trimmed = content.trim_matches('\n');
+    Some(AstBlock::Details {
+        summary,
+        open,
+        blocks: if trimmed.trim().is_empty() { Vec::new() } else { parse_document_depth(trimmed, depth + 1) },
+    })
+}
+
+fn collect_html_block(events: &mut MarkdownEvents<'_>) -> String {
+    let mut html = String::new();
+    while let Some(event) = events.next() {
+        match event {
+            Event::Html(text) | Event::InlineHtml(text) => html.push_str(&text),
+            Event::End(TagEnd::HtmlBlock) => break,
+            _ => {}
+        }
+    }
+    html
+}
+
+fn parse_pending_html_fragment(
+    html: String,
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+    blocks: &mut Vec<AstBlock>,
+) {
+    if let Some(split_at) = find_first_unmatched_details_open(&html) {
+        let before = html[..split_at].trim_matches('\n');
+        if !before.trim().is_empty() {
+            blocks.extend(parse_document_depth(before, state.details_depth));
+        }
+        let remainder = html[split_at..].to_owned();
+        if let Some(block) = parse_details_html(remainder, events, state) {
+            blocks.push(block);
+        }
+        return;
+    }
+    let trimmed = html.trim_matches('\n');
+    if !trimmed.trim().is_empty() {
+        blocks.extend(parse_document_depth(trimmed, state.details_depth));
+    }
+}
+
+fn drain_pending_html(
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+    blocks: &mut Vec<AstBlock>,
+) {
+    while let Some(html) = state.pending_html.pop() {
+        parse_pending_html_fragment(html, events, state, blocks);
+    }
+}
+
+fn handle_details_tail_html(
+    html: String,
+    from_pending: bool,
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+    blocks: &mut Vec<AstBlock>,
+) -> bool {
+    if let Some((close_start, close_end)) = find_unmatched_details_close(&html) {
+        let before = html[..close_start].trim_matches('\n');
+        if !before.trim().is_empty() {
+            blocks.extend(parse_document_depth(before, state.details_depth));
+        }
+        let after = html[close_end..].trim_matches('\n');
+        if !after.trim().is_empty() {
+            state.pending_html.push(after.to_owned());
+        }
+        return true;
+    }
+    if from_pending {
+        parse_pending_html_fragment(html, events, state, blocks);
+    } else if let Some(block) = parse_details_html(html, events, state) {
+        blocks.push(block);
+    }
+    false
+}
+
+fn parse_details_tail(
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+    blocks: &mut Vec<AstBlock>,
+) -> bool {
+    loop {
+        if let Some(html) = state.pending_html.pop() {
+            if handle_details_tail_html(html, true, events, state, blocks) {
+                return true;
+            }
+            continue;
+        }
+        if matches!(events.peek(), Some(Event::End(_))) {
+            return false;
+        }
+        let Some(event) = events.next() else {
+            return false;
+        };
+        match event {
+            event if is_loose_inline(&event) => blocks.push(AstBlock::Paragraph {
+                spans: parse_tight_paragraph(event, events),
+            }),
+            Event::Start(Tag::HtmlBlock) => {
+                let html = collect_html_block(events);
+                if handle_details_tail_html(html, false, events, state, blocks) {
+                    return true;
+                }
+            }
+            Event::Start(tag) => {
+                if let Some(block) = parse_block_from_start(tag, events, state) {
+                    blocks.push(block);
+                }
+            }
+            Event::Rule => blocks.push(AstBlock::Rule),
+            _ => {}
+        }
+    }
+}
+
+fn parse_details_html(
+    html: String,
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+) -> Option<AstBlock> {
+    let details_start = find_details_open(&html, 0)?;
+    if !html[..details_start].trim().is_empty() || state.details_depth > 16 {
+        return None;
+    }
+    let open_end = tag_end(&html, details_start)?;
+    let open = details_open(&html[details_start..open_end]);
+    if let Some((close_start, close_end)) = matching_details_close(&html, open_end) {
+        let after = html[close_end..].trim_matches('\n');
+        if !after.trim().is_empty() {
+            state.pending_html.push(after.to_owned());
+        }
+        let inner = &html[open_end..close_start];
+        let (summary, content) = summary_and_content(inner);
+        return details_block_from_parts(open, summary, content, state.details_depth);
+    }
+    let inner = &html[open_end..];
+    let (summary, first_content) = summary_and_content(inner);
+    let mut blocks = Vec::new();
+    state.details_depth += 1;
+    if let Some(split_at) = find_first_unmatched_details_open(first_content) {
+        let before = first_content[..split_at].trim_matches('\n');
+        if !before.trim().is_empty() {
+            blocks.extend(parse_document_depth(before, state.details_depth));
+        }
+        let remainder = first_content[split_at..].to_owned();
+        if let Some(nested) = parse_details_html(remainder, events, state) {
+            blocks.push(nested);
+        }
+    } else {
+        let first = first_content.trim_matches('\n');
+        if !first.trim().is_empty() {
+            blocks.extend(parse_document_depth(first, state.details_depth));
+        }
+    }
+    parse_details_tail(events, state, &mut blocks);
+    state.details_depth -= 1;
+    Some(AstBlock::Details { summary, open, blocks })
+}
+
 fn blockquote_alert(kind: Option<BlockQuoteKind>) -> Option<&'static str> {
     kind.map(|kind| match kind {
         BlockQuoteKind::Note => "note",
@@ -464,7 +977,11 @@ fn heading_level(level: HeadingLevel) -> u8 {
     }
 }
 
-fn parse_block_from_start(tag: Tag<'_>, events: &mut MarkdownEvents<'_>) -> Option<AstBlock> {
+fn parse_block_from_start(
+    tag: Tag<'_>,
+    events: &mut MarkdownEvents<'_>,
+    state: &mut ParseState,
+) -> Option<AstBlock> {
     match tag {
         Tag::Paragraph => Some(AstBlock::Paragraph {
             spans: parse_inline_scope(events, &TagEnd::Paragraph, InlineState::default()),
@@ -476,23 +993,23 @@ fn parse_block_from_start(tag: Tag<'_>, events: &mut MarkdownEvents<'_>) -> Opti
                 spans: parse_inline_scope(events, &end, InlineState::default()),
             })
         }
-        Tag::CodeBlock(kind) => Some(parse_code_block(events, kind)),
+        Tag::CodeBlock(kind) => Some(parse_code_block(events, kind, state)),
         Tag::BlockQuote(kind) => {
             let end = TagEnd::BlockQuote(kind);
             Some(AstBlock::Blockquote {
                 alert: blockquote_alert(kind),
-                blocks: parse_blocks(events, Some(end)),
+                blocks: parse_blocks(events, Some(end), state),
             })
         }
-        Tag::List(start) => Some(parse_list(events, start)),
+        Tag::List(start) => Some(parse_list(events, start, state)),
         Tag::Table(alignments) => Some(parse_table(events, alignments)),
         Tag::FootnoteDefinition(label) => Some(AstBlock::Footnote {
             label: label.into_string(),
-            blocks: parse_blocks(events, Some(TagEnd::FootnoteDefinition)),
+            blocks: parse_blocks(events, Some(TagEnd::FootnoteDefinition), state),
         }),
         Tag::HtmlBlock => {
-            skip_until(events, TagEnd::HtmlBlock);
-            None
+            let html = collect_html_block(events);
+            parse_details_html(html, events, state)
         }
         Tag::MetadataBlock(kind) => {
             skip_until(events, TagEnd::MetadataBlock(kind));
@@ -502,7 +1019,11 @@ fn parse_block_from_start(tag: Tag<'_>, events: &mut MarkdownEvents<'_>) -> Opti
     }
 }
 
-fn parse_blocks(events: &mut MarkdownEvents<'_>, end: Option<TagEnd>) -> Vec<AstBlock> {
+fn parse_blocks(
+    events: &mut MarkdownEvents<'_>,
+    end: Option<TagEnd>,
+    state: &mut ParseState,
+) -> Vec<AstBlock> {
     let mut blocks = Vec::new();
     while let Some(event) = events.next() {
         match event {
@@ -513,9 +1034,10 @@ fn parse_blocks(events: &mut MarkdownEvents<'_>, end: Option<TagEnd>) -> Vec<Ast
                 });
             }
             Event::Start(tag) => {
-                if let Some(block) = parse_block_from_start(tag, events) {
+                if let Some(block) = parse_block_from_start(tag, events, state) {
                     blocks.push(block);
                 }
+                drain_pending_html(events, state, &mut blocks);
             }
             Event::Rule => blocks.push(AstBlock::Rule),
             _ => {}
@@ -524,10 +1046,14 @@ fn parse_blocks(events: &mut MarkdownEvents<'_>, end: Option<TagEnd>) -> Vec<Ast
     blocks
 }
 
-fn parse_document(source: &str) -> Vec<AstBlock> {
+fn parse_document_depth(source: &str, depth: usize) -> Vec<AstBlock> {
     let parser = Parser::new_ext(source, parser_options());
     let mut events = parser.peekable();
-    parse_blocks(&mut events, None)
+    parse_blocks(&mut events, None, &mut ParseState::new(source, depth))
+}
+
+fn parse_document(source: &str) -> Vec<AstBlock> {
+    parse_document_depth(source, 0)
 }
 
 fn mask_markdown_frontmatter(source: &str) -> String {
@@ -715,12 +1241,24 @@ fn push_block_json(out: &mut String, block: &AstBlock) {
             push_spans_json(out, spans);
             out.push('}');
         }
-        AstBlock::CodeBlock { lang, raw_code } => {
+        AstBlock::CodeBlock {
+            lang,
+            title,
+            closed,
+            raw_code,
+        } => {
             out.push_str("{\"kind\":\"code_block\",\"lang\":");
             match lang {
                 Some(lang) => push_json_string(out, lang),
                 None => out.push_str("null"),
             }
+            out.push_str(",\"title\":");
+            match title {
+                Some(title) => push_json_string(out, title),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"closed\":");
+            out.push_str(if *closed { "true" } else { "false" });
             out.push_str(",\"rawCode\":");
             push_json_string(out, raw_code);
             out.push_str(",\"highlightedLines\":");
@@ -801,6 +1339,19 @@ fn push_block_json(out: &mut String, block: &AstBlock) {
             out.push_str("]}");
         }
         AstBlock::Rule => out.push_str("{\"kind\":\"rule\"}"),
+        AstBlock::Details {
+            summary,
+            open,
+            blocks,
+        } => {
+            out.push_str("{\"kind\":\"details\",\"summary\":");
+            push_spans_json(out, summary);
+            out.push_str(",\"open\":");
+            out.push_str(if *open { "true" } else { "false" });
+            out.push_str(",\"blocks\":");
+            push_blocks_json(out, blocks);
+            out.push('}');
+        }
         AstBlock::Footnote { label, blocks } => {
             out.push_str("{\"kind\":\"footnote\",\"label\":");
             push_json_string(out, label);
@@ -986,5 +1537,140 @@ mod tests {
                 && span["imageAlt"] == "alt text"
                 && span["title"] == "title"
         }));
+    }
+    #[test]
+    fn emits_code_fence_title_and_closed_state() {
+        let closed = ast("```ts title=\"foo.ts\"\nconst x = 1;\n```");
+        let block = &blocks(&closed)[0];
+        assert_eq!(block["lang"], "ts");
+        assert_eq!(block["title"], "foo.ts");
+        assert_eq!(block["closed"], true);
+
+        let open = streaming_ast("```ts\nconst x = 1;\n");
+        assert_eq!(blocks(&open)[0]["closed"], false);
+    }
+
+    #[test]
+    fn parses_details_summary_and_nested_markdown() {
+        let value = ast("<details>\n<summary>More **info**</summary>\n\ninside **bold**\n\n</details>");
+        let block = &blocks(&value)[0];
+        assert_eq!(block["kind"], "details");
+        assert_eq!(block["open"], false);
+        assert_eq!(block["summary"][0]["text"], "More ");
+        assert_eq!(block["summary"][1]["text"], "info");
+        assert_eq!(block["summary"][1]["bold"], true);
+        assert_eq!(block["blocks"][0]["kind"], "paragraph");
+        assert_eq!(block["blocks"][0]["spans"][1]["text"], "bold");
+        assert_eq!(block["blocks"][0]["spans"][1]["bold"], true);
+
+        let open = ast("<details open><summary>Open</summary>\n\nbody\n\n</details>");
+        assert_eq!(blocks(&open)[0]["open"], true);
+    }
+
+    #[test]
+    fn unclosed_details_with_multibyte_content_does_not_panic() {
+        let source = "<details>\n<summary>S</summary>\n\n<div>日本語 x</div>\n";
+        let value = ast(source);
+        assert_eq!(blocks(&value)[0]["kind"], "details");
+        let streaming = streaming_ast(source);
+        assert_eq!(blocks(&streaming)[0]["kind"], "details");
+    }
+
+    #[test]
+    fn indented_code_and_pre_backticks_do_not_close_streaming_fence() {
+        let indented = streaming_ast("    ```\n    not a fence\n\n```ts\nconst x = 1;\n");
+        let fence = blocks(&indented).iter().find(|block| block["lang"] == "ts").expect("ts fence");
+        assert_eq!(fence["closed"], false);
+
+        let pre = streaming_ast("<pre>\n```\n</pre>\n\n```ts\nconst x = 1;\n");
+        let fence = blocks(&pre).iter().find(|block| block["lang"] == "ts").expect("ts fence");
+        assert_eq!(fence["closed"], false);
+
+        let closed = streaming_ast("    ```\n\n```ts\nconst x = 1;\n```\n");
+        let fence = blocks(&closed).iter().find(|block| block["lang"] == "ts").expect("ts fence");
+        assert_eq!(fence["closed"], true);
+    }
+
+    #[test]
+    fn closes_details_after_multiline_html_and_nested_details() {
+        let multi = ast("<details><summary>Outer</summary>\n\n<div>body</div>\n</details>\n\nafter");
+        let multi_blocks = blocks(&multi);
+        assert_eq!(multi_blocks.len(), 2);
+        assert_eq!(multi_blocks[0]["kind"], "details");
+        assert_eq!(multi_blocks[1]["kind"], "paragraph");
+        assert_eq!(multi_blocks[1]["spans"][0]["text"], "after");
+
+        let nested = ast(
+            "<details><summary>Outer</summary>\n<details><summary>Inner</summary>\n\ninner body\n\n</details>\n\nouter body\n\n</details>\n\nafter outer",
+        );
+        let nested_blocks = blocks(&nested);
+        assert_eq!(nested_blocks.len(), 2);
+        assert_eq!(nested_blocks[0]["kind"], "details");
+        assert_eq!(nested_blocks[0]["blocks"][0]["kind"], "details");
+        assert_eq!(nested_blocks[0]["blocks"][0]["blocks"][0]["spans"][0]["text"], "inner body");
+        assert_eq!(nested_blocks[0]["blocks"][1]["spans"][0]["text"], "outer body");
+        assert_eq!(nested_blocks[1]["spans"][0]["text"], "after outer");
+
+        let adjacent_closes = ast(
+            "<details><summary>Outer</summary>\n<details><summary>Inner</summary>\n\ninner only\n\n</details>\n</details>\n\nsibling",
+        );
+        let adj_blocks = blocks(&adjacent_closes);
+        assert_eq!(adj_blocks.len(), 2);
+        assert_eq!(adj_blocks[0]["kind"], "details");
+        assert_eq!(adj_blocks[0]["blocks"][0]["kind"], "details");
+        assert_eq!(adj_blocks[1]["spans"][0]["text"], "sibling");
+    }
+
+    #[test]
+    fn unclosed_details_inside_list_or_blockquote_does_not_swallow_siblings() {
+        let list_md = "- <details><summary>Unclosed</summary>\n\n  inside\n- second item\n";
+        let list_ast = ast(list_md);
+        let list_items = blocks(&list_ast)[0]["items"].as_array().expect("list items");
+        assert_eq!(list_items.len(), 2);
+        assert_eq!(list_items[0]["blocks"][0]["kind"], "details");
+        assert_eq!(list_items[1]["blocks"][0]["spans"][0]["text"], "second item");
+
+        let quote_md = "> <details><summary>Unclosed</summary>\n>\n> quoted\n\noutside quote\n";
+        let quote_ast = ast(quote_md);
+        let quote_blocks = blocks(&quote_ast);
+        assert_eq!(quote_blocks.len(), 2);
+        assert_eq!(quote_blocks[0]["kind"], "blockquote");
+        assert_eq!(quote_blocks[1]["kind"], "paragraph");
+        assert_eq!(quote_blocks[1]["spans"][0]["text"], "outside quote");
+    }
+
+    #[test]
+    fn preserves_markdown_immediately_after_closing_details_without_blank_line() {
+        let single_line_para = ast("<details><summary>x</summary>y</details>\ntext after");
+        let b1 = blocks(&single_line_para);
+        assert_eq!(b1.len(), 2);
+        assert_eq!(b1[0]["kind"], "details");
+        assert_eq!(b1[1]["kind"], "paragraph");
+        assert_eq!(b1[1]["spans"][0]["text"], "text after");
+
+        let multi_block_para = ast("<details><summary>x</summary>\n\nbody\n\n</details>\ntext after next line");
+        let b2 = blocks(&multi_block_para);
+        assert_eq!(b2.len(), 2);
+        assert_eq!(b2[0]["kind"], "details");
+        assert_eq!(b2[1]["kind"], "paragraph");
+        assert_eq!(b2[1]["spans"][0]["text"], "text after next line");
+
+        let trailing_list = ast("<details><summary>x</summary>y</details>\n- a\n- b");
+        let b3 = blocks(&trailing_list);
+        assert_eq!(b3.len(), 2);
+        assert_eq!(b3[0]["kind"], "details");
+        assert_eq!(b3[1]["kind"], "list");
+        assert_eq!(b3[1]["items"].as_array().unwrap().len(), 2);
+
+        let nested_trailing = ast(
+            "<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>y</details>\ntext after inner\n\n</details>",
+        );
+        let b4 = blocks(&nested_trailing);
+        assert_eq!(b4.len(), 1);
+        assert_eq!(b4[0]["kind"], "details");
+        assert_eq!(b4[0]["blocks"].as_array().unwrap().len(), 2);
+        assert_eq!(b4[0]["blocks"][0]["kind"], "details");
+        assert_eq!(b4[0]["blocks"][1]["kind"], "paragraph");
+        assert_eq!(b4[0]["blocks"][1]["spans"][0]["text"], "text after inner");
     }
 }

@@ -21,3 +21,12 @@ export interface ThreadFeedLines {
   readonly lines: Line[];
   readonly actionRows: readonly ThreadFeedActionRow[];
 }
+const markdownDetailsOpenState = new Map<string, boolean>();
+
+export function markdownDetailsStateRecord(): Record<string, boolean> {
+  return Object.fromEntries(markdownDetailsOpenState);
+}
+
+export function toggleMarkdownDetailsOpen(detailsKey: string, currentlyOpen: boolean): void {
+  markdownDetailsOpenState.set(detailsKey, !currentlyOpen);
+}

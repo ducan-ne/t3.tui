@@ -7,14 +7,42 @@ import {
   type PrimitiveContext,
   type Rect,
   type RootProps,
+  scrollIntoView,
   text,
   truncate,
   widthOf,
 } from "tui";
 
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import type { T3Styles } from "./theme.ts";
 import { connectionKind } from "./theme.ts";
 import type { ConnectionPhase, ThreadSummary, TuiEnvironmentSummary } from "./types.ts";
+
+
+function pointInside(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+function renderMenuBackdrop(
+  frame: Frame,
+  rect: Rect,
+  id: string,
+  close: () => void,
+  forwardKey?: (key: Key) => boolean,
+): void {
+  renderOverlayBackdrop(frame, id, () => {
+    if (!pointInside(frame, rect)) close();
+  }, {
+    label: "Dismiss menu",
+    onKey: (key) => {
+      if (forwardKey?.(key) === true) return true;
+      if (key.name !== "escape" || !key.alone) return false;
+      close();
+      return true;
+    },
+  });
+}
 
 export function environmentPhaseGlyph(phase: ConnectionPhase): string {
   if (phase === "connected") return "●";
@@ -49,6 +77,7 @@ interface EnvironmentMenuState {
   open: boolean;
   anchor: Rect | null;
   highlighted: string;
+  scrollOffset: number;
 }
 
 export interface EnvironmentMenuProps extends RootProps {
@@ -68,6 +97,7 @@ export const EnvironmentMenu = definePrimitive({
     open: false,
     anchor: null,
     highlighted: "",
+    scrollOffset: 0,
   }),
   api: (context, state): EnvironmentMenuApi => {
     const items = (): readonly EnvironmentMenuItem[] => {
@@ -106,6 +136,7 @@ export const EnvironmentMenu = definePrimitive({
       state.open = false;
       state.anchor = null;
       state.highlighted = "";
+      state.scrollOffset = 0;
       const returnFocusId = context.props().returnFocusId;
       if (frame && returnFocusId !== undefined) frame.focused = returnFocusId;
       context.redraw();
@@ -115,6 +146,7 @@ export const EnvironmentMenu = definePrimitive({
         state.open = true;
         state.anchor = { ...anchor };
         state.highlighted = current();
+        state.scrollOffset = 0;
         if (frame) frame.focused = `${context.id}/content`;
         context.redraw();
       },
@@ -158,19 +190,17 @@ export const EnvironmentMenu = definePrimitive({
         if (!menuItem) return;
         const highlighted = item.api.current() === item.value;
         const styles = item.props.styles;
-        if (highlighted) paint(item.frame, item.rect, styles.sidebarSelected);
-        const rowStyle = highlighted ? styles.sidebarSelected : styles.text;
+        if (highlighted) paint(item.frame, item.rect, styles.popoverSelected);
+        const rowStyle = highlighted ? styles.popoverSelected : styles.surfaces.popover.text;
         if (menuItem.kind === "connect") {
-          text(item.frame, item.rect.x + 1, item.rect.y, truncate("+ Connect environment…", item.rect.columns - 2), highlighted ? rowStyle : styles.accent, item.rect);
+          text(item.frame, item.rect.x + 1, item.rect.y, truncate("+ Connect environment…", item.rect.columns - 2), highlighted ? rowStyle : styles.surfaces.popover.accent, item.rect);
           return;
         }
         if (menuItem.kind === "agent") {
           const status = menuItem.thread.status === "working" ? "●" : menuItem.thread.status === "waiting_approval" ? "!" : "?";
-          const statusStyle = menuItem.thread.status === "working"
-            ? styles.status.working
-            : menuItem.thread.status === "waiting_approval"
-              ? styles.status.waiting_approval
-              : styles.status.waiting_input;
+          const statusStyle = menuItem.thread.status === "waiting_approval"
+            ? styles.surfaces.popover.warning
+            : styles.surfaces.popover.accent;
           text(item.frame, item.rect.x + 5, item.rect.y, status, highlighted ? rowStyle : statusStyle, item.rect);
           text(
             item.frame,
@@ -188,19 +218,39 @@ export const EnvironmentMenu = definePrimitive({
         const host = environmentHostLabel(environment);
         const check = active ? "✓ " : "  ";
         const glyph = environmentPhaseGlyph(environment.phase);
-        const phaseStyle = styles.connection[connectionKind(environment.phase)];
+        const phaseKind = connectionKind(environment.phase);
+        const popover = styles.surfaces.popover;
+        const phaseStyle = phaseKind === "connected"
+          ? popover.success
+          : phaseKind === "pending"
+            ? popover.warning
+            : phaseKind === "error"
+              ? popover.danger
+              : popover.muted;
         text(item.frame, item.rect.x + 1, item.rect.y, check, rowStyle, item.rect);
         text(item.frame, item.rect.x + 3, item.rect.y, glyph, highlighted ? rowStyle : phaseStyle, item.rect);
         const right = ` ${host}`;
         const labelWidth = Math.max(0, item.rect.columns - 6 - widthOf(right));
         text(item.frame, item.rect.x + 5, item.rect.y, truncate(label, labelWidth), rowStyle, item.rect);
         const hostX = item.rect.x + item.rect.columns - widthOf(right) - 1;
-        if (hostX > item.rect.x + 5) text(item.frame, hostX, item.rect.y, right, highlighted ? rowStyle : styles.muted, item.rect);
+        if (hostX > item.rect.x + 5) text(item.frame, hostX, item.rect.y, right, highlighted ? rowStyle : styles.surfaces.popover.muted, item.rect);
       },
     });
-    const Content = slot("content", {
+    const ContentSlot = slot("content", {
       focusable: true,
       trap: true,
+      mouse: (key, content) => {
+        const action = key.mouse?.action;
+        if (action !== "scroll-up" && action !== "scroll-down") return false;
+        const rows = content.api.items();
+        if (rows.length === 0) return false;
+        const at = Math.max(0, rows.findIndex((item) => item.id === content.api.current()));
+        const delta = action === "scroll-up" ? -1 : 1;
+        const next = Math.max(0, Math.min(rows.length - 1, at + delta));
+        content.state.highlighted = rows[next]?.id ?? "";
+        content.frame.redraw();
+        return true;
+      },
       keys: (key, content) => {
         if (key.name === "escape" && key.alone) {
           content.api.close(content.frame);
@@ -212,24 +262,59 @@ export const EnvironmentMenu = definePrimitive({
       },
       draw: (content) => {
         const styles = content.props.styles;
-        paint(content.frame, content.rect, styles.modalFrame);
+        paint(content.frame, content.rect, styles.popoverSurface);
         const body = drawBox(content.frame.cells, content.rect, {
           border: "rounded",
-          style: styles.paneBorderFocused,
+          style: styles.surfaces.popover.border,
           title: "Environments",
-          titleStyle: styles.modalTitle,
+          titleStyle: styles.surfaces.popover.bold,
         });
         const rows = content.api.items();
-        for (let row = 0; row < body.rows && row < rows.length; row += 1) {
-          const item = rows[row];
+        const highlightedIndex = Math.max(0, rows.findIndex((item) => item.id === content.api.current()));
+        const offset = scrollIntoView(content.state.scrollOffset, highlightedIndex, body.rows, rows.length);
+        content.state.scrollOffset = offset;
+        for (let row = 0; row < body.rows && offset + row < rows.length; row += 1) {
+          const item = rows[offset + row];
           if (!item) continue;
           Item(content, { x: body.x, y: body.y + row, columns: body.columns, rows: 1 }, null, {
             value: item.id,
             label: item.kind === "connect" ? "Connect environment" : item.kind === "agent" ? item.thread.title : (item.environment.label ?? item.environment.environmentId),
           });
         }
+        if (rows.length > body.rows && body.columns > 2) {
+          const trackRows = Math.max(1, body.rows);
+          const thumbRows = Math.max(1, Math.floor((body.rows / rows.length) * trackRows));
+          const maxOffset = Math.max(1, rows.length - body.rows);
+          const thumbY = body.y + Math.min(trackRows - thumbRows, Math.floor((offset / maxOffset) * (trackRows - thumbRows)));
+          for (let row = 0; row < trackRows; row += 1) {
+            text(content.frame, body.x + body.columns - 1, body.y + row, row >= thumbY - body.y && row < thumbY - body.y + thumbRows ? "█" : "░", styles.surfaces.popover.subtle, body);
+          }
+        }
+        renderOverlayCloseButton(
+          content.frame,
+          { x: content.rect.x + Math.max(0, content.rect.columns - 4), y: content.rect.y, columns: Math.min(3, content.rect.columns), rows: 1 },
+          "t3-environment-menu-close",
+          () => content.api.close(content.frame),
+          { style: styles.surfaces.popover.muted, label: "Close environments menu" },
+        );
       },
     });
+    // The backdrop must be registered before the content so the content (and its wheel handling) sits on top.
+    const Content = (...args: Parameters<typeof ContentSlot>): ReturnType<typeof ContentSlot> => {
+      const [menu, rect] = args;
+      renderMenuBackdrop(
+        menu.frame,
+        rect,
+        "t3-environment-menu-backdrop",
+        () => menu.api.close(menu.frame),
+        (key) => {
+          if (menu.api.move(key)) return true;
+          if (key.name === "enter" && key.alone) return menu.api.execute(menu.api.current(), menu.frame);
+          return false;
+        },
+      );
+      return ContentSlot(...args);
+    };
     return { Root, Content, Item };
   },
 });

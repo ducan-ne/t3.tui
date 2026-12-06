@@ -1,0 +1,162 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setActiveUiIconStyle } from "../../src/ui/icons.ts";
+import {
+  createParityHarness,
+  mountParityApp,
+  screenText,
+} from "./harness.ts";
+
+const SETTINGS_CATEGORY_INDEX = {
+  general: 0,
+  appearance: 1,
+  providers: 2,
+  keybindings: 3,
+  diffs: 4,
+  worktrees: 5,
+  "source-control": 6,
+  threads: 7,
+  projects: 8,
+  environments: 9,
+  labs: 10,
+  diagnostics: 11,
+  about: 12,
+} as const;
+
+function navigateSettingsCategories(
+  app: ReturnType<typeof mountParityApp>,
+  category: keyof typeof SETTINGS_CATEGORY_INDEX,
+): void {
+  for (let count = 0; count < SETTINGS_CATEGORY_INDEX[category]; count++) app.press("down");
+}
+
+describe("settings two-pane parity", () => {
+  test("Ctrl+, opens the redesigned two-pane settings shell and Diffs editing stays keyboard-driven", () => {
+    const harness = createParityHarness();
+    const app = mountParityApp(harness, { columns: 120, rows: 30 });
+
+    app.press("ctrl+,");
+    expect(harness.state.modal.kind).toBe("settings");
+    expect(app.focused()).toBe("t3-settings-tabs/list");
+    expect(screenText(app)).toContain("/ Search settings...");
+    expect(screenText(app)).toContain("Settings / General");
+    expect(screenText(app)).toContain("[× Close]");
+
+    const lines = app.screen();
+    const labels = [
+      "⚙ General",
+      "◐ Appearance",
+      "◆ Providers & Models",
+      "⌨ Keybindings",
+      "⊞ Diffs",
+      "⎇ Worktrees",
+      "⑂ Source Control",
+      "≡ Threads",
+      "◫ Projects",
+      "◈ Environments",
+      "✦ Labs",
+      "◎ Diagnostics",
+      "ℹ About",
+    ];
+    const positions = labels.map((label) => lines.findIndex((line) => line.includes(label)));
+    for (const [index, label] of labels.entries()) {
+      expect(positions[index], `${label} is visible in the settings sidebar`).toBeGreaterThanOrEqual(0);
+    }
+    for (let index = 1; index < positions.length; index++) {
+      expect(positions[index]).toBeGreaterThan(positions[index - 1] ?? -1);
+    }
+
+    navigateSettingsCategories(app, "diffs");
+    expect(screenText(app)).toContain("Settings / Diffs");
+    app.press("tab");
+    expect(app.focused()).toBe("t3-settings-diff-layout/content");
+    app.press("enter");
+    expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
+    expect(harness.state.settings.diffLayout).toBe("split");
+
+    app.press("escape");
+    expect(harness.state.modal.kind).toBe("none");
+  });
+
+  test("settings search jumps across categories and the highlighted model remains Enter-selectable", () => {
+    const harness = createParityHarness({ modal: { kind: "settings" } });
+    const app = mountParityApp(harness, { columns: 120, rows: 30 });
+
+    app.press("/");
+    expect(screenText(app)).not.toContain("/ /▏");
+    app.type("claude-sonnet");
+    expect(screenText(app)).toContain("claude-sonnet-4.5");
+    expect(screenText(app)).toContain("[Providers & Models]");
+    app.press("enter");
+
+    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(app.focused()).toBe("t3-settings-model-list/content");
+    app.press("enter");
+    expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
+    expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
+    expect(screenText(app)).toContain("Default model");
+    expect(screenText(app)).toContain("claude-sonnet-4.5");
+  });
+
+  test("Providers & Models opens with the filter bar, a provider accordion, and model action pills", () => {
+    const harness = createParityHarness({ modal: { kind: "settings" } });
+    const app = mountParityApp(harness, { columns: 120, rows: 30 });
+    navigateSettingsCategories(app, "providers");
+
+    const screen = screenText(app);
+    expect(screen).toContain("Settings / Providers & Models");
+    expect(screen).toContain("/ Filter models…");
+    expect(screen).toMatch(/[▸▾]/);
+    expect(screen).toMatch(/\[(Set default|Hide|☆|★)\]|✓ Default/);
+  });
+
+  test("offline Providers & Models quick filter narrows the flat model list and never writes settings", () => {
+    const harness = createParityHarness({ modal: { kind: "settings" } });
+    const app = mountParityApp(harness, { columns: 120, rows: 30 });
+    navigateSettingsCategories(app, "providers");
+    const modelRowCount = () => app.screen().filter((line) => /\[Set default\]|✓ Default/.test(line)).length;
+    expect(modelRowCount()).toBeGreaterThan(1);
+
+    const filter = app.find("Filter models");
+    expect(filter).not.toBeNull();
+    app.click(filter!.x, filter!.y);
+    app.type("sonnet");
+    expect(screenText(app)).toContain("claude-sonnet-4.5");
+    expect(modelRowCount()).toBe(1);
+    app.press("escape");
+    expect(modelRowCount()).toBeGreaterThan(1);
+    expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "updateClientSettings")).toBe(false);
+  });
+
+  test("Icon Style switches Nerd Font and Unicode live without touching server or client settings", () => {
+    const dir = mkdtempSync(join(tmpdir(), "t3-parity-icon-style-"));
+    const previous = process.env.T3_TUI_CONFIG_DIR;
+    try {
+      process.env.T3_TUI_CONFIG_DIR = dir;
+      setActiveUiIconStyle("unicode");
+      const harness = createParityHarness({ modal: { kind: "settings" } });
+      const app = mountParityApp(harness, { columns: 120, rows: 30 });
+      navigateSettingsCategories(app, "appearance");
+      expect(screenText(app)).toContain("‹ Unicode ›");
+      expect(screenText(app)).toContain("⚙ General");
+
+      app.press("tab");
+      app.press("down");
+      app.press("right");
+      expect(screenText(app)).toContain("‹ Nerd Font ›");
+      expect(screenText(app)).toContain("\uEB51 General");
+      app.press("left");
+      expect(screenText(app)).toContain("‹ Unicode ›");
+      expect(screenText(app)).toContain("⚙ General");
+
+      expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "updateClientSettings")).toBe(false);
+    } finally {
+      setActiveUiIconStyle("unicode");
+      if (previous === undefined) delete process.env.T3_TUI_CONFIG_DIR;
+      else process.env.T3_TUI_CONFIG_DIR = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -26,6 +26,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "../t3-bridge/index.ts";
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import type { T3Styles } from "./theme.ts";
 
 export type ThreadSearchRow = T3State.ThreadSearchState.ThreadSearchShell & {
@@ -338,6 +339,11 @@ const ThreadSearchKeys = definePrimitive({
   slots: (slot, Root) => {
     const Trap = slot("trap", {
       trap: true,
+      mouse: (key, part) => {
+        const action = key.mouse?.action;
+        if (action !== "scroll-up" && action !== "scroll-down") return false;
+        return part.props.controller.move(action === "scroll-up" ? -1 : 1);
+      },
       keys: (key: Key, part) => {
         const controller = part.props.controller;
         if (key.name === "escape" && key.alone) {
@@ -373,6 +379,38 @@ const ThreadSearchHit = definePrimitive({
   },
 });
 
+const threadSearchOffsets = new WeakMap<Frame, number>();
+
+function pointInside(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+function searchEntryRows(entry: ThreadSearchResultEntry): number {
+  return entry.kind === "message" ? 2 : 1;
+}
+
+function searchWindowStart(
+  entries: readonly ThreadSearchResultEntry[],
+  highlightedIndex: number,
+  rowsAvailable: number,
+  previousOffset: number,
+): number {
+  const maxOffset = Math.max(0, entries.length - 1);
+  let offset = Math.max(0, Math.min(maxOffset, previousOffset));
+  const highlighted = Math.max(0, Math.min(Math.max(0, entries.length - 1), highlightedIndex));
+  if (highlighted < offset) offset = highlighted;
+  while (offset < highlighted) {
+    let rows = 0;
+    for (let index = offset; index <= highlighted; index += 1) {
+      rows += searchEntryRows(entries[index] ?? entries[0] as never);
+    }
+    if (rows <= rowsAvailable) break;
+    offset += 1;
+  }
+  return offset;
+}
+
 export function threadSearchOverlayRect(frameRect: Rect): Rect {
   const columns = Math.max(28, Math.min(78, frameRect.columns - 4));
   const rows = Math.max(9, Math.min(20, frameRect.rows - 4));
@@ -388,18 +426,28 @@ export function renderThreadSearch(
 ): void {
   const state = controller.results();
   if (rect.columns < 12 || rect.rows < 5) return;
+  const close = options.close ?? (() => controller.close(frame));
+  renderOverlayBackdrop(frame, "t3-thread-search-backdrop", () => {
+    if (!pointInside(frame, rect)) close();
+  }, {
+    label: "Dismiss thread search",
+    onKey: (key) => {
+      if (key.name !== "escape" || !key.alone) return false;
+      close();
+      return true;
+    },
+  });
   paint(frame, rect, styles.modalFrame);
   const body = drawBox(frame.cells, rect, {
     border: "rounded",
-    style: styles.paneBorderFocused,
+    style: styles.surfaces.modal.border,
     title: "Search threads",
-    titleStyle: styles.modalTitle,
+    titleStyle: styles.surfaces.modal.bold,
   });
   if (body.rows <= 0) return;
-  const close = options.close ?? (() => controller.close(frame));
   ThreadSearchKeys.Root(frame, { id: "t3-thread-search-key-trap", controller, close }, (trap) =>
     ThreadSearchKeys.Trap(trap, rect, () => {
-      text(frame, body.x, body.y, "❯", styles.accent, body);
+      text(frame, body.x, body.y, "❯", styles.surfaces.modal.accent, body);
       Input.Root(
         frame,
         {
@@ -419,7 +467,7 @@ export function renderThreadSearch(
           }),
       );
       if (body.rows < 3) return;
-      text(frame, body.x, body.y + 1, "─".repeat(body.columns), styles.paneBorder, body);
+      text(frame, body.x, body.y + 1, "─".repeat(body.columns), styles.surfaces.modal.rule, body);
       const list = { x: body.x, y: body.y + 2, columns: body.columns, rows: body.rows - 2 };
       if (state.entries.length === 0) {
         const empty = state.isPending
@@ -429,51 +477,75 @@ export function renderThreadSearch(
             : state.failed
               ? "Search unavailable."
               : "No matching threads.";
-        text(frame, list.x + 1, list.y, empty, styles.muted, list);
-        return;
-      }
-      let y = list.y;
-      const bottom = list.y + list.rows;
-      state.entries.forEach((entry, index) => {
-        if (y >= bottom) return;
-        const selected = index === state.highlightedIndex;
-        const rowRows = entry.kind === "message" ? 2 : 1;
-        const rowRect = { x: list.x, y, columns: list.columns, rows: Math.min(rowRows, bottom - y) };
-        ThreadSearchHit.Root(
-          frame,
-          { id: `t3-thread-search-hit-${index}`, onPress: () => controller.select(index) },
-          (hit) =>
-            ThreadSearchHit.Area(hit, rowRect, null, { value: String(index), label: entry.thread.title }),
-        );
-        if (selected) paint(frame, rowRect, styles.sidebarSelected);
-        const rowStyle = selected ? styles.sidebarSelected : styles.text;
-        const title = truncate(entry.thread.title, Math.max(0, list.columns - 3));
-        drawMatches(frame, list.x + 1, y, title, state.query, rowStyle, list, styles.sidebarMatch);
-        const meta = [entry.thread.projectTitle, entry.thread.branch]
-          .filter((value): value is string => typeof value === "string" && value.length > 0)
-          .join(" · ");
-        const metaWidth = Math.max(0, list.columns - widthOf(title) - 4);
-        if (meta && metaWidth > 4) {
-          text(frame, list.x + widthOf(title) + 2, y, truncate(meta, metaWidth), selected ? rowStyle : styles.muted, list);
-        }
-        if (entry.kind === "message" && y + 1 < bottom) {
-          const snippet = `  ${entry.message?.snippet ?? ""}`;
-          drawMatches(
+        text(frame, list.x + 1, list.y, empty, styles.surfaces.modal.muted, list);
+      } else {
+        const totalRows = state.entries.reduce((sum, entry) => sum + searchEntryRows(entry), 0);
+        const scrollable = totalRows > list.rows;
+        const listColumns = scrollable ? Math.max(1, list.columns - 1) : list.columns;
+        const offset = searchWindowStart(state.entries, state.highlightedIndex, list.rows, threadSearchOffsets.get(frame) ?? 0);
+        threadSearchOffsets.set(frame, offset);
+        let y = list.y;
+        const bottom = list.y + list.rows;
+        for (let index = offset; index < state.entries.length && y < bottom; index += 1) {
+          const entry = state.entries[index];
+          if (!entry) continue;
+          const selected = index === state.highlightedIndex;
+          const rowRows = searchEntryRows(entry);
+          const rowRect = { x: list.x, y, columns: listColumns, rows: Math.min(rowRows, bottom - y) };
+          ThreadSearchHit.Root(
             frame,
-            list.x + 3,
-            y + 1,
-            truncate(snippet, Math.max(0, list.columns - 5)),
-            state.query,
-            selected ? rowStyle : styles.muted,
-            list,
-            styles.sidebarMatch,
+            { id: `t3-thread-search-hit-${index}`, onPress: () => controller.select(index) },
+            (hit) =>
+              ThreadSearchHit.Area(hit, rowRect, null, { value: String(index), label: entry.thread.title }),
           );
+          if (selected) paint(frame, rowRect, styles.popoverSelected);
+          const rowStyle = selected ? styles.popoverSelected : styles.surfaces.modal.text;
+          const title = truncate(entry.thread.title, Math.max(0, listColumns - 3));
+          drawMatches(frame, list.x + 1, y, title, state.query, rowStyle, list, selected ? styles.surfaces.popoverSelected.match : styles.surfaces.modal.match);
+          const meta = [entry.thread.projectTitle, entry.thread.branch]
+            .filter((value): value is string => typeof value === "string" && value.length > 0)
+            .join(" · ");
+          const metaWidth = Math.max(0, listColumns - widthOf(title) - 4);
+          if (meta && metaWidth > 4) {
+            text(frame, list.x + widthOf(title) + 2, y, truncate(meta, metaWidth), selected ? rowStyle : styles.surfaces.modal.muted, list);
+          }
+          if (entry.kind === "message" && y + 1 < bottom) {
+            const snippet = `  ${entry.message?.snippet ?? ""}`;
+            drawMatches(
+              frame,
+              list.x + 3,
+              y + 1,
+              truncate(snippet, Math.max(0, listColumns - 5)),
+              state.query,
+              selected ? rowStyle : styles.surfaces.modal.muted,
+              list,
+              selected ? styles.surfaces.popoverSelected.match : styles.surfaces.modal.match,
+            );
+          }
+          y += rowRows;
         }
-        y += rowRows;
-      });
-      if (state.isPending && bottom - 1 >= list.y) {
-        text(frame, list.x + 1, bottom - 1, "…", styles.muted, list);
+        if (scrollable) {
+          const barX = list.x + list.columns - 1;
+          const thumbRows = Math.max(1, Math.floor((list.rows / totalRows) * list.rows));
+          const maxOffset = Math.max(1, totalRows - list.rows);
+          const usedRows = state.entries.slice(0, offset).reduce((sum, entry) => sum + searchEntryRows(entry), 0);
+          const thumbTop = list.y + Math.min(list.rows - thumbRows, Math.floor((usedRows / maxOffset) * (list.rows - thumbRows)));
+          for (let row = 0; row < list.rows; row += 1) {
+            const yy = list.y + row;
+            text(frame, barX, yy, yy >= thumbTop && yy < thumbTop + thumbRows ? "█" : "░", styles.surfaces.modal.subtle, list);
+          }
+        }
+        if (state.isPending && bottom - 1 >= list.y) {
+          text(frame, list.x + 1, bottom - 1, "…", styles.surfaces.modal.muted, list);
+        }
       }
+      renderOverlayCloseButton(
+        frame,
+        { x: rect.x + Math.max(0, rect.columns - 4), y: rect.y, columns: Math.min(3, rect.columns), rows: 1 },
+        "t3-thread-search-close",
+        close,
+        { style: styles.surfaces.modal.muted, label: "Close thread search" },
+      );
     }),
   );
 }

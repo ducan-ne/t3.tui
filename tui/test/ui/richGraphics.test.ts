@@ -39,15 +39,42 @@ describe("provider pixel icons", () => {
     expect(resolveProviderIconKind("unknown-model")).toBe("generic");
   });
 
-  test("caches one 16x16 RGBA image per provider and polarity", () => {
+  test("routes proxying hosts to themselves and keeps lookalikes generic", () => {
+    expect(resolveProviderIconKind("gpt-oss-ollama")).toBe("ollama");
+    expect(resolveProviderIconKind("openrouter/openai/gpt-4o")).toBe("openrouter");
+    expect(resolveProviderIconKind("pi")).toBe("pi");
+    expect(resolveProviderIconKind("pi-acp")).toBe("pi");
+    expect(resolveProviderIconKind("pi-hole")).toBe("generic");
+    expect(resolveProviderIconKind("pipeline")).toBe("generic");
+  });
+
+  test("accepts only strict #rgb and #rrggbb accents for generic providers", () => {
+    const strict = getProviderIconImage("generic", "dark", "#ff0000");
+    expect(getProviderIconImage("generic", "dark", "#f00").pixels).toEqual(strict.pixels);
+    const base = getProviderIconImage("generic", "dark").pixels;
+    expect(getProviderIconImage("generic", "dark", "#12345").pixels).toEqual(base);
+    expect(getProviderIconImage("generic", "dark", "#ff000080").pixels).toEqual(base);
+    expect(getProviderIconImage("generic", "dark", "red").pixels).toEqual(base);
+    expect(strict.pixels).not.toEqual(base);
+  });
+
+  test("bounds the provider image cache", () => {
+    const first = getProviderIconImage("generic", "dark", "#000001");
+    for (let index = 2; index < 400; index += 1) {
+      getProviderIconImage("generic", "dark", `#${index.toString(16).padStart(6, "0")}`);
+    }
+    expect(getProviderIconImage("generic", "dark", "#000001")).not.toBe(first);
+  });
+
+  test("caches one 32x32 RGBA image per provider and polarity", () => {
     const first = getProviderIconImage("claude", "dark");
     const second = getProviderIconImage("claude", "dark");
     const light = getProviderIconImage("claude", "light");
     expect(first).toBe(second);
     expect(first).not.toBe(light);
-    expect(first.width).toBe(16);
-    expect(first.height).toBe(16);
-    expect(first.pixels.byteLength).toBe(16 * 16 * 4);
+    expect(first.width).toBe(32);
+    expect(first.height).toBe(32);
+    expect(first.pixels.byteLength).toBe(32 * 32 * 4);
     expect(first.pixels.some((value, index) => index % 4 === 3 && value > 0)).toBe(true);
   });
 
@@ -63,6 +90,29 @@ describe("provider pixel icons", () => {
     expect(graphics).toContain("a=p");
     expect(graphics).toContain("c=2");
     expect(graphics).toContain("r=1");
+  });
+
+  test("draws a crisp colored monogram on the surface, never half-blocks, without kitty graphics", () => {
+    let consumed = 0;
+    const app = makeGraphicsTestApp(false, (frame) => {
+      consumed = drawProviderIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "claude-sonnet", { surfaceBg: "#1c1f26" });
+    });
+    expect(consumed).toBe(2);
+    expect(app.graphics()).toBe("");
+    expect(app.cell(0, 0).text).toBe("A");
+    expect(app.cell(0, 0).fg).toBe(getProviderIconGlyph("claude").fg);
+    expect(app.cell(0, 0).bg).toBe("#1c1f26");
+    expect(app.cell(1, 0).bg).toBe("#1c1f26");
+    expect(app.screen()[0]).not.toMatch(/[▀▄█▌▐]/);
+  });
+
+  test("paints the surface behind kitty images so no default-background cell remains", () => {
+    const app = makeGraphicsTestApp(true, (frame) => {
+      drawProviderIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "claude-sonnet", { surfaceBg: "#1c1f26" });
+    });
+    expect(app.graphics()).toContain("a=p");
+    expect(app.cell(0, 0).bg).toBe("#1c1f26");
+    expect(app.cell(1, 0).bg).toBe("#1c1f26");
   });
 
   test("uses a bounded one-cell colored glyph when graphics are unavailable or narrow", () => {
@@ -105,9 +155,9 @@ describe("project pixel icons", () => {
   test("creates cached rounded-square monogram badges", () => {
     const first = getProjectIconImage("t3code", "dark");
     expect(first).toBe(getProjectIconImage("t3code", "dark"));
-    expect(first.width).toBe(16);
-    expect(first.height).toBe(16);
-    expect(first.pixels.byteLength).toBe(16 * 16 * 4);
+    expect(first.width).toBe(32);
+    expect(first.height).toBe(32);
+    expect(first.pixels.byteLength).toBe(32 * 32 * 4);
     expect(projectMonogramLetter("t3code")).toBe("T");
     expect(getProjectIconGlyph("t3code", "dark").glyph).toBe("T");
   });
@@ -120,6 +170,52 @@ describe("project pixel icons", () => {
 
     expect(consumed).toBe(2);
     expect(app.graphics()).toContain("\x1b_G");
+  });
+
+  test("draws a crisp project monogram on the surface in a two-cell non-graphics slot", () => {
+    let consumed = 0;
+    const app = makeGraphicsTestApp(false, (frame) => {
+      consumed = drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26" });
+    });
+    expect(consumed).toBe(2);
+    expect(app.graphics()).toBe("");
+    expect(app.cell(0, 0).text).toBe("T");
+    expect(app.cell(0, 0).fg).toBe(projectAccentHex("t3code", "dark"));
+    expect(app.cell(0, 0).bg).toBe("#1c1f26");
+    expect(app.cell(1, 0).bg).toBe("#1c1f26");
+    expect(app.screen()[0]).not.toMatch(/[▀▄█▌▐]/);
+  });
+
+  test("paints the surface behind kitty project icons", () => {
+    const app = makeGraphicsTestApp(true, (frame) => {
+      drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26" });
+    });
+    expect(app.graphics()).toContain("a=p");
+    expect(app.cell(0, 0).bg).toBe("#1c1f26");
+    expect(app.cell(1, 0).bg).toBe("#1c1f26");
+  });
+
+  test("accepts a whole project summary and lets explicit fields win", () => {
+    const project = {
+      id: "p1",
+      title: "Zed",
+      environmentId: "env",
+      threadIds: [],
+      projectIcon: { kind: "monogram", value: "Q", color: "#112233" },
+    } as const;
+    const fromProject = makeGraphicsTestApp(false, (frame) => {
+      drawProjectIcon(frame, { x: 0, y: 0, columns: 1, rows: 1 }, "Zed", { project });
+    });
+    expect(fromProject.cell(0, 0).text).toBe("Q");
+    expect(fromProject.cell(0, 0).fg).toBe("#112233");
+    const overridden = makeGraphicsTestApp(false, (frame) => {
+      drawProjectIcon(frame, { x: 0, y: 0, columns: 1, rows: 1 }, "Zed", {
+        project,
+        projectIcon: { kind: "monogram", value: "R", color: "#445566" },
+      });
+    });
+    expect(overridden.cell(0, 0).text).toBe("R");
+    expect(overridden.cell(0, 0).fg).toBe("#445566");
   });
 
   test("draws project initials inside narrow non-graphics rects without overflow", () => {

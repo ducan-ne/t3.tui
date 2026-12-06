@@ -453,6 +453,7 @@ function queuedRecordValue(value: unknown): unknown {
 }
 
 export function activeEnvironmentId(state: TuiAppState): string | undefined {
+  if (state.activeEnvironmentId) return state.activeEnvironmentId;
   return state.threads.find((thread) => thread.id === state.activeThreadId)?.environmentId ??
     state.projects.find((project) => project.id === state.activeProjectId)?.environmentId ??
     state.environments?.[0]?.environmentId ??

@@ -6,13 +6,11 @@ import {
   type Rect,
   type RootProps,
   text,
-  truncate,
-  widthOf,
 } from "tui";
 import { resolveAppLayout } from "./layout.ts";
 import { renderActiveModal, renderDiffDrawer } from "./modals.ts";
-import { renderSidebar } from "./sidebar.ts";
-import { renderTopBar } from "./shell.ts";
+import { renderDeferredSidebarOverlays, renderSidebar } from "./sidebar.ts";
+import { renderDeferredTopBarOverlays, renderMouseFooter, renderTopBar } from "./shell.ts";
 import { paintHeaderGradientBg } from "./graphics/headerGradient.ts";
 import { createT3Styles, ensureT3Theme, type T3Styles } from "./theme.ts";
 import { resolveT3ThemeMode } from "../platform/terminalTheme.ts";
@@ -114,15 +112,6 @@ const PaneSplitter = definePrimitive({
   },
 });
 
-function renderFooter(frame: Frame, state: TuiAppState, styles: T3Styles): void {
-  const y = frame.rect.y + frame.rect.rows - 1;
-  if (y < frame.rect.y) return;
-  const rect = { x: frame.rect.x, y, columns: frame.rect.columns, rows: 1 };
-  paint(frame, rect, styles.header);
-  const hint = state.statusMessage ?? state.statusHint ?? "Ctrl+K palette · Ctrl+B sidebar · Ctrl+D diff · Ctrl+J term · Alt+←/→ resize · Ctrl+C quit";
-  text(frame, rect.x + 1, rect.y, truncate(hint, Math.max(0, rect.columns - 2)), styles.headerMuted, rect);
-}
-
 export function renderT3App(
   frame: Frame,
   state: TuiAppState,
@@ -139,6 +128,7 @@ export function renderT3App(
   renderTopBar(frame, topBarRect, state, actions, styles, {
     activeEnvironmentId: state.activeEnvironmentId ?? null,
     onSelectEnvironment: (environmentId) => actions.selectEnvironment?.(environmentId),
+    deferOverlays: true,
   });
 
   if (state.activeView && state.activeView !== "threads" && options.renderWorkspaceView) {
@@ -153,6 +143,7 @@ export function renderT3App(
   if (layout.sidebarMode !== "hidden") {
     renderSidebar(frame, layout.sidebar, state, actions, styles, {
       ...(options.olderSettledShelf === undefined ? {} : { olderSettledShelf: options.olderSettledShelf }),
+      deferOverlays: true,
     });
   }
   if (layout.terminal.rows > 0 && options.renderTerminal) {
@@ -182,13 +173,17 @@ export function renderT3App(
           label: "Resize diff drawer",
         });
       }
-      if (splitter.api.dragging() !== null) {
-        PaneSplitter.DragCapture(splitter, layout.body);
-      }
+      PaneSplitter.DragCapture(splitter, splitter.frame.rect);
     },
   );
 
-  renderFooter(frame, state, styles);
+  renderMouseFooter(frame, state, actions, styles);
+  renderDeferredTopBarOverlays(frame);
+  renderDeferredSidebarOverlays(frame);
+  options.renderFloatingPopover?.(frame, state, actions);
+  // While a modal is open nothing underneath (sidebar, thread, top bar, footer, splitter) may receive
+  // mouse events: drop every region drawn so far so only the modal's own regions exist.
+  if (state.modal.kind !== "none") frame.regions.length = 0;
   renderActiveModal(frame, state, actions, styles, options);
   options.renderOverlays?.(frame, state, actions);
 }

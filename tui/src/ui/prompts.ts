@@ -17,7 +17,7 @@ import {
   wrap,
 } from "tui";
 import type { T3Styles } from "./theme.ts";
-import type { PendingApprovalItem, PendingUserInputItem, TuiAppActions, TuiAppState } from "./types.ts";
+import type { PendingApprovalItem, PendingUserInputChoice, PendingUserInputItem, PendingUserInputQuestion, TuiAppActions, TuiAppState } from "./types.ts";
 
 function drawPromptFrame(
   frame: Frame,
@@ -34,6 +34,43 @@ function drawPromptFrame(
     title,
     titleStyle,
   });
+}
+
+interface PromptPressButtonProps extends RootProps {
+  readonly text: string;
+  readonly style?: number;
+  readonly onPress: () => void;
+}
+
+const PromptPressButton = definePrimitive({
+  name: "t3-prompt-press-button",
+  state: (_context: PrimitiveContext<PromptPressButtonProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Button = slot("button", {
+      press: (part) => part.props.onPress(),
+      draw: (part) => {
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+      },
+    });
+    return { Root, Button };
+  },
+});
+
+function renderPromptPressButton(
+  frame: Frame,
+  rect: Rect,
+  id: string,
+  label: string,
+  onPress: () => void,
+  style?: number,
+): void {
+  if (rect.columns <= 0 || rect.rows <= 0) return;
+  PromptPressButton.Root(
+    frame,
+    { id, text: label, onPress, ...(style === undefined ? {} : { style }) },
+    (root) => PromptPressButton.Button(root, rect, null, { value: "press", label }),
+  );
 }
 
 interface ApprovalProps extends RootProps {
@@ -56,7 +93,7 @@ const ApprovalPrompt = definePrimitive({
       const option = options()[index];
       if (!option) return;
       const props = context.props();
-      props.onRespond(props.approval.id, option.id);
+      props.onRespond(props.approval.requestId ?? props.approval.id, option.decision ?? option.id);
     }
     function navigate(key: {
       name: string;
@@ -297,6 +334,187 @@ const MultiSelectChoices = definePrimitive({
   },
 });
 
+/** Submitted answer for an option: explicit value, else the trimmed label, never the positional id. */
+function choiceAnswer(choice: PendingUserInputChoice): string {
+  return choice.value ?? (choice.label.trim() || choice.id);
+}
+
+type StructuredAnswerMap = Record<string, string | readonly string[]>;
+
+interface StructuredUserInputProps extends RootProps {
+  readonly inputId: string;
+  readonly questions: readonly PendingUserInputQuestion[];
+  readonly styles: T3Styles;
+  readonly submitAnswers: (answers: StructuredAnswerMap) => void;
+}
+
+type StructuredRow =
+  | { readonly kind: "question"; readonly questionIndex: number }
+  | { readonly kind: "option"; readonly questionIndex: number; readonly optionIndex: number }
+  | { readonly kind: "custom"; readonly questionIndex: number };
+
+const StructuredUserInput = definePrimitive({
+  name: "t3-structured-user-input",
+  state: (_context: PrimitiveContext<StructuredUserInputProps>) => ({
+    inputId: "",
+    answers: {} as StructuredAnswerMap,
+    cursor: 0,
+    offset: 0,
+  }),
+  api: (context, state) => {
+    function syncInput() {
+      const inputId = context.props().inputId;
+      if (state.inputId === inputId) return;
+      state.inputId = inputId;
+      state.answers = {};
+      state.cursor = 0;
+      state.offset = 0;
+    }
+    function questions() {
+      syncInput();
+      return context.props().questions;
+    }
+    function rows(): readonly StructuredRow[] {
+      return questions().flatMap((question, questionIndex) => {
+        const base: StructuredRow[] = [{ kind: "question", questionIndex }];
+        if (question.options?.length) {
+          return [
+            ...base,
+            ...question.options.map((_, optionIndex): StructuredRow => ({ kind: "option", questionIndex, optionIndex })),
+          ];
+        }
+        return [...base, { kind: "custom", questionIndex }];
+      });
+    }
+    function answer(questionIndex: number): string | readonly string[] {
+      const question = questions()[questionIndex];
+      if (!question) return "";
+      return state.answers[question.id] ?? (question.multiSelect === true ? [] : "");
+    }
+    function setAnswer(questionIndex: number, value: string | readonly string[]) {
+      const question = questions()[questionIndex];
+      if (!question) return;
+      state.answers = { ...state.answers, [question.id]: value };
+      context.redraw();
+    }
+    function toggle(questionIndex: number, optionIndex: number) {
+      const question = questions()[questionIndex];
+      const option = question?.options?.[optionIndex];
+      if (!question || !option) return false;
+      const value = choiceAnswer(option);
+      if (question.multiSelect === true) {
+        const current = answer(questionIndex);
+        const selected = Array.isArray(current) ? current : [];
+        setAnswer(
+          questionIndex,
+          selected.includes(value) ? selected.filter((candidate) => candidate !== value) : [...selected, value],
+        );
+      } else {
+        setAnswer(questionIndex, value);
+      }
+      return true;
+    }
+    function submit() {
+      syncInput();
+      const answers: StructuredAnswerMap = {};
+      questions().forEach((question, index) => {
+        const value = answer(index);
+        answers[question.id] = question.multiSelect === true
+          ? (Array.isArray(value) ? value : [])
+          : (Array.isArray(value) ? value.join(",") : value);
+      });
+      context.props().submitAnswers(answers);
+      return true;
+    }
+    function navigate(key: Key) {
+      const plan = rows();
+      if (key.name === "enter" && key.alone && !key.ctrl && !key.alt) return submit();
+      if (!plan.length) return false;
+      if (key.name === "up" || key.name === "down") {
+        const delta = key.name === "up" ? -1 : 1;
+        state.cursor = (state.cursor + delta + plan.length) % plan.length;
+        context.redraw();
+        return true;
+      }
+      const space = (key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt;
+      if (space && key.alone) {
+        const row = plan[state.cursor];
+        if (row?.kind === "option") return toggle(row.questionIndex, row.optionIndex);
+      }
+      return false;
+    }
+    return { questions, rows, answer, setAnswer, toggle, submit, navigate };
+  },
+  slots: (slot, Root) => {
+    const Content = slot("content", {
+      focusable: true,
+      keys: (key, content) => content.api.navigate(key),
+      mouse: (key, content) => {
+        const mouse = key.mouse;
+        if (mouse?.action !== "press" || mouse.button !== "left") return false;
+        const index = content.state.offset + mouse.y - content.rect.y;
+        const row = content.api.rows()[index];
+        if (row?.kind !== "option") return false;
+        content.state.cursor = index;
+        return content.api.toggle(row.questionIndex, row.optionIndex);
+      },
+      draw: (content) => {
+        const plan = content.api.rows();
+        const { x, y, columns, rows: height } = content.rect;
+        const cursor = Math.max(0, Math.min(plan.length - 1, content.state.cursor));
+        content.state.cursor = cursor;
+        const offset = scrollIntoView(content.state.offset, cursor, height, plan.length);
+        content.state.offset = offset;
+        for (let rowIndex = offset; rowIndex < plan.length && y + rowIndex - offset < y + height; rowIndex += 1) {
+          const row = plan[rowIndex];
+          if (!row) continue;
+          const question = content.api.questions()[row.questionIndex];
+          if (!question) continue;
+          const yy = y + rowIndex - offset;
+          const lineRect = { x, y: yy, columns, rows: 1 };
+          const highlighted = rowIndex === cursor && content.focused;
+          if (highlighted && row.kind === "option") paint(content.frame, lineRect, content.props.styles.selected);
+          if (row.kind === "question") {
+            const label = question.header ? `${question.header} — ${question.question}` : question.question;
+            text(content.frame, x, yy, truncate(label, columns), content.props.styles.inputPrompt, lineRect);
+            continue;
+          }
+          if (row.kind === "custom") {
+            const value = content.api.answer(row.questionIndex);
+            Input.Root(
+              content.frame,
+              {
+                id: `${content.core.id}-${question.id}`,
+                label: question.question,
+                value: typeof value === "string" ? value : value.join(","),
+                placeholder: "Type your answer…",
+                onValueChange: (next) => content.api.setAnswer(row.questionIndex, next),
+                onSubmit: () => content.api.submit(),
+              },
+              (input) => Input.Field(input, { x: x + 2, y: yy, columns: Math.max(1, columns - 2), rows: 1 }),
+            );
+            continue;
+          }
+          const option = question.options?.[row.optionIndex];
+          if (!option) continue;
+          const value = choiceAnswer(option);
+          const answer = content.api.answer(row.questionIndex);
+          const checked = Array.isArray(answer) ? answer.includes(value) : answer === value;
+          const mark = question.multiSelect === true ? (checked ? "[x]" : "[ ]") : (checked ? "(●)" : "( )");
+          const style = highlighted ? content.props.styles.selected : content.props.styles.text;
+          text(content.frame, x + 1, yy, mark, style, lineRect);
+          text(content.frame, x + 5, yy, truncate(option.label, Math.max(0, columns - 5)), style, lineRect);
+        }
+      },
+    });
+    return { Root, Content };
+  },
+});
+
+function structuredQuestions(input: PendingUserInputItem): readonly PendingUserInputQuestion[] {
+  return input.questions ?? [];
+}
+
 export function approvalPromptRows(approval: PendingApprovalItem): number {
   let rows = 4;
   if (approval.description) rows += Math.min(1, approval.description.length > 0 ? 1 : 0);
@@ -305,6 +523,13 @@ export function approvalPromptRows(approval: PendingApprovalItem): number {
 }
 
 export function userInputPromptRows(input: PendingUserInputItem): number {
+  if (input.questions?.length) {
+    const questionRows = input.questions.reduce(
+      (sum, question) => sum + 1 + Math.min(4, Math.max(1, question.options?.length ?? 1)),
+      0,
+    );
+    return Math.min(14, 4 + questionRows);
+  }
   if (input.choices?.length) {
     return Math.min(8, 4 + Math.min(4, input.choices.length));
   }
@@ -359,11 +584,41 @@ export function renderUserInputPrompt(
   };
   if (control.rows <= 0) return;
 
+  const questions = structuredQuestions(input);
+  if (questions.length > 0) {
+    const buttonY = control.y + control.rows - 1;
+    StructuredUserInput.Root(
+      frame,
+      {
+        id: "t3-user-input-questions",
+        label: "User input questions",
+        inputId: input.id,
+        questions,
+        styles,
+        submitAnswers: (answers) => actions.respondUserInput(input.id, answers),
+      },
+      (group) => {
+        StructuredUserInput.Content(group, { ...control, rows: Math.max(1, control.rows - 1) });
+        renderPromptPressButton(
+          frame,
+          { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
+          "t3-user-input-submit",
+          "[Submit]",
+          () => group.api.submit(),
+          styles.inputPrompt,
+        );
+      },
+    );
+    return;
+  }
+
   if (input.choices?.length) {
     const items = input.choices.map((choice, index) => ({
-      value: choice.id,
+      value: choiceAnswer(choice),
       label: `${index + 1} ${choice.label}${choice.description ? ` — ${choice.description}` : ""}`,
     }));
+    const buttonY = control.y + control.rows - 1;
+    const choicesControl = { ...control, rows: Math.max(1, control.rows - 1) };
     if (input.multiSelect) {
       MultiSelectChoices.Root(
         frame,
@@ -375,7 +630,17 @@ export function renderUserInputPrompt(
           styles,
           onSubmit: (values) => actions.respondUserInput(input.id, values.join(",")),
         },
-        (group) => MultiSelectChoices.Content(group, control),
+        (group) => {
+          MultiSelectChoices.Content(group, choicesControl);
+          renderPromptPressButton(
+            frame,
+            { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
+            "t3-user-input-submit",
+            "[Submit]",
+            () => group.api.submit(),
+            styles.inputPrompt,
+          );
+        },
       );
     } else {
       Listbox.Root(
@@ -388,13 +653,24 @@ export function renderUserInputPrompt(
             const key = details.key;
             if (key?.name !== "char" || key.ctrl || key.alt || !key.alone) return;
             const index = Number(key.text) - 1;
-            if (index >= 0 && index < 9 && input.choices?.[index]?.id === value) {
+            const choice = input.choices?.[index];
+            if (index >= 0 && index < 9 && choice !== undefined && choiceAnswer(choice) === value) {
               actions.respondUserInput(input.id, value);
             }
           },
           onValueChange: (value) => actions.respondUserInput(input.id, value),
         },
-        (list) => Listbox.Content(list, control),
+        (list) => {
+          Listbox.Content(list, choicesControl);
+          renderPromptPressButton(
+            frame,
+            { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
+            "t3-user-input-submit",
+            "[Submit]",
+            () => list.api.select(list.api.current(), null),
+            styles.inputPrompt,
+          );
+        },
       );
     }
     return;
@@ -408,7 +684,19 @@ export function renderUserInputPrompt(
       placeholder: "Type your answer…",
       onSubmit: (value) => actions.respondUserInput(input.id, value),
     },
-    (field) => Input.Field(field, { x: control.x, y: control.y, columns: control.columns, rows: 1 }),
+    (field) => {
+      Input.Field(field, { x: control.x, y: control.y, columns: control.columns, rows: 1 });
+      if (control.rows > 1) {
+        renderPromptPressButton(
+          frame,
+          { x: control.x, y: control.y + control.rows - 1, columns: Math.min(9, control.columns), rows: 1 },
+          "t3-user-input-submit",
+          "[Submit]",
+          () => field.api.submit(),
+          styles.inputPrompt,
+        );
+      }
+    },
   );
 }
 

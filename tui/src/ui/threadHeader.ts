@@ -1,39 +1,52 @@
-import { text, truncate, widthOf, type Frame, type Rect } from "tui";
+import {
+  definePrimitive,
+  text,
+  truncate,
+  widthOf,
+  type Frame,
+  type PrimitiveContext,
+  type Rect,
+  type RootProps,
+} from "tui";
 
-import type { TuiAppState } from "./types.ts";
-import { connectionKind, statusGlyph, type T3Styles } from "./theme.ts";
+import { uiIcons } from "./icons.ts";
+import type { T3Styles } from "./theme.ts";
+import type { TuiAppActions, TuiAppState } from "./types.ts";
 
 export interface ThreadHeaderActionRects {
-  readonly diff: Rect;
+  readonly details: Rect | null;
+  readonly diff: Rect | null;
   readonly stop: Rect | null;
-  readonly copy: Rect | null;
   readonly panel: Rect | null;
-  readonly git: Rect | null;
+  readonly project: Rect | null;
+  readonly parentThread: Rect | null;
+  readonly activeThread: Rect | null;
+  readonly more?: Rect | null;
 }
 
-function latestAssistantText(state: TuiAppState): string {
-  for (let index = state.messages.length - 1; index >= 0; index--) {
-    const message = state.messages[index];
-    if (message?.role === "assistant" && message.text) return message.text;
-  }
-  for (let index = (state.feedEntries?.length ?? 0) - 1; index >= 0; index--) {
-    const entry = state.feedEntries?.[index];
-    if (entry?.type === "message" && entry.message.role === "assistant" && entry.message.text) {
-      return entry.message.text;
-    }
-  }
-  return "";
+interface HeaderHitAreaProps extends RootProps {
+  onPress(): void;
 }
 
-function statusStyle(styles: T3Styles, status: NonNullable<TuiAppState["threads"][number]["status"]>): number {
-  return styles.status[status] ?? styles.muted;
-}
-
-function worktreeBadge(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  const name = trimmed.split(/[\\/]/).filter(Boolean).at(-1) ?? trimmed;
-  return `[wt:${name}]`;
-}
+const HeaderHitArea = definePrimitive({
+  name: "t3-thread-header-hit-area",
+  state: (_context: PrimitiveContext<HeaderHitAreaProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Area = slot("area", {
+      focusable: false,
+      mouse: (key, area) => {
+        const mouse = key.mouse;
+        if (mouse?.action === "press" && mouse.button === "left") {
+          area.props.onPress();
+          return true;
+        }
+        return false;
+      },
+    });
+    return { Root, Area };
+  },
+});
 
 function compactTokens(value: number): string {
   if (value >= 1_000_000) return `${Math.round(value / 100_000) / 10}m`;
@@ -49,105 +62,150 @@ export function formatContextWindowGauge(snapshot: TuiAppState["activeContextWin
   return `[ctx ${used}/${compactTokens(snapshot.maxTokens)}${percent}]`;
 }
 
+function drawHitArea(
+  frame: Frame,
+  id: string,
+  label: string,
+  rect: Rect,
+  onPress: (() => void) | null,
+  draw: () => void,
+): void {
+  if (rect.columns <= 0 || rect.rows <= 0) return;
+  if (onPress === null) {
+    draw();
+    return;
+  }
+  HeaderHitArea.Root(frame, { id, label, onPress }, (hit) => {
+    HeaderHitArea.Area(hit, rect, draw, { value: id, label });
+  });
+}
+
 export function drawThreadHeader(
   frame: Frame,
   rect: Rect,
   state: TuiAppState,
   styles: T3Styles,
+  actions?: TuiAppActions,
+  options: { readonly detailsOpen?: boolean } = {},
 ): ThreadHeaderActionRects | null {
-  if (rect.rows <= 0) return null;
+  if (rect.rows <= 0 || rect.columns <= 0) return null;
   const activeThread =
-    state.threads.find((thread) => thread.id === state.activeThreadId) ??
-    state.threads.find((thread) => thread.projectId === state.activeProjectId) ??
-    null;
-  const title = activeThread?.title ?? "No thread selected";
+    state.threads.find((thread) => thread.id === state.activeThreadId) ?? null;
+  const hasActiveThread = activeThread !== null;
   const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
   const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
-  const latest = latestAssistantText(state);
-  const stats = state.diffFiles.length > 0 ? `+${additions} -${deletions}` : "±0";
-  const connection = connectionKind(state.connection.phase);
 
   let actionX = rect.x + rect.columns;
-  const placeAction = (label: string, options: { readonly required?: boolean } = {}): { readonly rect: Rect; readonly label: string } | null => {
-    const available = actionX - rect.x + 1;
+  const placeAction = (
+    label: string,
+    options: { readonly required?: boolean } = {},
+  ): { readonly rect: Rect; readonly label: string } | null => {
+    const available = actionX - rect.x;
     if (available <= 0) return null;
     const columns = Math.min(widthOf(label), available);
     if (columns < widthOf(label) && options.required !== true) return null;
-    const shown = truncate(label, columns);
+    if (columns <= 0) return null;
     actionX -= columns;
     const actionRect = { x: actionX, y: rect.y, columns, rows: 1 };
     actionX -= 1;
-    return { rect: actionRect, label: shown };
+    return { rect: actionRect, label: truncate(label, columns) };
   };
-  const panelLabel = state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]";
-  const panelAction = placeAction(panelLabel, { required: true });
-  const diffAction = placeAction(`[${stats}]`, { required: true });
-  const copyAction = latest ? placeAction("[copy]") : null;
-  const stopAction = state.canStopRun === true ? placeAction("[stop]") : null;
-  const panelRect = panelAction?.rect ?? null;
-  const diffRect = diffAction?.rect ?? { x: rect.x + rect.columns, y: rect.y, columns: 0, rows: 1 };
-  const copyRect = copyAction?.rect ?? null;
-  const stopRect = stopAction?.rect ?? null;
 
-  const vcs = (state.activeVcsStatus ?? null) as { readonly refName?: string | null } | null;
-  const branch = activeThread?.branch ?? vcs?.refName ?? null;
-  const branchMismatch = Boolean(branch && vcs?.refName && branch !== vcs.refName);
-  const gitLabel = branch ? `[${branchMismatch ? "!" : ""}${branch}]` : "";
-  const gitAction = gitLabel ? placeAction(gitLabel) : null;
-  const gitRect = gitAction?.rect ?? null;
+  const stopAction = state.canStopRun === true ? placeAction("[■ Stop]") : null;
+  const diffAction = state.diffFiles.length > 0 ? placeAction(`[+${additions} -${deletions}]`) : null;
+  const actionRects = [stopAction, diffAction]
+    .filter((action) => action !== null)
+    .map((action) => action.rect);
+  const leftmostActionX = actionRects.length === 0 ? rect.x + rect.columns : Math.min(...actionRects.map((actionRect) => actionRect.x));
+  const metaBudget = Math.max(0, leftmostActionX - rect.x - 1);
+  const icons = uiIcons();
 
-  const provider = activeThread?.provider ?? state.composerControls?.provider ?? state.settings.defaultProvider ?? "";
-  const model = activeThread?.modelLabel ?? state.composerControls?.model ?? state.settings.defaultModel ?? "";
-  const providerPill = provider && model ? `[${provider}·${model}]` : model ? `[${model}]` : provider ? `[${provider}]` : "";
-  const contextGauge = formatContextWindowGauge(state.activeContextWindow);
-  const infoParts = [state.connection.phase, providerPill, contextGauge].filter(Boolean);
-  const info = infoParts.join(" · ");
-  const leftmostActionX = Math.min(
-    ...[gitRect, stopRect, copyRect, diffRect, panelRect].filter((actionRect) => actionRect !== null).map((actionRect) => actionRect.x),
-    rect.x + rect.columns,
+  if (!hasActiveThread) {
+    if (metaBudget > 0) {
+      text(frame, rect.x, rect.y, truncate("No thread selected", metaBudget), styles.muted, rect);
+    }
+  } else if (metaBudget > 0) {
+    const metaParts: string[] = [];
+    const statusLabel =
+      activeThread.status === "working"
+        ? "● working"
+        : activeThread.status === "waiting_approval"
+          ? "! approval"
+          : activeThread.status === "waiting_input"
+            ? "◉ input"
+            : activeThread.status === "error"
+              ? "● error"
+              : activeThread.status === "settled"
+                ? `${icons.check} settled`
+                : null;
+    if (statusLabel !== null) {
+      metaParts.push(statusLabel);
+    }
+    let linkedPrNumber: number | null = null;
+    for (const candidate of state.pullRequestEntries ?? []) {
+      if (typeof candidate !== "object" || candidate === null) continue;
+      const pr = candidate as {
+        readonly threadId?: unknown;
+        readonly headBranch?: unknown;
+        readonly number?: unknown;
+      };
+      if (
+        (pr.threadId === activeThread.id || (activeThread.branch != null && pr.headBranch === activeThread.branch)) &&
+        typeof pr.number === "number"
+      ) {
+        linkedPrNumber = pr.number;
+        break;
+      }
+    }
+    if (linkedPrNumber !== null) {
+      metaParts.push(`${icons.pullRequest} #${linkedPrNumber}`);
+    }
+    if (metaParts.length > 0) {
+      const metaText = truncate(metaParts.join(" · "), metaBudget);
+      const metaStyle =
+        activeThread.status === "error"
+          ? styles.status.error
+          : activeThread.status === "waiting_approval"
+            ? styles.approval
+            : activeThread.status === "working"
+              ? styles.accent
+              : styles.muted;
+      text(frame, rect.x, rect.y, metaText, metaStyle, rect);
+    }
+  }
+
+  const drawAction = (
+    key: string,
+    action: { readonly rect: Rect; readonly label: string } | null,
+    style: number,
+    onPress: (() => void) | null,
+  ) => {
+    if (action === null) return;
+    drawHitArea(frame, `t3-thread-header-${key}`, action.label, action.rect, onPress, () => {
+      text(frame, action.rect.x, rect.y, action.label, style, rect);
+    });
+  };
+  drawAction(
+    "diff",
+    diffAction,
+    styles.diffAddition,
+    actions ? () => actions.toggleDiffDrawer() : null,
   );
-  const infoRight = Math.max(rect.x, leftmostActionX - 2);
-  const infoWidth = widthOf(info) + 2;
-  const infoX = Math.max(rect.x + 8, infoRight - infoWidth);
-  const shownInfo = truncate(info, Math.max(0, infoRight - infoX - 2));
+  drawAction(
+    "stop",
+    stopAction,
+    styles.status.error,
+    actions ? () => actions.stopActiveRun?.() : null,
+  );
 
-  let x = rect.x;
-  if (activeThread) {
-    text(frame, x, rect.y, statusGlyph(activeThread.status, frame), statusStyle(styles, activeThread.status), rect);
-    x += 2;
-  }
-  const titleLimit = shownInfo ? infoX - 1 : infoRight;
-  const titleWidth = Math.max(0, titleLimit - x);
-  x = text(frame, x, rect.y, truncate(title, titleWidth), styles.text, rect);
-  const badges = [
-    ...(branch ? [`[${branch}]`] : []),
-    ...(activeThread?.worktreePath ? [worktreeBadge(activeThread.worktreePath)] : []),
-  ];
-  for (const badge of badges) {
-    if (x + widthOf(badge) + 1 >= titleLimit) break;
-    x = text(frame, x, rect.y, ` ${badge}`, styles.muted, rect);
-  }
-  if (branchMismatch && x + 12 < titleLimit) {
-    x = text(frame, x, rect.y, " branch mismatch", styles.approval, rect);
-  }
-
-  if (shownInfo) {
-    text(frame, infoX, rect.y, "●", styles.connection[connection], rect);
-    text(frame, infoX + 2, rect.y, shownInfo, styles.muted, rect);
-  }
-  if (diffAction) text(frame, diffAction.rect.x, rect.y, diffAction.label, styles.diffAddition, rect);
-  if (copyAction) text(frame, copyAction.rect.x, rect.y, copyAction.label, styles.muted, rect);
-  if (stopAction) text(frame, stopAction.rect.x, rect.y, stopAction.label, styles.status.error, rect);
-  if (gitAction) text(frame, gitAction.rect.x, rect.y, gitAction.label, branchMismatch ? styles.approval : styles.muted, rect);
-  if (panelAction) {
-    text(
-      frame,
-      panelAction.rect.x,
-      rect.y,
-      panelAction.label,
-      state.diffDrawerVisible ? styles.sidebarActive : styles.accent,
-      rect,
-    );
-  }
-  return { diff: diffRect, stop: stopRect, copy: copyRect, panel: panelRect, git: gitRect };
+  return {
+    details: null,
+    diff: diffAction?.rect ?? null,
+    stop: stopAction?.rect ?? null,
+    panel: null,
+    project: null,
+    parentThread: null,
+    activeThread: null,
+    more: null,
+  };
 }

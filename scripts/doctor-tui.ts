@@ -3,8 +3,8 @@
  * Read-only preflight for driving the compiled t3.tui binary.
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -214,15 +214,25 @@ function checkProbeConnectivity(): void {
     add("probe_connect", "SKIP", "binary is missing");
     return;
   }
-  const probe = spawnSync(binaryPath, ["--probe-connect"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    timeout: 15_000,
-    env: process.env,
-  });
+  const isolatedConfigDir = mkdtempSync(join(tmpdir(), "t3-tui-doctor-cfg-"));
+  let probe: ReturnType<typeof spawnSync>;
+  try {
+    probe = spawnSync(binaryPath, ["--probe-connect", "--no-auto-issue-token"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        T3_TUI_CONFIG_DIR: isolatedConfigDir,
+        T3_TUI_NO_AUTO_ISSUE_TOKEN: "1",
+      },
+    });
+  } finally {
+    rmSync(isolatedConfigDir, { recursive: true, force: true });
+  }
   const stdout = typeof probe.stdout === "string" ? probe.stdout : "";
   const stderr = typeof probe.stderr === "string" ? probe.stderr : "";
-  const details = [`$ ./tui/dist/t3-tui --probe-connect`, stdout.trim() || "(no stdout)"];
+  const details = [`$ ./tui/dist/t3-tui --probe-connect --no-auto-issue-token`, stdout.trim() || "(no stdout)"];
   if (stderr.trim().length > 0) details.push(`stderr: ${stderr.trim()}`);
   if (probe.error) details.push(`error: ${String(probe.error)}`);
   if (probe.status !== 0) {

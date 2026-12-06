@@ -179,6 +179,12 @@ function scanSkillDirectory(directory: string, provider: string, scope: string):
   return skills;
 }
 
+const localProviderSkillsCache = new Map<string, TuiProviderSkill[]>();
+
+export function clearLocalProviderSkillsCache(): void {
+  localProviderSkillsCache.clear();
+}
+
 export function discoverLocalProviderSkills(
   cwd: string | null,
   options: {
@@ -196,23 +202,38 @@ export function discoverLocalProviderSkills(
     const home = homedir();
     directories.push(join(home, ".agents", "skills"), join(home, ".claude", "skills"));
   }
+  const cacheKey = JSON.stringify([cwd, provider, directories, options.includeHome !== false]);
+  const cached = localProviderSkillsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const seen = new Set<string>();
-  return directories.flatMap((directory) => scanSkillDirectory(directory, provider, "project")).filter((skill) => {
+  const discovered = directories.flatMap((directory) => scanSkillDirectory(directory, provider, "project")).filter((skill) => {
     const key = skill.name.trim().toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  localProviderSkillsCache.set(cacheKey, discovered);
+  return discovered;
 }
 
 export function collectProviderSkillsAndCommands(
   input: ProviderSkillsProjectionInput,
 ): ProviderSkillsProjection {
   const cwd = workspaceCwd(input);
-  const providers = (input.serverConfig?.providers ?? []).filter((provider) => {
-    if (!providerIsUsable(provider)) return false;
-    return input.selectedProvider == null || provider.instanceId === input.selectedProvider || provider.driver === input.selectedProvider;
-  });
+  const usableProviders = (input.serverConfig?.providers ?? []).filter(providerIsUsable);
+  const selectedProvider = input.selectedProvider == null
+    ? undefined
+    : usableProviders.find(
+        (provider) =>
+          provider.instanceId === input.selectedProvider || provider.driver === input.selectedProvider,
+      );
+  const providers = (
+    input.selectedProvider != null
+      ? selectedProvider === undefined ? [] : [selectedProvider]
+      : usableProviders
+  )
+    .slice()
+    .sort((left, right) => Number(right === selectedProvider) - Number(left === selectedProvider));
   const rawSkills = providers.flatMap((provider) =>
     serverSkills(provider, cwd).map((skill) => ({ provider, skill })),
   );
@@ -222,16 +243,26 @@ export function collectProviderSkillsAndCommands(
     const key = skill.name.trim().toLowerCase();
     if (seen.has(key)) return [];
     seen.add(key);
-    const workspace = provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd && snapshot.skills.includes(skill)) === true;
+    const workspace = provider.workspaceSnapshots?.some(
+      (snapshot) =>
+        snapshot.cwd === cwd && snapshot.skills.some((candidate) => candidate.name === skill.name),
+    ) === true;
     return [skillFromServer(skill, provider, workspace ? "workspace" : "server")];
   });
-  const skillNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
-  const providerSlashCommands = providers.flatMap((provider) =>
-    serverSlashCommands(provider, cwd)
-      .filter((command) => !skillNames.has(command.name.trim().toLowerCase()))
-      .map((command) => commandFromServer(command, provider)),
+  const slashMenuSkillNames = new Set(
+    (input.showSkillsInSlashMenu === false ? [] : skills).map((skill) => skill.name.trim().toLowerCase()),
   );
-  const localSkills = input.includeLocalFallback === false || input.serverConfig != null
+  const seenCommands = new Set<string>();
+  const providerSlashCommands = providers.flatMap((provider) =>
+    serverSlashCommands(provider, cwd).flatMap((command) => {
+      const key = command.name.trim().toLowerCase();
+      if (slashMenuSkillNames.has(key) || seenCommands.has(key)) return [];
+      seenCommands.add(key);
+      return [commandFromServer(command, provider)];
+    }),
+  );
+  const explicitOffline = input.serverConfig == null || input.includeLocalFallback === true;
+  const localSkills = !explicitOffline || input.includeLocalFallback === false || skills.length > 0
     ? []
     : discoverLocalProviderSkills(cwd, { directories: input.localSkillDirectories ?? [] });
   const mergedSkills = [...skills];

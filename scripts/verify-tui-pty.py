@@ -150,7 +150,7 @@ class TerminalScreen:
         self.x = min(self.cols, self.x + width)
 
     def _char(self, char: str) -> None:
-        if self.state == "osc":
+        if self.state in {"osc", "apc"}:
             if self.osc_escape:
                 if char == "\\":
                     self.state = "text"
@@ -159,7 +159,7 @@ class TerminalScreen:
                 else:
                     self.osc_escape = False
                     self.osc += char
-            elif char == "\x07":
+            elif self.state == "osc" and char == "\x07":
                 self.state = "text"
                 self.osc = ""
             elif char == "\x1b":
@@ -184,6 +184,10 @@ class TerminalScreen:
                 self.csi = ""
             elif char == "]":
                 self.state = "osc"
+                self.osc = ""
+                self.osc_escape = False
+            elif char in {"_", "P", "^", "X"}:
+                self.state = "apc"
                 self.osc = ""
                 self.osc_escape = False
             elif char in "()":
@@ -359,9 +363,10 @@ def positive_int(value: str) -> int:
 
 
 def scenario_steps(value: str) -> list[dict[str, Any]]:
-    candidate = Path(value)
     try:
-        raw = candidate.read_text(encoding="utf-8") if candidate.exists() else value
+        is_path = len(value) < 256 and "\n" not in value and not value.lstrip().startswith(("[", "{"))
+        candidate = Path(value) if is_path else None
+        raw = candidate.read_text(encoding="utf-8") if (candidate is not None and candidate.exists()) else value
         decoded = json.loads(raw)
     except (OSError, json.JSONDecodeError) as error:
         raise SystemExit(f"invalid --scenario: {error}")
@@ -403,6 +408,7 @@ def safe_name(value: str) -> str:
 
 def strip_ansi(data: bytes) -> str:
     text = data.decode("utf-8", errors="replace")
+    text = re.sub(r"\x1b[_P^X][\s\S]*?\x1b\\", "", text)
     text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
     text = re.sub(r"\x1b[@-_]", "", text)
@@ -440,8 +446,25 @@ class PtyDrive:
         env = os.environ.copy()
         if env.get("TERM", "") in {"", "dumb"}:
             env["TERM"] = "xterm-256color"
+        real_t3_home = (Path.home() / ".t3").resolve()
         if self.args.config_dir:
-            env["T3_TUI_CONFIG_DIR"] = str(Path(self.args.config_dir).resolve())
+            resolved_cfg = Path(self.args.config_dir).resolve()
+        else:
+            resolved_cfg = (self.evidence_dir / "isolated-tui-config").resolve()
+            resolved_cfg.mkdir(parents=True, exist_ok=True)
+        if resolved_cfg == real_t3_home or real_t3_home in resolved_cfg.parents:
+            raise ValueError(f"Refusing to run verify-tui-pty with T3_TUI_CONFIG_DIR inside real ~/.t3: {resolved_cfg}")
+        env["T3_TUI_CONFIG_DIR"] = str(resolved_cfg)
+        explicit_server_or_token = any(
+            arg == "--token" or arg.startswith("--token=") or arg == "--url" or arg.startswith("--url=")
+            for arg in self.command
+        ) or bool(env.get("T3_AUTH_TOKEN") or env.get("T3_SERVER_URL") or env.get("T3_ORIGIN"))
+        if not explicit_server_or_token:
+            env["T3_TUI_NO_AUTO_ISSUE_TOKEN"] = "1"
+        if self.args.offline or "--offline" in self.command:
+            isolated_home = (self.evidence_dir / "isolated-t3-home").resolve()
+            isolated_home.mkdir(parents=True, exist_ok=True)
+            env["T3_HOME"] = str(isolated_home)
         def make_controlling_terminal() -> None:
             os.setsid()
             if hasattr(termios, "TIOCSCTTY"):

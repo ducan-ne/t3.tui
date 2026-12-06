@@ -9,6 +9,11 @@ import {
   type Rect,
 } from "tui";
 import {
+  clearLocalUsageModelFilter,
+  localUsageModelFilterSelection,
+  selectLocalUsageModelFilter,
+} from "../../state/index.ts";
+import {
   activeEnvironmentId,
   environmentConnection,
   normalizeUsageRateLimits,
@@ -81,26 +86,84 @@ function formatCountdown(ms: number | undefined): string {
   return `resets in ${mins}m`;
 }
 
-function modelFilterLabel(state: TuiAppState, normalized: NormalizedUsageSummary): string | undefined {
-  const filter = state.usageModelFilter ?? (state.usageSummary !== null && typeof state.usageSummary === "object"
-    ? (state.usageSummary as Record<string, unknown>).modelFilter
-    : undefined);
-  if (filter === undefined || filter === null) return undefined;
-  if (typeof filter === "string") return filter;
-  if (Array.isArray(filter)) return filter.map((entry) => typeof entry === "string" ? entry : JSON.stringify(entry)).join(", ");
+interface UsageModelSelector {
+  readonly provider?: string;
+  readonly model?: string;
+  readonly label: string;
+}
+
+function usageModelSelectors(filter: unknown): readonly UsageModelSelector[] {
+  if (filter === undefined || filter === null) return [];
+  if (typeof filter === "string") {
+    const separator = filter.includes("/") ? "/" : filter.includes(":") ? ":" : null;
+    const separatorIndex = separator === null ? -1 : filter.indexOf(separator);
+    const provider = separatorIndex > 0 ? filter.slice(0, separatorIndex) : undefined;
+    const model = separator === null ? filter : filter.slice(separatorIndex + 1);
+    return [{
+      ...(provider === undefined ? {} : { provider }),
+      ...(model.length > 0 ? { model } : {}),
+      label: filter,
+    }];
+  }
+  if (Array.isArray(filter)) return filter.flatMap((entry) => usageModelSelectors(entry));
+  if (typeof filter !== "object") return [];
   const record = filter as Record<string, unknown>;
-  const include = Array.isArray(record.include) ? record.include : [];
-  const parts = include.map((entry) => {
-    if (typeof entry === "string") return entry;
-    if (entry !== null && typeof entry === "object") {
-      const selector = entry as Record<string, unknown>;
-      return [selector.provider, selector.model].filter((part): part is string => typeof part === "string" && part.length > 0).join("/");
-    }
-    return JSON.stringify(entry);
-  }).filter((part) => part.length > 0);
-  if (parts.length > 0) return parts.join(", ");
+  if (Array.isArray(record.include)) return usageModelSelectors(record.include);
+  const provider = typeof record.provider === "string" && record.provider.length > 0 ? record.provider : undefined;
+  const model = typeof record.model === "string" && record.model.length > 0 ? record.model : undefined;
+  if (provider === undefined && model === undefined) return [];
+  return [{
+    ...(provider === undefined ? {} : { provider }),
+    ...(model === undefined ? {} : { model }),
+    label: [provider, model].filter((part): part is string => part !== undefined).join("/"),
+  }];
+}
+
+function selectedUsageModelFilter(state: TuiAppState, actions: TuiAppActions): {
+  readonly value: unknown;
+  readonly local: boolean;
+} {
+  const local = localUsageModelFilterSelection(actions);
+  if (local !== undefined) return { value: local.filter ?? undefined, local: local.filter != null };
+  return {
+    value: state.usageModelFilter ?? (state.usageSummary !== null && typeof state.usageSummary === "object"
+      ? (state.usageSummary as Record<string, unknown>).modelFilter
+      : undefined),
+    local: false,
+  };
+}
+
+function modelFilterLabel(filter: unknown): string | undefined {
+  const labels = usageModelSelectors(filter).map((selector) => selector.label).filter((label) => label.length > 0);
+  if (labels.length > 0) return labels.join(", ");
+  if (filter === undefined || filter === null) return undefined;
   const serialized = JSON.stringify(filter);
   return serialized === "{}" ? undefined : serialized;
+}
+
+function usageModelSelectorMatches(
+  selector: UsageModelSelector,
+  bucket: Record<string, unknown>,
+): boolean {
+  const provider = typeof bucket.provider === "string" ? bucket.provider : undefined;
+  const model = typeof bucket.model === "string" ? bucket.model : undefined;
+  if (selector.provider !== undefined && provider !== selector.provider) return false;
+  if (selector.model !== undefined && model !== selector.model) return false;
+  return selector.provider !== undefined || selector.model !== undefined;
+}
+
+function filterUsageSummary(summary: unknown, filter: unknown): unknown {
+  const selectors = usageModelSelectors(filter);
+  if (selectors.length === 0 || summary === null || typeof summary !== "object") return summary;
+  const record = summary as Record<string, unknown>;
+  if (!Array.isArray(record.buckets)) return summary;
+  return {
+    ...record,
+    buckets: record.buckets.filter((bucket) =>
+      typeof bucket === "object" && bucket !== null &&
+      selectors.some((selector) => usageModelSelectorMatches(selector, bucket as Record<string, unknown>)),
+    ),
+  };
 }
 
 function renderAction(
@@ -129,7 +192,7 @@ function renderHeaderControls(
   state: TuiAppState,
   actions: TuiAppActions,
   styles: T3Styles,
-  normalized: NormalizedUsageSummary,
+  filter: string | undefined,
 ): void {
   let x = rect.x;
   const refresh = "[refresh rates]";
@@ -148,11 +211,11 @@ function renderHeaderControls(
     if (activeRange === preset) text(frame, x, rect.y, label, styles.accent, rect);
     x += label.length + 1;
   }
-  const filter = modelFilterLabel(state, normalized);
   if (filter !== undefined) {
     const chip = `[model: ${truncate(filter, 18)} ×]`;
     renderAction(frame, { x: x + 1, y: rect.y, columns: chip.length + 3, rows: 1 }, "t3-usage-model-filter-clear", chip, () => {
-      actions.updateServerSettings?.({ usageModelFilter: undefined }, activeEnvironmentId(state));
+      clearLocalUsageModelFilter(actions);
+      actions.clearUsageModelFilter?.();
     });
     x += chip.length + 2;
   }
@@ -265,9 +328,7 @@ function renderModelTable(
     onValueChange: (value) => {
       const model = normalized.models.find((candidate) => candidate.key === value);
       if (!model) return;
-      actions.updateServerSettings?.({
-        usageModelFilter: { include: [{ provider: model.provider, model: model.model }] },
-      }, activeEnvironmentId(state));
+      selectLocalUsageModelFilter(actions, { include: [{ provider: model.provider, model: model.model }] });
     },
   }, (table) => Table.Content(table, rect));
 }
@@ -289,8 +350,8 @@ function renderProjectTable(frame: Frame, rect: Rect, normalized: NormalizedUsag
   }, (table) => Table.Content(table, rect));
 }
 
-function legacyUsageLines(state: TuiAppState): readonly string[] {
-  const legacy = summarizeUsage(state.usageSummary);
+function legacyUsageLines(summary: unknown): readonly string[] {
+  const legacy = summarizeUsage(summary);
   return [
     `Input tokens: ${legacy.inputTokens.toLocaleString()} · Output tokens: ${legacy.outputTokens.toLocaleString()} · Total: ${legacy.totalTokens.toLocaleString()}`,
     `Cost: $${legacy.costUsd.toFixed(4)} · Records: ${legacy.records}`,
@@ -305,12 +366,17 @@ export function renderUsageDashboard(
   styles: T3Styles,
 ): void {
   if (rect.columns < 12 || rect.rows < 6) return;
-  const normalized = normalizeUsageSummary(state.usageSummary);
+  const filterSelection = selectedUsageModelFilter(state, actions);
+  const filterValue = filterSelection.value;
+  const filteredUsageSummary = filterSelection.local
+    ? filterUsageSummary(state.usageSummary, filterValue)
+    : state.usageSummary;
+  const normalized = normalizeUsageSummary(filteredUsageSummary);
   const rateLimits = normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []);
   const connection = environmentConnection(state);
-  renderHeaderControls(frame, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 }, state, actions, styles, normalized);
+  const filter = modelFilterLabel(filterValue);
+  renderHeaderControls(frame, { x: rect.x, y: rect.y, columns: rect.columns, rows: 1 }, state, actions, styles, filter);
   const environment = state.connection.environmentName ?? state.serverConfig?.environment.label ?? state.settings.environmentName ?? "local";
-  const filter = modelFilterLabel(state, normalized);
   text(
     frame,
     rect.x,
@@ -378,7 +444,7 @@ export function renderUsageDashboard(
 
   renderKpis(frame, { x: rect.x, y: rect.y + 3, columns: rect.columns, rows: 3 }, normalized, styles);
   let y = rect.y + 7;
-  for (const [index, line] of legacyUsageLines(state).entries()) {
+  for (const [index, line] of legacyUsageLines(filteredUsageSummary).entries()) {
     if (y + index < rect.y + rect.rows) text(frame, rect.x, y + index, truncate(line, rect.columns), styles.text, rect);
   }
   y += 2;

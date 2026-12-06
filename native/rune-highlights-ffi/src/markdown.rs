@@ -911,58 +911,6 @@ fn piped(line: &str) -> bool {
     line.trim_start().starts_with('|')
 }
 
-fn table_delimiter(line: &str) -> bool {
-    let trimmed = line.trim();
-    !trimmed.is_empty() && trimmed.chars().all(|c| "|:- ".contains(c)) && trimmed.contains('-')
-}
-
-fn piped_header_start(body: &str, delimiter_start: usize) -> Option<usize> {
-    if delimiter_start == 0 {
-        return None;
-    }
-    let header_end = delimiter_start.checked_sub(1)?;
-    let header_start = line_start(body, header_end);
-    let header = &body[header_start..header_end];
-    if !piped(header) || table_delimiter(header) {
-        return None;
-    }
-    if header_start > 0 {
-        let before_end = header_start - 1;
-        let before_start = line_start(body, before_end);
-        if piped(&body[before_start..before_end]) {
-            return None;
-        }
-    }
-    Some(header_start)
-}
-
-fn held_table_start(source: &str) -> Option<usize> {
-    let body = source.strip_suffix('\n').unwrap_or(source);
-    if body.is_empty() {
-        return None;
-    }
-    let open = body.len() == source.len();
-    let line = line_start(body, body.len());
-    let last = &body[line..];
-    if !piped(last) {
-        return None;
-    }
-    if open {
-        if table_delimiter(last)
-            && let Some(header) = piped_header_start(body, line)
-        {
-            return Some(header);
-        }
-        return Some(line);
-    }
-    if line == 0 {
-        return Some(line);
-    }
-    let previous_end = line - 1;
-    let previous_start = line_start(body, previous_end);
-    (!piped(&body[previous_start..previous_end])).then_some(line)
-}
-
 fn fence_marker(line: &str) -> Option<(u8, usize)> {
     let trimmed = line.trim_start_matches([' ', '\t', '>']);
     let first = trimmed.as_bytes().first().copied()?;
@@ -1050,8 +998,7 @@ pub(crate) fn stabilize_streaming_source(source: &str) -> String {
     if inside_unclosed_fence(source) {
         return source.to_owned();
     }
-    let table_end = held_table_start(source).unwrap_or(source.len());
-    let truncated = &source[..table_end];
+    let truncated = source;
     if truncated.is_empty() {
         return truncated.to_owned();
     }
@@ -1998,11 +1945,13 @@ mod tests {
     }
 
     #[test]
-    fn streaming_holds_partial_pipe_table_tail() {
+    fn streaming_preserves_partial_pipe_table_tail() {
         let partial = render_streaming("| Name | Value\n", 60);
-        assert_eq!(text(&partial), "");
+        assert!(text(&partial).contains("Name"));
+        assert!(text(&partial).contains("Value"));
         let delimiter_open = render_streaming("| Name | Value |\n| --- | ---", 60);
-        assert_eq!(text(&delimiter_open), "");
+        assert!(text(&delimiter_open).contains("Name"));
+        assert!(text(&delimiter_open).contains("Value"));
         let valid = render_streaming("| Name | Value |\n| --- | --- |\n", 60);
         assert!(text(&valid).contains("┌"));
     }

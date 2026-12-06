@@ -54,7 +54,7 @@ export interface TerminalDrawerProps extends RootProps {
 type Hit = {
   readonly x0: number;
   readonly x1: number;
-  readonly action: "new" | "close" | "clear" | "select" | "restart";
+  readonly action: "new" | "close" | "clear" | "select" | "restart" | "drawer-close";
   readonly tabId?: string;
 };
 
@@ -138,7 +138,6 @@ export const TerminalDrawer = definePrimitive({
     function handleKey(key: Key, frame: Frame): boolean {
       void frame;
       const current = tab();
-      if (!current) return false;
       const actions = props().actions;
       if (key.name === "escape" || (key.name === "newline" && key.ctrl && !key.alt) || (key.name === "char" && key.text.toLowerCase() === "j" && key.ctrl && !key.alt)) {
         state.focusCoordinator.restore(frame);
@@ -149,6 +148,7 @@ export const TerminalDrawer = definePrimitive({
         actions.onCreateTab();
         return true;
       }
+      if (!current) return false;
       if (key.alt && !key.ctrl) {
         const number = digit(key);
         if (number !== null) {
@@ -164,21 +164,29 @@ export const TerminalDrawer = definePrimitive({
     }
     function hitAt(x: number, y: number, rect: Rect): Hit | undefined {
       if (y !== rect.y) return undefined;
-      return state.hits.find((hit) => x >= hit.x0 && x < hit.x1);
+      for (let index = state.hits.length - 1; index >= 0; index -= 1) {
+        const hit = state.hits[index];
+        if (hit && x >= hit.x0 && x < hit.x1) return hit;
+      }
+      return undefined;
     }
-    function mouse(key: Key, rect: Rect): boolean {
+    function mouse(key: Key, rect: Rect, frame: Frame): boolean {
       const mouse = key.mouse;
+      if (!mouse) return false;
       const current = tab();
-      if (!mouse || !current) return false;
-      if (mouse.action === "scroll-up") return scroll(current.id, 3);
-      if (mouse.action === "scroll-down") return scroll(current.id, -3);
+      if (mouse.action === "scroll-up") return current ? scroll(current.id, 3) : false;
+      if (mouse.action === "scroll-down") return current ? scroll(current.id, -3) : false;
       if (mouse.action !== "press" || mouse.button !== "left") return false;
       const hit = hitAt(mouse.x, mouse.y, rect);
       if (!hit) return false;
       const actions = props().actions;
       if (hit.action === "new") actions.onCreateTab();
-      else if (hit.action === "clear") actions.onClear(current.id);
-      else if (hit.action === "restart") actions.onRestart?.(current.id);
+      else if (hit.action === "drawer-close") {
+        state.focusCoordinator.restore(frame);
+        actions.onToggleDrawer();
+      }
+      else if (hit.action === "clear" && current) actions.onClear(current.id);
+      else if (hit.action === "restart" && current) actions.onRestart?.(current.id);
       else if (hit.action === "close" && hit.tabId) actions.onCloseTab(hit.tabId);
       else if (hit.action === "select" && hit.tabId) actions.onSelectTab(hit.tabId);
       return true;
@@ -190,7 +198,7 @@ export const TerminalDrawer = definePrimitive({
     const Viewport = slot("viewport", {
       focusable: true,
       keys: (key, viewport) => viewport.api.handleKey(key, viewport.frame),
-      mouse: (key, viewport) => viewport.api.mouse(key, viewport.rect),
+      mouse: (key, viewport) => viewport.api.mouse(key, viewport.rect, viewport.frame),
       draw: (viewport) => {
         const { frame, rect, props, state } = viewport;
         state.focusCoordinator.observe(frame, props.state.open, `${viewport.core.id}/viewport`);
@@ -211,10 +219,14 @@ export const TerminalDrawer = definePrimitive({
         state.hits = [];
 
         paint(frame, { x: drawerRect.x, y: drawerRect.y, columns: drawerRect.columns, rows: 1 }, {});
+        const closeLabel = "[×]";
+        const closeWidth = widthOf(closeLabel);
+        // The rightmost columns belong to [×]; tabs and buttons never paint into them.
+        const contentRight = drawerRect.x + Math.max(0, drawerRect.columns - closeWidth);
         let x = drawerRect.x;
         const put = (value: string, style: StyleInput, hit?: Omit<Hit, "x0" | "x1">) => {
-          if (x >= drawerRect.x + drawerRect.columns) return;
-          const clipped = truncate(value, drawerRect.x + drawerRect.columns - x);
+          if (x >= contentRight) return;
+          const clipped = truncate(value, contentRight - x);
           text(frame, x, drawerRect.y, clipped, style, drawerRect);
           const width = widthOf(clipped);
           if (hit && width > 0) state.hits.push({ ...hit, x0: x, x1: x + width });
@@ -246,9 +258,16 @@ export const TerminalDrawer = definePrimitive({
           put(" ", {});
         }
         const backend = current?.emulator.backendName === "libghostty-vt" ? "ghostty-vt" : "vt";
+        const closeX = contentRight;
         const hint = ` ${backend}  Esc/Ctrl+J close `;
-        const start = Math.max(x, drawerRect.x + drawerRect.columns - widthOf(hint));
-        text(frame, start, drawerRect.y, truncate(hint, drawerRect.x + drawerRect.columns - start), { dim: true }, drawerRect);
+        const start = Math.max(x, closeX - widthOf(hint) - 1);
+        if (start > x) {
+          text(frame, start, drawerRect.y, truncate(hint, Math.max(0, closeX - start - 1)), { dim: true }, drawerRect);
+        }
+        if (drawerRect.columns >= closeWidth) {
+          text(frame, closeX, drawerRect.y, closeLabel, { dim: true, bold: true }, drawerRect);
+          state.hits.push({ action: "drawer-close", x0: closeX, x1: closeX + closeWidth });
+        }
 
         if (!current) {
           text(frame, bodyRect.x + 1, bodyRect.y, "(no terminal tabs)", { dim: true }, bodyRect);

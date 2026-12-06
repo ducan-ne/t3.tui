@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import {
   clusterAt,
   clusterEnd,
@@ -24,18 +26,37 @@ import {
 import { T3Shared } from "../t3-bridge/index.ts";
 import { drawPane } from "./layout.ts";
 import { drawThreadHeader as drawRichThreadHeader } from "./threadHeader.ts";
-import { deriveThreadFeedProjection, toggleThreadFeedRunFold, toggleThreadFeedWorkGroup } from "../state/feedProjection.ts";
-import { buildThreadFeedLines } from "./threadFeed/render.ts";
+import {
+  collectProviderSkillsAndCommands,
+} from "../state/providerSkills.ts";
+import {
+  renderThreadDetailsPanel,
+  resolveThreadDetailsOpen,
+  toggleThreadDetailsOpen,
+} from "./threadDetails/index.ts";
+import {
+  deriveThreadFeedProjection,
+  toggleThreadFeedRunFold,
+  toggleThreadFeedWorkGroup,
+  type ThreadFeedProjection,
+} from "../state/feedProjection.ts";
+import {
+  buildThreadFeedLines,
+  threadFeedCommandOutputSignature,
+  threadFeedHasLiveSpinner,
+} from "./threadFeed/render.ts";
 import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
 import {
   activateMarkdownCodeCopyTarget,
+  activeMarkdownCodeCopyKeys,
   markdownCodeCopyLineTargets,
   markdownLinkLineTargets,
 } from "../diff/nativeMarkdown.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
-import type { ThreadFeedAction } from "./threadFeed/types.ts";
-import { connectionKind, statusGlyph, type T3Styles } from "./theme.ts";
+import type { ThreadFeedAction, ThreadFeedLines } from "./threadFeed/types.ts";
+import { markdownDetailsStateRecord, toggleMarkdownDetailsOpen } from "./threadFeed/types.ts";
+import { scheduleThrottledSpinnerRedraw, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
 import {
   findThreadMatches,
@@ -64,6 +85,7 @@ import type {
   ToolActivityEntry,
   TuiAppActions,
   TuiAppState,
+  RenderMarkdownLineOptions,
 } from "./types.ts";
 
 type MarkdownRenderer = ReturnType<typeof createMarkdown>;
@@ -239,7 +261,7 @@ export function renderMarkdownLines(
   frame: Frame,
   highlighter?: SyntaxHighlighter,
   render?: T3AppRenderOptions["renderMarkdownLines"],
-  options?: { readonly streaming?: boolean },
+  options?: RenderMarkdownLineOptions,
 ): Line[] {
   if (render) return render(source, columns, frame, highlighter, options);
   if (highlighter) return highlightedMarkdownLines(source, columns, frame, highlighter);
@@ -297,6 +319,8 @@ interface ToolCardsProps extends RootProps {
   onCopyTool(toolId: string): void;
   onCopyLatest(): void;
   onWheel?(key: Key): boolean;
+  /** Mouse events over a tool row, with the row's own click action deferred to release. */
+  onSelectMouse?(key: Key, pending: () => void): boolean;
 }
 
 const ToolCards = definePrimitive({
@@ -351,7 +375,7 @@ const ToolCards = definePrimitive({
         if (key.mouse?.action === "scroll-up" || key.mouse?.action === "scroll-down") {
           return item.props.onWheel?.(key) ?? false;
         }
-        return false;
+        return item.props.onSelectMouse?.(key, () => item.api.toggle(item.value)) ?? false;
       },
       press: (item) => item.api.toggle(item.value),
     });
@@ -367,6 +391,8 @@ export interface ToolRowMetadata {
   readonly toolId: string;
   readonly start: number;
   readonly rows: number;
+  readonly copyColumn?: number;
+  readonly copyWidth?: number;
 }
 
 export interface TranscriptLines {
@@ -424,13 +450,34 @@ function appendToolLines(
   const chevron = expanded ? "▾" : "▸";
   const target = tool.target ? ` — ${tool.target}` : "";
   const inlineSummary = !expanded && tool.summary ? ` · ${tool.summary}` : "";
-  const title = truncate(`${tool.title}${target}${inlineSummary}`, Math.max(4, columns - 14));
-  out.push([
-    { text: `${marker} ${chevron} `, style: selected && focused ? styles.accent : styles.toolBorder },
+  const copyBadge = "[copy]";
+  const copyBadgeWidth = widthOf(copyBadge);
+  const showCopy = columns >= 20;
+  const title = truncate(
+    `${tool.title}${target}${inlineSummary}`,
+    Math.max(4, columns - 14 - (showCopy ? copyBadgeWidth + 1 : 0)),
+  );
+  const leftPrefix = `${marker} ${chevron} `;
+  const leftKind = ` ${toolKindLabel(tool.kind)}`;
+  const leftTitle = ` · ${title}`;
+  const headerSpans = [
+    { text: leftPrefix, style: selected && focused ? styles.accent : styles.toolBorder },
     { text: icon, style: iconStyle },
-    { text: ` ${toolKindLabel(tool.kind)}`, style: styles.toolKind },
-    { text: ` · ${title}`, style: styles.toolTitle },
-  ]);
+    { text: leftKind, style: styles.toolKind },
+    { text: leftTitle, style: styles.toolTitle },
+  ];
+  let copyColumn: number | undefined;
+  let copyWidth: number | undefined;
+  if (showCopy) {
+    const leftWidth = widthOf(leftPrefix) + widthOf(icon) + widthOf(leftKind) + widthOf(leftTitle);
+    copyColumn = Math.max(leftWidth + 1, columns - copyBadgeWidth);
+    copyWidth = copyBadgeWidth;
+    headerSpans.push(
+      { text: " ".repeat(Math.max(1, copyColumn - leftWidth)), style: styles.muted },
+      { text: copyBadge, style: styles.muted },
+    );
+  }
+  out.push(headerSpans);
 
   if (expanded) {
     if (tool.summary) {
@@ -457,7 +504,12 @@ function appendToolLines(
     }
     out.push([{ text: "  ╰", style: styles.toolBorder }]);
   }
-  metadata.push({ toolId: tool.id, start, rows: out.length - start });
+  metadata.push({
+    toolId: tool.id,
+    start,
+    rows: out.length - start,
+    ...(copyColumn !== undefined && copyWidth !== undefined ? { copyColumn, copyWidth } : {}),
+  });
 }
 
 type CheckpointSummary = NonNullable<TuiAppState["checkpoints"]>[number];
@@ -546,6 +598,20 @@ function transcriptWorkspaceCwd(state: TuiAppState): string | undefined {
   return thread?.worktreePath ?? project?.workspaceRoot ?? undefined;
 }
 
+function transcriptInlineSkills(state: TuiAppState): readonly { readonly name: string; readonly displayName?: string }[] {
+  if (!state.serverConfig) return [];
+  const projection = collectProviderSkillsAndCommands({
+    serverConfig: state.serverConfig,
+    workspaceCwd: transcriptWorkspaceCwd(state) ?? null,
+    selectedProvider: state.composerControls?.provider ?? state.settings.defaultProvider ?? null,
+    includeLocalFallback: false,
+  });
+  return projection.skills.map((skill) => ({
+    name: skill.name,
+    ...(skill.displayName === undefined ? {} : { displayName: skill.displayName }),
+  }));
+}
+
 export function buildTranscriptLines(
   frame: Frame,
   state: TuiAppState,
@@ -583,6 +649,7 @@ export function buildTranscriptLines(
       ]);
 
       if (message.role === "assistant") {
+        const inlineSkills = transcriptInlineSkills(state);
         const markdown = renderMarkdownLines(
           message.text,
           Math.max(4, width - 2),
@@ -591,7 +658,11 @@ export function buildTranscriptLines(
           options.renderMarkdownLines,
           {
             streaming: message.streaming === true,
+            messageId: message.id,
+            copyScope: message.id,
+            detailsOpenState: markdownDetailsStateRecord(),
             ...(transcriptWorkspaceCwd(state) === undefined ? {} : { workspaceCwd: transcriptWorkspaceCwd(state) }),
+            ...(inlineSkills.length === 0 ? {} : { skills: inlineSkills }),
           },
         );
         const indented = indentLines(markdown, "  ", 0);
@@ -639,83 +710,351 @@ function toolCopyText(tool: ToolActivityEntry | undefined): string {
   return tool.detail || tool.summary || [tool.kind, tool.title, tool.target].filter(Boolean).join(" ");
 }
 
-interface ThreadHeaderActionRects {
-  readonly diff: Rect;
-  readonly stop: Rect | null;
-  readonly copy: Rect | null;
-}
-
-function worktreeBadge(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  const name = trimmed.split(/[\\/]/).filter(Boolean).at(-1) ?? trimmed;
-  return `[wt:${name}]`;
-}
-
-function drawThreadHeader(
-  frame: Frame,
-  rect: Rect,
-  state: TuiAppState,
-  styles: T3Styles,
-): ThreadHeaderActionRects | null {
-  if (rect.rows <= 0) return null;
-  const activeThread =
-    state.threads.find((thread) => thread.id === state.activeThreadId) ??
-    state.threads.find((thread) => thread.projectId === state.activeProjectId) ??
-    null;
-  const title = activeThread?.title ?? "No thread selected";
-  const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
-  const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
-  const latest = latestAssistantText(state);
-  const stats = state.diffFiles.length > 0 ? `+${additions} -${deletions}` : "±0";
-  const connection = connectionKind(state.connection.phase);
-
-  let actionX = rect.x + rect.columns;
-  const placeAction = (label: string): Rect => {
-    const columns = widthOf(label);
-    actionX -= columns;
-    const actionRect = { x: actionX, y: rect.y, columns, rows: 1 };
-    actionX -= 1;
-    return actionRect;
-  };
-  const copyRect = latest ? placeAction("[copy]") : null;
-  const stopRect = state.canStopRun === true ? placeAction("[stop]") : null;
-  const diffRect = placeAction(`[${stats}]`);
-
-  const provider = activeThread?.provider ?? state.composerControls?.provider ?? state.settings.defaultProvider ?? "";
-  const model = activeThread?.modelLabel ?? state.composerControls?.model ?? state.settings.defaultModel ?? "";
-  const pill = provider && model ? `[${provider}·${model}]` : model ? `[${model}]` : provider ? `[${provider}]` : "";
-  const info = pill ? `${state.connection.phase} · ${pill}` : state.connection.phase;
-  const infoRight = Math.max(rect.x, diffRect.x - 2);
-  const infoWidth = widthOf(info) + 2;
-  const infoX = Math.max(rect.x + 8, infoRight - infoWidth);
-  const shownInfo = truncate(info, Math.max(0, infoRight - infoX - 2));
-
-  let x = rect.x;
-  if (activeThread) {
-    text(frame, x, rect.y, statusGlyph(activeThread.status, frame), statusStyle(styles, activeThread.status), rect);
-    x += 2;
-  }
-  const titleLimit = shownInfo ? infoX - 1 : infoRight;
-  const titleWidth = Math.max(0, titleLimit - x);
-  x = text(frame, x, rect.y, truncate(title, titleWidth), styles.text, rect);
-  const badges = [
-    ...(activeThread?.branch ? [`[${activeThread.branch}]`] : []),
-    ...(activeThread?.worktreePath ? [worktreeBadge(activeThread.worktreePath)] : []),
-  ];
-  for (const badge of badges) {
-    if (x + widthOf(badge) + 1 >= titleLimit) break;
-    x = text(frame, x, rect.y, ` ${badge}`, styles.muted, rect);
-  }
-
-  if (shownInfo) {
-    text(frame, infoX, rect.y, "●", styles.connection[connection], rect);
-    text(frame, infoX + 2, rect.y, shownInfo, styles.muted, rect);
-  }
-  return { diff: diffRect, stop: stopRect, copy: copyRect };
-}
-
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
+}
+
+// ── Mouse text selection ────────────────────────────────────────────────────
+// SGR mouse tracking hands drags to the app instead of the terminal, so the transcript
+// implements its own selection: drag to select, double-click a word, triple-click a line.
+// A press on a clickable target (link, [Copy], tool card, feed action) defers that click
+// to release, so a drag that starts on one selects text instead of activating it.
+
+const DOUBLE_CLICK_MS = 400;
+
+interface SelectionPoint {
+  readonly line: number;
+  readonly col: number;
+}
+
+interface TranscriptSelection {
+  anchor: SelectionPoint | null;
+  focus: SelectionPoint | null;
+  dragging: boolean;
+  lastClick: { time: number; line: number; col: number; count: number };
+  /** `Copied N chars`, shown with a [×] while the copied selection stays active. */
+  copiedNotice: string | null;
+  /** The click action of the target the press landed on; runs on release if the pointer never moved. */
+  pending: (() => void) | null;
+  /** The transcript viewport and display lines of the latest frame. */
+  viewport: Rect | null;
+  lines: readonly Line[];
+}
+
+/** Selections live per app frame and thread, so one app instance never sees another's. */
+const transcriptSelections = new WeakMap<Frame, Map<string, TranscriptSelection>>();
+
+function transcriptSelectionFor(frame: Frame, threadKey: string): TranscriptSelection {
+  let byThread = transcriptSelections.get(frame);
+  if (!byThread) {
+    byThread = new Map();
+    transcriptSelections.set(frame, byThread);
+  }
+  let selection = byThread.get(threadKey);
+  if (!selection) {
+    selection = {
+      anchor: null,
+      focus: null,
+      dragging: false,
+      lastClick: { time: 0, line: -1, col: -1, count: 0 },
+      copiedNotice: null,
+      pending: null,
+      viewport: null,
+      lines: [],
+    };
+    byThread.set(threadKey, selection);
+  }
+  return selection;
+}
+
+function hasTranscriptSelection(selection: TranscriptSelection): boolean {
+  return selection.anchor !== null && selection.focus !== null;
+}
+
+function clearTranscriptSelection(selection: TranscriptSelection): boolean {
+  const had = hasTranscriptSelection(selection);
+  selection.anchor = null;
+  selection.focus = null;
+  selection.dragging = false;
+  selection.pending = null;
+  selection.copiedNotice = null;
+  return had;
+}
+
+function lineString(line: Line): string {
+  return line.map((span) => span.text).join("");
+}
+
+interface CellCluster {
+  readonly start: number;
+  readonly end: number;
+  readonly col: number;
+  readonly width: number;
+}
+
+function lineClusters(value: string): CellCluster[] {
+  const clusters: CellCluster[] = [];
+  let at = 0;
+  let col = 0;
+  while (at < value.length) {
+    const packed = clusterAt(value, at);
+    const end = Math.max(at + 1, clusterEnd(packed));
+    const width = clusterWidth(packed);
+    clusters.push({ start: at, end, col, width });
+    col += width;
+    at = end;
+  }
+  return clusters;
+}
+
+function clusterCoversCells(cluster: CellCluster, from: number, to: number): boolean {
+  return cluster.col + Math.max(1, cluster.width) > from && cluster.col <= to;
+}
+
+function orderedSelection(selection: TranscriptSelection): { start: SelectionPoint; end: SelectionPoint } | null {
+  const { anchor, focus } = selection;
+  if (anchor === null || focus === null) return null;
+  const forward = anchor.line < focus.line || (anchor.line === focus.line && anchor.col <= focus.col);
+  return forward ? { start: anchor, end: focus } : { start: focus, end: anchor };
+}
+
+/** The selected cells (inclusive at both ends) of one line, or null when the line is outside the selection. */
+function selectionCellsOnLine(
+  range: { start: SelectionPoint; end: SelectionPoint },
+  lineIndex: number,
+): { from: number; to: number } | null {
+  if (lineIndex < range.start.line || lineIndex > range.end.line) return null;
+  return {
+    from: lineIndex === range.start.line ? range.start.col : 0,
+    to: lineIndex === range.end.line ? range.end.col : Number.POSITIVE_INFINITY,
+  };
+}
+
+function selectedTranscriptText(selection: TranscriptSelection): string {
+  const range = orderedSelection(selection);
+  if (range === null) return "";
+  const rows: string[] = [];
+  const last = Math.min(range.end.line, selection.lines.length - 1);
+  for (let lineIndex = range.start.line; lineIndex <= last; lineIndex += 1) {
+    const cells = selectionCellsOnLine(range, lineIndex);
+    if (cells === null) continue;
+    const value = lineString(selection.lines[lineIndex] ?? []);
+    let piece = "";
+    for (const cluster of lineClusters(value)) {
+      if (clusterCoversCells(cluster, cells.from, cells.to)) piece += value.slice(cluster.start, cluster.end);
+    }
+    rows.push(piece.trimEnd());
+  }
+  return rows.join("\n");
+}
+
+function highlightLineCells(line: Line, from: number, to: number, style: number): Line {
+  const out: Line = [];
+  let col = 0;
+  for (const span of line) {
+    let at = 0;
+    while (at < span.text.length) {
+      const packed = clusterAt(span.text, at);
+      const end = Math.max(at + 1, clusterEnd(packed));
+      const width = clusterWidth(packed);
+      const selected = col + Math.max(1, width) > from && col <= to;
+      appendSpan(out, span.text.slice(at, end), selected ? style : span.style);
+      col += width;
+      at = end;
+    }
+  }
+  return out;
+}
+
+/** The display lines with the visible part of the selection painted in `style`. */
+function paintTranscriptSelection(
+  lines: readonly Line[],
+  selection: TranscriptSelection,
+  offset: number,
+  rows: number,
+  style: number,
+): readonly Line[] {
+  const range = orderedSelection(selection);
+  if (range === null) return lines;
+  const first = Math.max(range.start.line, offset);
+  const last = Math.min(range.end.line, offset + rows - 1, lines.length - 1);
+  if (first > last) return lines;
+  const painted = lines.slice();
+  for (let lineIndex = first; lineIndex <= last; lineIndex += 1) {
+    const cells = selectionCellsOnLine(range, lineIndex);
+    const line = lines[lineIndex];
+    if (cells !== null && line) painted[lineIndex] = highlightLineCells(line, cells.from, cells.to, style);
+  }
+  return painted;
+}
+
+function isWordCluster(value: string, cluster: CellCluster | undefined): boolean {
+  return cluster !== undefined && /^[\p{L}\p{N}_-]/u.test(value.slice(cluster.start, cluster.end));
+}
+
+function wordCellsAt(value: string, col: number): { from: number; to: number } | null {
+  const clusters = lineClusters(value);
+  const index = clusters.findIndex((cluster) => col >= cluster.col && col < cluster.col + Math.max(1, cluster.width));
+  if (!isWordCluster(value, clusters[index])) return null;
+  let left = index;
+  let right = index;
+  while (isWordCluster(value, clusters[left - 1])) left -= 1;
+  while (isWordCluster(value, clusters[right + 1])) right += 1;
+  const first = clusters[left];
+  const last = clusters[right];
+  if (!first || !last) return null;
+  return { from: first.col, to: last.col + Math.max(1, last.width) - 1 };
+}
+
+function isTestEnvironment(): boolean {
+  return process.env.NODE_ENV === "test" || process.env.BUN_TEST === "1" || process.env.T3_TUI_TEST === "1";
+}
+
+/** OSC 52 (`frame.copy`) is not honored everywhere; on macOS also feed pbcopy so Cmd+V works at once. */
+function copyToSystemClipboard(frame: Frame, value: string): void {
+  frame.copy(value);
+  if (process.platform !== "darwin" || isTestEnvironment() || !process.stdout.isTTY) return;
+  try {
+    const child = spawn("pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.stdin.end(value);
+    child.unref();
+  } catch {
+    // Best effort: the OSC 52 copy above already ran.
+  }
+}
+
+/** Copies the current selection; returns the number of characters copied. */
+function copyTranscriptSelection(frame: Frame, selection: TranscriptSelection): number {
+  const value = selectedTranscriptText(selection);
+  if (value.length === 0) return 0;
+  copyToSystemClipboard(frame, value);
+  const count = [...value].length;
+  selection.copiedNotice = `Copied ${count} chars`;
+  return count;
+}
+
+function transcriptViewportOffset(threadKey: string): number {
+  return transcriptScrollBindings.get(threadKey)?.offset() ?? 0;
+}
+
+function beginTranscriptSelectionPress(
+  frame: Frame,
+  selection: TranscriptSelection,
+  viewport: Rect,
+  threadKey: string,
+  mouse: { readonly x: number; readonly y: number },
+  pending: (() => void) | undefined,
+): boolean {
+  const lineIndex = transcriptViewportOffset(threadKey) + mouse.y - viewport.y;
+  const line = selection.lines[lineIndex];
+  if (line === undefined) return false;
+  const point: SelectionPoint = {
+    line: lineIndex,
+    col: clamp(mouse.x - viewport.x, 0, Math.max(0, viewport.columns - 1)),
+  };
+  const now = Date.now();
+  const previous = selection.lastClick;
+  const sameCell = previous.line === point.line && previous.col === point.col;
+  const count = sameCell && now - previous.time <= DOUBLE_CLICK_MS && previous.count < 3 ? previous.count + 1 : 1;
+  selection.lastClick = { time: now, line: point.line, col: point.col, count };
+  selection.pending = null;
+  if (count >= 2) {
+    const value = lineString(line);
+    const cells =
+      count === 2 ? wordCellsAt(value, point.col) : value.trim() ? { from: 0, to: widthOf(value) - 1 } : null;
+    selection.dragging = false;
+    if (cells === null) {
+      clearTranscriptSelection(selection);
+      return true;
+    }
+    selection.anchor = { line: point.line, col: cells.from };
+    selection.focus = { line: point.line, col: cells.to };
+    copyTranscriptSelection(frame, selection);
+    return true;
+  }
+  selection.anchor = point;
+  selection.focus = null;
+  selection.dragging = true;
+  selection.copiedNotice = null;
+  selection.pending = pending ?? null;
+  return true;
+}
+
+function dragTranscriptSelection(
+  selection: TranscriptSelection,
+  viewport: Rect,
+  threadKey: string,
+  mouse: { readonly x: number; readonly y: number },
+): boolean {
+  const { anchor } = selection;
+  if (!selection.dragging || anchor === null) return false;
+  const binding = transcriptScrollBindings.get(threadKey);
+  let row = mouse.y - viewport.y;
+  if (row < 0) {
+    binding?.scrollTo(binding.offset() - 1);
+    row = 0;
+  } else if (row >= viewport.rows) {
+    binding?.scrollTo(binding.offset() + 1);
+    row = Math.max(0, viewport.rows - 1);
+  }
+  const point: SelectionPoint = {
+    line: clamp((binding?.offset() ?? 0) + row, 0, Math.max(0, selection.lines.length - 1)),
+    col: clamp(mouse.x - viewport.x, 0, Math.max(0, viewport.columns - 1)),
+  };
+  if (selection.focus === null && point.line === anchor.line && point.col === anchor.col) return true;
+  selection.focus = point;
+  selection.pending = null;
+  return true;
+}
+
+function releaseTranscriptSelection(frame: Frame, selection: TranscriptSelection): boolean {
+  if (!selection.dragging) return false;
+  selection.dragging = false;
+  const pending = selection.pending;
+  selection.pending = null;
+  if (hasTranscriptSelection(selection)) {
+    if (copyTranscriptSelection(frame, selection) === 0) clearTranscriptSelection(selection);
+    return true;
+  }
+  selection.anchor = null;
+  if (pending) {
+    // A click that activated a target is not the first half of a double-click: rapid
+    // repeat clicks keep toggling the card or re-following the link.
+    selection.lastClick.count = 0;
+    pending();
+  }
+  return true;
+}
+
+/**
+ * Routes press/drag/release over the transcript into the selection. `pending` is the click
+ * action of the hit target under the pointer, deferred until release so a drag can start on it.
+ */
+function handleTranscriptSelectionMouse(
+  frame: Frame,
+  threadKey: string,
+  key: Key,
+  pending?: () => void,
+): boolean {
+  const mouse = key.mouse;
+  if (!mouse) return false;
+  const selection = transcriptSelectionFor(frame, threadKey);
+  const viewport = selection.viewport;
+  if (!viewport) return false;
+  if (mouse.action === "press") {
+    const inside =
+      mouse.x >= viewport.x &&
+      mouse.x < viewport.x + viewport.columns &&
+      mouse.y >= viewport.y &&
+      mouse.y < viewport.y + viewport.rows;
+    if (mouse.button !== "left" || !inside) return false;
+    return beginTranscriptSelectionPress(frame, selection, viewport, threadKey, mouse, pending);
+  }
+  if (mouse.action === "drag") return dragTranscriptSelection(selection, viewport, threadKey, mouse);
+  if (mouse.action === "release") return releaseTranscriptSelection(frame, selection);
+  return false;
 }
 
 interface TranscriptScrollBinding {
@@ -799,13 +1138,14 @@ export function isTranscriptScrolledUp(threadId?: string): boolean {
 }
 
 function transcriptKeyScope(id: string): boolean {
+  if (id.startsWith("t3-thread-details")) return false;
   return (
     id.startsWith("composer") ||
     id.startsWith("t3-composer") ||
     id.startsWith("transcript") ||
     id.startsWith("t3-tool-cards") ||
     id.startsWith("t3-thread") ||
-    id.startsWith("t3-thread-feed-hit-area")
+    id.startsWith("t3-feed-action")
   );
 }
 
@@ -831,20 +1171,167 @@ export function installTranscriptScrollKeys(frame: Frame): void {
   }
 }
 
+function installThreadViewKeys(frame: Frame, state: TuiAppState, actions: TuiAppActions): void {
+  for (const focusable of frame.focusables) {
+    const original = focusable.keys;
+    focusable.keys = (key: Key) => {
+      const selection = transcriptSelectionFor(frame, transcriptThreadKey(state));
+      if (hasTranscriptSelection(selection) && key.alone && !key.alt && !focusable.id.startsWith("t3-thread-find")) {
+        if (key.name === "escape") {
+          clearTranscriptSelection(selection);
+          return true;
+        }
+        const transcriptFocused =
+          focusable.id.startsWith("transcript") ||
+          focusable.id.startsWith("t3-transcript") ||
+          focusable.id.startsWith("t3-feed-action");
+        const copyKey = key.ctrl ? key.base === "c" : key.name === "char" && key.text === "c";
+        if (copyKey && transcriptFocused) {
+          copyTranscriptSelection(frame, selection);
+          return true;
+        }
+      }
+      if (
+        ((key.ctrl && !key.alt) || (key.alt && !key.ctrl)) &&
+        key.alone &&
+        (key.base === "i" || key.text === "i")
+      ) {
+        toggleThreadDetailsOpen(state, actions, frame);
+        return true;
+      }
+      const historyKey =
+        key.alone &&
+        !key.ctrl &&
+        !key.alt &&
+        (key.name === "enter" || (key.name === "char" && key.text === "l"));
+      const canLoadHistory =
+        state.historyLoading !== true &&
+        (state.hasEarlierHistory === true || Boolean(state.historyError));
+      if (
+        historyKey &&
+        canLoadHistory &&
+        focusable.id.startsWith("transcript") &&
+        (transcriptScrollController()?.offset() ?? 1) === 0
+      ) {
+        actions.loadEarlierHistory?.();
+        return true;
+      }
+      return original(key);
+    };
+  }
+}
+
+// ── Feed line memoization ───────────────────────────────────────────────────
+// Building the feed re-renders every message's markdown. Scrolling, dragging a selection,
+// hovering, or opening Settings leaves its inputs untouched, so those redraws reuse the
+// last result. Anything that does change the rendered rows is part of the key.
+
+const FEED_CACHE_CAPACITY = 8;
+const SPINNER_TICK_MS = 125;
+
+let detailsVersion = 0;
+let copyVersion = 0;
+let expansionVersion = 0;
+
+export const threadFeedCacheStats = { hits: 0, misses: 0 };
+
+interface FeedLinesCacheKey {
+  readonly entries: ThreadFeedProjection["entries"];
+  readonly latestRun: ThreadFeedProjection["latestRun"];
+  readonly activeWorkStartedAt: ThreadFeedProjection["activeWorkStartedAt"];
+  readonly columns: number;
+  readonly polarity: T3Styles["polarity"];
+  readonly frameStyles: Frame["styles"];
+  readonly frameTheme: Frame["theme"];
+  readonly threadId: TuiAppState["activeThreadId"];
+  readonly workspaceCwd: string | undefined;
+  readonly serverConfig: TuiAppState["serverConfig"];
+  readonly provider: string | null;
+  readonly highlighter: SyntaxHighlighter | undefined;
+  readonly highlighterVersion: number;
+  readonly renderMarkdownLines: T3AppRenderOptions["renderMarkdownLines"];
+  readonly detailsVersion: number;
+  readonly copyVersion: number;
+  readonly expansionVersion: number;
+  readonly copyFlash: string;
+  readonly commandOutput: string;
+  readonly spinnerTick: number;
+}
+
+const feedLinesCache = new Map<string, { readonly key: FeedLinesCacheKey; readonly value: ThreadFeedLines }>();
+
+function feedLinesKeyEquals(a: FeedLinesCacheKey, b: FeedLinesCacheKey): boolean {
+  if (a.entries.length !== b.entries.length || a.entries.some((entry, index) => entry !== b.entries[index])) {
+    return false;
+  }
+  return (Object.keys(a) as (keyof FeedLinesCacheKey)[]).every(
+    (name) => name === "entries" || Object.is(a[name], b[name]),
+  );
+}
+
+function memoizedThreadFeedLines(
+  threadKey: string,
+  input: Parameters<typeof buildThreadFeedLines>[0],
+): ThreadFeedLines {
+  const { state, projection, frame, options, styles } = input;
+  const key: FeedLinesCacheKey = {
+    entries: projection.entries,
+    latestRun: projection.latestRun,
+    activeWorkStartedAt: projection.activeWorkStartedAt,
+    columns: input.columns,
+    polarity: styles.polarity,
+    frameStyles: frame.styles,
+    frameTheme: frame.theme,
+    threadId: state.activeThreadId,
+    workspaceCwd: transcriptWorkspaceCwd(state),
+    serverConfig: state.serverConfig,
+    provider: state.composerControls?.provider ?? state.settings.defaultProvider ?? null,
+    highlighter: options.highlighter,
+    highlighterVersion: options.highlighter ? highlighterVersion(options.highlighter) : 0,
+    renderMarkdownLines: options.renderMarkdownLines,
+    detailsVersion,
+    copyVersion,
+    expansionVersion,
+    copyFlash: activeMarkdownCodeCopyKeys(),
+    commandOutput: threadFeedCommandOutputSignature(state, projection),
+    spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(Date.now() / SPINNER_TICK_MS) : 0,
+  };
+  const cached = feedLinesCache.get(threadKey);
+  if (cached && feedLinesKeyEquals(cached.key, key)) {
+    threadFeedCacheStats.hits += 1;
+    feedLinesCache.delete(threadKey);
+    feedLinesCache.set(threadKey, cached);
+    if (key.spinnerTick !== 0) scheduleThrottledSpinnerRedraw(frame);
+    return cached.value;
+  }
+  threadFeedCacheStats.misses += 1;
+  const value = buildThreadFeedLines(input);
+  feedLinesCache.delete(threadKey);
+  feedLinesCache.set(threadKey, { key, value });
+  if (feedLinesCache.size > FEED_CACHE_CAPACITY) {
+    const oldest = feedLinesCache.keys().next();
+    if (!oldest.done) feedLinesCache.delete(oldest.value);
+  }
+  return value;
+}
+
 function runThreadFeedAction(
   frame: Frame,
   state: TuiAppState,
   actions: TuiAppActions,
   action: ThreadFeedAction,
+  options: T3AppRenderOptions = {},
 ): void {
   const key = transcriptThreadKey(state);
   switch (action.kind) {
     case "toggle-work-group":
       toggleThreadFeedWorkGroup(key, action.groupId);
+      expansionVersion += 1;
       frame.redraw();
       return;
     case "toggle-run-fold":
       toggleThreadFeedRunFold(key, action.runId);
+      expansionVersion += 1;
       frame.redraw();
       return;
     case "implement-plan":
@@ -854,12 +1341,22 @@ function runThreadFeedAction(
       actions.selectThread(action.threadId);
       return;
     case "stop-subagent":
-      actions.stopActiveRun?.();
+      if (actions.stopSubagent) {
+        actions.stopSubagent({ threadId: state.activeThreadId ?? undefined, itemId: action.itemId });
+      } else if (actions.stopWorkflow) {
+        actions.stopWorkflow({ threadId: state.activeThreadId ?? "", subagentId: action.itemId });
+      } else {
+        actions.stopActiveRun?.();
+      }
       return;
     case "copy-text":
       frame.copy(action.text);
       return;
     case "open-url": {
+      if (options.onOpenExternalUrl) {
+        options.onOpenExternalUrl(action.url);
+        return;
+      }
       const opener = (frame as Frame & { open?: (url: string) => void }).open;
       if (opener) opener(action.url);
       else frame.copy(action.url);
@@ -875,7 +1372,31 @@ function runMarkdownLinkTarget(
   options: T3AppRenderOptions,
   target: T3MarkdownLinkTarget,
 ): void {
+  if (target.kind === "details-toggle") {
+    toggleMarkdownDetailsOpen(target.detailsKey, target.open);
+    detailsVersion += 1;
+    frame.redraw();
+    return;
+  }
+  if (target.kind === "artifact-template") {
+    actions.insertComposerText?.(target.prompt);
+    return;
+  }
   if (target.kind === "workspace-file") {
+    const workspaceCwd = transcriptWorkspaceCwd(state);
+    const insideWorkspace =
+      workspaceCwd !== undefined &&
+      (target.path === workspaceCwd || target.path.startsWith(`${workspaceCwd.replace(/\/$/, "")}/`));
+    if (!insideWorkspace) {
+      if (options.onOpenFile) {
+        options.onOpenFile(target.path, target.line, target.endLine);
+      } else if (options.onOpenExternalUrl) {
+        options.onOpenExternalUrl(pathToFileURL(target.path).href);
+      } else {
+        frame.copy(target.path);
+      }
+      return;
+    }
     const store = getRightPanelStoreForIntegrationKey(actions);
     store.openFile(rightPanelThreadKeyFor(state), target.path, target.line ?? null);
     if (!state.diffDrawerVisible) actions.toggleDiffDrawer();
@@ -886,11 +1407,19 @@ function runMarkdownLinkTarget(
     actions.selectThread(target.threadId);
     return;
   }
-  const url = target.kind === "external-url"
-    ? target.url
-    : target.kind === "citation" || target.kind === "composer-context"
-      ? target.href
-      : "";
+  if (target.kind === "citation") {
+    if (target.citation.threadId && target.citation.threadId !== state.activeThreadId) {
+      actions.selectThread(target.citation.threadId);
+    }
+    return;
+  }
+  if (target.kind === "composer-context") {
+    if (target.contextKind === "file" && options.onOpenFile) {
+      options.onOpenFile(target.contextId);
+    }
+    return;
+  }
+  const url = target.kind === "external-url" ? target.url : "";
   if (!url) return;
   if (options.onOpenExternalUrl) options.onOpenExternalUrl(url);
   else frame.copy(url);
@@ -917,11 +1446,14 @@ export function renderThreadView(
   const inner = drawPane(frame, rect, { title: "Thread", focused, styles });
   if (inner.columns < 4 || inner.rows < 4) return;
 
-  const headerRects = drawRichThreadHeader(
+  const detailsOpen = resolveThreadDetailsOpen(state, actions);
+  drawRichThreadHeader(
     frame,
     { x: inner.x, y: inner.y, columns: inner.columns, rows: 1 },
     state,
     styles,
+    actions,
+    { detailsOpen },
   );
   text(frame, inner.x, inner.y + 1, "─".repeat(inner.columns), styles.paneBorder, inner);
   const work = {
@@ -949,7 +1481,10 @@ export function renderThreadView(
         value: state.composerDraft,
         placeholder: "Ask T3 Code anything…",
         onValueChange: (value) => actions.updateComposerDraft(value),
-        onSubmit: (value) => actions.submitComposer(value),
+        onSubmit: (value) => {
+          actions.submitComposer(value);
+          scrollTranscriptToEnd(transcriptThreadKey(state));
+        },
       },
       (composer) => {
         const inputColumns = Math.max(10, work.columns - 5);
@@ -959,9 +1494,14 @@ export function renderThreadView(
             ? options.composerRows(state)
             : (options.composerRows ?? 3);
         const desiredRows = options.renderComposer ? Math.max(1, customRows) : defaultRows + 1;
-        const composerRows = clamp(desiredRows, 2, Math.max(2, Math.min(7, work.rows)));
+        const maximumComposerRows = Math.max(1, Math.min(7, work.rows));
+        const minimumComposerRows = options.renderComposer
+          ? Math.min(5, maximumComposerRows)
+          : Math.min(2, maximumComposerRows);
+        const composerRows = clamp(desiredRows, minimumComposerRows, maximumComposerRows);
         const findRows = find.state.open ? 1 : 0;
-        const historyRows = state.hasEarlierHistory === true ? 1 : 0;
+        const historyRows =
+          state.hasEarlierHistory === true || state.historyLoading === true || Boolean(state.historyError) ? 1 : 0;
         const queuedRuns = feedProjection.queueWorkflow
           ? feedProjection.queueWorkflow.queuedRuns
           : [];
@@ -1015,7 +1555,25 @@ export function renderThreadView(
         const renderComposer = () => {
           if (composerRect.rows <= 0) return;
           if (options.renderComposer) {
-            options.renderComposer(frame, composerRect, state, actions);
+            const submitPayload = actions.submitComposerPayload;
+            const composerActions: TuiAppActions = {
+              ...actions,
+              submitComposer: (value) => {
+                actions.submitComposer(value);
+                scrollTranscriptToEnd(transcriptThreadKey(state));
+              },
+              ...(submitPayload === undefined
+                ? {}
+                : {
+                    submitComposerPayload: (
+                      payload: Parameters<NonNullable<TuiAppActions["submitComposerPayload"]>>[0],
+                    ) => {
+                      submitPayload(payload);
+                      scrollTranscriptToEnd(transcriptThreadKey(state));
+                    },
+                  }),
+            };
+            options.renderComposer(frame, composerRect, state, composerActions);
             return;
           }
           text(frame, composerRect.x, composerRect.y, "─".repeat(composerRect.columns), styles.paneBorder, composerRect);
@@ -1050,10 +1608,11 @@ export function renderThreadView(
             },
             onCopyLatest: copyLatest,
             onWheel: (key) => scrollTranscriptWheel(key, state, frame),
+            onSelectMouse: (key, pending) => handleTranscriptSelectionMouse(frame, transcriptThreadKey(state), key, pending),
           },
           (toolCards) => {
             const feedLines = useUpstreamFeed
-              ? buildThreadFeedLines({
+              ? memoizedThreadFeedLines(transcriptThreadKey(state), {
                   frame,
                   state,
                   projection: feedProjection,
@@ -1084,24 +1643,64 @@ export function renderThreadView(
                     find.state.matches,
                     find.state.matchIndex,
                     styles.sidebarMatch,
-                    styles.selected,
+                    frame.styles.style({ inverse: true, bold: true }),
                   )
                 : transcript.lines;
 
             renderThreadFindBar(frame, findRect, find, styles);
 
             if (historyRect.rows > 0) {
-              ActionButton.Root(
-                frame,
-                {
-                  id: "t3-load-earlier",
-                  label: "Load earlier messages",
-                  labelText: "↑ Load earlier messages",
-                  styles,
-                  onPress: () => actions.loadEarlierHistory?.(),
-                },
-                (button) => ActionButton.Button(button, historyRect, null, { value: "load", label: "load earlier" }),
-              );
+              if (state.historyLoading === true) {
+                text(
+                  frame,
+                  historyRect.x,
+                  historyRect.y,
+                  truncate("⟳ Loading previous turns…", historyRect.columns),
+                  styles.approval,
+                  historyRect,
+                );
+              } else if (state.historyError) {
+                const retryLabel = "[Retry]";
+                const retryWidth = widthOf(retryLabel);
+                const prefixWidth = Math.max(0, historyRect.columns - retryWidth - 2);
+                text(
+                  frame,
+                  historyRect.x,
+                  historyRect.y,
+                  truncate(`⚠ Failed to load previous turns: ${state.historyError}`, prefixWidth),
+                  styles.approval,
+                  historyRect,
+                );
+                const retryRect = {
+                  x: historyRect.x + historyRect.columns - retryWidth,
+                  y: historyRect.y,
+                  columns: retryWidth,
+                  rows: 1,
+                };
+                ActionButton.Root(
+                  frame,
+                  {
+                    id: "t3-load-earlier-retry",
+                    label: "Retry loading previous turns",
+                    labelText: retryLabel,
+                    styles,
+                    onPress: () => actions.loadEarlierHistory?.(),
+                  },
+                  (button) => ActionButton.Button(button, retryRect, null, { value: "retry", label: "retry previous turns" }),
+                );
+              } else {
+                ActionButton.Root(
+                  frame,
+                  {
+                    id: "t3-load-earlier",
+                    label: "Load previous turns",
+                    labelText: "↑ Load previous turns",
+                    styles,
+                    onPress: () => actions.loadEarlierHistory?.(),
+                  },
+                  (button) => ActionButton.Button(button, historyRect, null, { value: "load", label: "load previous turns" }),
+                );
+              }
             }
 
             if (runtimeErrorRect.rows > 0 && feedProjection.runtime?.lastError) {
@@ -1134,7 +1733,7 @@ export function renderThreadView(
                   label: "Steer queued run now",
                   onPress: () => actions.promoteQueuedRun?.(String(first.run.id)),
                 },
-                (hit) => ThreadFeedHitArea.Area(hit, { x: steerX, y: queuedRect.y, columns: widthOf("[Steer now]"), rows: 1 }),
+                (hit) => ThreadFeedHitArea.FocusableArea(hit, { x: steerX, y: queuedRect.y, columns: widthOf("[Steer now]"), rows: 1 }),
               );
               ThreadFeedHitArea.Root(
                 frame,
@@ -1143,7 +1742,7 @@ export function renderThreadView(
                   label: "Cancel queued run",
                   onPress: () => actions.cancelQueuedRun?.(String(first.run.id)),
                 },
-                (hit) => ThreadFeedHitArea.Area(hit, { x: cancelX, y: queuedRect.y, columns: widthOf("[Cancel]"), rows: 1 }),
+                (hit) => ThreadFeedHitArea.FocusableArea(hit, { x: cancelX, y: queuedRect.y, columns: widthOf("[Cancel]"), rows: 1 }),
               );
             }
 
@@ -1198,6 +1797,12 @@ export function renderThreadView(
                   const offset = viewport.api.offset();
                   transcriptScrollPositions.set(scrollKey, { offset, atEnd: area.api.isAtEnd(), total: area.api.total() });
 
+                  const selection = transcriptSelectionFor(frame, scrollKey);
+                  selection.viewport = viewport.rect;
+                  selection.lines = displayLines;
+                  const selectionMouse = (key: Key, pending?: () => void): boolean =>
+                    handleTranscriptSelectionMouse(frame, scrollKey, key, pending);
+
                   ThreadFeedHitArea.Root(
                     frame,
                     {
@@ -1205,12 +1810,18 @@ export function renderThreadView(
                       label: "Transcript mouse scroll",
                       onPress: () => {},
                       onWheel: wheelScroll,
+                      onMouse: (key) => selectionMouse(key),
                     },
                     (hit) => ThreadFeedHitArea.Area(hit, viewport.rect),
                   );
 
                   if (viewport.rect.rows > 0 && viewport.rect.columns > 0) {
-                    drawLines(frame, viewport.rect, displayLines, offset);
+                    drawLines(
+                      frame,
+                      viewport.rect,
+                      paintTranscriptSelection(displayLines, selection, offset, viewport.rect.rows, styles.popoverSelected),
+                      offset,
+                    );
                   }
                   if (allTools.length > 0) {
                     ToolCards.Content(
@@ -1235,6 +1846,27 @@ export function renderThreadView(
                         }
                       },
                     );
+                    for (const row of transcript.toolRows) {
+                      if (row.copyColumn === undefined || row.copyWidth === undefined) continue;
+                      if (row.start < offset || row.start >= offset + viewport.rect.rows) continue;
+                      ThreadFeedHitArea.Root(
+                        frame,
+                        {
+                          id: `t3-tool-copy-${row.toolId}`,
+                          label: "Copy tool output",
+                          onPress: () => toolCards.props.onCopyTool(row.toolId),
+                          onWheel: wheelScroll,
+                          onMouse: (key) => selectionMouse(key, () => toolCards.props.onCopyTool(row.toolId)),
+                        },
+                        (hit) =>
+                          ThreadFeedHitArea.Area(hit, {
+                            x: viewport.rect.x + row.copyColumn!,
+                            y: viewport.rect.y + row.start - offset,
+                            columns: row.copyWidth!,
+                            rows: 1,
+                          }),
+                      );
+                    }
                   }
                   for (const [index, row] of (feedLines?.actionRows ?? []).entries()) {
                     const first = Math.max(row.start, offset);
@@ -1245,11 +1877,13 @@ export function renderThreadView(
                       {
                         id: `t3-feed-action-${index}-${row.start}`,
                         label: "Thread feed action",
-                        onPress: () => runThreadFeedAction(frame, state, actions, row.action),
+                        onPress: () => runThreadFeedAction(frame, state, actions, row.action, options),
                         onWheel: wheelScroll,
+                        onMouse: (key) =>
+                          selectionMouse(key, () => runThreadFeedAction(frame, state, actions, row.action, options)),
                       },
                       (hit) =>
-                        ThreadFeedHitArea.Area(hit, {
+                        ThreadFeedHitArea.FocusableArea(hit, {
                           x: viewport.rect.x,
                           y: viewport.rect.y + first - offset,
                           columns: viewport.rect.columns,
@@ -1263,16 +1897,19 @@ export function renderThreadView(
                     if (!line) continue;
                     const y = viewport.rect.y + lineIndex - offset;
                     for (const [copyIndex, copyHit] of markdownCodeCopyLineTargets(line).entries()) {
+                      const copyCode = () => {
+                        activateMarkdownCodeCopyTarget(copyHit.target, (code) => frame.copy(code));
+                        copyVersion += 1;
+                        frame.redraw();
+                      };
                       ThreadFeedHitArea.Root(
                         frame,
                         {
                           id: `t3-markdown-copy-${lineIndex}-${copyIndex}`,
                           label: copyHit.target.label,
-                          onPress: () => {
-                            activateMarkdownCodeCopyTarget(copyHit.target, (code) => frame.copy(code));
-                            frame.redraw();
-                          },
+                          onPress: copyCode,
                           onWheel: wheelScroll,
+                          onMouse: (key) => selectionMouse(key, copyCode),
                         },
                         (hit) => ThreadFeedHitArea.Area(hit, {
                           x: viewport.rect.x + copyHit.column,
@@ -1290,6 +1927,8 @@ export function renderThreadView(
                           label: "Markdown link",
                           onPress: () => runMarkdownLinkTarget(frame, state, actions, options, linkHit.target),
                           onWheel: wheelScroll,
+                          onMouse: (key) =>
+                            selectionMouse(key, () => runMarkdownLinkTarget(frame, state, actions, options, linkHit.target)),
                         },
                         (hit) => ThreadFeedHitArea.Area(hit, {
                           x: viewport.rect.x + linkHit.startCol,
@@ -1324,6 +1963,50 @@ export function renderThreadView(
                       (hit) => ThreadFeedHitArea.Area(hit, pillRect),
                     );
                   }
+
+                  const selectedText = hasTranscriptSelection(selection) ? selectedTranscriptText(selection) : "";
+                  if (selectedText.length > 0 && viewport.rect.rows > 0) {
+                    const copyLabel = selection.copiedNotice !== null
+                      ? `✓ [${selection.copiedNotice}]`
+                      : `[Copy ${[...selectedText].length} chars]`;
+                    const clearLabel = "[×]";
+                    const labelsWidth = widthOf(copyLabel) + 1 + widthOf(clearLabel);
+                    if (viewport.rect.columns > labelsWidth + 1) {
+                      const y = viewport.rect.y;
+                      const clearX = viewport.rect.x + viewport.rect.columns - widthOf(clearLabel) - 1;
+                      const copyX = clearX - 1 - widthOf(copyLabel);
+                      const copyRect = { x: copyX, y, columns: widthOf(copyLabel), rows: 1 };
+                      const clearRect = { x: clearX, y, columns: widthOf(clearLabel), rows: 1 };
+                      text(frame, copyRect.x, y, copyLabel, styles.selected, copyRect);
+                      text(frame, clearRect.x, y, clearLabel, styles.selected, clearRect);
+                      ThreadFeedHitArea.Root(
+                        frame,
+                        {
+                          id: "t3-transcript-selection-copy",
+                          label: "Copy selected text",
+                          onPress: () => {
+                            copyTranscriptSelection(frame, selection);
+                            frame.redraw();
+                          },
+                          onWheel: wheelScroll,
+                        },
+                        (hit) => ThreadFeedHitArea.Area(hit, copyRect),
+                      );
+                      ThreadFeedHitArea.Root(
+                        frame,
+                        {
+                          id: "t3-transcript-selection-clear",
+                          label: "Clear text selection",
+                          onPress: () => {
+                            clearTranscriptSelection(selection);
+                            frame.redraw();
+                          },
+                          onWheel: wheelScroll,
+                        },
+                        (hit) => ThreadFeedHitArea.Area(hit, clearRect),
+                      );
+                    }
+                  }
                 });
               },
             );
@@ -1338,64 +2021,32 @@ export function renderThreadView(
           frame.focusables.splice(transcriptFocusStart, 0, ...interactiveFocusables);
         }
 
-        if (headerRects) {
-          const additions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
-          const deletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
-          const stats = state.diffFiles.length > 0 ? `+${additions} -${deletions}` : "±0";
-          ActionButton.Root(
-            frame,
-            {
-              id: "t3-thread-diff-stats",
-              label: "Toggle diff drawer",
-              labelText: `[${stats}]`,
-              styles,
-              onPress: () => actions.toggleDiffDrawer(),
-            },
-            (button) => ActionButton.Button(button, headerRects.diff, null, { value: "diff", label: "diff stats" }),
-          );
-          if (headerRects.panel) {
-            ActionButton.Root(
-              frame,
-              {
-                id: "t3-thread-panel-toggle",
-                label: "Toggle right panel",
-                labelText: state.diffDrawerVisible ? "[Panel ▾]" : "[Panel ▸]",
-                styles,
-                onPress: () => actions.toggleDiffDrawer(),
-              },
-              (button) => ActionButton.Button(button, headerRects.panel!, null, { value: "panel", label: "panel" }),
-            );
-          }
-          if (headerRects.stop) {
-            ActionButton.Root(
-              frame,
-              {
-                id: "t3-thread-stop",
-                label: "Stop active run",
-                labelText: "[stop]",
-                styles,
-                onPress: () => actions.stopActiveRun?.(),
-              },
-              (button) => ActionButton.Button(button, headerRects.stop!, null, { value: "stop", label: "stop" }),
-            );
-          }
-          if (headerRects.copy) {
-            ActionButton.Root(
-              frame,
-              {
-                id: "t3-thread-copy",
-                label: "Copy latest assistant reply",
-                labelText: "[copy]",
-                styles,
-                onPress: copyLatest,
-              },
-              (button) => ActionButton.Button(button, headerRects.copy!, null, { value: "copy", label: "copy" }),
-            );
-          }
-        }
       },
     );
+    renderThreadDetailsPanel(frame, inner, state, actions, styles, detailsOpen);
+    const dragSelection = transcriptSelectionFor(frame, transcriptThreadKey(state));
+    if (dragSelection.dragging) {
+      // While a drag is held, take drag/release anywhere on screen so leaving the viewport still
+      // extends the selection (and auto-scrolls) and the release always ends it.
+      ThreadFeedHitArea.Root(
+        frame,
+        {
+          id: "t3-transcript-selection-capture",
+          label: "Transcript selection drag",
+          onMouse: (key) => {
+            if (key.mouse?.action === "press") {
+              dragSelection.dragging = false;
+              dragSelection.pending = null;
+              return false;
+            }
+            return handleTranscriptSelectionMouse(frame, transcriptThreadKey(state), key);
+          },
+        },
+        (hit) => ThreadFeedHitArea.Area(hit, frame.rect),
+      );
+    }
     installThreadFindKeys(frame, find);
     installTranscriptScrollKeys(frame);
+    installThreadViewKeys(frame, state, actions);
   });
 }

@@ -73,6 +73,9 @@ export interface ThreadRightPanelState {
   readonly mode: RightPanelDockMode;
   readonly activeSurfaceId: string | null;
   readonly surfaces: readonly RightPanelSurface[];
+  readonly focusCheckpointRunId?: string;
+  /** Increments on every focus request so consumers can track consumption without writing back. */
+  readonly focusCheckpointRequestId?: number;
 }
 
 export interface ClosedRightPanelTab {
@@ -262,6 +265,8 @@ export interface RightPanelStore {
   ensureThread(threadKey: string): ThreadRightPanelState;
   openSurface(threadKey: string, surface: RightPanelSurface, activate?: boolean): RightPanelSurface;
   open(threadKey: string, kind: "diff" | "files" | "checkpoints", activate?: boolean): RightPanelSurface;
+  openCheckpoints(threadKey: string, focusCheckpointRunId?: string, activate?: boolean): RightPanelSurface;
+  setCheckpointFocus(threadKey: string, runId?: string): void;
   openFile(threadKey: string, relativePath: string, line?: number | null): Extract<RightPanelSurface, { kind: "file" }>;
   openTerminal(threadKey: string, terminalId?: string): Extract<RightPanelSurface, { kind: "terminal" }>;
   openPullRequest(threadKey: string, target: PullRequestSurfaceTarget): Extract<RightPanelSurface, { kind: "pull-request" }>;
@@ -356,12 +361,26 @@ export function createRightPanelStore(options: {
           isOpen: true,
           surfaces,
           activeSurfaceId: activate ? surface.id : thread.activeSurfaceId,
+          ...(surface.kind === "checkpoints" ? {} : { focusCheckpointRunId: undefined }),
         };
       });
       return surface;
     },
     open(threadKey, kind, activate = true) {
       return store.openSurface(threadKey, singletonSurface(kind), activate);
+    },
+    openCheckpoints(threadKey, focusCheckpointRunId, activate = true) {
+      const surface = store.openSurface(threadKey, singletonSurface("checkpoints"), activate);
+      store.setCheckpointFocus(threadKey, focusCheckpointRunId);
+      return surface;
+    },
+    setCheckpointFocus(threadKey, runId) {
+      updateThread(threadKey, (thread) => ({
+        ...thread,
+        ...(runId === undefined
+          ? { focusCheckpointRunId: undefined }
+          : { focusCheckpointRunId: runId, focusCheckpointRequestId: (thread.focusCheckpointRequestId ?? 0) + 1 }),
+      }));
     },
     openFile(threadKey, relativePath, line?: number | null) {
       const existing = store.surfaces(threadKey).find(

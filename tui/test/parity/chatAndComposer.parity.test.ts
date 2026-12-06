@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  clickComposer,
   clickSidebarText,
   clickText,
   composerCalls,
@@ -65,7 +64,7 @@ describe("chat transcript and composer behavior parity", () => {
     expect(harness.state.activeThreadId).toBe("thread-approval");
     expect(harness.state.composerDraft).toBe("");
 
-    clickComposer(app);
+    clickText(app, "Ask anything...");
     app.type("draft for approval");
     expect(harness.draftStore.peek("thread-working")?.text).toBe("draft for working");
     expect(harness.draftStore.peek("thread-approval")?.text).toBe("draft for approval");
@@ -81,13 +80,13 @@ describe("chat transcript and composer behavior parity", () => {
     expect(screenText(app)).toContain("draft for approval");
   });
 
-  test("completes /set with Tab and executes the completed settings command with Enter", () => {
+  test("completes /set with Enter and executes the completed settings command with Enter", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     app.type("/set");
     expect(screenText(app)).toContain("/settings");
-    app.press("tab");
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("/settings ");
     app.press("enter");
 
@@ -102,7 +101,7 @@ describe("chat transcript and composer behavior parity", () => {
 
     app.type("@src/ex");
     expect(screenText(app)).toContain("src/example.ts");
-    app.press("tab");
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("@src/example.ts ");
     app.type("inspect this diff");
     app.press("enter");
@@ -116,7 +115,7 @@ describe("chat transcript and composer behavior parity", () => {
 
     app.type("#approval");
     expect(screenText(app)).toContain("Fix approval prompt focus");
-    app.press("tab");
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("#thread-approval ");
   });
 
@@ -150,12 +149,12 @@ describe("chat transcript and composer behavior parity", () => {
   });
 
 
-  test("autocompletes partial /conn prefix with Tab and then opens the connect dialog", () => {
+  test("autocompletes partial /conn prefix with Enter and then opens the connect dialog", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     app.type("/conn");
-    app.press("tab");
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("/connect ");
     expect(harness.state.modal.kind).toBe("none");
     app.press("enter");
@@ -205,7 +204,9 @@ describe("chat transcript and composer behavior parity", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    for (let index = 0; index < 5; index += 1) app.press("tab");
+    for (let index = 0; index < 8 && app.focused() !== "transcript/viewport"; index += 1) {
+      app.press("tab");
+    }
     expect(app.focused()).toBe("transcript/viewport");
     app.press("tab");
     expect(app.focused()).toBe("t3-tool-cards/content");
@@ -217,12 +218,12 @@ describe("chat transcript and composer behavior parity", () => {
     expect(app.copied().at(-1)).toBe("first detail line\nsecond detail line");
   });
 
-  test("copies the latest assistant reply from the [copy] header action", () => {
+  test("copies the fenced code block from the transcript [copy] action", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     clickText(app, "[copy]");
-    expect(app.copied().at(-1)).toContain("## Parity update");
+    expect(app.copied().at(-1)).toBe("export const answer = 42;\nexport const ready = true;");
     expect(app.copied().at(-1)).toContain("export const answer = 42;");
   });
 

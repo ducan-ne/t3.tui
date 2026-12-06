@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -15,11 +16,14 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   T3Connection,
+  T3Features,
   T3State,
   T3WorkLog,
   type EnvironmentId,
   type ProjectId,
   type RunId,
+  type RuntimeMode,
+  type ModelSelection,
   type ThreadId,
 } from "../t3-bridge/index.ts";
 import type {
@@ -31,6 +35,7 @@ import type {
   DiffFileEntry,
   PendingApprovalItem,
   PendingUserInputItem,
+  ProjectIconMetadata,
   ProviderModelOption,
   ThreadActivityStatus,
   ThreadFeedMessage,
@@ -47,8 +52,14 @@ import { createOrchestrationCommandOutputResolver, registerThreadFeedCommandOutp
 import { makeStorageLayer, resolveTuiStoragePaths } from "../platform/storage.ts";
 import { formatMarkedText } from "../platform/i18n.ts";
 import { installWebSocketPolyfillIfNeeded } from "../platform/websocketPolyfill.ts";
-import { createInitialAppState, type TuiStore } from "./index.ts";
+import {
+  clearLocalUsageModelFilter,
+  createInitialAppState,
+  type TuiStore,
+} from "./index.ts";
 import { createOlderSettledShelfUpstream } from "./olderSettledShelf.ts";
+import { whenAstToExpression } from "../platform/keybindings.ts";
+import { assertSafeServerSettingsPatch } from "./serverSettingsSafety.ts";
 import { projectEnvironmentSummaries } from "./projections/environments.ts";
 import { projectThreadShellSummary } from "./projections/threadShells.ts";
 import { createThreadVisitDispatcher } from "./projections/visitTracker.ts";
@@ -265,53 +276,112 @@ function feedMessages(feed: ReadonlyArray<T3WorkLog.ThreadFeed.ThreadFeedEntry>)
   return messages;
 }
 
+function unknownRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
+}
+
+function stringField(record: Record<string, unknown>, ...keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return undefined;
+}
+
 function pendingApprovalFrom(value: unknown): PendingApprovalItem | null {
-  const requests = value as {
-    readonly approvals?: ReadonlyArray<{
-      readonly id: string;
-      readonly title?: string;
-      readonly detail?: string;
-      readonly command?: string;
-      readonly options?: ReadonlyArray<{ readonly id: string; readonly label: string }>;
-    }>;
-  } | null;
-  const first = requests?.approvals?.[0];
-  if (first === undefined) return null;
+  const requests = value as { readonly approvals?: ReadonlyArray<unknown> } | null;
+  const first = unknownRecord(requests?.approvals?.[0]);
+  if (first === null) return null;
+  const requestId = stringField(first, "requestId", "id");
+  if (requestId === undefined) return null;
+  const rawOptions = Array.isArray(first.options) ? first.options : [];
+  const options = rawOptions.flatMap((raw, index) => {
+    const option = unknownRecord(raw);
+    if (option === null) return [];
+    const decision = stringField(option, "decision", "id") ?? (index === 0 ? "accept" : "decline");
+    const label = stringField(option, "label") ?? decision;
+    return [{
+      ...option,
+      id: decision,
+      decision,
+      label,
+    }];
+  });
+  const detail = stringField(first, "detail", "description", "prompt");
   return {
-    id: first.id,
-    title: first.title ?? "Approval required",
-    ...(first.detail === undefined ? {} : { description: first.detail }),
-    ...(first.command === undefined ? {} : { command: first.command }),
-    options:
-      first.options !== undefined && first.options.length > 0
-        ? first.options
-        : [
-            { id: "approve", label: "Approve" },
-            { id: "reject", label: "Reject" },
-          ],
+    ...first,
+    id: requestId,
+    requestId,
+    ...(stringField(first, "requestKind") === undefined ? {} : { requestKind: stringField(first, "requestKind") }),
+    title: stringField(first, "title") ?? detail ?? "Approval required",
+    ...(detail === undefined ? {} : { detail, description: detail }),
+    ...(stringField(first, "reason") === undefined ? {} : { reason: stringField(first, "reason") }),
+    ...(stringField(first, "responseCapability") === undefined
+      ? {}
+      : { responseCapability: stringField(first, "responseCapability") }),
+    ...(stringField(first, "command") === undefined ? {} : { command: stringField(first, "command") }),
+    options: options.length > 0
+      ? options
+      : [
+          { id: "accept", decision: "accept", label: "Accept" },
+          { id: "decline", decision: "decline", label: "Decline" },
+        ],
   };
 }
 
 function pendingInputFrom(value: unknown): PendingUserInputItem | null {
-  const requests = value as {
-    readonly userInputs?: ReadonlyArray<{
-      readonly id: string;
-      readonly prompt?: string;
-      readonly questions?: ReadonlyArray<{
-        readonly id: string;
-        readonly prompt?: string;
-        readonly question?: string;
-        readonly choices?: ReadonlyArray<{ readonly id: string; readonly label: string; readonly description?: string }>;
-      }>;
-    }>;
-  } | null;
-  const first = requests?.userInputs?.[0];
-  if (first === undefined) return null;
-  const question = first.questions?.[0];
+  const requests = value as { readonly userInputs?: ReadonlyArray<unknown> } | null;
+  const first = unknownRecord(requests?.userInputs?.[0]);
+  if (first === null) return null;
+  const requestId = stringField(first, "requestId", "id");
+  if (requestId === undefined) return null;
+  const questions = Array.isArray(first.questions)
+    ? first.questions.flatMap((raw) => {
+        const question = unknownRecord(raw);
+        if (question === null) return [];
+        const id = stringField(question, "id");
+        const text = stringField(question, "question", "prompt", "header");
+        if (id === undefined || text === undefined) return [];
+        const rawChoices = Array.isArray(question.options)
+          ? question.options
+          : Array.isArray(question.choices)
+            ? question.choices
+            : undefined;
+        return [{
+          ...question,
+          id,
+          ...(stringField(question, "header") === undefined ? {} : { header: stringField(question, "header") }),
+          question: text,
+          ...(rawChoices === undefined
+            ? {}
+            : {
+                options: rawChoices.flatMap((choiceRaw, index) => {
+                  const choice = unknownRecord(choiceRaw);
+                  if (choice === null) return [];
+                  const choiceId = stringField(choice, "id", "value") ?? stringField(choice, "label")?.trim() ?? String(index);
+                  const choiceLabel = stringField(choice, "label", "value", "id") ?? choiceId;
+                  return [{
+                    ...choice,
+                    id: choiceId,
+                    label: choiceLabel,
+                  }];
+                }),
+              }),
+          ...(question.multiSelect === undefined ? {} : { multiSelect: question.multiSelect === true }),
+          ...(question.allowCustomAnswer === undefined ? {} : { allowCustomAnswer: question.allowCustomAnswer === true }),
+        }];
+      })
+    : [];
+  const firstQuestion = questions[0];
   return {
-    id: first.id,
-    prompt: question?.prompt ?? question?.question ?? first.prompt ?? "Input requested",
-    ...(question?.choices === undefined ? {} : { choices: question.choices }),
+    ...first,
+    id: requestId,
+    requestId,
+    prompt: stringField(first, "prompt") ?? firstQuestion?.question ?? "Input requested",
+    ...(firstQuestion?.options === undefined ? {} : { choices: firstQuestion.options }),
+    ...(firstQuestion?.multiSelect === undefined ? {} : { multiSelect: firstQuestion.multiSelect }),
+    ...(firstQuestion?.allowCustomAnswer === undefined ? {} : { allowCustomAnswer: firstQuestion.allowCustomAnswer }),
+    ...(questions.length === 0 ? {} : { questions }),
   };
 }
 
@@ -342,6 +412,230 @@ export interface TuiLiveServices {
   readonly issues: ReturnType<typeof T3State.IssuesState.createIssueEnvironmentAtoms>;
   readonly vcs: ReturnType<typeof T3State.VcsState.createVcsEnvironmentAtoms>;
   readonly olderSettledUpstream: ReturnType<typeof createOlderSettledShelfUpstream>;
+  readonly refreshActiveProviderCatalog: (cwd?: string | null) => void;
+  readonly setActiveDraft: (
+    draft: {
+      readonly draftId: string;
+      readonly projectId: string;
+      readonly environmentId: string;
+      readonly modelSelection?: ModelSelection;
+      readonly runtimeMode?: RuntimeMode;
+      readonly interactionMode?: ComposerInteractionMode;
+    } | null,
+  ) => void;
+}
+
+function runningTerminalCountsByThread(
+  metadataByEnvironment: ReadonlyMap<EnvironmentId, readonly unknown[]>,
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const [environmentId, metadata] of metadataByEnvironment) {
+    for (const session of metadata) {
+      if (typeof session !== "object" || session === null) continue;
+      const record = session as Record<string, unknown>;
+      if (record.hasRunningSubprocess !== true || typeof record.threadId !== "string") continue;
+      const key = `${environmentId}:${record.threadId}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function shellParentThreadId(thread: T3State.ModelsState.EnvironmentThreadShell): string | null {
+  if (thread.forkedFrom?.type === "run") return String(thread.forkedFrom.threadId);
+  return thread.lineage.parentThreadId === null ? null : String(thread.lineage.parentThreadId);
+}
+
+function threadPullRequestMetadata(thread: T3State.ModelsState.EnvironmentThreadShell): {
+  readonly number: number | string | null;
+  readonly state: string | null;
+} {
+  const current = T3Features.ThreadPullRequestsRuntime.resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
+  if (current !== null) {
+    return { number: current.number, state: current.snapshot?.state ?? null };
+  }
+  const legacy = thread.branchPullRequest ?? thread.linkedPullRequest ?? null;
+  return legacy === null ? { number: null, state: null } : { number: legacy.number, state: null };
+}
+
+function enrichThreadSummary(
+  summary: ThreadSummary,
+  thread: T3State.ModelsState.EnvironmentThreadShell,
+  terminalCounts: ReadonlyMap<string, number>,
+): ThreadSummary {
+  const providerStack = T3State.ModelsState.resolveThreadProviderStack(thread)
+    .map((instanceId) => String(instanceId))
+    .filter((instanceId) => instanceId.length > 0);
+  const pullRequest = threadPullRequestMetadata(thread);
+  const parentThreadId = shellParentThreadId(thread);
+  const workingStartedAt = T3State.ModelsState.resolveThreadWorkingStartedAt(thread);
+  const runningSubagentCount = (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length;
+  const linkedIssueCount = thread.issues?.length ?? 0;
+  const runningTerminalCount = terminalCounts.get(`${thread.environmentId}:${thread.id}`) ?? 0;
+  return {
+    ...summary,
+    ...(parentThreadId === null ? {} : { parentThreadId }),
+    ...(providerStack.length === 0 ? {} : { providerStack }),
+    ...(runningTerminalCount === 0 ? {} : { runningTerminalCount }),
+    ...(pullRequest.number === null ? {} : { pullRequestNumber: pullRequest.number }),
+    ...(pullRequest.state === null ? {} : { pullRequestState: pullRequest.state }),
+    ...(linkedIssueCount === 0 ? {} : { linkedIssueCount }),
+    ...(runningSubagentCount === 0 ? {} : { runningSubagentCount }),
+    ...(workingStartedAt === null ? {} : { workingStartedAt }),
+  };
+}
+
+function runtimeModeToUpstream(mode: ComposerRuntimeMode | RuntimeMode | null | undefined): RuntimeMode {
+  if (mode === "approval-required" || mode === "auto" || mode === "auto-accept-edits" || mode === "full-access") {
+    return mode;
+  }
+  return "auto";
+}
+
+function runtimeModeFromUpstream(mode: unknown): ComposerRuntimeMode {
+  if (mode === "approval-required" || mode === "full-access") return mode;
+  return "sandbox";
+}
+
+function asUpstreamRuntimeMode(mode: unknown): RuntimeMode | undefined {
+  return mode === "approval-required" || mode === "auto" || mode === "auto-accept-edits" || mode === "full-access"
+    ? mode
+    : undefined;
+}
+
+function asInteractionMode(mode: unknown): ComposerInteractionMode | undefined {
+  return mode === "default" || mode === "plan" ? mode : undefined;
+}
+
+/** Composer control overrides only apply inside the draft or thread they were chosen in. */
+function composerControlsScope(draftThreadId: string | null | undefined, threadId: string | null | undefined): string {
+  return draftThreadId != null ? `draft:${draftThreadId}` : `thread:${threadId ?? ""}`;
+}
+
+/** Upstream mode actually in effect: explicit override, then the thread, then the server default. Never escalates. */
+function resolveUpstreamRuntimeMode(
+  override: RuntimeMode | undefined,
+  threadMode: unknown,
+  serverDefaultMode: unknown,
+): RuntimeMode {
+  return override ?? asUpstreamRuntimeMode(threadMode) ?? asUpstreamRuntimeMode(serverDefaultMode) ?? "auto";
+}
+
+const EFFORT_OPTION_ID = /effort|reasoning/i;
+
+function effortFromModelSelectionOptions(options: unknown): string | undefined {
+  if (!Array.isArray(options)) return undefined;
+  for (const entry of options) {
+    const record = unknownRecord(entry);
+    if (record !== null && typeof record.id === "string" && EFFORT_OPTION_ID.test(record.id) && typeof record.value === "string") {
+      return record.value;
+    }
+  }
+  return undefined;
+}
+
+function composerTriggerSigil(draft: string): string | null {
+  return /(?:^|\s)([@/$])\S*$/.exec(draft)?.[1] ?? null;
+}
+
+function normalizeProjectIcon(record: Record<string, unknown> | null): ProjectIconMetadata | null {
+  if (record === null) return null;
+  const kind = stringField(record, "kind", "type");
+  const value = stringField(record, "value", "text", "emoji", "name");
+  const color = stringField(record, "color");
+  return {
+    ...(kind === undefined ? {} : { kind }),
+    ...(value === undefined ? {} : { value }),
+    ...(color === undefined ? {} : { color }),
+  };
+}
+
+function capabilityBadgesOf(modelRecord: Record<string, unknown>): string[] {
+  const strings = (value: unknown): string[] | undefined =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : undefined;
+  const fromArray = strings(modelRecord.capabilities) ?? strings(modelRecord.capabilityBadges);
+  if (fromArray !== undefined) return fromArray;
+  const badges = providerOptionDescriptorsOf(modelRecord).flatMap((descriptor) => {
+    const label = stringField(descriptor, "label", "id");
+    return label === undefined ? [] : [label];
+  });
+  return [...new Set(badges)];
+}
+
+function providerOptionDescriptorsOf(modelRecord: Record<string, unknown>): readonly Record<string, unknown>[] {
+  const capabilities = unknownRecord(modelRecord.capabilities);
+  const descriptors = capabilities?.optionDescriptors;
+  return Array.isArray(descriptors)
+    ? descriptors.filter((entry): entry is Record<string, unknown> => unknownRecord(entry) !== null)
+    : [];
+}
+
+function providerOptionsForModel(modelRecord: Record<string, unknown>) {
+  return providerOptionDescriptorsOf(modelRecord).map((descriptor) => {
+    const choices = Array.isArray(descriptor.options) ? descriptor.options : [];
+    const values = choices.flatMap((choice) => {
+      const record = unknownRecord(choice);
+      const id = record?.id;
+      return typeof id === "string" && id.length > 0 ? [id] : [];
+    });
+    const defaultChoice = choices.find((choice) => unknownRecord(choice)?.isDefault === true);
+    const defaultRecord = unknownRecord(defaultChoice);
+    const defaultValue = typeof descriptor.currentValue === "string"
+      ? descriptor.currentValue
+      : typeof defaultRecord?.id === "string"
+        ? defaultRecord.id
+        : undefined;
+    return {
+      ...descriptor,
+      id: String(descriptor.id ?? "option"),
+      label: String(descriptor.label ?? descriptor.id ?? "Option"),
+      values,
+      ...(defaultValue === undefined ? {} : { defaultValue }),
+    };
+  });
+}
+
+function reasoningEffortOptionsForModel(modelRecord: Record<string, unknown>): readonly string[] {
+  const descriptors = providerOptionDescriptorsOf(modelRecord);
+  const reasoning = descriptors.find((descriptor) => descriptor.role === "reasoning") ?? descriptors[0];
+  const values = Array.isArray(reasoning?.options)
+    ? reasoning.options.flatMap((choice) => {
+        const record = unknownRecord(choice);
+        return typeof record?.id === "string" ? [record.id] : [];
+      })
+    : [];
+  if (values.length > 0) return values;
+  if (Array.isArray(modelRecord.reasoningEffortOptions)) {
+    return modelRecord.reasoningEffortOptions.filter((value): value is string => typeof value === "string");
+  }
+  if (Array.isArray(modelRecord.effortOptions)) {
+    return modelRecord.effortOptions.filter((value): value is string => typeof value === "string");
+  }
+  return [];
+}
+
+function providerOptionSelectionsFor(
+  providerModel: ProviderModelOption | undefined,
+  effort: string | undefined,
+): ModelSelection["options"] | undefined {
+  const selections: Array<{ readonly id: string; readonly value: string | boolean }> = [];
+  for (const descriptor of providerModel?.providerOptions ?? []) {
+    const raw = unknownRecord(descriptor);
+    const role = raw?.role;
+    const type = raw?.type;
+    if (role === "reasoning" || selections.length === 0) {
+      const value = effort ?? descriptor.defaultValue;
+      if (value !== undefined) selections.push({ id: descriptor.id, value });
+    } else if (type === "boolean" && typeof raw?.currentValue === "boolean") {
+      selections.push({ id: descriptor.id, value: raw.currentValue });
+    } else if (typeof raw?.currentValue === "string") {
+      selections.push({ id: descriptor.id, value: raw.currentValue });
+    }
+  }
+  if (selections.length === 0 && effort !== undefined) {
+    selections.push({ id: "effort", value: effort });
+  }
+  return selections.length === 0 ? undefined : selections;
 }
 
 function usageDaysBack(days: number): { readonly sinceDay: string; readonly untilDay: string } {
@@ -420,6 +714,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       omitKeybindings: false,
       usageLimitSources: true,
       usageLimitsCommand: true,
+      environmentThemes: true,
+      hostPressure: true,
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
       providerStatusDeltas: true,
@@ -439,6 +735,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       omitKeybindings: false,
       usageLimitSources: true,
       usageLimitsCommand: true,
+      environmentThemes: true,
+      hostPressure: true,
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
       providerStatusDeltas: true,
@@ -478,25 +776,11 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     runtime,
     shellStateAtom: shell.stateAtom,
   });
-  const liveServices: TuiLiveServices = {
-    registry,
-    catalog,
-    session,
-    shell,
-    server,
-    projects,
-    threads,
-    threadStates,
-    threadDetails,
-    commands,
-    orchestration,
-    filesystem,
-    terminal,
-    pullRequests,
-    issues,
-    vcs,
-    olderSettledUpstream,
-  };
+  const providerWorkspaceSnapshotRefresh =
+    T3Features.ProviderSkills.createProviderWorkspaceSnapshotRefreshAtomFamily({
+      providers: server.providersValueAtom,
+      refreshProviders: server.refreshProviders,
+    });
 
   const toTuiDiffLayout = (layout: string): "unified" | "split" =>
     layout === "split" ? "split" : "unified";
@@ -512,21 +796,25 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const uiAtom = Atom.make({
     activeProjectId: null as string | null,
     activeThreadId: null as string | null,
+    activeThreadEnvironmentId: undefined as string | undefined,
+    activeThreadTitleHint: undefined as string | undefined,
     activeView: "threads" as WorkspaceViewKind,
-    composerDraft: "",
+    activeDraftThreadId: null as string | null,
+    controlsScope: null as string | null,
     sidebarVisible: initial.sidebarVisible,
     sidebarWidth: initialLayoutPrefs.sidebarWidth as number | undefined,
     diffDrawerVisible: initial.diffDrawerVisible,
     diffDrawerWidth: initialLayoutPrefs.diffDrawerWidth as number | undefined,
     terminalDrawerVisible: false,
     terminalHeightRows: undefined as number | undefined,
+    threadDetailsOpen: false,
     modal: initial.modal as ActiveModal,
     diffLayout: toTuiDiffLayout(initialClientSettings.diffLayout),
     selectedProvider: undefined as string | undefined,
     selectedModel: undefined as string | undefined,
     selectedEffort: undefined as string | undefined,
-    runtimeMode: "sandbox" as ComposerRuntimeMode,
-    interactionMode: "default" as ComposerInteractionMode,
+    runtimeMode: undefined as RuntimeMode | undefined,
+    interactionMode: undefined as ComposerInteractionMode | undefined,
     workspaceBrowseQuery: "",
     activeEnvironmentId: undefined as string | undefined,
     usageRange: (["7d", "30d", "90d", "all"].includes(String((initialClientSettings as { readonly usageRange?: unknown }).usageRange))
@@ -536,6 +824,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     clientSettings: initialClientSettings,
     toolCollapse: new Map<string, boolean>(),
   }).pipe(Atom.keepAlive);
+  const composerDraftAtom = Atom.make("").pipe(Atom.keepAlive);
   const feedCache = T3WorkLog.ThreadFeed.createThreadFeedCache();
   const stateRightPanelMarker = Object.freeze({ integrated: true });
   const stopWatchingSettings =
@@ -550,7 +839,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           }));
         }, effectiveEnv);
 
-  const projectionAtom = Atom.make((get): TuiAppState => {
+  const heavyProjectionAtom = Atom.make((get): Omit<TuiAppState, "composerDraft"> => {
     const ui = get(uiAtom);
     const catalogValue = get(catalog.catalogValueAtom);
     const environmentIds = enabledEnvironmentIds(catalogValue);
@@ -579,16 +868,44 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     );
     const projectRows = get(projects.projectsAtom);
     const threadRows = get(threads.navigationThreadShellsAtom);
+    const terminalMetadataByEnvironment = new Map<EnvironmentId, readonly unknown[]>();
+    const terminalEnvironmentIds = new Set<EnvironmentId>(environmentIds);
+    for (const thread of threadRows) terminalEnvironmentIds.add(thread.environmentId);
+    for (const environmentId of terminalEnvironmentIds) {
+      terminalMetadataByEnvironment.set(
+        environmentId,
+        AsyncResult.getOrElse(
+          get(terminal.metadata({ environmentId, input: null })),
+          () => [],
+        ),
+      );
+    }
+    const terminalCounts = runningTerminalCountsByThread(terminalMetadataByEnvironment);
 
-    const projectSummaries = projectRows.map((project) => ({
-      id: project.id,
-      title: project.title,
-      ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
-      environmentId: project.environmentId,
-      threadIds: [] as readonly string[],
-    }));
+    const projectSummaries = projectRows.map((project) => {
+      const projectRecord = unknownRecord(project) ?? {};
+      const projectIcon = normalizeProjectIcon(
+        unknownRecord(projectRecord.projectIcon) ?? unknownRecord(projectRecord.icon),
+      );
+      return {
+        id: project.id,
+        title: project.title,
+        ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+        environmentId: project.environmentId,
+        ...(typeof projectRecord.faviconPath === "string" || projectRecord.faviconPath === null
+          ? { faviconPath: projectRecord.faviconPath as string | null }
+          : {}),
+        ...(projectIcon === null ? {} : { projectIcon }),
+        ...(typeof projectRecord.iconUrl === "string" || projectRecord.iconUrl === null
+          ? { iconUrl: projectRecord.iconUrl as string | null }
+          : {}),
+        threadIds: [] as readonly string[],
+      };
+    });
     const threadProjections = threadRows.map((thread) => projectThreadShellSummary(thread));
-    const threadSummaries: ThreadSummary[] = threadProjections.map(({ summary }) => summary);
+    const threadSummaries: ThreadSummary[] = threadProjections.map(({ summary, raw }) =>
+      enrichThreadSummary(summary, raw, terminalCounts),
+    );
     const projectsWithThreads = projectSummaries.map((project) => ({
       ...project,
       threadIds: threadSummaries
@@ -603,7 +920,53 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     const selectedSummary = ui.activeThreadId === null
       ? undefined
       : threadSummaries.find((thread) => thread.id === ui.activeThreadId);
-    const activeThreadSummary = selectedSummary ?? threadsInProject[0] ?? threadSummaries[0];
+    // A selected thread missing from the shell list (a subagent child, an older settled thread, a
+    // search hit) is loaded by id and synthesized, never replaced by the project's first thread.
+    const selectedEnvId = (ui.activeThreadEnvironmentId ?? ui.activeEnvironmentId ??
+      projectSummaries.find((project) => project.id === activeProjectId)?.environmentId ??
+      firstEnvironmentId) as EnvironmentId | undefined;
+    const unlistedThreadProjection = ui.activeThreadId !== null && selectedSummary === undefined && selectedEnvId !== undefined
+      ? get(threadDetails.threadAtom({ environmentId: selectedEnvId, threadId: ui.activeThreadId as ThreadId }))?.projection ?? null
+      : null;
+    const unlistedThreadSummary: ThreadSummary | undefined =
+      ui.activeThreadId === null || selectedSummary !== undefined || selectedEnvId === undefined
+        ? undefined
+        : unlistedThreadProjection === null
+          ? {
+              id: ui.activeThreadId,
+              projectId: activeProjectId ?? "",
+              environmentId: String(selectedEnvId),
+              title: ui.activeThreadTitleHint ?? "Subagent thread",
+              status: "idle",
+              updatedAt: new Date().toISOString(),
+              unreadCount: 0,
+            }
+          : (unlistedThreadProjection.thread as { readonly deletedAt?: unknown }).deletedAt != null
+            ? undefined
+            : (() => {
+              const thread = unlistedThreadProjection.thread;
+              const parentThreadId = thread.lineage?.parentThreadId ?? null;
+              return {
+                id: ui.activeThreadId,
+                projectId: String(thread.projectId),
+                environmentId: String(selectedEnvId),
+                title: thread.title,
+                ...(thread.branch == null ? {} : { branch: String(thread.branch) }),
+                ...(thread.worktreePath == null ? {} : { worktreePath: String(thread.worktreePath) }),
+                ...(thread.modelSelection?.instanceId === undefined ? {} : { provider: String(thread.modelSelection.instanceId) }),
+                ...(thread.modelSelection?.model === undefined ? {} : { modelLabel: String(thread.modelSelection.model) }),
+                ...(parentThreadId === null ? {} : { parentThreadId: String(parentThreadId) }),
+                status: "idle" as const,
+                updatedAt: DateTime.formatIso(thread.updatedAt),
+                unreadCount: 0,
+              };
+            })();
+    const activeThreadSummary = ui.activeThreadId === null
+      ? threadsInProject[0] ?? threadSummaries[0]
+      : selectedSummary ?? unlistedThreadSummary;
+    const visibleThreadSummaries = unlistedThreadSummary === undefined
+      ? threadSummaries
+      : [...threadSummaries, unlistedThreadSummary];
 
     let messages: readonly ThreadFeedMessage[] = [];
     let feedEntries: readonly T3WorkLog.ThreadFeed.ThreadFeedEntry[] = [];
@@ -612,6 +975,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     let activeRunActive = false;
     let canStopRun = false;
     let hasEarlierHistory = false;
+    let historyLoading = false;
+    let historyError: string | null = null;
     let pendingApproval: PendingApprovalItem | null = null;
     let pendingUserInput: PendingUserInputItem | null = null;
     let activeThreadProjection: TuiAppState["activeThreadProjection"] = null;
@@ -666,7 +1031,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       checkpoints = get(threadDetails.checkpointSummariesAtom(ref));
       const latestTurnCount = checkpoints.at(-1)?.checkpointTurnCount ?? 0;
       let fullDiffText: string | null = null;
-      if (latestTurnCount > 0) {
+      const diffNeeded = ui.diffDrawerVisible || ui.modal.kind === "diff" || ui.threadDetailsOpen;
+      if (diffNeeded && latestTurnCount > 0) {
         const diffResult = AsyncResult.getOrElse(
           get(
             orchestration.fullThreadDiff({
@@ -697,7 +1063,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       activeRunActive = queueWorkflow?.activeRun != null || activeThreadSummary.status === "working";
       canStopRun = activeRunActive && runStop?.state !== "stopping";
       const history = get(threadDetails.historyAtom(ref));
-      hasEarlierHistory = Boolean((history as { readonly hasEarlier?: boolean } | null)?.hasEarlier);
+      hasEarlierHistory = Boolean(history?.hasMoreHistory);
+      historyLoading = Boolean(history?.loading);
+      historyError = history?.error ?? null;
 
       const pending = get(threadDetails.pendingRequestsAtom(ref)) as {
         readonly approval?: unknown;
@@ -722,27 +1090,39 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     }
 
     const activeProject = projectsWithThreads.find((project) => project.id === activeProjectId);
+    const activeWorkspaceCwd = activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
     let workspaceFiles: readonly string[] = [];
-    if (firstEnvironmentId !== undefined && activeProject?.workspaceRoot) {
+    if (firstEnvironmentId !== undefined && activeProject !== undefined && activeWorkspaceCwd) {
       const browseResult = AsyncResult.getOrElse(
         get(
           filesystem.browse({
             environmentId: activeProject.environmentId as EnvironmentId,
             input: {
               partialPath: ui.workspaceBrowseQuery.trim() || ".",
-              cwd: activeProject.workspaceRoot,
+              cwd: activeWorkspaceCwd,
             } as never,
           }),
         ),
         () => null,
       );
       if (browseResult && Array.isArray(browseResult.entries)) {
-        workspaceFiles = browseResult.entries.slice(0, 64).map((entry) => entry.name);
+        const root = activeWorkspaceCwd.replace(/[\/]$/, "");
+        workspaceFiles = browseResult.entries.slice(0, 256).map((entry) => {
+          const fullPath = typeof entry.fullPath === "string" && entry.fullPath.length > 0 ? entry.fullPath : entry.name;
+          if (fullPath === root) return ".";
+          if (fullPath.startsWith(`${root}/`) || fullPath.startsWith(root + "\\")) return fullPath.slice(root.length + 1);
+          return fullPath;
+        });
       }
     }
 
+    const workspaceEntries = workspaceFiles.length === 0 ? [] : workspaceFiles.map((path) => ({
+      path,
+      kind: path.endsWith("/") ? "directory" as const : "file" as const,
+      ...(path.includes("/") ? { parentPath: path.slice(0, path.lastIndexOf("/")) } : {}),
+    }));
+
     let activeVcsStatus: unknown = null;
-    const activeWorkspaceCwd = activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
     const derivedEnvironmentId = (activeThreadSummary?.environmentId ?? activeProject?.environmentId ?? firstEnvironmentId) as
       | EnvironmentId
       | undefined;
@@ -758,17 +1138,21 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     let pullRequestEntries: readonly unknown[] = [];
     let issueEntries: readonly unknown[] = [];
     let usageSummary: unknown = null;
-    if (activeEnvironmentId !== undefined) {
+    if (activeEnvironmentId !== undefined && (ui.activeView === "threads" || ui.activeView === "pull-requests" || ui.threadDetailsOpen || ui.diffDrawerVisible)) {
       const pullRequestList = AsyncResult.getOrElse(
         get(pullRequests.list({ environmentId: activeEnvironmentId, input: { state: "open", limit: 100 } })),
         () => null,
       );
       pullRequestEntries = pullRequestList?.entries ?? [];
+    }
+    if (activeEnvironmentId !== undefined && (ui.activeView === "issues" || ui.threadDetailsOpen || ui.diffDrawerVisible)) {
       const issueList = AsyncResult.getOrElse(
         get(issues.list({ environmentId: activeEnvironmentId, input: { state: "open", limit: 100 } })),
         () => null,
       );
       issueEntries = issueList?.entries ?? [];
+    }
+    if (activeEnvironmentId !== undefined && ui.activeView === "usage") {
       const days = usageDaysBack(ui.usageRange === "7d" ? 7 : ui.usageRange === "90d" ? 90 : ui.usageRange === "all" ? 3650 : 30);
       usageSummary = AsyncResult.getOrElse(
         get(
@@ -778,9 +1162,6 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
               sinceDay: days.sinceDay as never,
               untilDay: days.untilDay as never,
               timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-              ...(get(server.usageModelFilterAtom(activeEnvironmentId)) === undefined
-                ? {}
-                : { modelFilter: get(server.usageModelFilterAtom(activeEnvironmentId)) }),
             },
           }),
         ),
@@ -799,16 +1180,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const providerLabel = String(providerRecord.displayName ?? providerRecord.label ?? instanceId);
       return (provider.models ?? []).map((model) => {
         const modelRecord = model as unknown as Record<string, unknown>;
-        const capabilities = Array.isArray(modelRecord.capabilities)
-          ? modelRecord.capabilities.filter((value): value is string => typeof value === "string")
-          : Array.isArray(modelRecord.capabilityBadges)
-            ? modelRecord.capabilityBadges.filter((value): value is string => typeof value === "string")
-            : [];
-        const effortOptions = Array.isArray(modelRecord.reasoningEffortOptions)
-          ? modelRecord.reasoningEffortOptions.filter((value): value is string => typeof value === "string")
-          : Array.isArray(modelRecord.effortOptions)
-            ? modelRecord.effortOptions.filter((value): value is string => typeof value === "string")
-            : [];
+        const capabilities = capabilityBadgesOf(modelRecord);
+        const effortOptions = reasoningEffortOptionsForModel(modelRecord);
+        const providerOptions = providerOptionsForModel(modelRecord);
         const contextWindow = typeof modelRecord.contextWindow === "number" || typeof modelRecord.contextWindow === "string"
           ? modelRecord.contextWindow
           : typeof modelRecord.contextWindowTokens === "number"
@@ -826,9 +1200,13 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           label: String((model as { readonly name?: string }).name ?? model.slug),
           instanceId,
           ...(typeof providerRecord.driver === "string" ? { driver: providerRecord.driver } : {}),
+          ...(typeof providerRecord.accentColor === "string" ? { accentColor: providerRecord.accentColor } : {}),
+          ...(typeof providerRecord.acpRegistryAgentId === "string" ? { acpRegistryAgentId: providerRecord.acpRegistryAgentId } : {}),
+          ...(typeof providerRecord.iconUrl === "string" ? { iconUrl: providerRecord.iconUrl } : {}),
           ...(contextWindow === undefined ? {} : { contextWindow }),
           ...(capabilities.length === 0 ? {} : { capabilities, capabilityBadges: capabilities }),
           ...(effortOptions.length === 0 ? {} : { reasoningEffortOptions: effortOptions, effortOptions, supportsReasoningEffort: true }),
+          ...(providerOptions.length === 0 ? {} : { providerOptions }),
           ...(typeof modelRecord.authStatus === "string" ? { authStatus: modelRecord.authStatus } : {}),
           ...(unavailableReason === undefined ? {} : { isUnavailable: true, unavailableReason }),
           ...(modelRecord.isFavorite === true ? { isFavorite: true } : {}),
@@ -856,7 +1234,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         ...(connectionError === undefined || phase === "connected" ? {} : { errorMessage: connectionError }),
       },
       projects: projectsWithThreads,
-      threads: threadSummaries,
+      threads: visibleThreadSummaries,
       activeProjectId,
       activeThreadId: activeThreadSummary?.id ?? null,
       activeView: ui.activeView,
@@ -864,9 +1242,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       feedEntries,
       checkpoints,
       activeRunActive,
+      composerRunning: activeRunActive,
       canStopRun,
       hasEarlierHistory,
+      historyLoading,
+      historyError,
+      threadDetailsOpen: ui.threadDetailsOpen,
       workspaceFiles,
+      workspaceEntries,
       pendingApproval,
       pendingUserInput,
       diffFiles,
@@ -890,17 +1273,29 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       activeEnvironmentId: activeEnvironmentId === undefined ? null : String(activeEnvironmentId),
       rightPanel: stateRightPanelMarker,
       usageRange: ui.usageRange,
-      composerControls: {
-        ...(activeThreadSummary?.provider === undefined
-          ? (ui.selectedProvider === undefined ? {} : { provider: ui.selectedProvider })
-          : { provider: String(activeThreadSummary.provider) }),
-        ...(activeThreadSummary?.modelLabel === undefined
-          ? (ui.selectedModel === undefined ? {} : { model: ui.selectedModel })
-          : { model: String(activeThreadSummary.modelLabel) }),
-        ...(ui.selectedEffort === undefined ? {} : { effort: ui.selectedEffort }),
-        runtimeMode: ui.runtimeMode,
-        interactionMode: ui.interactionMode,
-      },
+      composerControls: (() => {
+        const scoped = ui.controlsScope === composerControlsScope(ui.activeDraftThreadId, activeThreadSummary?.id)
+          ? ui
+          : null;
+        const threadRow = threadRows.find((thread) => thread.id === activeThreadSummary?.id);
+        const provider = scoped?.selectedProvider ??
+          (activeThreadSummary?.provider === undefined ? undefined : String(activeThreadSummary.provider));
+        const model = scoped?.selectedModel ??
+          (activeThreadSummary?.modelLabel === undefined ? undefined : String(activeThreadSummary.modelLabel));
+        const effort = scoped?.selectedEffort ??
+          effortFromModelSelectionOptions(unknownRecord(threadRow?.modelSelection)?.options);
+        return {
+          ...(provider === undefined ? {} : { provider }),
+          ...(model === undefined ? {} : { model }),
+          ...(effort === undefined ? {} : { effort }),
+          runtimeMode: runtimeModeFromUpstream(
+            resolveUpstreamRuntimeMode(scoped?.runtimeMode, threadRow?.runtimeMode, activeServerConfig?.settings?.defaultRuntimeMode),
+          ),
+          interactionMode: scoped?.interactionMode ??
+            asInteractionMode(unknownRecord(threadRow)?.interactionMode) ??
+            "default",
+        };
+      })(),
       environments,
       rawProjects: projectRows,
       rawThreadShells: threadRows,
@@ -923,45 +1318,159 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       ...(ui.terminalHeightRows === undefined ? {} : { terminalHeightRows: ui.terminalHeightRows }),
       modal: ui.modal,
       activeProjectScope: get(activeProjectScopeAtom),
-      composerDraft: ui.composerDraft,
+      activeDraftThreadId: ui.activeDraftThreadId,
       statusHint: initial.statusHint,
       ...(ui.statusMessage === undefined ? {} : { statusMessage: ui.statusMessage }),
     };
   });
 
-  let state = registry.get(projectionAtom);
+  const stateAtom = Atom.make((get): TuiAppState => ({
+    ...get(heavyProjectionAtom),
+    composerDraft: get(composerDraftAtom),
+  }));
+
+  let state = registry.get(stateAtom);
+
+  const providerCatalogMounts = new Map<string, () => void>();
+  const unmountProviderCatalogs = () => {
+    for (const unmount of providerCatalogMounts.values()) unmount();
+    providerCatalogMounts.clear();
+  };
+  const refreshActiveProviderCatalog = (cwdOverride?: string | null) => {
+    if (providerCatalogsDisposed) return;
+    const current = state;
+    const activeThread = current.threads.find((thread) => thread.id === current.activeThreadId);
+    const activeProject = current.projects.find(
+      (project) => project.id === (activeThread?.projectId ?? current.activeProjectId),
+    );
+    const environmentId = (
+      current.activeEnvironmentId ??
+      activeThread?.environmentId ??
+      activeProject?.environmentId ??
+      current.environments?.[0]?.environmentId
+    ) as EnvironmentId | undefined;
+    if (environmentId === undefined) {
+      unmountProviderCatalogs();
+      return;
+    }
+    const connectionState = registry.get(catalog.stateValueAtom(environmentId));
+    const activeServerConfig = registry.get(server.configValueAtom(environmentId));
+    const explicitCwd =
+      typeof cwdOverride === "string" && cwdOverride.trim().length > 0
+        ? cwdOverride.trim()
+        : null;
+    const cwd =
+      explicitCwd ??
+      activeThread?.worktreePath ??
+      activeProject?.workspaceRoot ??
+      activeServerConfig?.cwd ??
+      null;
+    if (connectionState.phase !== "connected" || activeServerConfig == null || cwd === null) {
+      unmountProviderCatalogs();
+      return;
+    }
+    const usableProviders = activeServerConfig.providers.filter((provider) => provider.enabled && provider.installed);
+    const rawActiveThread = current.rawThreadShells?.find((thread) => thread.id === current.activeThreadId);
+    const rawModelSelection = rawActiveThread?.modelSelection as { readonly instanceId?: unknown } | null | undefined;
+    const runtimeProvider = typeof rawActiveThread?.runtime?.providerInstanceId === "string" ? rawActiveThread.runtime.providerInstanceId : undefined;
+    const legacyProvider = typeof (rawActiveThread as { readonly providerInstanceId?: unknown } | undefined)?.providerInstanceId === "string"
+      ? String((rawActiveThread as { readonly providerInstanceId?: unknown } | undefined)?.providerInstanceId)
+      : undefined;
+    const threadProvider = typeof rawModelSelection?.instanceId === "string" ? rawModelSelection.instanceId : runtimeProvider ?? legacyProvider;
+    const providerCandidates = [current.composerControls?.provider, threadProvider];
+    let activeProvider = undefined;
+    for (const candidate of providerCandidates) {
+      if (candidate === undefined) continue;
+      const exact = usableProviders.find((provider) => String(provider.instanceId) === candidate);
+      const byDriver = usableProviders.find((provider) => String(provider.driver) === candidate);
+      const matched = exact ?? byDriver;
+      if (matched !== undefined) {
+        activeProvider = matched;
+        break;
+      }
+    }
+    const providers = activeProvider === undefined ? [] : [activeProvider];
+    const desired = new Map(
+      providers.map((provider) => [
+        JSON.stringify([environmentId, provider.instanceId, cwd]),
+        provider,
+      ] as const),
+    );
+    for (const [key, unmount] of providerCatalogMounts) {
+      if (!desired.has(key)) {
+        unmount();
+        providerCatalogMounts.delete(key);
+      }
+    }
+    for (const [key, provider] of desired) {
+      const target = { environmentId, instanceId: provider.instanceId, cwd };
+      if (!providerCatalogMounts.has(key)) {
+        providerCatalogMounts.set(key, registry.mount(providerWorkspaceSnapshotRefresh(target)));
+      } else if (explicitCwd !== null) {
+        registry.refresh(providerWorkspaceSnapshotRefresh(target));
+      }
+    }
+  };
+  let providerCatalogRefreshQueued = false;
+  let providerCatalogsDisposed = false;
+  const queueProviderCatalogRefresh = () => {
+    if (providerCatalogsDisposed || providerCatalogRefreshQueued) return;
+    providerCatalogRefreshQueued = true;
+    queueMicrotask(() => {
+      providerCatalogRefreshQueued = false;
+      if (!providerCatalogsDisposed) refreshActiveProviderCatalog();
+    });
+  };
+
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
   };
   const stopProjection = registry.subscribe(
-    projectionAtom,
+    stateAtom,
     (next) => {
       state = next;
       emit();
     },
     { immediate: true },
   );
+  // Typing only touches the lightweight draft atom; provider catalogs refresh when the heavy
+  // projection changes or the composer trigger sigil (`@`, `/`, `$`) changes.
+  const stopCatalogRefresh = registry.subscribe(heavyProjectionAtom, () => queueProviderCatalogRefresh(), {
+    immediate: true,
+  });
+  let lastTriggerSigil = composerTriggerSigil(registry.get(composerDraftAtom));
+  const stopDraftTriggerWatch = registry.subscribe(composerDraftAtom, (draft) => {
+    const sigil = composerTriggerSigil(draft);
+    if (sigil === lastTriggerSigil) return;
+    lastTriggerSigil = sigil;
+    queueProviderCatalogRefresh();
+  });
   void randomUUID; // keeps Bun's crypto path warm; SecureRandom supplies command ids in normal use.
 
   type UiState = {
     readonly activeProjectId: string | null;
     readonly activeThreadId: string | null;
+    /** Environment of the selected thread when it is not in the shell list (subagent child, search hit). */
+    readonly activeThreadEnvironmentId: string | undefined;
+    readonly activeThreadTitleHint: string | undefined;
     readonly activeView: WorkspaceViewKind;
-    readonly composerDraft: string;
+    readonly activeDraftThreadId: string | null;
+    readonly controlsScope: string | null;
     readonly sidebarVisible: boolean;
     readonly sidebarWidth: number | undefined;
     readonly diffDrawerVisible: boolean;
     readonly diffDrawerWidth: number | undefined;
     readonly terminalDrawerVisible: boolean;
     readonly terminalHeightRows: number | undefined;
+    readonly threadDetailsOpen: boolean;
     readonly modal: ActiveModal;
     readonly diffLayout: "unified" | "split";
     readonly selectedProvider: string | undefined;
     readonly selectedModel: string | undefined;
     readonly selectedEffort: string | undefined;
-    readonly runtimeMode: ComposerRuntimeMode;
-    readonly interactionMode: ComposerInteractionMode;
+    readonly runtimeMode: RuntimeMode | undefined;
+    readonly interactionMode: ComposerInteractionMode | undefined;
     readonly workspaceBrowseQuery: string;
     readonly activeEnvironmentId: string | undefined;
     readonly usageRange: "7d" | "30d" | "90d" | "all";
@@ -1031,6 +1540,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   };
   const defaultEnvironmentId = (explicit?: string) =>
     explicit ??
+    state.activeEnvironmentId ??
     (state.activeThreadId === null
       ? undefined
       : state.threads.find((thread) => thread.id === state.activeThreadId)?.environmentId) ??
@@ -1054,17 +1564,95 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       : ({ instanceId: "default", model: "default" } as never);
   };
 
+  const modelSelectionFor = (provider: string, model: string, effort: string | undefined): ModelSelection => {
+    const providerModel = state.settings.providerModels?.find((entry) => entry.provider === provider && entry.model === model);
+    const options = providerOptionSelectionsFor(providerModel, effort);
+    return {
+      instanceId: provider,
+      model,
+      ...(options === undefined ? {} : { options }),
+    } as ModelSelection;
+  };
+
+  /** Draft-scoped or thread-scoped effective controls: the projection already resolved override > thread. */
+  const currentComposerModelSelection = (): ModelSelection | undefined => {
+    const controls = state.composerControls;
+    const provider = controls?.provider;
+    const model = controls?.model;
+    if (provider === undefined || model === undefined) return undefined;
+    return modelSelectionFor(provider, model, controls?.effort);
+  };
+
+  const currentControlsScope = (ui: UiState) => composerControlsScope(ui.activeDraftThreadId, state.activeThreadId);
+  /** Writes composer control overrides, discarding overrides that belonged to a different draft/thread. */
+  const updateComposerControls = (
+    patch: Partial<Pick<UiState, "selectedProvider" | "selectedModel" | "selectedEffort" | "runtimeMode" | "interactionMode">>,
+  ) => {
+    updateUi((ui) => {
+      const scope = currentControlsScope(ui);
+      const base: UiState = ui.controlsScope === scope
+        ? ui
+        : {
+            ...ui,
+            selectedProvider: undefined,
+            selectedModel: undefined,
+            selectedEffort: undefined,
+            runtimeMode: undefined,
+            interactionMode: undefined,
+          };
+      return { ...base, ...patch, controlsScope: scope };
+    });
+  };
+  const effectiveUpstreamRuntimeMode = (): RuntimeMode => {
+    const ui = registry.get(uiAtom);
+    const scoped = ui.controlsScope === currentControlsScope(ui) ? ui.runtimeMode : undefined;
+    const threadRow = state.rawThreadShells?.find((thread) => thread.id === state.activeThreadId);
+    return resolveUpstreamRuntimeMode(scoped, threadRow?.runtimeMode, state.serverConfig?.settings?.defaultRuntimeMode);
+  };
+  const activeDraftPending = () => registry.get(uiAtom).activeDraftThreadId !== null;
+
   const actions: TuiAppActions = {
     selectProject(projectId) {
-      updateUi((ui) => ({ ...ui, activeProjectId: projectId, activeThreadId: null }));
+      const project = state.projects.find((candidate) => candidate.id === projectId);
+      updateUi((ui) => ({
+        ...ui,
+        activeProjectId: projectId,
+        activeThreadId: null,
+        activeThreadEnvironmentId: undefined,
+        activeThreadTitleHint: undefined,
+        activeEnvironmentId: project?.environmentId ?? ui.activeEnvironmentId,
+      }));
     },
     selectThread(threadId) {
-      updateUi((ui) => ({ ...ui, activeThreadId: threadId }));
       const targetThread = state.threads.find((candidate) => candidate.id === threadId) ??
         state.rawThreadShells?.find((candidate) => candidate.id === threadId);
-      if (targetThread !== undefined) {
+      // A thread outside the shell list (subagent child, older settled, search hit) still resolves
+      // its environment from the thread it was opened from.
+      const subagent = targetThread !== undefined
+        ? undefined
+        : (state.activeTurnSubagents?.subagents ?? state.activeThreadProjection?.subagents ?? []).find(
+            (candidate) => candidate.childThreadId !== null && String(candidate.childThreadId) === threadId,
+          );
+      const currentActiveThread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+      const activeProject = state.projects.find((candidate) => candidate.id === state.activeProjectId);
+      const uiBefore = registry.get(uiAtom);
+      const envId: string | undefined = targetThread?.environmentId ??
+        uiBefore.activeThreadEnvironmentId ??
+        currentActiveThread?.environmentId ??
+        uiBefore.activeEnvironmentId ??
+        activeProject?.environmentId ??
+        state.environments?.[0]?.environmentId;
+      updateUi((ui) => ({
+        ...ui,
+        activeThreadId: threadId,
+        activeThreadEnvironmentId: envId,
+        activeThreadTitleHint: subagent?.title ?? undefined,
+        activeEnvironmentId: envId ?? ui.activeEnvironmentId,
+        ...(targetThread?.projectId === undefined ? {} : { activeProjectId: targetThread.projectId }),
+      }));
+      if (envId !== undefined) {
         visitDispatcher.selectThread({
-          environmentId: targetThread.environmentId as EnvironmentId,
+          environmentId: envId as EnvironmentId,
           threadId: threadId as ThreadId,
         });
       }
@@ -1081,12 +1669,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       saveClientSettingsOverride({ usageRange: range } as Record<string, unknown>, effectiveEnv);
     },
     clearUsageModelFilter() {
-      const targetEnvironmentId = defaultEnvironmentId() as EnvironmentId | undefined;
-      if (targetEnvironmentId === undefined) return;
-      voidCommand(server.updateSettings as never, {
-        environmentId: targetEnvironmentId,
-        input: { patch: { usageModelFilter: undefined } },
-      });
+      clearLocalUsageModelFilter(actions);
     },
     createThread(projectId) {
       if (!state.projects.some((value) => value.id === projectId)) return;
@@ -1096,8 +1679,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const trimmed = text.trim();
       const { thread } = activeRefs();
       if (trimmed.length === 0 || thread === undefined) return;
-      const currentUi = registry.get(uiAtom);
-      updateUi((ui) => ({ ...ui, composerDraft: "" }));
+      registry.set(composerDraftAtom, "");
       const target = commandTarget({
         threadId: thread.id as ThreadId,
         message: {
@@ -1106,13 +1688,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           text: trimmed,
           attachments: [],
         },
-        runtimeMode: currentUi.runtimeMode,
-        interactionMode: currentUi.interactionMode,
+        ...(currentComposerModelSelection() === undefined ? {} : { modelSelection: currentComposerModelSelection() }),
+        runtimeMode: effectiveUpstreamRuntimeMode(),
+        interactionMode: state.composerControls?.interactionMode ?? "default",
       });
       voidCommand(commands.startTurn as never, target);
     },
     updateComposerDraft(text) {
-      updateUi((ui) => ({ ...ui, composerDraft: text }));
+      registry.set(composerDraftAtom, text);
     },
     respondApproval(approvalId, optionId) {
       const { thread } = activeRefs();
@@ -1120,17 +1703,20 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const target = commandTarget({
         threadId: thread.id as ThreadId,
         requestId: approvalId,
-        decision: optionId === "reject" || optionId === "deny" ? "deny" : "approve",
+        decision: optionId,
       });
       voidCommand(commands.respondToApproval as never, target);
     },
     respondUserInput(inputId, answer) {
       const { thread } = activeRefs();
       if (thread === undefined) return;
+      const answers = typeof answer === "string"
+        ? { [state.pendingUserInput?.questions?.[0]?.id ?? "answer"]: answer }
+        : answer;
       const target = commandTarget({
         threadId: thread.id as ThreadId,
         requestId: inputId,
-        answers: { answer },
+        answers,
       });
       voidCommand(commands.respondToUserInput as never, target);
     },
@@ -1156,28 +1742,29 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     selectModel(model) {
       const matched = state.settings.providerModels?.find((entry) => entry.model === model);
       const provider = matched?.provider;
-      updateUi((ui) => ({
-        ...ui,
+      const effort = state.composerControls?.effort;
+      updateComposerControls({
         selectedModel: model,
         ...(provider === undefined ? {} : { selectedProvider: provider }),
-      }));
+      });
       const { thread } = activeRefs();
-      if (thread === undefined) return;
+      if (thread === undefined || activeDraftPending()) return;
       const target = commandTarget({
         threadId: thread.id as ThreadId,
         modelSelection: provider
-          ? { kind: "custom", provider, model }
-          : { kind: "custom", model },
+          ? modelSelectionFor(provider, model, effort)
+          : { instanceId: "default", model },
       });
       voidCommand(commands.setModelSelection as never, target);
     },
     selectProviderModel(provider, model) {
-      updateUi((ui) => ({ ...ui, selectedProvider: provider, selectedModel: model }));
+      const effort = state.composerControls?.effort;
+      updateComposerControls({ selectedProvider: provider, selectedModel: model });
       const { thread } = activeRefs();
-      if (thread === undefined) return;
+      if (thread === undefined || activeDraftPending()) return;
       const target = commandTarget({
         threadId: thread.id as ThreadId,
-        modelSelection: { kind: "custom", provider, model },
+        modelSelection: modelSelectionFor(provider, model, effort),
       });
       voidCommand(commands.setModelSelection as never, target);
     },
@@ -1213,6 +1800,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const target = commandTarget({ threadId: thread.id as ThreadId });
       voidCommand(commands.interruptTurn as never, target);
     },
+    toggleThreadDetails() {
+      updateUi((ui) => ({ ...ui, threadDetailsOpen: !ui.threadDetailsOpen }));
+    },
     loadEarlierHistory() {
       const { thread } = activeRefs();
       if (thread === undefined) return;
@@ -1246,6 +1836,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     deleteThread(threadId) {
       const targetThread = state.threads.find((candidate) => candidate.id === threadId);
       if (!targetThread) return;
+      if (registry.get(uiAtom).activeThreadId === threadId) {
+        updateUi((ui) => ({
+          ...ui,
+          activeThreadId: null,
+          activeThreadEnvironmentId: undefined,
+          activeThreadTitleHint: undefined,
+        }));
+      }
       voidCommand(commands.delete as never, {
         environmentId: targetThread.environmentId as EnvironmentId,
         input: { threadId: targetThread.id as ThreadId },
@@ -1260,13 +1858,13 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       });
     },
     setInteractionMode(interactionMode) {
-      updateUi((ui) => ({ ...ui, interactionMode }));
+      updateComposerControls({ interactionMode });
     },
     setRuntimeMode(runtimeMode) {
-      updateUi((ui) => ({ ...ui, runtimeMode }));
+      updateComposerControls({ runtimeMode: runtimeModeToUpstream(runtimeMode) });
     },
     setEffort(selectedEffort) {
-      updateUi((ui) => ({ ...ui, selectedEffort }));
+      updateComposerControls({ selectedEffort });
     },
     snoozeThread(threadId, snoozedUntil) {
       voidCommand(commands.snooze as never, threadTargetById(threadId, { snoozedUntil }));
@@ -1294,9 +1892,18 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           );
       if (project === undefined) return;
       const threadId = randomUUID() as ThreadId;
-      const modelSelection = input.modelSelection ?? defaultModelSelectionFor(project.environmentId, project.id);
-      const runtimeMode = input.runtimeMode ?? "sandbox";
-      const interactionMode = input.interactionMode ?? "default";
+      // A draft promotion carries the draft's own controls (including effort); otherwise explicit input wins.
+      const promotingDraft = activeDraftPending();
+      const composerSelection = currentComposerModelSelection();
+      const modelSelection = promotingDraft
+        ? composerSelection ?? input.modelSelection ?? defaultModelSelectionFor(project.environmentId, project.id)
+        : input.modelSelection ?? composerSelection ?? defaultModelSelectionFor(project.environmentId, project.id);
+      const runtimeMode = promotingDraft || input.runtimeMode === undefined
+        ? effectiveUpstreamRuntimeMode()
+        : runtimeModeToUpstream(input.runtimeMode);
+      const interactionMode = promotingDraft
+        ? state.composerControls?.interactionMode ?? input.interactionMode ?? "default"
+        : input.interactionMode ?? state.composerControls?.interactionMode ?? "default";
       const branch = input.branch ?? null;
       const worktreePath = input.worktreePath ?? null;
       if (input.initialPrompt !== undefined && input.initialPrompt.trim().length > 0) {
@@ -1373,11 +1980,24 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       }));
     },
     updateServerSettings(patch, environmentId) {
+      assertSafeServerSettingsPatch(patch);
       const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
-      if (targetEnvironmentId === undefined) return;
-      voidCommand(server.updateSettings as never, {
+      if (targetEnvironmentId === undefined) return Promise.resolve();
+      const operation = Effect.runPromise((server.updateSettings as never as { readonly run: (registry: AtomRegistry.AtomRegistry, target: never) => Effect.Effect<unknown, unknown> }).run(registry, {
         environmentId: targetEnvironmentId,
         input: { patch },
+      } as never)).then(() => undefined);
+      return operation.catch((error: unknown) => {
+        reportCommandFailure("Update server settings")(error);
+        throw error;
+      });
+    },
+    upsertProviderInstance(instanceId, instance, environmentId) {
+      const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
+      if (targetEnvironmentId === undefined) return;
+      voidCommand(server.mutateProviderInstance as never, {
+        environmentId: targetEnvironmentId,
+        input: { patch: {}, providerInstanceMutation: { operation: "upsert", instanceId, instance } },
       });
     },
     upsertKeybinding(rule, environmentId) {
@@ -1388,19 +2008,32 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         input: rule,
       });
     },
-    removeKeybinding(command, environmentId) {
+    removeKeybinding(target, environmentId) {
       const targetEnvironmentId = defaultEnvironmentId(environmentId) as EnvironmentId | undefined;
       if (targetEnvironmentId === undefined) return;
-      const keybindings = targetEnvironmentId === undefined
-        ? undefined
-        : registry.get(server.configValueAtom(targetEnvironmentId))?.keybindings;
-      const binding = keybindings?.findLast((candidate) => candidate.command === command);
-      if (binding === undefined) return;
+      if (typeof target === "string") {
+        const keybindings = registry.get(server.configValueAtom(targetEnvironmentId))?.keybindings;
+        const binding = keybindings?.findLast((candidate) => candidate.command === target);
+        if (binding === undefined) return;
+        const when = binding.whenAst === undefined
+          ? stringField(unknownRecord(binding) ?? {}, "when")
+          : whenAstToExpression(binding.whenAst) || undefined;
+        voidCommand(server.removeKeybinding as never, {
+          environmentId: targetEnvironmentId,
+          input: {
+            key: serializeResolvedShortcut(binding.shortcut),
+            command: target,
+            ...(when === undefined ? {} : { when }),
+          },
+        });
+        return;
+      }
       voidCommand(server.removeKeybinding as never, {
         environmentId: targetEnvironmentId,
         input: {
-          key: serializeResolvedShortcut(binding.shortcut),
-          command,
+          key: target.key,
+          command: target.command,
+          ...(target.when === undefined ? {} : { when: target.when }),
         },
       });
     },
@@ -1416,6 +2049,32 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const targetEnvironmentId = defaultEnvironmentId() as EnvironmentId | undefined;
       if (targetEnvironmentId === undefined) return;
       voidCommand(orchestration.stopWorkflow as never, { environmentId: targetEnvironmentId, input });
+    },
+    openThreadActions() {
+      updateUi((ui) => ({ ...ui, modal: { kind: "command-palette" } }));
+    },
+    stopSubagent(input) {
+      const threadId = input.threadId ?? state.activeThreadId;
+      if (threadId == null) return;
+      voidCommand(orchestration.stopWorkflow as never, {
+        environmentId: defaultEnvironmentId() as EnvironmentId,
+        input: { threadId, subagentId: input.itemId },
+      });
+    },
+    openCheckpointsSurface(runId) {
+      const store = getRightPanelStoreForIntegrationKey(actions);
+      store.openCheckpoints(rightPanelThreadKeyFor(state), runId);
+      updateUi((ui) => ({ ...ui, diffDrawerVisible: true }));
+    },
+    insertComposerText(text) {
+      registry.update(composerDraftAtom, (draft) => `${draft}${text}`);
+    },
+    setTuiThemePolarity(polarity) {
+      try {
+        const path = join(storagePaths.rootDir, "theme-polarity.json");
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        writeFileSync(path, `${JSON.stringify({ polarity }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      } catch {}
     },
     openRightPanelSurface(kind, key) {
       const store = getRightPanelStoreForIntegrationKey(actions);
@@ -1471,8 +2130,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     submitComposerPayload(payload) {
       const { thread } = activeRefs();
       if (thread === undefined || payload.text.trim().length === 0) return;
-      const currentUi = registry.get(uiAtom);
-      updateUi((ui) => ({ ...ui, composerDraft: "" }));
+      registry.set(composerDraftAtom, "");
       voidCommand(commands.startTurn as never, commandTarget({
         threadId: thread.id as ThreadId,
         message: {
@@ -1482,8 +2140,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           attachments: [...(payload.attachments ?? [])],
           ...(payload.context === undefined ? {} : { context: payload.context }),
         },
-        runtimeMode: currentUi.runtimeMode,
-        interactionMode: currentUi.interactionMode,
+        ...(currentComposerModelSelection() === undefined ? {} : { modelSelection: currentComposerModelSelection() }),
+        runtimeMode: effectiveUpstreamRuntimeMode(),
+        interactionMode: state.composerControls?.interactionMode ?? "default",
         ...(payload.dispatchMode === undefined ? {} : { dispatchMode: payload.dispatchMode }),
       }));
     },
@@ -1498,6 +2157,51 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
   };
 
+  /**
+   * Marks a draft thread as the composer's active scope. Seeds the draft's own provider/model/effort/modes
+   * so they are never shadowed by whichever real thread happens to be selected behind it.
+   */
+  const setActiveDraft: TuiLiveServices["setActiveDraft"] = (draft) => {
+    if (draft === null) {
+      updateUi((ui) => ({ ...ui, activeDraftThreadId: null }));
+      return;
+    }
+    const modelSelection = draft.modelSelection ?? defaultModelSelectionFor(draft.environmentId, draft.projectId);
+    const effort = effortFromModelSelectionOptions((modelSelection as { readonly options?: unknown }).options);
+    updateUi((ui) => ({
+      ...ui,
+      activeDraftThreadId: draft.draftId,
+      controlsScope: composerControlsScope(draft.draftId, state.activeThreadId),
+      selectedProvider: String(modelSelection.instanceId),
+      selectedModel: String(modelSelection.model),
+      selectedEffort: effort,
+      runtimeMode: draft.runtimeMode,
+      interactionMode: draft.interactionMode,
+    }));
+  };
+
+  const liveServices: TuiLiveServices = {
+    registry,
+    catalog,
+    session,
+    shell,
+    server,
+    projects,
+    threads,
+    threadStates,
+    threadDetails,
+    commands,
+    orchestration,
+    filesystem,
+    terminal,
+    pullRequests,
+    issues,
+    vcs,
+    olderSettledUpstream,
+    refreshActiveProviderCatalog,
+    setActiveDraft,
+  };
+
   return {
     registry,
     getState: () => state,
@@ -1508,10 +2212,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     actions,
     liveServices,
     dispose() {
+      providerCatalogsDisposed = true;
+      unmountProviderCatalogs();
       for (const unmount of visitMountKeys.values()) unmount();
       visitMountKeys.clear();
       stopWatchingSettings();
       stopProjection();
+      stopCatalogRefresh();
+      stopDraftTriggerWatch();
       listeners.clear();
       registerThreadFeedCommandOutputResolver(null);
       registry.dispose();

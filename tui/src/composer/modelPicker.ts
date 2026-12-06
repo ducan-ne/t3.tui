@@ -12,6 +12,8 @@ export interface ComposerModelPickerOption extends ProviderModelOption {
   readonly isRecent?: boolean;
   readonly supportsReasoningEffort?: boolean;
   readonly effortOptions?: readonly string[];
+  readonly subProvider?: string;
+  readonly badge?: "new" | string;
 }
 
 export interface ComposerModelPickerGroup {
@@ -21,13 +23,38 @@ export interface ComposerModelPickerGroup {
   readonly options: readonly ComposerModelPickerOption[];
 }
 
+export interface ComposerProviderRailEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly driver?: string;
+  readonly accentColor?: string;
+  readonly acpRegistryAgentId?: string;
+  readonly iconUrl?: string;
+  readonly provider?: string;
+  readonly status: "ready" | "disabled" | "setup";
+  readonly options: readonly ComposerModelPickerOption[];
+}
+
+export type ComposerModelPickerProviderSelection = string | "favorites";
+
+export interface ComposerModelFavoriteRef {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/** Auth states in which a model or provider cannot be selected until the user finishes setup. */
+export function isUnavailableAuthStatus(authStatus: string | undefined): boolean {
+  return authStatus === "unauthenticated" || authStatus === "required" || authStatus === "setup" || authStatus === "disabled";
+}
+
 function searchable(option: ComposerModelPickerOption): T3Features.ModelSearch.ModelPickerSearchableModel {
   return {
-    driverKind: option.provider,
+    driverKind: option.driver ?? option.provider,
     providerDisplayName: option.providerLabel,
     name: option.label,
     slug: option.model,
     ...(option.capabilityBadges?.includes("shortName") ? { shortName: option.label } : {}),
+    ...(option.subProvider === undefined ? {} : { subProvider: option.subProvider }),
     isFavorite: option.isFavorite === true || option.isPinned === true,
   };
 }
@@ -106,26 +133,137 @@ export function groupComposerModelPickerOptions(
 export function composerModelPickerBadges(option: ComposerModelPickerOption): readonly string[] {
   const badges: string[] = [];
   if (option.contextWindow !== undefined) {
-    const raw = typeof option.contextWindow === "number" ? option.contextWindow : Number.parseInt(option.contextWindow, 10);
-    badges.push(Number.isFinite(raw) && raw >= 1000 ? `${Math.round(raw / 1000)}k` : String(option.contextWindow));
+    badges.push(formatComposerContextWindow(option.contextWindow));
   }
   for (const badge of option.capabilityBadges ?? []) {
     if (!badges.includes(badge)) badges.push(badge);
   }
+  if (option.badge !== undefined && !badges.includes(option.badge)) badges.push(option.badge);
+  if (isUnavailableAuthStatus(option.authStatus) && option.authStatus !== undefined) badges.push(option.authStatus);
   if (option.isUnavailable === true || option.unavailableReason !== undefined) badges.push("unavailable");
   return badges;
+}
+
+export function formatComposerContextWindow(value: number | string): string {
+  if (typeof value === "string") {
+    const numeric = Number.parseInt(value.replaceAll(",", ""), 10);
+    if (!Number.isFinite(numeric)) return value;
+    return formatComposerContextWindow(numeric);
+  }
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000;
+    return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace(/\.0$/u, "")}m`;
+  }
+  if (value >= 1000) return `${Math.round(value / 1000)}k`;
+  return String(value);
 }
 
 export function composerModelSupportsEffort(option: ComposerModelPickerOption | undefined): boolean {
   if (!option) return false;
   if (option.supportsReasoningEffort !== undefined) return option.supportsReasoningEffort;
   if (option.effortOptions !== undefined) return option.effortOptions.length > 0;
+  if (option.reasoningEffortOptions !== undefined) return option.reasoningEffortOptions.length > 0;
   const capabilityText = JSON.stringify(option).toLowerCase();
   return capabilityText.includes("reasoning") || capabilityText.includes("thought_level") || capabilityText.includes("effort");
 }
 
 export function composerModelEffortOptions(option: ComposerModelPickerOption | undefined): readonly string[] {
-  return option?.effortOptions ?? (composerModelSupportsEffort(option) ? ["low", "medium", "high", "max"] : []);
+  return option?.effortOptions ?? option?.reasoningEffortOptions ?? (composerModelSupportsEffort(option) ? ["low", "medium", "high", "max"] : []);
+}
+
+export function composerProviderModelKey(provider: string, model: string): string {
+  return `${provider}\u0000${model}`;
+}
+
+export function deriveComposerProviderRailEntries(
+  options: readonly ComposerModelPickerOption[],
+): ComposerProviderRailEntry[] {
+  const entries = new Map<string, { label: string; driver?: string; accentColor?: string; acpRegistryAgentId?: string; iconUrl?: string; provider?: string; options: ComposerModelPickerOption[] }>();
+  for (const option of options) {
+    const id = option.instanceId ?? option.provider;
+    const existing = entries.get(id) ?? {
+      label: option.providerLabel || id,
+      options: [],
+      ...(option.driver === undefined ? {} : { driver: option.driver }),
+      ...(option.accentColor === undefined ? {} : { accentColor: option.accentColor }),
+      ...(option.acpRegistryAgentId === undefined ? {} : { acpRegistryAgentId: option.acpRegistryAgentId }),
+      ...(option.iconUrl === undefined ? {} : { iconUrl: option.iconUrl }),
+      provider: option.provider,
+    };
+    existing.options.push(option);
+    entries.set(id, existing);
+  }
+  return [...entries.entries()].map(([id, entry]) => {
+    const unavailable = entry.options.length === 0 || entry.options.every((option) => option.isUnavailable === true || option.unavailableReason !== undefined);
+    const unauthenticated = entry.options.some((option) => isUnavailableAuthStatus(option.authStatus));
+    return {
+      id,
+      label: entry.label,
+      ...(entry.driver === undefined ? {} : { driver: entry.driver }),
+      ...(entry.accentColor === undefined ? {} : { accentColor: entry.accentColor }),
+      ...(entry.acpRegistryAgentId === undefined ? {} : { acpRegistryAgentId: entry.acpRegistryAgentId }),
+      ...(entry.iconUrl === undefined ? {} : { iconUrl: entry.iconUrl }),
+      ...(entry.provider === undefined ? {} : { provider: entry.provider }),
+      status: unauthenticated || unavailable ? "setup" : "ready",
+      options: entry.options,
+    } satisfies ComposerProviderRailEntry;
+  });
+}
+
+export function composerFavoriteKeySet(
+  favorites: readonly ComposerModelFavoriteRef[] | undefined,
+  options: readonly ComposerModelPickerOption[],
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const favorite of favorites ?? []) keys.add(composerProviderModelKey(favorite.provider, favorite.model));
+  for (const option of options) {
+    if (option.isFavorite === true || option.isPinned === true) keys.add(composerProviderModelKey(option.provider, option.model));
+  }
+  return keys;
+}
+
+export function filterComposerModelPickerOptions(input: {
+  readonly options: readonly ComposerModelPickerOption[];
+  readonly selectedProvider: ComposerModelPickerProviderSelection;
+  readonly query: string;
+  readonly favoriteKeys?: ReadonlySet<string>;
+}): ComposerModelPickerOption[] {
+  const query = input.query.trim();
+  if (query.length > 0) return rankComposerModelPickerOptions(input.options, query);
+  const favoriteKeys = input.favoriteKeys ?? composerFavoriteKeySet(undefined, input.options);
+  const filtered = input.selectedProvider === "favorites"
+    ? input.options.filter((option) => favoriteKeys.has(composerProviderModelKey(option.provider, option.model)))
+    : input.options.filter((option) => (option.instanceId ?? option.provider) === input.selectedProvider);
+  return rankComposerModelPickerOptions(filtered, "");
+}
+
+export function adjacentComposerModelPickerProvider(input: {
+  readonly entries: readonly ComposerProviderRailEntry[];
+  readonly selected: ComposerModelPickerProviderSelection;
+  readonly direction: 1 | -1;
+  readonly includeFavorites?: boolean;
+}): ComposerModelPickerProviderSelection {
+  const values: ComposerModelPickerProviderSelection[] = [
+    ...(input.includeFavorites === false ? [] : ["favorites" as const]),
+    ...input.entries.map((entry) => entry.id),
+  ];
+  if (values.length === 0) return input.selected;
+  const index = values.indexOf(input.selected);
+  if (index < 0) return input.direction === 1 ? (values[0] ?? input.selected) : (values[values.length - 1] ?? input.selected);
+  return values[(index + input.direction + values.length) % values.length] ?? input.selected;
+}
+
+export function toggleComposerModelFavorite(
+  favorites: readonly ComposerModelFavoriteRef[],
+  provider: string,
+  model: string,
+): ComposerModelFavoriteRef[] {
+  const key = composerProviderModelKey(provider, model);
+  const exists = favorites.some((favorite) => composerProviderModelKey(favorite.provider, favorite.model) === key);
+  if (exists) {
+    return favorites.filter((favorite) => composerProviderModelKey(favorite.provider, favorite.model) !== key);
+  }
+  return [...favorites, { provider, model }];
 }
 
 export function paintModelPickerSurface(frame: Frame, rect: Rect, style: number): void {

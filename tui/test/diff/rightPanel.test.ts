@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 import {
   inferAdaptiveDiffColorMode,
@@ -10,6 +13,7 @@ import {
   renderRightPanel,
   type RightPanelRenderOptions,
 } from "../../src/diff/rightPanel.ts";
+import { createRightPanelStore, rightPanelThreadKeyFor } from "../../src/state/rightPanelStore.ts";
 import type { T3ThreadCheckpointSummary } from "../../src/ui/types.ts";
 import {
   createParityHarness,
@@ -354,5 +358,90 @@ describe("RightPanel", () => {
     app.press("3");
     expect(screenText(app)).toContain("No checkpoints yet");
     dispose();
+  });
+
+  test("clicking folder segments in the Files tab breadcrumb filters to that folder and clicking workspace clears it", () => {
+    const { app, dispose } = mountPanel();
+    app.press("2");
+    expect(screenText(app)).toContain("workspace / lib");
+    expect(screenText(app)).toContain("src/example.ts");
+
+    const breadcrumbLine = app.screen().findIndex((line) => line.includes("workspace / lib"));
+    expect(breadcrumbLine).toBeGreaterThanOrEqual(0);
+    const libX = app.screen()[breadcrumbLine]!.indexOf("lib");
+    app.click(libX, breadcrumbLine);
+
+    expect(screenText(app)).toContain("/lib/");
+    expect(screenText(app)).toContain("lib/answer.py");
+    expect(screenText(app)).not.toContain("src/example.ts");
+
+    const rootX = app.screen()[breadcrumbLine]!.indexOf("workspace");
+    app.click(rootX, breadcrumbLine);
+    expect(screenText(app)).toContain("src/example.ts");
+    dispose();
+  });
+});
+
+describe("RightPanel file viewer reads real workspace files safely", () => {
+  function mountWorkspaceFile(files: Readonly<Record<string, string | Uint8Array>>, open: string) {
+    const root = mkdtempSync(join(tmpdir(), "t3-rightpanel-files-"));
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(root, name), content);
+    const base = createParityState();
+    const store = createRightPanelStore();
+    const mounted = mountPanel(
+      {
+        projects: base.projects.map((project) => (project.id === "project-t3" ? { ...project, workspaceRoot: root } : project)),
+        threads: base.threads.map((thread) => {
+          const { worktreePath: _worktreePath, ...withoutWorktree } = thread;
+          return thread.id === "thread-working" ? withoutWorktree : thread;
+        }),
+      },
+      { rightPanelStore: store },
+    );
+    store.openFile(rightPanelThreadKeyFor(mounted.harness.state), open, null);
+    mounted.app.frame.redraw();
+    return { ...mounted, root, cleanup: () => { mounted.dispose(); rmSync(root, { recursive: true, force: true }); } };
+  }
+
+  test("a NUL-byte file renders a binary summary card instead of mojibake", () => {
+    const bytes = new Uint8Array(4096);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0xff], 0);
+    const { app, cleanup } = mountWorkspaceFile({ "blob.dat": bytes }, "blob.dat");
+    const screen = screenText(app);
+    expect(screen).toContain("Binary file");
+    expect(screen).toContain("4.0 KB");
+    expect(screen).toContain("[Open externally]");
+    expect(screen).not.toContain("\uFFFD");
+    app.press("y");
+    app.press("c");
+    expect(app.copied()).toEqual([]);
+    cleanup();
+  });
+
+  test("a .webm file renders a media card without reading it as text", () => {
+    const { app, cleanup } = mountWorkspaceFile({ "clip.webm": new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02]) }, "clip.webm");
+    const screen = screenText(app);
+    expect(screen).toContain("Binary video file");
+    expect(screen).toContain("WEBM");
+    expect(screen).toContain("[Open externally]");
+    cleanup();
+  });
+
+  test("a huge text file is truncated to its prefix", () => {
+    const line = "export const value = 1;\n";
+    const huge = line.repeat(Math.ceil((2 * 1024 * 1024) / line.length));
+    const { app, cleanup } = mountWorkspaceFile({ "huge.ts": huge }, "huge.ts");
+    const screen = screenText(app);
+    expect(screen).toContain("(truncated)");
+    expect(screen).toContain("export const value = 1;");
+    cleanup();
+  });
+
+  test("a small text file is shown whole without a truncation marker", () => {
+    const { app, cleanup } = mountWorkspaceFile({ "small.ts": "export const small = 1;\n" }, "small.ts");
+    const screen = screenText(app);
+    expect(screen).toContain("export const small = 1;");
+    expect(screen).not.toContain("(truncated)");
+    cleanup();
   });
 });

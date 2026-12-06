@@ -1,4 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { resolveTuiConfigDir } from "./index.ts";
+import { setActiveUiIconStyle, type UiIconStyle } from "../ui/icons.ts";
 
 export type TerminalPolarity = "light" | "dark";
 export type T3ThemeMode = TerminalPolarity | "system";
@@ -255,4 +259,33 @@ export function probeTerminalBackgroundOsc11(options: Osc11ProbeOptions = {}): P
       settle(null);
     }
   });
+}
+
+function tuiIconStylePath(env: NodeJS.ProcessEnv): string {
+  return join(resolveTuiConfigDir(env), "icon-style.json");
+}
+
+/** Saved Icon Style from the TUI config dir (never `~/.t3/userdata`); `null` when nothing was saved yet. */
+export function loadPersistedTuiIconStyle(env: NodeJS.ProcessEnv = process.env): UiIconStyle | null {
+  try {
+    const parsed = JSON.parse(readFileSync(tuiIconStylePath(env), "utf8")) as { readonly style?: unknown };
+    return parsed.style === "nerd" || parsed.style === "unicode" ? parsed.style : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedTuiIconStyle(style: UiIconStyle, env: NodeJS.ProcessEnv = process.env): void {
+  try {
+    const path = tuiIconStylePath(env);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${JSON.stringify({ style }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch {}
+}
+
+/** Load the saved Icon Style (if any) and make it the live style; the single startup/first-use hook. */
+export function applyPersistedTuiIconStyle(env: NodeJS.ProcessEnv = process.env): UiIconStyle | null {
+  const style = loadPersistedTuiIconStyle(env);
+  if (style !== null) setActiveUiIconStyle(style);
+  return style;
 }

@@ -3,7 +3,7 @@ import { widthOf } from "tui";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "../src/t3-bridge/index.ts";
-import { clickComposer, clickText, createParityHarness, mountParityApp, screenText } from "./parity/harness.ts";
+import { clickText, createParityHarness, mountParityApp, screenText } from "./parity/harness.ts";
 import { createLiveTtyOutput } from "../src/platform/liveTtyOutput.ts";
 import { createNativeMarkdownBackend } from "../src/diff/nativeMarkdown.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../src/state/rightPanelStore.ts";
@@ -62,7 +62,7 @@ describe("Wave 4 integrated app shell", () => {
     installWave4Actions(harness);
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
     const screen = screenText(app);
-    expect(screen).toContain("☰");
+    expect(screen).toContain("≡");
     expect(screen).toContain("Env:");
     expect(screen).toContain("Panel");
     expect(screen).toContain("⚙");
@@ -117,7 +117,7 @@ describe("Wave 4 integrated app shell", () => {
       } as never,
     }));
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    clickComposer(app);
+    clickText(app, "Ask anything...");
     app.type("$rev");
     expect(screenText(app)).toContain("Review");
     app.press("escape");
@@ -140,8 +140,10 @@ describe("Wave 4 integrated app shell", () => {
     }));
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
     expect(screenText(app)).not.toContain("[effort:");
-    clickText(app, "[GPT-5.3 ▾]");
-    expect(screenText(app)).toContain("2 / 2 models");
+    clickText(app, "GPT-5.3 · medium ▾");
+    expect(screenText(app)).toContain("Providers");
+    expect(screenText(app)).toContain("Search models...");
+    expect(screenText(app)).toContain("1 / 2 models");
     app.type("sonnet");
     expect(screenText(app)).toContain("1 / 2 models");
     app.press("enter");
@@ -152,7 +154,7 @@ describe("Wave 4 integrated app shell", () => {
     const harness = createParityHarness();
     installWave4Actions(harness);
     const app = mountParityApp(harness, { columns: 120, rows: 32 });
-    clickComposer(app);
+    clickText(app, "Ask anything...");
     app.press("ctrl+j");
     expect(harness.state.terminalDrawerVisible).toBe(true);
     expect(app.frame.focused).toContain("t3-terminal-drawer");
@@ -202,14 +204,14 @@ describe("Wave 4 integrated app shell", () => {
     });
 
     const screenLines = screenText(app).split("\n");
-    const copyRow = screenLines.findIndex((line) => line.includes("┌ ts"));
+    const copyRow = screenLines.findIndex((line) => line.includes("╭─ ts"));
     expect(copyRow).toBeGreaterThanOrEqual(0);
     const copyColumn = screenLines[copyRow]?.indexOf("[copy]") ?? -1;
     expect(copyColumn).toBeGreaterThanOrEqual(0);
-    app.click(copyColumn, copyRow);
+    app.click(widthOf(screenLines[copyRow]?.slice(0, copyColumn) ?? ""), copyRow);
     expect(app.copied().at(-1)).toBe("const copied = true;");
 
-    const filePoint = app.find("src/app.ts");
+    const filePoint = app.find("app.ts · L10");
     expect(filePoint).not.toBeNull();
     app.click(filePoint!.x, filePoint!.y);
     const panelStore = getRightPanelStoreForIntegrationKey(harness.actions);
@@ -284,7 +286,8 @@ describe("Wave 4 integrated app shell", () => {
     expect(lines.length).toBe(26);
     for (const line of lines) expect(widthOf(line)).toBeLessThanOrEqual(72);
     expect(screenText(app)).toContain("t3code");
-    expect(screenText(app)).toContain("❯");
+    expect(screenText(app)).toContain("Ask anything...");
+    expect(screenText(app)).toContain("[↑ Send]");
   });
 
   test("live tty output reads native winsize and emits a resize without writing extra rows", () => {

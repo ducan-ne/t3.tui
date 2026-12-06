@@ -3,6 +3,7 @@ import {
   createListNavigation,
   createTypeahead,
   definePrimitive,
+  drawBox,
   drawMatches,
   type Filter,
   type Frame,
@@ -12,28 +13,39 @@ import {
   type Rect,
   type PrimitiveContext,
   type RootProps,
-  scrollIntoView,
   text,
   truncate,
   widthOf,
 } from "tui";
-import { T3State } from "../t3-bridge/index.ts";
+import { T3Features, T3State, resolveEnvironmentMachineKind } from "../t3-bridge/index.ts";
 import { deriveSidebarModel, type SidebarModel, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
 import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
 import { drawPane } from "./layout.ts";
 import { drawProjectIcon } from "./graphics/projectIcons.ts";
+import { uiIcons } from "./icons.ts";
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import {
   SidebarThreadMenu,
   sidebarThreadMenuRect,
   type SidebarThreadMenuApi,
 } from "./sidebarMenu.ts";
 import { statusGlyph, type T3Styles } from "./theme.ts";
+import {
+  drawSidebarThreadRow,
+  measureProjectIconWidth,
+  resolveSidebarRowLayout as resolveSidebarThreadCardLayout,
+  sidebarThreadVariantRows,
+  type SidebarRowLayout,
+  type SidebarThreadCardContext,
+  type SidebarThreadRowVariant,
+} from "./sidebarRow.ts";
 import type {
   ProjectSummary,
   ThreadActivityStatus,
   ThreadSummary,
   TuiAppActions,
   TuiAppState,
+  TuiEnvironmentSummary,
   WorkspaceViewKind,
 } from "./types.ts";
 
@@ -75,6 +87,9 @@ export type SidebarEntry =
       readonly section?: SidebarSectionKind;
       readonly projectPill?: string;
       readonly snoozeWakeHint?: string;
+      readonly omitProjectName?: boolean;
+      readonly rowVariant: SidebarThreadRowVariant;
+      readonly legacyStatusPresentation?: boolean;
     }
   | {
       readonly kind: "show-more";
@@ -240,6 +255,14 @@ export function flattenSidebarEntries(
   const out: SidebarEntry[] = [];
   const collapsedProjectIds = options.collapsedProjectIds ?? new Set<string>();
   const showArchived = options.showArchived === true;
+  const byId = new Map<string, ThreadSummary>();
+  const threadsByProjectId = new Map<string, ThreadSummary[]>();
+  for (const thread of threads) {
+    byId.set(thread.id, thread);
+    const list = threadsByProjectId.get(thread.projectId);
+    if (list === undefined) threadsByProjectId.set(thread.projectId, [thread]);
+    else list.push(thread);
+  }
   for (const project of projects) {
     const collapsed = collapsedProjectIds.has(project.id);
     out.push({
@@ -252,15 +275,20 @@ export function flattenSidebarEntries(
       collapsed,
     });
     const projectIndex = out.length - 1;
-    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const projectThreads = threadsByProjectId.get(project.id) ?? [];
     const ordered: ThreadSummary[] = [];
+    const orderedIds = new Set<string>();
     for (const id of project.threadIds) {
       const thread = byId.get(id);
-      if (thread && thread.projectId === project.id) ordered.push(thread);
-    }
-    for (const thread of threads) {
-      if (thread.projectId === project.id && !ordered.some((candidate) => candidate.id === thread.id)) {
+      if (thread && thread.projectId === project.id && !orderedIds.has(thread.id)) {
         ordered.push(thread);
+        orderedIds.add(thread.id);
+      }
+    }
+    for (const thread of projectThreads) {
+      if (!orderedIds.has(thread.id)) {
+        ordered.push(thread);
+        orderedIds.add(thread.id);
       }
     }
     const inputOrder = new Map(ordered.map((thread, index) => [thread.id, index]));
@@ -276,6 +304,9 @@ export function flattenSidebarEntries(
           depth: 1,
           project,
           thread,
+          omitProjectName: true,
+          rowVariant: "card",
+          legacyStatusPresentation: true,
         });
       }
     }
@@ -287,27 +318,107 @@ export function flattenSidebarEntries(
   return out;
 }
 
+function projectIconMetadata(icon: unknown): ProjectSummary["projectIcon"] | undefined {
+  if (icon === null || typeof icon !== "object") return undefined;
+  const record = icon as {
+    readonly kind?: unknown;
+    readonly value?: unknown;
+    readonly text?: unknown;
+    readonly name?: unknown;
+    readonly emoji?: unknown;
+    readonly color?: unknown;
+  };
+  const value = [record.value, record.text, record.emoji, record.name].find(
+    (candidate): candidate is string => typeof candidate === "string" && candidate.length > 0,
+  );
+  return {
+    ...(typeof record.kind === "string" ? { kind: record.kind } : {}),
+    ...(value === undefined ? {} : { value }),
+    ...(typeof record.color === "string" ? { color: record.color } : {}),
+  };
+}
+
+function projectShellMetadata(project: {
+  readonly faviconPath?: string | null;
+  readonly projectIcon?: unknown;
+  readonly iconUrl?: string | null;
+}): Pick<ProjectSummary, "faviconPath" | "projectIcon" | "iconUrl"> {
+  const icon = projectIconMetadata(project.projectIcon);
+  return {
+    ...(project.faviconPath !== undefined ? { faviconPath: project.faviconPath } : {}),
+    ...(icon === undefined ? {} : { projectIcon: icon }),
+    ...(project.iconUrl !== undefined ? { iconUrl: project.iconUrl } : {}),
+  };
+}
+
 function projectSummaryFromRaw(
   project: SidebarModel["projects"][number],
-  threads: readonly SidebarModel["threads"][number][],
+  threadIds: readonly string[],
 ): ProjectSummary {
   return {
     id: String(project.id),
     environmentId: String(project.environmentId),
     title: project.title,
     workspaceRoot: project.workspaceRoot,
+    ...projectShellMetadata(project),
     pinned: project.pinnedAt != null,
     archived: project.archivedAt != null,
-    threadIds: threads
-      .filter((thread) => thread.projectId === project.id && thread.environmentId === project.environmentId)
-      .map((thread) => String(thread.id)),
+    threadIds: [...threadIds],
+  };
+}
+
+function threadSummaryWithRowMetadata(row: SidebarThreadRow): ThreadSummary {
+  const base: ThreadSummary = {
+    ...row.summary,
+    id: row.id,
+    projectId: row.projectId,
+    environmentId: row.environmentId,
+    title: row.title,
+    unreadCount: row.unreadCount,
+  };
+  const raw = row.raw;
+  if (raw === undefined) return base;
+  const providerStack = T3State.ModelsState.resolveThreadProviderStack(raw).map(String);
+  const provider = providerStack.at(-1) ?? String(raw.providerInstanceId);
+  const pullRequest = T3Features.ThreadPullRequestsRuntime.resolveThreadCurrentPullRequestLink(raw.pullRequests);
+  const pullRequestNumber = pullRequest?.number ?? raw.branchPullRequest?.number ?? raw.linkedPullRequest?.number;
+  const pullRequestState = pullRequest?.snapshot?.state;
+  const runningSubagentCount = raw.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length;
+  const linkedIssueCount = raw.issues?.length ?? 0;
+  const workingStartedAt = T3State.ModelsState.resolveThreadWorkingStartedAt(raw);
+  const completedAt = raw.latestRun?.completedAt ?? raw.settledAt ?? null;
+  const latestUserMessageAt = raw.latestUserMessageAt ?? null;
+  const now = new Date().toISOString();
+  const woke = raw.settledOverride !== "settled" && T3State.ThreadSettledState.threadWokeAt(raw, { now }) !== null;
+  return {
+    ...base,
+    ...(base.completedAt === undefined && completedAt !== null ? { completedAt } : {}),
+    ...(base.latestUserMessageAt === undefined && latestUserMessageAt !== null ? { latestUserMessageAt } : {}),
+    ...(base.woke === undefined && woke ? { woke: true } : {}),
+    ...(base.provider === undefined && provider !== undefined ? { provider } : {}),
+    ...(base.providerStack === undefined && providerStack.length > 0 ? { providerStack } : {}),
+    ...(base.pullRequestNumber === undefined && pullRequestNumber !== undefined
+      ? { pullRequestNumber }
+      : {}),
+    ...(base.pullRequestState === undefined && pullRequestState !== undefined
+      ? { pullRequestState }
+      : {}),
+    ...(base.linkedIssueCount === undefined && linkedIssueCount > 0 ? { linkedIssueCount } : {}),
+    ...(base.runningSubagentCount === undefined && runningSubagentCount > 0
+      ? { runningSubagentCount }
+      : {}),
+    ...(base.workingStartedAt === undefined && workingStartedAt !== null ? { workingStartedAt } : {}),
   };
 }
 
 function threadEntryFromRow(
   row: SidebarThreadRow,
   project: ProjectSummary,
-  options: { readonly inboxRow?: boolean } = {},
+  options: {
+    readonly inboxRow?: boolean;
+    readonly omitProjectName?: boolean;
+    readonly rowVariant?: SidebarThreadRowVariant;
+  } = {},
 ): Extract<SidebarEntry, { kind: "thread" }> {
   return {
     kind: "thread",
@@ -315,17 +426,14 @@ function threadEntryFromRow(
     label: row.title,
     depth: 1,
     project,
-    thread: {
-      ...row.summary,
-      id: row.id,
-      projectId: row.projectId,
-      environmentId: row.environmentId,
-      title: row.title,
-      unreadCount: row.unreadCount,
-    },
+    thread: threadSummaryWithRowMetadata(row),
     section: row.section,
+    rowVariant: options.rowVariant ?? (
+      row.section === "pinned" || row.section === "active" || row.section === "working" ? "card" : "slim"
+    ),
     ...(options.inboxRow === true ? { projectPill: row.projectPill } : {}),
     ...(row.snoozeWakeLabel === undefined ? {} : { snoozeWakeHint: row.snoozeWakeLabel }),
+    ...(options.omitProjectName === true ? { omitProjectName: true } : {}),
   };
 }
 
@@ -348,6 +456,7 @@ export function flattenSidebarModelEntries(
   flattenOptions: {
     readonly collapsedProjectKeys?: ReadonlySet<string>;
     readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+    readonly folderMultiline?: boolean;
   } = {},
 ): SidebarEntry[] {
   const out: SidebarEntry[] = [];
@@ -379,6 +488,7 @@ export function flattenSidebarModelEntries(
           environmentId: String(raw.environmentId),
           title: raw.title,
           workspaceRoot: raw.workspaceRoot,
+          ...projectShellMetadata(raw),
           pinned: raw.pinnedAt != null,
           archived: raw.archivedAt != null,
           threadIds: threadIdsByProjectKey.get(`${String(raw.environmentId)}:${String(raw.id)}`) ?? [],
@@ -426,21 +536,25 @@ export function flattenSidebarModelEntries(
 
   pushSection("pinned");
   for (const group of model.projectGroups) {
-    const project = projectSummaryFromRaw(group.representative, model.threads);
+    const groupThreadIds = threadIdsByProjectKey.get(`${String(group.representative.environmentId)}:${String(group.representative.id)}`) ?? [];
+    const project = projectSummaryFromRaw(group.representative, groupThreadIds);
     const collapsed = flattenOptions.collapsedProjectKeys?.has(group.key) === true;
     out.push({
       kind: "project",
       value: `project-group:${group.key}`,
       label: group.label,
       depth: 0,
-      project: { ...project, title: group.label },
+      project: { ...project, ...projectShellMetadata(group.representative), title: group.label },
       threadCount: group.rows.length,
       collapsed,
       collapseKey: group.key,
     });
     if (!collapsed) {
       for (const row of group.rows) {
-        out.push(threadEntryFromRow(row, projectForRow(row)));
+        out.push(threadEntryFromRow(row, projectForRow(row), {
+          omitProjectName: true,
+          rowVariant: flattenOptions.folderMultiline === true ? "folder-multiline" : "folder",
+        }));
       }
     }
   }
@@ -449,16 +563,88 @@ export function flattenSidebarModelEntries(
   return out;
 }
 
+interface SidebarModelCache {
+  readonly rawProjects: TuiAppState["rawProjects"];
+  readonly rawThreadShells: TuiAppState["rawThreadShells"];
+  readonly projects: TuiAppState["projects"];
+  readonly threads: TuiAppState["threads"];
+  readonly clientSettings: TuiAppState["clientSettings"];
+  readonly activeThreadId: TuiAppState["activeThreadId"];
+  readonly activeProjectScope: TuiAppState["activeProjectScope"];
+  readonly modeOverride: "inbox" | "projects" | null;
+  readonly collapsedSectionVersion: number;
+  readonly settledLimit: number;
+  readonly olderThreads: OlderSettledShelfSnapshot["threads"] | undefined;
+  readonly olderLoading: boolean | undefined;
+  readonly olderFailed: boolean | undefined;
+  readonly olderListedCount: number | undefined;
+  readonly nextSnoozeExpiryMs: number;
+  readonly model: SidebarModel;
+}
+
+function nextSnoozeExpiryMsFor(
+  state: TuiAppState,
+  olderThreads: OlderSettledShelfSnapshot["threads"] | undefined,
+  nowMs: number,
+): number {
+  let earliest = Number.POSITIVE_INFINITY;
+  const consider = (snoozedUntil: string | null | undefined) => {
+    if (snoozedUntil == null) return;
+    const parsed = Date.parse(snoozedUntil);
+    if (Number.isFinite(parsed) && parsed > nowMs && parsed < earliest) {
+      earliest = parsed;
+    }
+  };
+  for (const thread of state.threads) consider(thread.snoozedUntil);
+  if (state.rawThreadShells !== undefined) {
+    for (const thread of state.rawThreadShells) consider(thread.snoozedUntil);
+  }
+  if (olderThreads !== undefined) {
+    for (const thread of olderThreads) consider(thread.snoozedUntil);
+  }
+  return earliest;
+}
+
+interface SidebarEntriesCache {
+  readonly model: SidebarModel;
+  readonly useLegacyProjectTree: boolean;
+  readonly projects: readonly ProjectSummary[];
+  readonly threads: readonly ThreadSummary[];
+  readonly collapsedProjectVersion: number;
+  readonly showArchived: boolean;
+  readonly sortMode: SidebarSortMode;
+  readonly sortModeExplicit: boolean;
+  readonly sidebarV2Enabled: boolean;
+  readonly folderMultiline: boolean;
+  readonly olderThreads: OlderSettledShelfSnapshot["threads"] | undefined;
+  readonly olderLoading: boolean | undefined;
+  readonly olderFailed: boolean | undefined;
+  readonly olderListedCount: number | undefined;
+  readonly entries: SidebarEntry[];
+}
+
+interface SidebarFilterCache {
+  readonly allEntries: readonly SidebarEntry[];
+  readonly query: string;
+  readonly entries: SidebarEntry[];
+}
+
 interface SidebarFilterMemory {
   filter: Filter;
   signature: string;
   collapsedProjectIds: Set<string>;
   collapsedSectionKinds: Set<SidebarSectionKind>;
+  collapsedProjectVersion: number;
+  collapsedSectionVersion: number;
   settledLimit: number;
   modeOverride: "inbox" | "projects" | null;
+  localProjectScope: Set<string> | null;
   showArchived: boolean;
   sortMode: SidebarSortMode;
   sortModeExplicit: boolean;
+  modelCache: SidebarModelCache | null;
+  entriesCache: SidebarEntriesCache | null;
+  filterCache: SidebarFilterCache | null;
 }
 
 const SidebarState = definePrimitive({
@@ -467,12 +653,18 @@ const SidebarState = definePrimitive({
     filter: createFilter(),
     signature: "",
     collapsedProjectIds: new Set<string>(),
-    collapsedSectionKinds: new Set<SidebarSectionKind>(["working", "snoozed", "settled"]),
+    collapsedSectionKinds: new Set<SidebarSectionKind>(["settled"]),
+    collapsedProjectVersion: 0,
+    collapsedSectionVersion: 0,
     settledLimit: T3State.ThreadListState.THREAD_LIST_SETTLED_INITIAL_COUNT,
     modeOverride: null,
+    localProjectScope: null,
     showArchived: false,
     sortMode: "recent",
     sortModeExplicit: false,
+    modelCache: null,
+    entriesCache: null,
+    filterCache: null,
   }),
   api: () => ({}),
   slots: (_slot, Root) => ({ Root }),
@@ -492,6 +684,7 @@ export function filterSidebarEntries(
   query: string,
   memory: SidebarFilterMemory,
 ): SidebarEntry[] {
+  if (!query) return [...entries];
   const labels = entries.map(entrySearchText);
   const signature = entries.map((entry, index) => `${entry.value}\u0000${labels[index] ?? ""}`).join("\u0001");
   if (memory.signature !== signature) {
@@ -499,7 +692,6 @@ export function filterSidebarEntries(
     memory.signature = signature;
   }
   memory.filter.update(labels, query);
-  if (!query) return [...entries];
 
   const matched = new Set<number>();
   for (let index = 0; index < memory.filter.count; index++) {
@@ -549,38 +741,78 @@ export function filterSidebarEntries(
   return out;
 }
 
-const WORKSPACE_VIEWS: readonly {
-  readonly view: WorkspaceViewKind;
+interface FooterNavItem {
+  readonly id: "settings" | "back" | WorkspaceViewKind;
+  readonly view?: WorkspaceViewKind;
   readonly label: string;
-  readonly compactLabel: string;
-  readonly shortLabel: string;
-}[] = [
-  { view: "threads", label: "Threads", compactLabel: "Chats", shortLabel: "T" },
-  { view: "pull-requests", label: "PRs", compactLabel: "PRs", shortLabel: "P" },
-  { view: "issues", label: "Issues", compactLabel: "Iss", shortLabel: "I" },
-  { view: "usage", label: "Usage", compactLabel: "Use", shortLabel: "U" },
-  { view: "workflows", label: "Workflows", compactLabel: "Flow", shortLabel: "W" },
-];
-
-function workspaceViewLabel(item: (typeof WORKSPACE_VIEWS)[number], columns: number): string {
-  if (columns >= 34) return item.label;
-  if (columns >= 22) return item.compactLabel;
-  return item.shortLabel;
+  readonly buttonText: string;
+  readonly active: boolean;
 }
 
-interface WorkspaceViewSwitcherProps extends RootProps {
+function footerNavItems(
+  activeView: WorkspaceViewKind,
+  canSwitchViews: boolean,
+  compact = false,
+): readonly FooterNavItem[] {
+  const icons = uiIcons();
+  const usageIcon = icons.style === "nerd" ? "\uEA7A" : "▤";
+  const backIcon = icons.style === "nerd" ? "\uF060" : "←";
+  if (canSwitchViews && activeView !== "threads") {
+    const items: FooterNavItem[] = [
+      { id: "back", view: "threads", label: "Back", buttonText: compact ? `[${backIcon}]` : `[${backIcon} Back]`, active: false },
+      { id: "pull-requests", view: "pull-requests", label: "PRs", buttonText: `[${icons.pullRequest}]`, active: activeView === "pull-requests" },
+      { id: "issues", view: "issues", label: "Issues", buttonText: `[${icons.issue}]`, active: activeView === "issues" },
+      { id: "usage", view: "usage", label: "Usage", buttonText: `[${usageIcon}]`, active: activeView === "usage" },
+      { id: "workflows", view: "workflows", label: "Workflows", buttonText: `[${icons.thread}]`, active: activeView === "workflows" },
+    ];
+    return items;
+  }
+  const items: FooterNavItem[] = [
+    { id: "settings", label: "Settings", buttonText: `[${icons.settings}]`, active: false },
+  ];
+  if (canSwitchViews) {
+    items.push(
+      { id: "pull-requests", view: "pull-requests", label: "PRs", buttonText: `[${icons.pullRequest}]`, active: false },
+      { id: "issues", view: "issues", label: "Issues", buttonText: `[${icons.issue}]`, active: false },
+      { id: "usage", view: "usage", label: "Usage", buttonText: `[${usageIcon}]`, active: false },
+      { id: "workflows", view: "workflows", label: "Workflows", buttonText: `[${icons.thread}]`, active: false },
+    );
+  }
+  return items;
+}
+
+interface SidebarFooterNavProps extends RootProps {
   readonly activeView: WorkspaceViewKind;
+  readonly canSwitchViews: boolean;
+  readonly columns: number;
   readonly styles: T3Styles;
-  onSelect(view: WorkspaceViewKind): void;
+  onSelectView(view: WorkspaceViewKind): void;
+  onOpenSettings(): void;
 }
 
-const WorkspaceViewSwitcher = definePrimitive({
+interface SidebarFooterNavState {
+  highlightedIndex: number;
+}
+
+const SidebarFooterNav = definePrimitive({
   name: "t3-sidebar-view-switcher",
-  state: (_context: PrimitiveContext<WorkspaceViewSwitcherProps>) => ({}),
-  api: (context) => ({
-    items: () => WORKSPACE_VIEWS,
+  state: (_context: PrimitiveContext<SidebarFooterNavProps>): SidebarFooterNavState => ({
+    highlightedIndex: 0,
+  }),
+  api: (context, state) => ({
+    items: () => footerNavItems(context.props().activeView, context.props().canSwitchViews, context.props().columns < 24),
     active: () => context.props().activeView,
-    select: (view: WorkspaceViewKind) => context.props().onSelect(view),
+    highlightedIndex: () => state.highlightedIndex,
+    setHighlightedIndex: (index: number) => {
+      state.highlightedIndex = index;
+    },
+    activate: (item: FooterNavItem) => {
+      if (item.id === "settings") {
+        context.props().onOpenSettings();
+      } else if (item.view !== undefined) {
+        context.props().onSelectView(item.view);
+      }
+    },
   }),
   slots: (slot, Root) => {
     const List = slot("list", {
@@ -588,16 +820,28 @@ const WorkspaceViewSwitcher = definePrimitive({
       keys: (key, list) => {
         if (key.ctrl || key.alt || !key.alone) return false;
         const items = list.api.items();
-        const at = Math.max(0, items.findIndex((item) => item.view === list.api.active()));
-        let index = -1;
-        if (key.name === "left") index = at <= 0 ? items.length - 1 : at - 1;
-        else if (key.name === "right") index = at >= items.length - 1 ? 0 : at + 1;
-        else if (key.name === "home") index = 0;
-        else if (key.name === "end") index = items.length - 1;
+        if (items.length === 0) return false;
+        const activeIndex = items.findIndex((item) => item.active);
+        const current = Math.max(0, Math.min(items.length - 1, activeIndex >= 0 ? activeIndex : list.api.highlightedIndex()));
+        if (key.name === "enter" || (key.name === "char" && key.text === " ")) {
+          const item = items[current];
+          if (!item) return false;
+          list.api.activate(item);
+          return true;
+        }
+        let next = -1;
+        if (key.name === "left") next = current <= 0 ? items.length - 1 : current - 1;
+        else if (key.name === "right") next = current >= items.length - 1 ? 0 : current + 1;
+        else if (key.name === "home") next = 0;
+        else if (key.name === "end") next = items.length - 1;
         else return false;
-        const item = items[index];
-        if (!item) return false;
-        list.api.select(item.view);
+        list.api.setHighlightedIndex(next);
+        const item = items[next];
+        if (item && item.view !== undefined) {
+          list.api.activate(item);
+        } else {
+          list.frame.redraw();
+        }
         return true;
       },
       mouse: (key, list) => {
@@ -609,13 +853,16 @@ const WorkspaceViewSwitcher = definePrimitive({
         const right = list.rect.x + list.rect.columns;
         const gap = 1;
         for (const [index, item] of list.api.items().entries()) {
-          const width = widthOf(workspaceViewLabel(item, list.rect.columns)) + (index > 0 ? gap : 0);
-          if (column + width > right) break;
-          if (mouse.x >= column && mouse.x < column + width) {
-            list.api.select(item.view);
+          const prefixGap = index > 0 ? gap : 0;
+          const buttonWidth = widthOf(item.buttonText);
+          const buttonX = column + prefixGap;
+          if (buttonX + buttonWidth > right) break;
+          if (mouse.x >= buttonX && mouse.x < buttonX + buttonWidth) {
+            list.api.setHighlightedIndex(index);
+            list.api.activate(item);
             return true;
           }
-          column += width;
+          column = buttonX + buttonWidth;
         }
         return false;
       },
@@ -624,17 +871,19 @@ const WorkspaceViewSwitcher = definePrimitive({
         const right = x + columns;
         const gap = 1;
         let column = x;
-        for (const [index, item] of list.api.items().entries()) {
-          const label = workspaceViewLabel(item, columns);
-          const width = widthOf(label) + (index > 0 ? gap : 0);
-          if (column + width > right) break;
-          const active = item.view === list.api.active();
-          const style = active
+        const items = list.api.items();
+        const highlighted = list.api.highlightedIndex();
+        for (const [index, item] of items.entries()) {
+          const prefixGap = index > 0 ? gap : 0;
+          const buttonWidth = widthOf(item.buttonText);
+          const buttonX = column + prefixGap;
+          if (buttonX + buttonWidth > right) break;
+          const style = item.active
             ? list.props.styles.sidebarSelected
-            : list.focused
+            : list.focused && highlighted === index
               ? list.props.styles.sidebarActive
-              : list.props.styles.muted;
-          column = text(list.frame, column + (index > 0 ? gap : 0), y, label, style, list.rect);
+              : list.props.styles.accent;
+          column = text(list.frame, buttonX, y, item.buttonText, style, list.rect);
         }
       },
     });
@@ -642,14 +891,237 @@ const WorkspaceViewSwitcher = definePrimitive({
   },
 });
 
+function sidebarCardContext(
+  entry: Extract<SidebarEntry, { kind: "thread" }>,
+  props: Pick<SidebarListProps, "environments">,
+): SidebarThreadCardContext {
+  const environments = props.environments ?? [];
+  const environment = environments.find((candidate) => candidate.environmentId === entry.thread.environmentId);
+  const multipleEnvironments = new Set(environments.map((candidate) => candidate.environmentId)).size > 1;
+  const machine = environment?.serverConfig === undefined || environment.serverConfig === null
+    ? null
+    : resolveEnvironmentMachineKind(environment.serverConfig);
+  const nonLocal = machine === "server" || machine === "cloud" || machine === "linux";
+  const environmentLabel = entry.legacyStatusPresentation === true && !multipleEnvironments && !nonLocal
+    ? null
+    : environment?.label ?? entry.thread.environmentId;
+  return {
+    projectTitle: entry.projectPill ?? entry.project.title,
+    environmentLabel,
+    omitProjectName: entry.omitProjectName === true,
+    project: entry.project,
+    legacyStatusPresentation: entry.legacyStatusPresentation === true,
+    ...(entry.snoozeWakeHint === undefined ? {} : { timeLabel: `◷ ${entry.snoozeWakeHint}` }),
+  };
+}
+
+interface SidebarHeightMetrics {
+  readonly signature: string;
+  readonly heights: readonly number[];
+  readonly gapBefore: readonly number[];
+  readonly starts: readonly number[];
+  readonly total: number;
+  readonly bottomShelfIndex: number;
+}
+
+interface SidebarHeightCacheState {
+  readonly heightCache: Map<string, number>;
+  heightModel: SidebarHeightMetrics | null;
+}
+
+function sidebarLayoutFingerprint(layout: SidebarRowLayout): string {
+  const line = (tokens: readonly SidebarRowLayout["top"][number][]) =>
+    tokens.map((token) => `${token.key}:${token.id}:${token.form ?? ""}`).join(",");
+  return [line(layout.top), line(layout.middle), line(layout.bottom), line(layout.hidden), layout.keepLines.join(",")].join("|");
+}
+
+function entryHeightKey(
+  entry: SidebarEntry,
+  props: Pick<SidebarListProps, "environments" | "rowLayout">,
+  columns: number,
+  graphics: boolean,
+  layoutFingerprint: string,
+): string {
+  if (entry.kind !== "thread") return `${entry.value}:fixed`;
+  const thread = entry.thread;
+  const context = sidebarCardContext(entry, props);
+  const projectIcon = entry.project.projectIcon
+    ? `${entry.project.projectIcon.kind ?? ""}:${entry.project.projectIcon.value ?? ""}:${entry.project.projectIcon.color ?? ""}`
+    : "";
+  return [
+    entry.value, entry.rowVariant, layoutFingerprint, columns, graphics ? "g" : "t",
+    thread.title, resolveSidebarThreadStatus(thread), thread.updatedAt,
+    thread.completedAt ?? "", thread.latestUserMessageAt ?? "", thread.workingStartedAt ?? "",
+    thread.branch ?? "", thread.provider ?? "", thread.providerStack?.join(",") ?? "", thread.modelLabel ?? "",
+    thread.pullRequestNumber ?? "", thread.pullRequestState ?? "",
+    thread.runningTerminalCount ?? 0, thread.runningSubagentCount ?? 0, thread.linkedIssueCount ?? 0,
+    thread.pinned === true ? "p" : "", thread.archived === true ? "a" : "",
+    thread.unseenCompletion === true ? "u" : "", thread.woke === true ? "w" : "",
+    entry.project.title, projectIcon, entry.projectPill ?? "", entry.snoozeWakeHint ?? "",
+    context.environmentLabel ?? "",
+    entry.omitProjectName === true ? "omit" : "",
+    entry.legacyStatusPresentation === true ? "legacy" : "",
+  ].join("\u0000");
+}
+
+function sidebarEntryRows(
+  entry: SidebarEntry,
+  props: Pick<SidebarListProps, "environments" | "rowLayout">,
+  columns: number,
+  graphics: boolean,
+): number {
+  if (entry.kind !== "thread") return 1;
+  return sidebarThreadVariantRows(
+    entry.thread,
+    entry.rowVariant,
+    props.rowLayout,
+    columns,
+    sidebarCardContext(entry, props),
+    graphics,
+  );
+}
+
+function sidebarMetricsFor(
+  state: SidebarHeightCacheState,
+  entries: readonly SidebarEntry[],
+  props: Pick<SidebarListProps, "environments" | "rowLayout">,
+  columns: number,
+  graphics: boolean,
+): SidebarHeightMetrics {
+  const layoutFingerprint = sidebarLayoutFingerprint(props.rowLayout);
+  const keys = entries.map((entry) => entryHeightKey(entry, props, columns, graphics, layoutFingerprint));
+  const signature = keys.join("");
+  if (state.heightModel?.signature === signature) return state.heightModel;
+  if (state.heightCache.size > 5000) state.heightCache.clear();
+  const heights = entries.map((entry, index) => {
+    const key = keys[index] ?? entry.value;
+    const cached = state.heightCache.get(key);
+    if (cached !== undefined) return cached;
+    const height = Math.max(1, sidebarEntryRows(entry, props, columns, graphics));
+    state.heightCache.set(key, height);
+    return height;
+  });
+  const gapBefore: number[] = [];
+  const starts: number[] = [];
+  let position = 0;
+  let previousCard = false;
+  entries.forEach((entry, index) => {
+    const isCard = entry.kind === "thread" && entry.rowVariant === "card" && entry.legacyStatusPresentation !== true;
+    const gap = index > 0 && isCard && previousCard ? 1 : 0;
+    gapBefore.push(gap);
+    position += gap;
+    starts.push(position);
+    position += Math.max(1, heights[index] ?? 1);
+    previousCard = isCard;
+  });
+  const metrics = {
+    signature,
+    heights,
+    gapBefore,
+    starts,
+    total: position,
+    bottomShelfIndex: bottomShelfIndex(entries),
+  };
+  state.heightModel = metrics;
+  return metrics;
+}
+
+function bottomShelfIndex(entries: readonly SidebarEntry[]): number {
+  return entries.findIndex((entry) =>
+    entry.kind === "section" &&
+    (entry.section === "working" || entry.section === "snoozed" || entry.section === "settled"),
+  );
+}
+
+function sidebarPositionFor(
+  metrics: SidebarHeightMetrics,
+  _entries: readonly SidebarEntry[],
+  index: number,
+  viewportRows: number,
+): number {
+  const base = metrics.starts[index] ?? 0;
+  if (metrics.total >= viewportRows) return base;
+  const shelf = metrics.bottomShelfIndex;
+  if (shelf < 0 || index < shelf) return base;
+  return base + Math.max(0, viewportRows - metrics.total);
+}
+
+function logicalSidebarItemRect(
+  metrics: SidebarHeightMetrics,
+  entries: readonly SidebarEntry[],
+  viewport: Rect,
+  offset: number,
+  index: number,
+): Rect {
+  return {
+    x: viewport.x,
+    y: viewport.y + sidebarPositionFor(metrics, entries, index, viewport.rows) - offset,
+    columns: viewport.columns,
+    rows: Math.max(1, metrics.heights[index] ?? 1),
+  };
+}
+
+function intersectRect(first: Rect, second: Rect): Rect | null {
+  const x = Math.max(first.x, second.x);
+  const y = Math.max(first.y, second.y);
+  const right = Math.min(first.x + first.columns, second.x + second.columns);
+  const bottom = Math.min(first.y + first.rows, second.y + second.rows);
+  if (right <= x || bottom <= y) return null;
+  return { x, y, columns: right - x, rows: bottom - y };
+}
+
+function maxVariableOffset(metrics: SidebarHeightMetrics, rows: number): number {
+  return Math.max(0, metrics.total - Math.max(0, rows));
+}
+
+function scrollVariableIntoView(
+  offset: number,
+  index: number,
+  rows: number,
+  metrics: SidebarHeightMetrics,
+): number {
+  if (metrics.heights.length === 0) return 0;
+  const clampedIndex = Math.max(0, Math.min(index, metrics.heights.length - 1));
+  const maximum = maxVariableOffset(metrics, rows);
+  const next = Math.max(0, Math.min(offset, maximum));
+  const start = metrics.starts[clampedIndex] ?? 0;
+  const end = start + Math.max(1, metrics.heights[clampedIndex] ?? 1);
+  if (start < next) return Math.min(start, maximum);
+  if (end > next + rows) return Math.min(Math.max(0, end - rows), maximum);
+  return next;
+}
+
+function scrollVariableWheel(
+  state: { offset: number; follow?: boolean; userScrolled?: boolean } & SidebarHeightCacheState,
+  entries: readonly SidebarEntry[],
+  props: Pick<SidebarListProps, "environments" | "rowLayout">,
+  columns: number,
+  rows: number,
+  direction: "up" | "down",
+  graphics: boolean,
+): void {
+  if ("follow" in state) state.follow = false;
+  if ("userScrolled" in state) state.userScrolled = true;
+  const metrics = sidebarMetricsFor(state, entries, props, columns, graphics);
+  const maximum = maxVariableOffset(metrics, rows);
+  const delta = direction === "down" ? 3 : -3;
+  state.offset = Math.max(0, Math.min(maximum, state.offset + delta));
+}
+
 interface SidebarListProps extends RootProps {
   entries: readonly SidebarEntry[];
   query: string;
+  sortMode: SidebarSortMode;
   activeProjectId: string | null;
   activeThreadId: string | null;
   filterFocusId: string;
   styles: T3Styles;
+  rowLayout: SidebarRowLayout;
+  environments: readonly TuiEnvironmentSummary[];
+  projectThreadsByKey: ReadonlyMap<string, readonly ThreadSummary[]>;
+  viewport: Rect;
   collapseOnProjectClick: boolean;
+  disableHover?: boolean;
   onSelectProject(projectId: string): void;
   onSelectThread(threadId: string, projectId: string): void;
   onCreateThread(projectId: string): void;
@@ -665,9 +1137,65 @@ interface SidebarListProps extends RootProps {
   onOpenThreadMenu(threadId: string, anchor: Rect, frame: Frame): void;
 }
 
+interface ReorderTransition {
+  readonly fromY: number;
+  readonly toY: number;
+  readonly startMs: number;
+  readonly durationMs: number;
+}
+
+interface SidebarListState {
+  highlighted: string;
+  offset: number;
+  follow: boolean;
+  userScrolled: boolean;
+  showMoreAnchor: {
+    readonly afterValue: string | null;
+    readonly offset: number;
+  } | null;
+  readonly heightCache: Map<string, number>;
+  heightModel: SidebarHeightMetrics | null;
+  cachedEntries: readonly SidebarEntry[] | null;
+  entryIndexByValue: Map<string, number>;
+  frameMetrics: SidebarHeightMetrics | null;
+  previousThreadY: Map<string, number>;
+  lastThreadOrderKey: string;
+  lastSortMode: SidebarSortMode | null;
+  readonly reorderTransitions: Map<string, ReorderTransition>;
+  readonly activeVisualRows: Map<string, { readonly y: number; readonly pulse: boolean }>;
+  animTimer: ReturnType<typeof setTimeout> | null;
+}
+
+function entryIndexMap(state: SidebarListState, entries: readonly SidebarEntry[]): Map<string, number> {
+  if (state.cachedEntries !== entries) {
+    state.cachedEntries = entries;
+    const next = new Map<string, number>();
+    entries.forEach((entry, index) => next.set(entry.value, index));
+    state.entryIndexByValue = next;
+  }
+  return state.entryIndexByValue;
+}
+
 const SidebarList = definePrimitive({
   name: "t3-sidebar-list",
-  state: (_context: PrimitiveContext<SidebarListProps>) => ({ highlighted: "", offset: 0 }),
+  state: (_context: PrimitiveContext<SidebarListProps>): SidebarListState => ({
+    highlighted: "",
+    offset: 0,
+    follow: true,
+    userScrolled: false,
+    showMoreAnchor: null,
+    heightCache: new Map<string, number>(),
+    heightModel: null,
+    cachedEntries: null,
+    entryIndexByValue: new Map<string, number>(),
+    frameMetrics: null,
+    previousThreadY: new Map<string, number>(),
+    lastThreadOrderKey: "",
+    lastSortMode: null,
+    reorderTransitions: new Map<string, ReorderTransition>(),
+    activeVisualRows: new Map<string, { readonly y: number; readonly pulse: boolean }>(),
+    animTimer: null,
+  }),
   api: (context, state) => {
     const navigation = createListNavigation({ loop: true });
     const typeahead = createTypeahead();
@@ -689,20 +1217,56 @@ const SidebarList = definePrimitive({
       );
       return active?.value ?? all[0] ?? "";
     }
-    function activate(value: string, key?: Key | null, anchor?: Rect) {
+    function activate(value: string, key?: Key | null, anchor?: Rect, frame?: Frame) {
       const entry = entryOf(value);
       const props = context.props();
       if (!entry) return;
       if (entry.kind === "section") {
         props.onToggleSection(entry.section);
       } else if (entry.kind === "show-more") {
+        const all = entries();
+        const showMoreIndex = all.findIndex((candidate) => candidate.value === value);
+        let afterValue: string | null = null;
+        for (let at = showMoreIndex - 1; at >= 0; at -= 1) {
+          if (all[at]?.kind === "thread") {
+            afterValue = all[at]?.value ?? null;
+            break;
+          }
+        }
+        state.showMoreAnchor = { afterValue, offset: state.offset };
         props.onShowMoreSettled();
+        state.follow = false;
       } else if (entry.kind === "project") {
+        const boringFolder = entry.collapseKey !== undefined;
+        const plusStart = anchor === undefined
+          ? null
+          : anchor.x + anchor.columns - (boringFolder ? 5 : 3);
+        const mouseCreate =
+          key?.mouse?.action === "press" &&
+          key.mouse.button === "left" &&
+          anchor !== undefined &&
+          anchor.columns >= 12 &&
+          plusStart !== null &&
+          key.mouse.x >= plusStart &&
+          key.mouse.x < plusStart + 3;
+        if (mouseCreate) {
+          props.onSelectProject(entry.project.id);
+          props.onCreateThread(entry.project.id);
+          return;
+        }
         props.onSelectProject(entry.project.id);
+        const iconWidth = anchor !== undefined && anchor.columns >= 8 && frame !== undefined
+          ? measureProjectIconWidth(frame.graphics, entry.project.title, entry.project)
+          : 0;
+        const chevronX = anchor === undefined
+          ? null
+          : boringFolder
+            ? anchor.x + anchor.columns - 1
+            : anchor.x + 1 + (iconWidth > 0 ? iconWidth + 1 : 0);
         const mouseToggle =
           key?.mouse?.action === "press" &&
           key.mouse.button === "left" &&
-          (props.collapseOnProjectClick || (anchor !== undefined && key.mouse.x <= anchor.x + 1));
+          (props.collapseOnProjectClick || (chevronX !== null && key.mouse.x === chevronX));
         if (mouseToggle) props.onToggleProject(entry.collapseKey ?? entry.project.id);
       } else {
         props.onSelectProject(entry.project.id);
@@ -729,14 +1293,10 @@ const SidebarList = definePrimitive({
     function openThreadMenu(entry: Extract<SidebarEntry, { kind: "thread" }>, anchor: Rect, frame: Frame) {
       context.props().onOpenThreadMenu(entry.thread.id, anchor, frame);
     }
-    function currentAnchor(content: { rect: Rect; state: { offset: number } }, value: string): Rect {
+    function currentAnchor(content: { frame: Frame; rect: Rect; state: SidebarListState }, value: string): Rect {
       const index = Math.max(0, entries().findIndex((entry) => entry.value === value));
-      return {
-        x: content.rect.x,
-        y: content.rect.y + Math.max(0, index - content.state.offset),
-        columns: content.rect.columns,
-        rows: 1,
-      };
+      const metrics = sidebarMetricsFor(content.state, entries(), context.props(), content.rect.columns, content.frame.graphics);
+      return logicalSidebarItemRect(metrics, entries(), content.rect, content.state.offset, index);
     }
     function runDirectThreadAction(key: Key, entry: Extract<SidebarEntry, { kind: "thread" }>): boolean {
       const props = context.props();
@@ -759,7 +1319,7 @@ const SidebarList = definePrimitive({
       values,
       current,
       activate,
-      navigate(key: Key, part: { frame: Frame; rect: Rect; state: { offset: number } }) {
+      navigate(key: Key, part: { frame: Frame; rect: Rect; state: SidebarListState }) {
         const props = context.props();
         if (
           key.name === "char" &&
@@ -800,11 +1360,13 @@ const SidebarList = definePrimitive({
         const moved = navigation.move(values(), at, key);
         if (moved !== null) {
           state.highlighted = moved;
+          state.follow = true;
           return true;
         }
         const found = typeahead.find(values(), (value) => entryOf(value)?.label ?? value, at, key);
         if (found !== null) {
           state.highlighted = found;
+          state.follow = true;
           return true;
         }
         const enter = key.name === "enter";
@@ -820,62 +1382,205 @@ const SidebarList = definePrimitive({
     };
   },
   slots: (slot, Root) => {
+    const logicalRectFor = (part: {
+      readonly frame: Frame;
+      readonly props: SidebarListProps;
+      readonly state: SidebarListState;
+    }, value: string, metricsOverride?: SidebarHeightMetrics | null): Rect => {
+      const entries = part.props.entries;
+      const index = entryIndexMap(part.state, entries).get(value) ?? 0;
+      const metrics = metricsOverride ?? sidebarMetricsFor(
+        part.state,
+        entries,
+        part.props,
+        part.props.viewport.columns,
+        part.frame.graphics,
+      );
+      return logicalSidebarItemRect(metrics, entries, part.props.viewport, part.state.offset, index);
+    };
     const Item = slot("item", {
-      press: (item, key) => item.api.activate(item.value, key, item.rect),
+      press: (item, key) => {
+        item.state.highlighted = item.value;
+        item.state.follow = true;
+        item.api.activate(item.value, key, logicalRectFor(item, item.value), item.frame);
+      },
       mouse: (key, item) => {
         const mouse = key.mouse;
-        if (!mouse || mouse.action !== "press") return false;
-        const entry = item.props.entries.find((candidate) => candidate.value === item.value);
+        if (!mouse) return false;
+        if (mouse.action === "scroll-up" || mouse.action === "scroll-down") {
+          scrollVariableWheel(
+            item.state,
+            item.props.entries,
+            item.props,
+            item.props.viewport.columns,
+            item.props.viewport.rows,
+            mouse.action === "scroll-down" ? "down" : "up",
+            item.frame.graphics,
+          );
+          return true;
+        }
+        if (mouse.action !== "press") return false;
+        const entryIndex = entryIndexMap(item.state, item.props.entries).get(item.value);
+        const entry = entryIndex === undefined ? undefined : item.props.entries[entryIndex];
         if (!entry) return false;
+        const logical = logicalRectFor(item, item.value);
+        const topVisible =
+          logical.y >= item.props.viewport.y &&
+          logical.y < item.props.viewport.y + item.props.viewport.rows;
+        const active = entry.kind === "thread" && entry.thread.id === item.props.activeThreadId;
+        const selected = item.api.current() === item.value && item.focusWithin;
+        const hovered =
+          item.props.disableHover !== true &&
+          item.frame.traps.length === 0 &&
+          item.frame.mouse &&
+          item.frame.pointer.x >= logical.x &&
+          item.frame.pointer.x < logical.x + logical.columns &&
+          item.frame.pointer.y >= logical.y &&
+          item.frame.pointer.y < logical.y + logical.rows &&
+          item.frame.pointer.y >= item.props.viewport.y &&
+          item.frame.pointer.y < item.props.viewport.y + item.props.viewport.rows;
+        if (
+          entry.kind === "thread" &&
+          mouse.button === "left" &&
+          mouse.y === logical.y &&
+          topVisible &&
+          (active || selected || hovered) &&
+          mouse.x >= logical.x + logical.columns - 3 &&
+          mouse.x < logical.x + logical.columns
+        ) {
+          item.state.highlighted = item.value;
+          item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
+          return true;
+        }
         if (mouse.button === "right" && entry.kind === "thread") {
           item.state.highlighted = item.value;
-          item.props.onOpenThreadMenu(entry.thread.id, item.rect, item.frame);
+          item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
           return true;
         }
         return false;
       },
       draw: (item) => {
-        const entry = item.props.entries.find((candidate) => candidate.value === item.value);
+        const entryIndex = entryIndexMap(item.state, item.props.entries).get(item.value);
+        const entry = entryIndex === undefined ? undefined : item.props.entries[entryIndex];
         if (!entry) return;
-        const { x, y, columns } = item.rect;
+        const logical = logicalRectFor(item, item.value, item.state.frameMetrics);
+        const visual = entry.kind === "thread" ? item.state.activeVisualRows.get(entry.thread.id) : undefined;
+        const drawRect = visual === undefined ? logical : { ...logical, y: visual.y };
+        const { x, y, columns } = drawRect;
+        if (y >= item.props.viewport.y + item.props.viewport.rows || y + drawRect.rows <= item.props.viewport.y) return;
+        const icons = uiIcons();
         const styles = item.props.styles;
         const highlighted = item.api.current() === item.value;
         const active =
           (entry.kind === "project" && entry.project.id === item.props.activeProjectId) ||
           (entry.kind === "thread" && entry.thread.id === item.props.activeThreadId);
-        if (highlighted && item.focusWithin) {
-          paint(item.frame, item.rect, styles.sidebarSelected);
-        }
+        const hovered =
+          item.props.disableHover !== true &&
+          item.frame.traps.length === 0 &&
+          item.frame.mouse &&
+          item.frame.pointer.x >= x &&
+          item.frame.pointer.x < x + columns &&
+          item.frame.pointer.y >= y &&
+          item.frame.pointer.y < y + drawRect.rows &&
+          item.frame.pointer.y >= item.props.viewport.y &&
+          item.frame.pointer.y < item.props.viewport.y + item.props.viewport.rows;
+        const pulsed = visual?.pulse === true;
+        const surface = highlighted && item.focusWithin
+          ? styles.surfaces.popoverSelected
+          : active || hovered || pulsed
+            ? styles.surfaces.pill
+            : null;
+        const surfaceBase = surface?.base ?? styles.pane;
+        const surfaceText = surface?.text ?? styles.sidebarProject;
+        const surfaceMuted = surface?.muted ?? styles.muted;
+        const surfaceAccent = surface?.accent ?? styles.accent;
+        const surfaceMatch = surface?.match ?? styles.sidebarMatch;
+        const clip = item.props.viewport;
+
         if (entry.kind === "project") {
-          const style = highlighted && item.focusWithin ? styles.sidebarSelected : active ? styles.sidebarActive : styles.sidebarProject;
-          const count = entry.threadCount > 0 ? `${entry.threadCount}` : "";
+          paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
+          const collapsed = entry.collapsed === true;
+          const boringFolder = entry.collapseKey !== undefined;
+          const count = collapsed && entry.threadCount > 0 ? `${entry.threadCount}` : "";
           const countWidth = count ? widthOf(count) + 1 : 0;
-          const chevron = entry.collapsed === true ? "▸" : "▾";
-          const iconWidth = columns >= 8
-            ? drawProjectIcon(item.frame, { x: x + 1, y, columns: 2, rows: 1 }, entry.project.title, {
-                polarity: styles.polarity,
-              })
+          const createWidth = columns >= 12 ? 4 : 0;
+          const chevron = collapsed ? icons.folder : icons.folderOpen;
+          const tailWidth = countWidth + createWidth + (boringFolder ? 2 : 0);
+          const project = entry.project;
+          const iconOptions = {
+            polarity: styles.polarity,
+            preferPixelImage: item.frame.graphics === true,
+            ...(project.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+            ...(project.faviconPath === undefined ? {} : { faviconPath: project.faviconPath }),
+            ...(project.projectIcon === undefined ? {} : { projectIcon: project.projectIcon }),
+            ...(project.iconUrl === undefined ? {} : { iconUrl: project.iconUrl }),
+            ...(surface === null ? {} : { surfaceBg: surface.bg }),
+          };
+          const measuredIconWidth = columns >= 8
+            ? measureProjectIconWidth(item.frame.graphics, project.title, project)
             : 0;
+          const drawnIconWidth = columns >= 8
+            ? drawProjectIcon(item.frame, { x: x + 1, y, columns: Math.max(1, measuredIconWidth), rows: 1 }, project.title, iconOptions)
+            : 0;
+          const iconWidth = Math.max(measuredIconWidth, drawnIconWidth);
           const textX = x + 1 + (iconWidth > 0 ? iconWidth + 1 : 0);
+          const titlePrefix = boringFolder ? "" : `${chevron} `;
+          const style = surface?.bold ?? (active ? styles.sidebarActive : styles.sidebarProject);
           drawMatches(
             item.frame,
             textX,
             y,
-            truncate(`${chevron} ${entry.project.title}`, Math.max(0, columns - (textX - x) - 1 - countWidth)),
+            truncate(`${titlePrefix}${project.title}`, Math.max(0, columns - (textX - x) - 1 - tailWidth)),
             item.props.query,
             style,
-            item.rect,
-            styles.sidebarMatch,
+            clip,
+            surfaceMatch,
           );
+          let tailX = x + columns - 1;
+          if (boringFolder) {
+            text(item.frame, tailX, y, chevron, surfaceMuted, clip);
+            tailX -= 1;
+          }
+          if (createWidth > 0) {
+            if (boringFolder) {
+              tailX -= 3;
+              text(item.frame, tailX, y, "[+]", surfaceAccent, clip);
+              tailX -= 2;
+            } else {
+              text(item.frame, x + columns - 3, y, "[+]", surfaceAccent, clip);
+              tailX -= 4;
+            }
+          }
           if (count) {
-            text(item.frame, x + columns - countWidth, y, ` ${count}`, styles.muted, item.rect);
+            text(item.frame, tailX - countWidth + 1, y, ` ${count}`, surfaceMuted, clip);
+          }
+          if (collapsed && entry.threadCount > 0) {
+            const threads = item.props.projectThreadsByKey.get(entry.value) ?? [];
+            const statuses = new Set(threads.map(resolveSidebarThreadStatus));
+            const dot = statuses.has("input") || statuses.has("approval") || statuses.has("request") || statuses.has("limited")
+              ? (surface?.accent ?? styles.status.waiting_input)
+              : statuses.has("failed")
+                ? (surface?.danger ?? styles.status.error)
+                : threads.some((thread) => thread.unseenCompletion === true)
+                  ? (surface?.success ?? styles.status.settled)
+                  : statuses.has("working") || statuses.has("preparing")
+                    ? (surface?.accent ?? styles.status.working)
+                    : null;
+            if (dot !== null) {
+              const titleWidth = widthOf(titlePrefix) + widthOf(project.title);
+              const dotX = Math.min(x + columns - tailWidth - 1, textX + titleWidth + 1);
+              if (dotX > textX) {
+                text(item.frame, dotX, y, "●", dot, clip);
+              }
+            }
           }
           return;
         }
 
         if (entry.kind === "section") {
-          const style = highlighted && item.focusWithin ? styles.sidebarSelected : styles.sidebarProject;
-          const chevron = entry.expanded ? "▾" : "▸";
+          paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
+          const style = surface?.bold ?? styles.sidebarProject;
+          const chevron = entry.expanded ? icons.folderOpen : icons.folder;
           drawMatches(
             item.frame,
             x + 1,
@@ -883,84 +1588,63 @@ const SidebarList = definePrimitive({
             truncate(`${chevron} ${entry.label} (${entry.count})`, Math.max(0, columns - 2)),
             item.props.query,
             style,
-            item.rect,
-            styles.sidebarMatch,
+            clip,
+            surfaceMatch,
           );
           return;
         }
         if (entry.kind === "show-more") {
-          const style = highlighted && item.focusWithin
-            ? styles.sidebarSelected
-            : entry.status === "failed"
+          paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
+          const style = surface?.text ?? (
+            entry.status === "failed"
               ? styles.status.error
               : entry.status === "loading"
                 ? styles.muted
-                : styles.accent;
+                : styles.accent
+          );
           text(
             item.frame,
             x + 2,
             y,
             truncate(entry.label, Math.max(0, columns - 3)),
             style,
-            item.rect,
+            clip,
           );
           return;
         }
 
-        const archived = entry.thread.archived === true;
-        const rowStyle = highlighted && item.focusWithin
-          ? styles.sidebarSelected
-          : active
-            ? styles.sidebarActive
-            : archived
-              ? styles.muted
-              : styles.text;
-        const glyph = sidebarThreadGlyph(entry.thread, item.frame);
-        text(item.frame, x + 1, y, glyph, styles.status[sidebarThreadStatusStyleKey(entry.thread)], item.rect);
-        let titleX = x + 3;
-        if (entry.thread.pinned === true) {
-          text(item.frame, titleX, y, "★", styles.accent, item.rect);
-          titleX += 2;
-        }
-        const projectPill = entry.projectPill ? ` [${entry.projectPill}]` : "";
-        const contextHint = entry.snoozeWakeHint
-          ? ` ${entry.snoozeWakeHint}`
-          : entry.thread.branch
-            ? ` [${entry.thread.branch}]`
-            : "";
-        const unread = entry.projectPill
-          ? entry.thread.unreadCount > 0
-            ? " ●"
-            : ""
-          : entry.thread.unreadCount > 0
-            ? ` •${entry.thread.unreadCount}`
-            : "";
-        const available = Math.max(0, x + columns - titleX);
-        const fullMetadata = `${projectPill}${contextHint}${unread}`;
-        const fullMetadataWidth = widthOf(fullMetadata);
-        const fullTitleWidth = widthOf(entry.thread.title);
-        const reservedMetadataWidth =
-          projectPill.length > 0 && fullMetadataWidth > 0 && fullTitleWidth + fullMetadataWidth > available
-            ? Math.min(fullMetadataWidth, Math.max(0, available - 8))
-            : 0;
-        const title = truncate(entry.thread.title, Math.max(0, available - reservedMetadataWidth));
-        const metadataWidth = Math.max(0, available - widthOf(title));
-        const metadata = metadataWidth > 0 ? truncate(fullMetadata, metadataWidth) : "";
-        drawMatches(
-          item.frame,
-          titleX,
-          y,
-          truncate(`${title}${metadata}`, available),
-          item.props.query,
-          rowStyle,
-          item.rect,
-          styles.sidebarMatch,
-        );
+        drawSidebarThreadRow(item.frame, drawRect, {
+          thread: entry.thread,
+          layout: item.props.rowLayout,
+          context: sidebarCardContext(entry, item.props),
+          styles,
+          query: item.props.query,
+          active: active || pulsed,
+          highlighted,
+          focusWithin: item.focusWithin,
+          ...(item.props.disableHover === true ? { disableHover: true } : {}),
+          clip,
+          variant: entry.rowVariant,
+        });
       },
     });
     const Content = slot("content", {
       focusable: true,
       keys: (key, content) => content.api.navigate(key, content),
+      mouse: (key, content) => {
+        const mouse = key.mouse;
+        if (mouse?.action !== "scroll-up" && mouse?.action !== "scroll-down") return false;
+        scrollVariableWheel(
+          content.state,
+          content.props.entries,
+          content.props,
+          content.rect.columns,
+          content.rect.rows,
+          mouse.action === "scroll-down" ? "down" : "up",
+          content.frame.graphics,
+        );
+        return true;
+      },
       draw: (content) => {
         const entries = content.api.entries();
         if (entries.length === 0) {
@@ -969,26 +1653,599 @@ const SidebarList = definePrimitive({
         }
         const current = content.api.current();
         const index = Math.max(0, entries.findIndex((entry) => entry.value === current));
-        const offset = scrollIntoView(content.state.offset, index, content.rect.rows, entries.length);
-        content.state.offset = offset;
-        for (let row = 0; row < content.rect.rows && offset + row < entries.length; row++) {
-          const entry = entries[offset + row];
+        const metrics = sidebarMetricsFor(
+          content.state,
+          entries,
+          content.props,
+          content.rect.columns,
+          content.frame.graphics,
+        );
+        content.state.frameMetrics = metrics;
+        const maximumOffset = maxVariableOffset(metrics, content.rect.rows);
+        let offset = content.state.offset;
+        const showMoreAnchor = content.state.showMoreAnchor;
+        if (showMoreAnchor !== null) {
+          content.state.showMoreAnchor = null;
+          const showMoreIndex = entries.findIndex((entry) => entry.kind === "show-more");
+          const previousIndex = showMoreAnchor.afterValue === null
+            ? -1
+            : entries.findIndex((entry) => entry.value === showMoreAnchor.afterValue);
+          const firstNewIndex = previousIndex >= 0 ? previousIndex + 1 : showMoreIndex;
+          const desiredOffset = showMoreIndex >= 0
+            ? scrollVariableIntoView(showMoreAnchor.offset, showMoreIndex, content.rect.rows, metrics)
+            : showMoreAnchor.offset;
+          const firstNewStart = firstNewIndex >= 0 ? metrics.starts[firstNewIndex] : undefined;
+          offset = firstNewStart === undefined || desiredOffset <= firstNewStart
+            ? desiredOffset
+            : showMoreAnchor.offset;
+        } else if (content.state.follow) {
+          offset = scrollVariableIntoView(content.state.offset, index, content.rect.rows, metrics);
+        }
+        content.state.offset = Math.max(0, Math.min(offset, maximumOffset));
+        const now = Date.now();
+        const currentThreadY = new Map<string, number>();
+        const orderParts: string[] = [];
+        for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+          const entry = entries[entryIndex];
+          if (entry?.kind !== "thread") continue;
+          const start = metrics.starts[entryIndex] ?? 0;
+          currentThreadY.set(entry.thread.id, content.rect.y + start - content.state.offset);
+          orderParts.push(entry.value);
+        }
+        const currentThreadOrderKey = orderParts.join("|");
+        const orderChanged =
+          content.state.lastThreadOrderKey !== "" &&
+          content.state.lastThreadOrderKey !== currentThreadOrderKey;
+        const sameThreadSet =
+          content.state.previousThreadY.size === currentThreadY.size &&
+          [...currentThreadY.keys()].every((threadId) => content.state.previousThreadY.has(threadId));
+        const sortModeChanged =
+          content.state.lastSortMode !== null &&
+          content.state.lastSortMode !== content.props.sortMode;
+        if (
+          content.state.previousThreadY.size > 0 &&
+          orderChanged &&
+          sameThreadSet &&
+          !sortModeChanged &&
+          !content.state.userScrolled &&
+          process.env.REDUCE_MOTION !== "1"
+        ) {
+          for (const [threadId, newY] of currentThreadY.entries()) {
+            const oldY = content.state.previousThreadY.get(threadId);
+            if (oldY === undefined || Math.abs(newY - oldY) < 1) continue;
+            if (content.state.reorderTransitions.size >= 32 && !content.state.reorderTransitions.has(threadId)) continue;
+            content.state.reorderTransitions.set(threadId, {
+              fromY: oldY,
+              toY: newY,
+              startMs: now,
+              durationMs: 240,
+            });
+          }
+        }
+        for (const [threadId, transition] of content.state.reorderTransitions.entries()) {
+          if (now - transition.startMs >= transition.durationMs) {
+            content.state.reorderTransitions.delete(threadId);
+          }
+        }
+        content.state.previousThreadY = currentThreadY;
+        content.state.lastThreadOrderKey = currentThreadOrderKey;
+        content.state.lastSortMode = content.props.sortMode;
+        content.state.userScrolled = false;
+
+        content.state.activeVisualRows.clear();
+        for (const [threadId, transition] of content.state.reorderTransitions.entries()) {
+          const elapsed = Math.max(0, now - transition.startMs);
+          const progress = Math.min(1, elapsed / transition.durationMs);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          const visualY = Math.round(transition.fromY + (transition.toY - transition.fromY) * eased);
+          content.state.activeVisualRows.set(threadId, { y: visualY, pulse: elapsed < 160 });
+        }
+
+        const bottom = content.rect.y + content.rect.rows;
+        const renderedValues = new Set<string>();
+        for (let entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+          const entry = entries[entryIndex];
           if (!entry) continue;
+          const logical = logicalSidebarItemRect(metrics, entries, content.rect, content.state.offset, entryIndex);
+          const visual = entry.kind === "thread" ? content.state.activeVisualRows.get(entry.thread.id) : undefined;
+          const targetRect = visual === undefined ? logical : { ...logical, y: visual.y };
+          if (targetRect.y + targetRect.rows <= content.rect.y || targetRect.y >= bottom) {
+            if (visual === undefined && logical.y >= bottom && content.state.activeVisualRows.size === 0) break;
+            continue;
+          }
+          const hit = intersectRect(targetRect, content.rect);
+          if (hit === null) continue;
+          renderedValues.add(entry.value);
           Item(
             content,
-            {
-              x: content.rect.x,
-              y: content.rect.y + row,
-              columns: content.rect.columns,
-              rows: 1,
-            },
+            hit,
             null,
             { value: entry.value, label: entry.label },
           );
         }
+
+        if (content.state.reorderTransitions.size > 0) {
+          if (content.state.animTimer === null) {
+            const timer = setTimeout(() => {
+              content.state.animTimer = null;
+              content.frame.redraw();
+            }, 32);
+            timer.unref?.();
+            content.state.animTimer = timer;
+          }
+        } else if (content.state.animTimer !== null) {
+          clearTimeout(content.state.animTimer);
+          content.state.animTimer = null;
+        }
       },
     });
     return { Root, Content, Item };
+  },
+});
+
+interface SidebarMouseAreaProps extends RootProps {
+  readonly onMouse: (key: Key, rect: Rect, frame: Frame) => boolean;
+}
+
+const SidebarMouseArea = definePrimitive({
+  name: "t3-sidebar-mouse-area",
+  state: (_context: PrimitiveContext<SidebarMouseAreaProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Area = slot("area", {
+      mouse: (key, area) => area.props.onMouse(key, area.rect, area.frame),
+      draw: () => {},
+    });
+    return { Root, Area };
+  },
+});
+
+interface ProjectScopeItem {
+  readonly key: string;
+  readonly id: string;
+  readonly environmentId: string;
+  readonly title: string;
+  readonly projectIcon?: ProjectSummary["projectIcon"] | null;
+}
+
+interface ProjectScopePopoverProps extends RootProps {
+  readonly projects: readonly ProjectScopeItem[];
+  readonly activeScope: ReadonlySet<string> | null;
+  readonly mode: "inbox" | "projects" | null;
+  readonly styles: T3Styles;
+  onClearScope(): void;
+  onSetSingleScope(projectKey: string): void;
+  onToggleScope(projectKey: string): void;
+  onSetMode(mode: "inbox" | "projects"): void;
+}
+
+interface ProjectScopePopoverState {
+  open: boolean;
+  anchor: Rect | null;
+  highlightedIndex: number;
+  lastTotalItems: number;
+  lastVisibleRows: number;
+  scrollOffset: number;
+  followHighlight: boolean;
+  lastQuery: string;
+  previousFocus: string | null;
+  clearSearch: (() => void) | null;
+  executeHighlighted: (() => void) | null;
+}
+
+interface ProjectScopePopoverApi {
+  open(anchor: Rect, frame?: Frame): void;
+  close(frame?: Frame): void;
+  isOpen(): boolean;
+  anchor(): Rect | null;
+  highlightedIndex(): number;
+  setHighlightedIndex(index: number): void;
+}
+
+function pointInsideRect(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+function projectScopePopoverRect(
+  boundary: Rect,
+  anchor: Rect | null,
+  projectCount: number,
+  hasModeToggle: boolean,
+): Rect {
+  const columns = Math.max(24, Math.min(36, boundary.columns - 2));
+  const extraFooterRows = hasModeToggle ? 2 : 0;
+  const contentRows = 2 + 1 + Math.max(1, projectCount) + extraFooterRows;
+  const maxRows = Math.max(6, Math.min(boundary.rows - 2, boundary.rows >= 10 ? boundary.rows - 4 : boundary.rows - 2));
+  const rows = Math.min(Math.max(6, contentRows + 2), maxRows);
+  const preferredX = anchor === null ? boundary.x + 1 : Math.max(boundary.x, anchor.x - Math.floor(columns / 2));
+  const x = Math.max(boundary.x, Math.min(preferredX, boundary.x + boundary.columns - columns));
+  const bottom = boundary.y + boundary.rows - (boundary.rows >= 10 ? 1 : 0);
+  let y = anchor === null ? boundary.y + 1 : anchor.y + 1;
+  if (y + rows > bottom) y = Math.max(boundary.y, Math.min((anchor?.y ?? bottom) - rows, bottom - rows));
+  return { x, y, columns, rows };
+}
+
+const ProjectScopePopover = definePrimitive({
+  name: "t3-sidebar-project-scope",
+  state: (_context: PrimitiveContext<ProjectScopePopoverProps>): ProjectScopePopoverState => ({
+    open: false,
+    anchor: null,
+    highlightedIndex: 0,
+    lastTotalItems: 1,
+    lastVisibleRows: 1,
+    scrollOffset: 0,
+    followHighlight: true,
+    lastQuery: "",
+    previousFocus: null,
+    clearSearch: null,
+    executeHighlighted: null,
+  }),
+  api: (context, state): ProjectScopePopoverApi => ({
+    open(anchor, frame) {
+      state.previousFocus = frame ? frame.focused : null;
+      state.open = true;
+      state.anchor = { ...anchor };
+      state.highlightedIndex = 0;
+      state.scrollOffset = 0;
+      state.followHighlight = true;
+      state.lastQuery = "";
+      if (frame) frame.focused = "t3-sidebar-project-scope-search/field";
+      context.redraw();
+    },
+    close(frame) {
+      const previousFocus = state.previousFocus;
+      state.open = false;
+      state.anchor = null;
+      state.highlightedIndex = 0;
+      state.scrollOffset = 0;
+      state.followHighlight = true;
+      state.lastQuery = "";
+      state.previousFocus = null;
+      state.clearSearch?.();
+      if (frame && previousFocus !== null && frame.focused.startsWith("t3-sidebar-project-scope")) {
+        frame.focused = previousFocus;
+      }
+      context.redraw();
+      if (frame) frame.redraw();
+    },
+    isOpen: () => state.open,
+    anchor: () => (state.anchor === null ? null : { ...state.anchor }),
+    highlightedIndex: () => state.highlightedIndex,
+    setHighlightedIndex(index) {
+      state.highlightedIndex = Math.max(0, index);
+      state.followHighlight = true;
+      context.redraw();
+    },
+  }),
+  slots: (slot, Root) => {
+    const ContentSlot = slot("content", {
+      focusable: true,
+      trap: true,
+      keys: (key, popover) => {
+        if (key.name === "escape" && key.alone) {
+          popover.api.close(popover.frame);
+          return true;
+        }
+        const total = Math.max(1, popover.state.lastTotalItems);
+        const current = Math.max(0, Math.min(total - 1, popover.api.highlightedIndex()));
+        if (key.name === "up" && key.alone) {
+          popover.api.setHighlightedIndex(current <= 0 ? total - 1 : current - 1);
+          return true;
+        }
+        if (key.name === "down" && key.alone) {
+          popover.api.setHighlightedIndex(current >= total - 1 ? 0 : current + 1);
+          return true;
+        }
+        if (key.name === "enter" && key.alone) {
+          popover.state.executeHighlighted?.();
+          return true;
+        }
+        return false;
+      },
+      mouse: (key, popover) => {
+        const mouse = key.mouse;
+        if (!mouse) return false;
+        if (mouse.action === "scroll-up" || mouse.action === "scroll-down") {
+          const total = Math.max(1, popover.state.lastTotalItems);
+          const visible = Math.max(1, popover.state.lastVisibleRows);
+          const maxOffset = Math.max(0, total - visible);
+          const delta = mouse.action === "scroll-down" ? 1 : -1;
+          popover.state.followHighlight = false;
+          popover.state.scrollOffset = Math.max(0, Math.min(maxOffset, popover.state.scrollOffset + delta));
+          popover.frame.redraw();
+          return true;
+        }
+        return false;
+      },
+      draw: () => {},
+    });
+    const Content = (popover: Parameters<typeof ContentSlot>[0], rect: Rect) => {
+      const props = popover.props;
+      const styles = props.styles;
+      const icons = uiIcons();
+      renderOverlayBackdrop(
+        popover.frame,
+        "t3-sidebar-project-scope-backdrop",
+        () => {
+          if (!pointInsideRect(popover.frame, rect)) popover.api.close(popover.frame);
+        },
+        {
+          label: "Dismiss projects filter",
+          onKey: (key) => {
+            if (key.name === "escape" && key.alone) {
+              popover.api.close(popover.frame);
+              return true;
+            }
+            return false;
+          },
+        },
+      );
+      return ContentSlot(popover, rect, () => {
+        paint(popover.frame, rect, styles.popoverSurface);
+        const body = drawBox(popover.frame.cells, rect, {
+          border: "rounded",
+          style: styles.surfaces.popover.border,
+          title: "Projects",
+          titleStyle: styles.surfaces.popover.bold,
+        });
+        const closeRect: Rect = {
+          x: rect.x + Math.max(0, rect.columns - 4),
+          y: rect.y,
+          columns: Math.min(3, rect.columns),
+          rows: 1,
+        };
+        if (closeRect.columns > 0 && closeRect.rows > 0) {
+          text(popover.frame, closeRect.x, closeRect.y, "[×]", styles.surfaces.popover.muted, closeRect);
+          SidebarMouseArea.Root(
+            popover.frame,
+            {
+              id: "t3-sidebar-project-scope-close",
+              label: "Close projects filter",
+              onMouse: (key) => {
+                if (key.mouse?.action !== "press" || key.mouse.button !== "left") return false;
+                popover.api.close(popover.frame);
+                return true;
+              },
+            },
+            (area) => SidebarMouseArea.Area(area, closeRect, null, { value: "close", label: "Close projects filter" }),
+          );
+        }
+        if (body.columns < 4 || body.rows < 2) return;
+
+        Input.Root(
+          popover.frame,
+          {
+            id: "t3-sidebar-project-scope-search",
+            label: "Search projects",
+            placeholder: "",
+            onSubmit: () => popover.state.executeHighlighted?.(),
+          },
+          (searchInput) => {
+            popover.state.clearSearch = () => searchInput.api.clear();
+            const rawQuery = searchInput.state.value.get();
+            const query = rawQuery.trim().toLowerCase();
+            const filteredProjects = query.length === 0
+              ? props.projects
+              : props.projects.filter((project) => project.title.toLowerCase().includes(query));
+            const totalItems = 1 + filteredProjects.length;
+            if (query !== popover.state.lastQuery) {
+              popover.state.lastQuery = query;
+              popover.state.highlightedIndex = query.length > 0 && filteredProjects.length > 0 ? 1 : 0;
+              popover.state.scrollOffset = 0;
+              popover.state.followHighlight = true;
+            }
+            const highlighted = Math.max(0, Math.min(totalItems - 1, popover.api.highlightedIndex()));
+
+            const executeAt = (index: number) => {
+              if (index <= 0) {
+                props.onClearScope();
+                popover.api.close(popover.frame);
+                return;
+              }
+              const project = filteredProjects[index - 1];
+              if (!project) return;
+              props.onSetSingleScope(project.key);
+              popover.api.close(popover.frame);
+            };
+            popover.state.lastTotalItems = totalItems;
+            popover.state.executeHighlighted = () => executeAt(highlighted);
+
+            const searchRowRect: Rect = { x: body.x, y: body.y, columns: body.columns, rows: 1 };
+            paint(popover.frame, searchRowRect, styles.surfaces.popover.base);
+            text(popover.frame, body.x + 1, body.y, icons.search, styles.surfaces.popover.muted, searchRowRect);
+            const searchFieldRect: Rect = {
+              x: body.x + 3,
+              y: body.y,
+              columns: Math.max(1, body.columns - 4),
+              rows: 1,
+            };
+            if (rawQuery.length === 0) {
+              text(
+                popover.frame,
+                searchFieldRect.x,
+                searchFieldRect.y,
+                truncate("Search projects...", searchFieldRect.columns),
+                styles.surfaces.popover.muted,
+                searchFieldRect,
+              );
+            }
+            Input.Field(searchInput, searchFieldRect, (field) => {
+              const value = field.state.value.get();
+              const cursor = Math.max(0, Math.min(value.length, field.state.cursor));
+              field.state.cursor = cursor;
+              if (value.length > 0) {
+                const cursorCol = widthOf(value.slice(0, cursor));
+                const maxOffset = Math.max(0, cursorCol - Math.max(1, field.rect.columns) + 1);
+                const offset = Math.max(0, Math.min(field.state.offset, cursorCol));
+                const nextOffset = cursorCol >= offset + field.rect.columns ? maxOffset : offset;
+                field.state.offset = nextOffset;
+                const shown = truncate(value.slice(nextOffset), field.rect.columns);
+                text(field.frame, field.rect.x, field.rect.y, shown, styles.surfaces.popover.text, field.rect);
+                if (field.focused) {
+                  field.frame.cursor = { x: field.rect.x + Math.max(0, cursorCol - nextOffset), y: field.rect.y };
+                }
+              } else if (field.focused) {
+                field.frame.cursor = { x: field.rect.x, y: field.rect.y };
+              }
+            });
+            if (body.rows >= 2) {
+              text(popover.frame, body.x, body.y + 1, "─".repeat(body.columns), styles.surfaces.popover.border, body);
+            }
+
+            const hasModeToggle = props.mode !== null && body.rows >= 5;
+            const modeRows = hasModeToggle ? 2 : 0;
+            const listStartY = body.y + 2;
+            const listEndY = body.y + body.rows - modeRows;
+            const visibleRows = Math.max(0, listEndY - listStartY);
+            popover.state.lastVisibleRows = Math.max(1, visibleRows);
+            const maxScroll = Math.max(0, totalItems - visibleRows);
+            if (popover.state.followHighlight && visibleRows > 0) {
+              if (highlighted < popover.state.scrollOffset) {
+                popover.state.scrollOffset = highlighted;
+              } else if (highlighted >= popover.state.scrollOffset + visibleRows) {
+                popover.state.scrollOffset = highlighted - visibleRows + 1;
+              }
+            }
+            popover.state.scrollOffset = Math.max(0, Math.min(maxScroll, popover.state.scrollOffset));
+
+            for (let rowOffset = 0; rowOffset < visibleRows; rowOffset += 1) {
+              const itemIndex = popover.state.scrollOffset + rowOffset;
+              if (itemIndex >= totalItems) break;
+              const rowY = listStartY + rowOffset;
+              const rowRect: Rect = { x: body.x, y: rowY, columns: body.columns, rows: 1 };
+              const isHighlighted = highlighted === itemIndex;
+              const rowSurface = isHighlighted ? styles.surfaces.popoverSelected : styles.surfaces.popover;
+              if (isHighlighted) paint(popover.frame, rowRect, rowSurface.base);
+
+              if (itemIndex === 0) {
+                const isAll = props.activeScope === null || props.activeScope.size === 0;
+                text(
+                  popover.frame,
+                  body.x + 1,
+                  rowY,
+                  truncate("All projects", Math.max(1, body.columns - 4)),
+                  rowSurface.text,
+                  rowRect,
+                );
+                if (isAll && body.columns >= 4) {
+                  text(popover.frame, body.x + body.columns - 2, rowY, icons.check, rowSurface.accent, rowRect);
+                }
+                SidebarMouseArea.Root(
+                  popover.frame,
+                  {
+                    id: "t3-sidebar-project-scope-all",
+                    label: "All projects",
+                    onMouse: (key) => {
+                      const mouse = key.mouse;
+                      if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                      props.onClearScope();
+                      popover.api.close(popover.frame);
+                      return true;
+                    },
+                  },
+                  (area) => SidebarMouseArea.Area(area, rowRect, null, { value: "all", label: "All projects" }),
+                );
+                continue;
+              }
+
+              const projectIndex = itemIndex - 1;
+              const project = filteredProjects[projectIndex];
+              if (!project) continue;
+              const isScoped = props.activeScope?.has(project.key) === true;
+              const checkbox = isScoped ? `[${icons.check}]` : "[ ]";
+              text(
+                popover.frame,
+                body.x + 1,
+                rowY,
+                checkbox,
+                isScoped ? rowSurface.accent : rowSurface.muted,
+                rowRect,
+              );
+              const iconX = body.x + 5;
+              const iconWidth = drawProjectIcon(
+                popover.frame,
+                { x: iconX, y: rowY, columns: Math.min(2, Math.max(0, body.x + body.columns - iconX)), rows: 1 },
+                project.title,
+                {
+                  polarity: styles.polarity,
+                  surfaceBg: rowSurface.bg,
+                  ...(project.projectIcon == null ? {} : { projectIcon: project.projectIcon }),
+                },
+              );
+              const titleX = iconX + iconWidth + (iconWidth > 0 ? 1 : 0);
+              const titleWidth = Math.max(0, body.x + body.columns - titleX - 1);
+              if (titleWidth > 0) {
+                text(popover.frame, titleX, rowY, truncate(project.title, titleWidth), rowSurface.text, rowRect);
+              }
+              SidebarMouseArea.Root(
+                popover.frame,
+                {
+                  id: `t3-sidebar-project-scope-item-${projectIndex}`,
+                  label: project.title,
+                  onMouse: (key) => {
+                    const mouse = key.mouse;
+                    if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                    if (mouse.x < body.x + 4) {
+                      props.onToggleScope(project.key);
+                      popover.frame.redraw();
+                      return true;
+                    }
+                    props.onSetSingleScope(project.key);
+                    popover.api.close(popover.frame);
+                    return true;
+                  },
+                },
+                (area) => SidebarMouseArea.Area(area, rowRect, null, { value: project.key, label: project.title }),
+              );
+            }
+
+            if (hasModeToggle && props.mode !== null) {
+              const dividerY = body.y + body.rows - 2;
+              const modeY = body.y + body.rows - 1;
+              text(popover.frame, body.x, dividerY, "─".repeat(body.columns), styles.surfaces.popover.border, body);
+              const inboxLabel = "[Inbox]";
+              const foldersLabel = "[Folders]";
+              const inboxX = body.x + 1;
+              const foldersX = inboxX + widthOf(inboxLabel) + 1;
+              const inboxStyle = props.mode === "inbox" ? styles.surfaces.popoverSelected.bold : styles.surfaces.popover.muted;
+              const foldersStyle = props.mode === "projects" ? styles.surfaces.popoverSelected.bold : styles.surfaces.popover.muted;
+              text(popover.frame, inboxX, modeY, inboxLabel, inboxStyle, body);
+              text(popover.frame, foldersX, modeY, foldersLabel, foldersStyle, body);
+              SidebarMouseArea.Root(
+                popover.frame,
+                {
+                  id: "t3-sidebar-project-scope-mode-inbox",
+                  label: "Inbox mode",
+                  onMouse: (key) => {
+                    const mouse = key.mouse;
+                    if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                    props.onSetMode("inbox");
+                    return true;
+                  },
+                },
+                (area) => SidebarMouseArea.Area(area, { x: inboxX, y: modeY, columns: widthOf(inboxLabel), rows: 1 }, null, { value: "inbox", label: "Inbox mode" }),
+              );
+              SidebarMouseArea.Root(
+                popover.frame,
+                {
+                  id: "t3-sidebar-project-scope-mode-folders",
+                  label: "Folders mode",
+                  onMouse: (key) => {
+                    const mouse = key.mouse;
+                    if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                    props.onSetMode("projects");
+                    return true;
+                  },
+                },
+                (area) => SidebarMouseArea.Area(area, { x: foldersX, y: modeY, columns: widthOf(foldersLabel), rows: 1 }, null, { value: "folders", label: "Folders mode" }),
+              );
+            }
+          },
+        );
+      });
+    };
+    return { Root, Content };
   },
 });
 
@@ -998,8 +2255,11 @@ function nextSidebarSortMode(mode: SidebarSortMode): SidebarSortMode {
   return "recent";
 }
 
-function scopedSidebarState(state: TuiAppState): TuiAppState {
-  const scope = state.activeProjectScope;
+function scopedSidebarState(
+  state: TuiAppState,
+  scopeOverride?: ReadonlySet<string> | null,
+): TuiAppState {
+  const scope = scopeOverride ?? state.activeProjectScope;
   if (scope == null || scope.size === 0) return state;
   const inScope = (environmentId: string, projectId: string) => scope.has(`${environmentId}:${projectId}`);
   return {
@@ -1017,6 +2277,16 @@ function scopedSidebarState(state: TuiAppState): TuiAppState {
 
 export interface SidebarRenderIntegration {
   readonly olderSettledShelf?: OlderSettledShelfSnapshot;
+  readonly deferOverlays?: boolean;
+}
+
+const deferredSidebarOverlays = new WeakMap<Frame, { readonly generation: number; readonly render: () => void }>();
+
+export function renderDeferredSidebarOverlays(frame: Frame): void {
+  const pending = deferredSidebarOverlays.get(frame);
+  if (!pending || pending.generation !== frame.generation) return;
+  deferredSidebarOverlays.delete(frame);
+  pending.render();
 }
 
 type SidebarStateWithOlderSettledShelf = TuiAppState & {
@@ -1045,9 +2315,13 @@ export function renderSidebar(
       actions.regenerateThreadTitle,
   );
   let menuApi: SidebarThreadMenuApi | null = null;
+  let scopePopoverApi: ProjectScopePopoverApi | null = null;
 
   SidebarState.Root(frame, { id: "t3-sidebar-state", label: "Sidebar state" }, (sidebarState) => {
     const sidebarMemory = sidebarState.state;
+    const effectiveScope = actions.toggleProjectScope
+      ? (state.activeProjectScope ?? null)
+      : (sidebarMemory.localProjectScope ?? state.activeProjectScope ?? null);
     const mode = sidebarMemory.modeOverride ?? (
       state.rawThreadShells === undefined
         ? null
@@ -1061,6 +2335,50 @@ export function renderSidebar(
       styles,
     });
     if (inner.columns < 3 || inner.rows < 2) return;
+
+    const projectItemsMap = new Map<string, ProjectScopeItem>();
+    for (const rawProject of state.rawProjects ?? []) {
+      const key = `${String(rawProject.environmentId)}:${String(rawProject.id)}`;
+      if (!projectItemsMap.has(key)) {
+        const summary = state.projects.find((p) => String(p.id) === String(rawProject.id));
+        projectItemsMap.set(key, {
+          key,
+          id: String(rawProject.id),
+          environmentId: String(rawProject.environmentId),
+          title: rawProject.title,
+          projectIcon: summary?.projectIcon ?? projectIconMetadata((rawProject as { readonly icon?: unknown }).icon),
+        });
+      }
+    }
+    for (const project of state.projects) {
+      const key = `${String(project.environmentId)}:${String(project.id)}`;
+      if (!projectItemsMap.has(key)) {
+        projectItemsMap.set(key, {
+          key,
+          id: String(project.id),
+          environmentId: String(project.environmentId),
+          title: project.title,
+          projectIcon: project.projectIcon,
+        });
+      }
+    }
+    const projectScopeItems = [...projectItemsMap.values()];
+
+    let scrollPaneWheel: ((direction: "up" | "down") => void) | null = null;
+    SidebarMouseArea.Root(
+      frame,
+      {
+        id: "t3-sidebar-pane-mouse",
+        label: "Sidebar mouse area",
+        onMouse: (key) => {
+          const mouse = key.mouse;
+          if (mouse?.action !== "scroll-up" && mouse?.action !== "scroll-down") return false;
+          scrollPaneWheel?.(mouse.action === "scroll-down" ? "down" : "up");
+          return scrollPaneWheel !== null;
+        },
+      },
+      (paneMouseArea) => {
+        SidebarMouseArea.Area(paneMouseArea, inner, null, { value: "pane", label: "Sidebar pane" });
     let visibleEntries: SidebarEntry[] = [];
     const activateFirstEntry = () => {
       const entry = visibleEntries.find((candidate) => candidate.kind === "thread") ?? visibleEntries[0];
@@ -1071,45 +2389,223 @@ export function renderSidebar(
       }
       frame.focused = "t3-sidebar-list/content";
     };
+    ProjectScopePopover.Root(
+      frame,
+      {
+        id: "t3-sidebar-project-scope",
+        label: "Projects filter",
+        projects: projectScopeItems,
+        activeScope: effectiveScope,
+        mode,
+        styles,
+        onClearScope: () => {
+          if (actions.clearProjectScope) {
+            actions.clearProjectScope();
+          } else {
+            sidebarMemory.localProjectScope = null;
+            frame.redraw();
+          }
+        },
+        onSetSingleScope: (projectKey) => {
+          if (actions.toggleProjectScope) {
+            if (actions.clearProjectScope) {
+              actions.clearProjectScope();
+              actions.toggleProjectScope(projectKey);
+            } else {
+              for (const existing of effectiveScope ?? []) {
+                if (existing !== projectKey) actions.toggleProjectScope(existing);
+              }
+              if (!effectiveScope?.has(projectKey)) {
+                actions.toggleProjectScope(projectKey);
+              }
+            }
+          } else {
+            sidebarMemory.localProjectScope = new Set([projectKey]);
+            frame.redraw();
+          }
+        },
+        onToggleScope: (projectKey) => {
+          if (actions.toggleProjectScope) {
+            actions.toggleProjectScope(projectKey);
+          } else {
+            const next = new Set(sidebarMemory.localProjectScope ?? []);
+            if (!next.delete(projectKey)) next.add(projectKey);
+            sidebarMemory.localProjectScope = next.size === 0 ? null : next;
+            frame.redraw();
+          }
+        },
+        onSetMode: (nextMode) => {
+          sidebarMemory.modeOverride = nextMode;
+          if (actions.updateClientSettings) {
+            actions.updateClientSettings({ boringSidebarEnabled: nextMode === "projects" });
+          }
+          frame.redraw();
+        },
+      },
+      (scopePopover) => {
+        scopePopoverApi = scopePopover.api;
     Input.Root(
       frame,
       {
         id: "t3-sidebar-filter",
-        label: "Filter projects and threads",
-        placeholder: "Filter…",
+        label: "Search threads",
+        placeholder: "Search",
         onSubmit: activateFirstEntry,
       },
       (input) => {
         const query = input.state.value.get();
-        const viewSwitcherRows = setActiveView ? 1 : 0;
-        const filterY = inner.y + viewSwitcherRows;
-        if (setActiveView) {
-          WorkspaceViewSwitcher.Root(
-            frame,
-            {
-              id: "t3-sidebar-view-switcher",
-              label: "Workspace views",
-              activeView: state.activeView ?? "threads",
-              styles,
-              onSelect: (view) => setActiveView(view),
+        const icons = uiIcons();
+        const topRowY = inner.y;
+        const separatorY = topRowY + 1;
+        const hasFooter = inner.rows >= 5;
+        const footerRuleY = inner.y + inner.rows - 2;
+        const footerY = inner.y + inner.rows - 1;
+
+        const createFromControls = () => {
+          if (actions.openNewThreadDialog) {
+            actions.openNewThreadDialog();
+            return;
+          }
+          const projectId = state.activeProjectId
+            ?? scopedSidebarState(state, effectiveScope).projects[0]?.id
+            ?? scopedSidebarState(state, effectiveScope).rawProjects?.[0]?.id;
+          if (projectId) actions.createThread(String(projectId));
+        };
+
+        // 1-row upstream top bar: [⌕ Search... ] [◫] [+]
+        const createBtnLabel = icons.style === "nerd" ? "[\uEA60]" : "[+]";
+        const createBtnWidth = widthOf(createBtnLabel);
+        const createBtnX = inner.x + inner.columns - createBtnWidth;
+        const createRect: Rect | null = inner.columns >= createBtnWidth + 4
+          ? { x: createBtnX, y: topRowY, columns: createBtnWidth, rows: 1 }
+          : null;
+
+        const scopeCount = effectiveScope?.size ?? 0;
+        const scopedSingle = scopeCount === 1
+          ? projectScopeItems.find((item) => effectiveScope?.has(item.key)) ?? null
+          : null;
+        const scopeBtnWidth = scopeCount > 1 ? 5 : 3;
+        const scopeRightBoundary = createRect ? createRect.x - 1 : inner.x + inner.columns;
+        const scopeBtnX = scopeRightBoundary - scopeBtnWidth;
+        const scopeRect: Rect | null = projectScopeItems.length > 0 && scopeBtnX >= inner.x + 6
+          ? { x: scopeBtnX, y: topRowY, columns: scopeBtnWidth, rows: 1 }
+          : null;
+
+        const searchRightLimit = scopeRect ? scopeRect.x - 1 : (createRect ? createRect.x - 1 : inner.x + inner.columns);
+        const clearWidth = query.length > 0 && searchRightLimit - inner.x >= 7 ? 3 : 0;
+        const searchFieldX = inner.x + 2;
+        const searchFieldColumns = Math.max(1, searchRightLimit - searchFieldX - clearWidth);
+
+        text(frame, inner.x, topRowY, `${icons.search} `, styles.muted, inner);
+        SidebarMouseArea.Root(
+          frame,
+          {
+            id: "t3-sidebar-filter-mouse",
+            label: "Search threads",
+            onMouse: (key, _areaRect, areaFrame) => {
+              const mouse = key.mouse;
+              if (mouse?.action !== "press" || mouse.button !== "left") return false;
+              areaFrame.focused = `${input.core.id}/field`;
+              return true;
             },
-            (switcher) =>
-              WorkspaceViewSwitcher.List(switcher, {
-                x: inner.x,
-                y: inner.y,
-                columns: inner.columns,
-                rows: 1,
-              }),
-          );
-        }
-        text(frame, inner.x, filterY, "/", styles.accent, inner);
+          },
+          (filterMouseArea) =>
+            SidebarMouseArea.Area(filterMouseArea, {
+              x: inner.x,
+              y: topRowY,
+              columns: Math.min(2, inner.columns),
+              rows: 1,
+            }, null, { value: "filter-prefix", label: "Search threads" }),
+        );
         Input.Field(input, {
-          x: inner.x + 2,
-          y: filterY,
-          columns: Math.max(1, inner.columns - 2),
+          x: searchFieldX,
+          y: topRowY,
+          columns: searchFieldColumns,
           rows: 1,
         });
-        const separatorY = filterY + 1;
+        if (clearWidth > 0) {
+          const clearX = searchFieldX + searchFieldColumns;
+          text(frame, clearX, topRowY, `[${icons.close}]`, styles.accent, inner);
+          SidebarMouseArea.Root(
+            frame,
+            {
+              id: "t3-sidebar-filter-clear",
+              label: "Clear thread search",
+              onMouse: (key, _areaRect, areaFrame) => {
+                const mouse = key.mouse;
+                if (mouse?.action !== "press" || mouse.button !== "left") return false;
+                input.api.clear();
+                areaFrame.focused = `${input.core.id}/field`;
+                return true;
+              },
+            },
+            (clearMouseArea) =>
+              SidebarMouseArea.Area(clearMouseArea, {
+                x: clearX,
+                y: topRowY,
+                columns: 3,
+                rows: 1,
+              }, null, { value: "filter-clear", label: "Clear thread search" }),
+          );
+        }
+
+        if (scopeRect !== null) {
+          const scopeStyle = scopePopover.api.isOpen()
+            ? styles.sidebarSelected
+            : scopeCount > 0
+              ? styles.sidebarActive
+              : styles.accent;
+          if (scopeCount > 1) {
+            text(frame, scopeRect.x, topRowY, `[${icons.file} ${scopeCount}]`, scopeStyle, inner);
+          } else if (scopedSingle !== null) {
+            text(frame, scopeRect.x, topRowY, "[", scopeStyle, inner);
+            drawProjectIcon(
+              frame,
+              { x: scopeRect.x + 1, y: topRowY, columns: 1, rows: 1 },
+              scopedSingle.title,
+              { polarity: styles.polarity, ...(scopedSingle.projectIcon == null ? {} : { projectIcon: scopedSingle.projectIcon }) },
+            );
+            text(frame, scopeRect.x + 2, topRowY, "]", scopeStyle, inner);
+          } else {
+            text(frame, scopeRect.x, topRowY, `[${icons.file}]`, scopeStyle, inner);
+          }
+          SidebarMouseArea.Root(
+            frame,
+            {
+              id: "t3-sidebar-project-scope-trigger",
+              label: "Filter projects",
+              onMouse: (key, _areaRect, areaFrame) => {
+                const mouse = key.mouse;
+                if (mouse?.action !== "press" || mouse.button !== "left") return false;
+                if (scopePopoverApi?.isOpen()) scopePopoverApi.close(areaFrame);
+                else scopePopoverApi?.open(scopeRect, areaFrame);
+                return true;
+              },
+            },
+            (scopeTrigger) =>
+              SidebarMouseArea.Area(scopeTrigger, scopeRect, null, { value: "project-scope", label: "Filter projects" }),
+          );
+        }
+
+        if (createRect !== null) {
+          text(frame, createRect.x, topRowY, createBtnLabel, styles.accent, inner);
+          SidebarMouseArea.Root(
+            frame,
+            {
+              id: "t3-sidebar-new-thread",
+              label: "New thread",
+              onMouse: (key) => {
+                const mouse = key.mouse;
+                if (mouse?.action !== "press" || mouse.button !== "left") return false;
+                createFromControls();
+                return true;
+              },
+            },
+            (createTrigger) =>
+              SidebarMouseArea.Area(createTrigger, createRect, null, { value: "new-thread", label: "New thread" }),
+          );
+        }
+
         text(frame, inner.x, separatorY, "─".repeat(inner.columns), styles.paneBorder, inner);
         if (sidebarMemory.showArchived || sidebarMemory.sortMode !== "recent") {
           const indicator = `${sidebarMemory.showArchived ? "all" : ""}${sidebarMemory.showArchived && sidebarMemory.sortMode !== "recent" ? " · " : ""}${sidebarMemory.sortMode !== "recent" ? sidebarMemory.sortMode : ""}`;
@@ -1118,9 +2614,8 @@ export function renderSidebar(
             text(frame, inner.x + inner.columns - widthOf(shown) - 1, separatorY, shown, styles.muted, inner);
           }
         }
-
         const sectionExpanded = (kind: SidebarSectionKind) => !sidebarMemory.collapsedSectionKinds.has(kind);
-        const scopedState = scopedSidebarState(state);
+        const scopedState = scopedSidebarState(state, effectiveScope);
         if (olderSettledShelf !== undefined) {
           const environmentIds = scopedState.environments?.map((environment) => environment.environmentId) ?? [
             ...new Set([
@@ -1131,7 +2626,7 @@ export function renderSidebar(
           ];
           olderSettledShelf.setScope({
             environmentIds,
-            scopedProjectKeys: state.activeProjectScope ?? null,
+            scopedProjectKeys: effectiveScope,
           });
           olderSettledShelf.setExpanded(sectionExpanded("settled"));
           olderSettledShelf.setVisibleCount(sidebarMemory.settledLimit);
@@ -1141,44 +2636,157 @@ export function renderSidebar(
           : {
               ...scopedState,
               rawThreadShells: olderSettledShelf.threads.filter((thread) => {
-                const scope = state.activeProjectScope;
-                return scope == null || scope.size === 0 || scope.has(`${String(thread.environmentId)}:${String(thread.projectId)}`);
+                return effectiveScope == null || effectiveScope.size === 0 || effectiveScope.has(`${String(thread.environmentId)}:${String(thread.projectId)}`);
               }),
             };
-        const sidebarModel = deriveSidebarModel(projectionState, {
-          ...(sidebarMemory.modeOverride === null
-            ? {}
-            : { inboxMode: sidebarMemory.modeOverride === "inbox" }),
-          settledLimit: sidebarMemory.settledLimit,
-          pinnedShelfExpanded: sectionExpanded("pinned"),
-          activeShelfExpanded: sectionExpanded("active"),
-          workingShelfExpanded: sectionExpanded("working"),
-          snoozedShelfExpanded: sectionExpanded("snoozed"),
-          settledShelfExpanded: sectionExpanded("settled"),
-          ...(olderSettledShelf === undefined
-            ? {}
-            : {
-                isListedSettled: (thread: Parameters<OlderSettledShelfSnapshot["isListed"]>[0]) =>
-                  olderSettledShelf.isListed(thread),
-                unloadedSettledCount: (threads: Parameters<OlderSettledShelfSnapshot["unloadedCount"]>[0]) =>
-                  olderSettledShelf.unloadedCount(threads),
-              }),
-        });
+        const nowMs = Date.now();
+        const cachedModel = sidebarMemory.modelCache;
+        const modelCacheHit =
+          cachedModel !== null &&
+          nowMs < cachedModel.nextSnoozeExpiryMs &&
+          cachedModel.rawProjects === state.rawProjects &&
+          cachedModel.rawThreadShells === state.rawThreadShells &&
+          cachedModel.projects === state.projects &&
+          cachedModel.threads === state.threads &&
+          cachedModel.clientSettings === state.clientSettings &&
+          cachedModel.activeThreadId === state.activeThreadId &&
+          cachedModel.activeProjectScope === effectiveScope &&
+          cachedModel.modeOverride === sidebarMemory.modeOverride &&
+          cachedModel.collapsedSectionVersion === sidebarMemory.collapsedSectionVersion &&
+          cachedModel.settledLimit === sidebarMemory.settledLimit &&
+          cachedModel.olderThreads === olderSettledShelf?.threads &&
+          cachedModel.olderLoading === olderSettledShelf?.loading &&
+          cachedModel.olderFailed === olderSettledShelf?.failed &&
+          cachedModel.olderListedCount === olderSettledShelf?.listedCount;
+        const sidebarModel = modelCacheHit
+          ? cachedModel.model
+          : deriveSidebarModel(projectionState, {
+              ...(sidebarMemory.modeOverride === null
+                ? {}
+                : { inboxMode: sidebarMemory.modeOverride === "inbox" }),
+              settledLimit: sidebarMemory.settledLimit,
+              pinnedShelfExpanded: sectionExpanded("pinned"),
+              activeShelfExpanded: sectionExpanded("active"),
+              workingShelfExpanded: sectionExpanded("working"),
+              snoozedShelfExpanded: sectionExpanded("snoozed"),
+              settledShelfExpanded: sectionExpanded("settled"),
+              ...(olderSettledShelf === undefined
+                ? {}
+                : {
+                    isListedSettled: (thread: Parameters<OlderSettledShelfSnapshot["isListed"]>[0]) =>
+                      olderSettledShelf.isListed(thread),
+                    unloadedSettledCount: (threads: Parameters<OlderSettledShelfSnapshot["unloadedCount"]>[0]) =>
+                      olderSettledShelf.unloadedCount(threads),
+                  }),
+            });
+        if (!modelCacheHit) {
+          sidebarMemory.modelCache = {
+            rawProjects: state.rawProjects,
+            rawThreadShells: state.rawThreadShells,
+            projects: state.projects,
+            threads: state.threads,
+            clientSettings: state.clientSettings,
+            activeThreadId: state.activeThreadId,
+            activeProjectScope: effectiveScope,
+            modeOverride: sidebarMemory.modeOverride,
+            collapsedSectionVersion: sidebarMemory.collapsedSectionVersion,
+            settledLimit: sidebarMemory.settledLimit,
+            olderThreads: olderSettledShelf?.threads,
+            olderLoading: olderSettledShelf?.loading,
+            olderFailed: olderSettledShelf?.failed,
+            olderListedCount: olderSettledShelf?.listedCount,
+            nextSnoozeExpiryMs: nextSnoozeExpiryMsFor(state, olderSettledShelf?.threads, nowMs),
+            model: sidebarModel,
+          };
+        }
         const useLegacyProjectTree =
           sidebarModel.mode === "projects" && sidebarModel.usesLegacyProjectRows;
-        const allEntries = useLegacyProjectTree
-          ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
-              collapsedProjectIds: sidebarMemory.collapsedProjectIds,
-              showArchived: sidebarMemory.showArchived,
-              ...(sidebarV2Enabled || sidebarMemory.sortModeExplicit ? { sortMode: sidebarMemory.sortMode } : {}),
-            })
-          : flattenSidebarModelEntries(sidebarModel, {
-              collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
-              ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
-            });
-        const entries = filterSidebarEntries(allEntries, query, sidebarMemory);
+        const folderMultiline = state.clientSettings?.boringSidebarMultilineRows === true;
+        const cachedEntries = sidebarMemory.entriesCache;
+        const entriesCacheHit =
+          cachedEntries !== null &&
+          cachedEntries.model === sidebarModel &&
+          cachedEntries.useLegacyProjectTree === useLegacyProjectTree &&
+          cachedEntries.projects === projectionState.projects &&
+          cachedEntries.threads === projectionState.threads &&
+          cachedEntries.collapsedProjectVersion === sidebarMemory.collapsedProjectVersion &&
+          cachedEntries.showArchived === sidebarMemory.showArchived &&
+          cachedEntries.sortMode === sidebarMemory.sortMode &&
+          cachedEntries.sortModeExplicit === sidebarMemory.sortModeExplicit &&
+          cachedEntries.sidebarV2Enabled === sidebarV2Enabled &&
+          cachedEntries.folderMultiline === folderMultiline &&
+          cachedEntries.olderThreads === olderSettledShelf?.threads &&
+          cachedEntries.olderLoading === olderSettledShelf?.loading &&
+          cachedEntries.olderFailed === olderSettledShelf?.failed &&
+          cachedEntries.olderListedCount === olderSettledShelf?.listedCount;
+        const allEntries = entriesCacheHit
+          ? cachedEntries.entries
+          : useLegacyProjectTree
+            ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
+                collapsedProjectIds: sidebarMemory.collapsedProjectIds,
+                showArchived: sidebarMemory.showArchived,
+                ...(sidebarV2Enabled || sidebarMemory.sortModeExplicit ? { sortMode: sidebarMemory.sortMode } : {}),
+              })
+            : flattenSidebarModelEntries(sidebarModel, {
+                collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
+                folderMultiline,
+                ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
+              });
+        if (!entriesCacheHit) {
+          sidebarMemory.entriesCache = {
+            model: sidebarModel,
+            useLegacyProjectTree,
+            projects: projectionState.projects,
+            threads: projectionState.threads,
+            collapsedProjectVersion: sidebarMemory.collapsedProjectVersion,
+            showArchived: sidebarMemory.showArchived,
+            sortMode: sidebarMemory.sortMode,
+            sortModeExplicit: sidebarMemory.sortModeExplicit,
+            sidebarV2Enabled,
+            folderMultiline,
+            olderThreads: olderSettledShelf?.threads,
+            olderLoading: olderSettledShelf?.loading,
+            olderFailed: olderSettledShelf?.failed,
+            olderListedCount: olderSettledShelf?.listedCount,
+            entries: allEntries,
+          };
+        }
+        const cachedFilter = sidebarMemory.filterCache;
+        const filterCacheHit =
+          cachedFilter !== null &&
+          cachedFilter.allEntries === allEntries &&
+          cachedFilter.query === query;
+        const entries = filterCacheHit
+          ? cachedFilter.entries
+          : filterSidebarEntries(allEntries, query, sidebarMemory);
+        if (!filterCacheHit) {
+          sidebarMemory.filterCache = {
+            allEntries,
+            query,
+            entries,
+          };
+        }
         visibleEntries = entries;
-        const listY = filterY + 2;
+        const projectThreadsByKey = new Map<string, ThreadSummary[]>();
+        if (useLegacyProjectTree) {
+          for (const thread of projectionState.threads) {
+            if (!sidebarMemory.showArchived && thread.archived === true) continue;
+            const key = `project:${thread.projectId}`;
+            const list = projectThreadsByKey.get(key);
+            if (list === undefined) projectThreadsByKey.set(key, [thread]);
+            else list.push(thread);
+          }
+        } else {
+          for (const group of sidebarModel.projectGroups) {
+            projectThreadsByKey.set(
+              `project-group:${group.key}`,
+              group.rows.map((row) => threadSummaryWithRowMetadata(row)),
+            );
+          }
+        }
+        const listY = separatorY + 1;
+        const listRows = Math.max(0, (hasFooter ? footerRuleY : inner.y + inner.rows) - listY);
+        const rowLayout = resolveSidebarThreadCardLayout(state.clientSettings?.sidebarRowLayout ?? {});
         SidebarList.Root(
           frame,
           {
@@ -1186,11 +2794,22 @@ export function renderSidebar(
             label: "Projects and threads",
             entries,
             query,
+            sortMode: sidebarMemory.sortMode,
             activeProjectId: state.activeProjectId,
             activeThreadId: state.activeThreadId,
             filterFocusId: `${input.core.id}/field`,
             styles,
+            rowLayout,
+            environments: scopedState.environments ?? [],
+            projectThreadsByKey,
+            viewport: {
+              x: inner.x,
+              y: listY,
+              columns: inner.columns,
+              rows: listRows,
+            },
             collapseOnProjectClick: sidebarV2Enabled,
+            disableHover: state.modal.kind !== "none",
             onSelectProject: (projectId) => actions.selectProject(projectId),
             onSelectThread: (threadId) => actions.selectThread(threadId),
             onCreateThread: (projectId) => actions.createThread(projectId),
@@ -1200,6 +2819,7 @@ export function renderSidebar(
               } else {
                 sidebarMemory.collapsedProjectIds.add(projectId);
               }
+              sidebarMemory.collapsedProjectVersion += 1;
               frame.redraw();
             },
             onToggleSection: (section) => {
@@ -1208,6 +2828,7 @@ export function renderSidebar(
               } else {
                 sidebarMemory.collapsedSectionKinds.add(section);
               }
+              sidebarMemory.collapsedSectionVersion += 1;
               if (section === "settled") olderSettledShelf?.setExpanded(sectionExpanded("settled"));
               frame.redraw();
             },
@@ -1258,15 +2879,55 @@ export function renderSidebar(
               menuApi?.open(threadId, anchor, menuFrame);
             },
           },
-          (list) =>
+          (list) => {
             SidebarList.Content(list, {
               x: inner.x,
               y: listY,
               columns: inner.columns,
-              rows: Math.max(0, inner.y + inner.rows - listY),
-            }),
+              rows: listRows,
+            });
+            scrollPaneWheel = (direction) => {
+              scrollVariableWheel(
+                list.state,
+                entries,
+                list.props,
+                inner.columns,
+                listRows,
+                direction,
+                frame.graphics,
+              );
+            };
+          },
         );
 
+        if (hasFooter) {
+          text(frame, inner.x, footerRuleY, "─".repeat(inner.columns), styles.paneBorder, inner);
+          SidebarFooterNav.Root(
+            frame,
+            {
+              id: "t3-sidebar-view-switcher",
+              label: "Sidebar navigation",
+              activeView: state.activeView ?? "threads",
+              canSwitchViews: Boolean(setActiveView),
+              columns: inner.columns,
+              styles,
+              onSelectView: (view) => setActiveView?.(view),
+              onOpenSettings: () => {
+                if (actions.openSettings) actions.openSettings();
+                else actions.setModal({ kind: "settings" });
+              },
+            },
+            (footerNav) =>
+              SidebarFooterNav.List(footerNav, {
+                x: inner.x,
+                y: footerY,
+                columns: inner.columns,
+                rows: 1,
+              }),
+          );
+        }
+
+        let drawThreadMenu: (() => void) | null = null;
         SidebarThreadMenu.Root(
           frame,
           {
@@ -1288,9 +2949,35 @@ export function renderSidebar(
               menu.api.close(frame);
               return;
             }
-            SidebarThreadMenu.Content(menu, sidebarThreadMenuRect(inner, anchor, items.length));
+            drawThreadMenu = () => {
+              SidebarThreadMenu.Content(menu, sidebarThreadMenuRect(inner, anchor, items.length));
+            };
           },
         );
+
+        const drawOverlays = () => {
+          if (scopePopover.api.isOpen()) {
+            ProjectScopePopover.Content(
+              scopePopover,
+              projectScopePopoverRect(
+                frame.rect,
+                scopePopover.api.anchor(),
+                projectScopeItems.length,
+                mode !== null,
+              ),
+            );
+          }
+          drawThreadMenu?.();
+        };
+        if (integration.deferOverlays) {
+          deferredSidebarOverlays.set(frame, { generation: frame.generation, render: drawOverlays });
+        } else {
+          drawOverlays();
+        }
+      },
+    );
+      },
+    );
       },
     );
   });

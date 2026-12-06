@@ -10,6 +10,8 @@ import {
   widthOf,
   controllable,
   type ChangeDetails,
+  type Color,
+  type Frame,
   type Key,
   type PrimitiveContext,
   type Rect,
@@ -24,12 +26,18 @@ import {
 } from "./logic.ts";
 import { collectComposerPromptInlineTokens } from "./mentions.ts";
 import { ComposerUndoHistory, type ComposerEditCause } from "./undo.ts";
+import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
+import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
+import { drawProviderIcon, type ProviderIconIdentity } from "../ui/graphics/providerIcons.ts";
+import { drawIconWithGap } from "../ui/graphics/iconSlot.ts";
+import { deferComposerPopover } from "./controlsBar.ts";
 
 export interface T3ComposerAutocompleteSuggestion {
   readonly value: string;
   readonly label?: string;
   readonly replacement?: string;
   readonly description?: string;
+  readonly iconProvider?: ProviderIconIdentity;
 }
 
 export type T3ComposerAutocompleteInput = string | T3ComposerAutocompleteSuggestion;
@@ -64,6 +72,12 @@ export interface T3ComposerProps extends RootProps {
   selectionStyle?: StyleInput;
   autocompleteStyle?: StyleInput;
   autocompleteHighlightStyle?: StyleInput;
+  /** Called whenever the grapheme cursor moves, including pointer placement. */
+  onCursorChange?: (cursor: number) => void;
+  /** Opaque surface under the field: its text, placeholder, and tokens all draw on it, never on the terminal default. */
+  surfaceBg?: Color;
+  /** Draws the autocomplete popup after the rest of the frame (see `renderPendingComposerPopover`) so panes never cover it. */
+  deferPopover?: boolean;
 }
 
 interface Row {
@@ -93,7 +107,7 @@ const DEFAULT_CITATION_STYLE: StyleInput = { fg: "#61afef", italic: true };
 const DEFAULT_CONTEXT_REFERENCE_STYLE: StyleInput = { fg: "#4ec9b0" };
 const DEFAULT_SELECTION_STYLE: StyleInput = { inverse: true };
 const DEFAULT_AUTOCOMPLETE_STYLE: StyleInput = { fg: "default" };
-const DEFAULT_AUTOCOMPLETE_HIGHLIGHT_STYLE: StyleInput = { inverse: true };
+const DEFAULT_AUTOCOMPLETE_HIGHLIGHT_STYLE: StyleInput = { bold: true };
 
 /**
  * The rows `value` takes `columns` wide: a row for each line, and lines longer than that wrapped
@@ -331,8 +345,14 @@ const T3Composer = definePrimitive({
       goal: -1,
       history: new ComposerUndoHistory(),
       autocompleteIndex: 0,
+      autocompleteOffset: 0,
       autocompleteTriggerKey: null as string | null,
       dismissedAutocompleteTriggerKey: null as string | null,
+      /** Where the field and its popup were last drawn, for the outside-click dismiss region. */
+      fieldRect: null as Rect | null,
+      popupRect: null as Rect | null,
+      /** True when the last draw found no room for the popup: an invisible popup must never take keys. */
+      popupHidden: false,
     };
   },
   api: (context, state) => {
@@ -371,6 +391,7 @@ const T3Composer = definePrimitive({
       state.cursor = after.cursor;
       state.selectionAnchor = after.selectionAnchor;
       state.goal = -1;
+      context.props().onCursorChange?.(after.cursor);
       context.redraw();
       return true;
     }
@@ -446,10 +467,11 @@ const T3Composer = definePrimitive({
       return { open, trigger, items, index: state.autocompleteIndex };
     }
 
-    function acceptAutocomplete(key: Key | null): boolean {
+    function acceptAutocomplete(key: Key | null, itemIndex?: number): boolean {
       const active = autocompleteState();
       if (!active.open || !active.trigger || active.items.length === 0) return false;
-      const suggestion = active.items[active.index] ?? active.items[0];
+      const chosen = itemIndex === undefined ? active.index : Math.max(0, Math.min(active.items.length - 1, itemIndex));
+      const suggestion = active.items[chosen] ?? active.items[0];
       if (!suggestion) return false;
       const replacement = suggestionReplacement(active.trigger, suggestion);
       const rangeEnd = extendReplacementRangeForTrailingSpace(
@@ -471,6 +493,7 @@ const T3Composer = definePrimitive({
           replacement,
         });
         state.autocompleteIndex = 0;
+        state.autocompleteOffset = 0;
         state.dismissedAutocompleteTriggerKey = null;
       }
       return accepted;
@@ -532,7 +555,7 @@ const T3Composer = definePrimitive({
     function edit(key: Key): boolean {
       if (key.event === "release") return false;
       const active = autocompleteState();
-      if (active.open) {
+      if (active.open && !state.popupHidden) {
         if (key.name === "escape") {
           state.dismissedAutocompleteTriggerKey = state.autocompleteTriggerKey;
           context.redraw();
@@ -547,7 +570,7 @@ const T3Composer = definePrimitive({
           }
           return true;
         }
-        if (key.name === "tab" && !key.shift) return acceptAutocomplete(key);
+        if ((key.name === "tab" && !key.shift) || (key.name === "right" && !key.shift && !key.alt && !key.ctrl)) return acceptAutocomplete(key);
         if (
           key.name === "enter" &&
           !key.shift &&
@@ -720,15 +743,134 @@ const T3Composer = definePrimitive({
     },
   }),
   slots: (slot, Root) => {
-    // While autocomplete is open this zero-size trapping part takes terminal input before the
-    // app's global Tab focus traversal. It forwards everything through the same edit path, so
-    // typing keeps working and Tab/Enter can accept the highlighted completion. Focusable parts
-    // cannot do this themselves in vercel-labs/tui because Tab is routed before focused keys.
-    const AutocompleteTrap = slot("autocomplete-trap", {
-      trap: true,
-      present: (part) => part.api.autocomplete().open,
-      keys: (key, part) => part.api.edit(key),
+    function scrollAutocomplete(
+      part: {
+        readonly api: { autocomplete(): { readonly items: readonly unknown[]; readonly index: number } };
+        readonly state: { autocompleteOffset: number; autocompleteIndex: number };
+        readonly frame: Frame;
+      },
+      direction: 1 | -1,
+    ): void {
+      const active = part.api.autocomplete();
+      part.state.autocompleteOffset = Math.max(
+        0,
+        Math.min(Math.max(0, active.items.length - 1), part.state.autocompleteOffset + direction),
+      );
+      part.state.autocompleteIndex = Math.max(
+        part.state.autocompleteOffset,
+        Math.min(active.index + direction, active.items.length - 1),
+      );
+      part.frame.redraw();
+    }
+
+    // The popup never traps the app: it lives beside the focused Field, handles its keys through
+    // `Field.keys`, and only an unobstructed left press outside both the field and the popup dismisses it.
+    // The backdrop is deliberately ownerless and returns false for everything else, so wheel, move,
+    // release, clicks inside the field, and clicks on other widgets all reach the parts underneath.
+    const AutocompleteBackdrop = slot("autocomplete-backdrop", {
+      mouse: (key, part) => {
+        const mouse = key.mouse;
+        if (mouse?.action !== "press" || mouse.button !== "left") return false;
+        const inRect = (rect: Rect | null) =>
+          rect !== null &&
+          mouse.x >= rect.x &&
+          mouse.x < rect.x + rect.columns &&
+          mouse.y >= rect.y &&
+          mouse.y < rect.y + rect.rows;
+        if (inRect(part.state.fieldRect) || inRect(part.state.popupRect)) return false;
+        part.api.dismissAutocomplete();
+        return false;
+      },
     });
+    const AutocompletePopup = slot("autocomplete-popup", {
+      mouse: (key, popup) => {
+        const mouse = key.mouse;
+        if (mouse?.action === "press" && mouse.button === "left") return true;
+        if (mouse?.action === "scroll-up" || mouse?.action === "scroll-down") {
+          scrollAutocomplete(popup, mouse.action === "scroll-down" ? 1 : -1);
+          return true;
+        }
+        return false;
+      },
+    });
+    const AutocompleteItem = slot("autocomplete-item", {
+      press: (item, key) => {
+        const index = Number.parseInt(item.value, 10);
+        if (Number.isFinite(index)) item.api.acceptAutocomplete(key, index);
+      },
+      mouse: (key, item) => {
+        const mouse = key.mouse;
+        if (mouse?.action !== "scroll-up" && mouse?.action !== "scroll-down") return false;
+        scrollAutocomplete(item, mouse.action === "scroll-down" ? 1 : -1);
+        return true;
+      },
+      draw: (item) => {
+        const active = item.api.autocomplete();
+        const index = Number.parseInt(item.value, 10);
+        const suggestion = active.items[index];
+        if (!suggestion || item.rect.columns <= 0) return;
+        const polarity = resolveTerminalPolarity();
+        const surfaces = createT3ElevatedSurfaceInputs(polarity);
+        const bg = (item.props.autocompleteStyle?.bg ?? surfaces.popoverSurface.bg ?? "#1c1f26") as Color;
+        const selectedBg = (item.props.autocompleteHighlightStyle?.bg ?? surfaces.popoverSelected.bg ?? "#2d4a7a") as Color;
+        const popover = createSurfacePalette(item.frame, bg, polarity, selectedBg);
+        const selected = createSurfacePalette(item.frame, selectedBg, polarity, selectedBg);
+        const highlighted = index === active.index;
+        const palette = highlighted ? selected : popover;
+        paint(item.frame, item.rect, palette.base);
+        let cursorX = item.rect.x;
+        drawText(item.frame, cursorX, item.rect.y, highlighted ? "›" : " ", palette.accent, item.rect);
+        cursorX += 1;
+        if (suggestion.iconProvider) {
+          const layout = drawIconWithGap(
+            item.frame,
+            { x: cursorX, y: item.rect.y, columns: Math.min(3, item.rect.columns - 1), rows: 1 },
+            (iconRect, iconPolarity, surfaceBg) => drawProviderIcon(item.frame, iconRect, suggestion.iconProvider ?? {}, {
+              polarity: iconPolarity,
+              surfaceBg,
+              preferPixelImage: true,
+            }),
+            { polarity, surfaceBg: highlighted ? selectedBg : bg },
+          );
+          cursorX = layout.textX;
+        } else {
+          cursorX += 1;
+        }
+        const width = Math.max(0, item.rect.x + item.rect.columns - cursorX);
+        const label = truncate(labelOf(suggestion), width);
+        drawText(item.frame, cursorX, item.rect.y, label, highlighted ? palette.bold : palette.text, item.rect);
+        const used = widthOf(label);
+        const description = suggestion.description ?? "";
+        if (description && used + 2 < width) {
+          drawText(
+            item.frame,
+            cursorX + used + 1,
+            item.rect.y,
+            truncate(description, width - used - 2),
+            palette.muted,
+            item.rect,
+          );
+        }
+      },
+    });
+
+    function autocompleteLayout(frame: Frame, fieldRect: Rect, count: number, maxRows: number) {
+      const frameRect = frame.rect;
+      if (count <= 0 || maxRows <= 0) return null;
+      const widthGuess = 42;
+      const columns = Math.max(18, Math.min(widthGuess, frameRect.columns - 2, Math.max(18, fieldRect.columns + 10)));
+      const x = Math.max(frameRect.x, Math.min(fieldRect.x, frameRect.x + frameRect.columns - columns));
+      const borderRows = 2;
+      const aboveRoom = Math.max(0, fieldRect.y - frameRect.y - borderRows);
+      const belowRoom = Math.max(0, frameRect.y + frameRect.rows - (fieldRect.y + fieldRect.rows) - borderRows);
+      const desired = Math.min(count, maxRows);
+      const useAbove = aboveRoom >= Math.min(3, desired) || aboveRoom >= belowRoom;
+      const rows = Math.max(0, Math.min(desired, useAbove ? aboveRoom : belowRoom));
+      if (rows <= 0) return null;
+      const y = useAbove ? fieldRect.y - rows - borderRows : fieldRect.y + fieldRect.rows;
+      return { x, y, columns, rows: rows + borderRows, itemRows: rows };
+    }
+
     const Field = slot("field", {
       focusable: true,
       keys: (key, field) => field.api.edit(key),
@@ -740,6 +882,7 @@ const T3Composer = definePrimitive({
         const row = rows[Math.min(rows.length - 1, field.state.offset + mouse.y - field.rect.y)];
         if (!row) return false;
         field.state.cursor = indexAt(value, row, mouse.x - field.rect.x);
+        field.props.onCursorChange?.(field.state.cursor);
         field.state.selectionAnchor = null;
         field.state.goal = -1;
         return true;
@@ -752,8 +895,12 @@ const T3Composer = definePrimitive({
         field.state.cursor = cursor;
         field.state.columns = Math.max(1, columns);
         const placeholder = field.props.placeholder ?? "";
+        const surfaceBg = field.props.surfaceBg;
+        const surface = surfaceBg === undefined ? null : createSurfacePalette(field.frame, surfaceBg, resolveTerminalPolarity());
+        if (surface) paint(field.frame, field.rect, surface.base);
+        const textStyle = surface?.text ?? field.style;
         if (!value && placeholder) {
-          drawText(field.frame, x, y, placeholder, field.frame.theme.muted, field.rect);
+          drawText(field.frame, x, y, placeholder, surface?.muted ?? field.frame.theme.muted, field.rect);
         }
 
         const rows = layout(value, columns);
@@ -790,9 +937,10 @@ const T3Composer = definePrimitive({
             const cluster = value.slice(index, end);
             const selected = selection !== null && index >= selection.start && index < selection.end;
             const token = highlights.find((range) => index >= range.start && index < range.end);
-            let style = field.style;
+            let style = textStyle;
             if (token || selected) {
               const input: StyleInput = {
+                ...(surfaceBg === undefined ? {} : { bg: surfaceBg }),
                 ...(token ? styleForRange(token.type, field.props) : {}),
                 ...(selected ? selectionInput : {}),
               };
@@ -818,47 +966,77 @@ const T3Composer = definePrimitive({
         }
 
         const autocomplete = field.api.autocomplete();
-        if (autocomplete.open && autocomplete.items.length > 0) {
-          const maxRows = Math.max(1, field.props.maxAutocompleteRows ?? 5);
-          const height = Math.min(maxRows, autocomplete.items.length, Math.max(0, y));
-          if (height > 0) {
-            const labels = autocomplete.items.map(labelOf);
-            const desiredColumns = Math.max(
-              16,
-              Math.min(48, Math.max(...labels.map((label) => widthOf(label))) + 4),
-            );
-            const popupColumns = Math.max(1, Math.min(desiredColumns, field.frame.rect.columns - x));
-            const popupY = y - height;
-            paint(
-              field.frame,
-              { x, y: popupY, columns: popupColumns, rows: height },
-              field.frame.styles.style(field.props.autocompleteStyle ?? DEFAULT_AUTOCOMPLETE_STYLE),
-            );
-            for (let row = 0; row < height; row++) {
-              const itemIndex = row;
-              const item = autocomplete.items[itemIndex];
-              if (!item) continue;
-              const highlighted = itemIndex === autocomplete.index;
-              const style = field.frame.styles.style(
-                highlighted
-                  ? (field.props.autocompleteHighlightStyle ?? DEFAULT_AUTOCOMPLETE_HIGHLIGHT_STYLE)
-                  : (field.props.autocompleteStyle ?? DEFAULT_AUTOCOMPLETE_STYLE),
-              );
-              const label = truncate(` ${labelOf(item)}`, popupColumns - 1);
-              drawText(
-                field.frame,
-                x,
-                popupY + row,
-                label.padEnd(popupColumns, " "),
-                style,
-                { x, y: popupY + row, columns: popupColumns, rows: 1 },
-              );
-            }
-          }
+        field.state.fieldRect = { ...field.rect };
+        field.state.popupRect = null;
+        field.state.popupHidden = false;
+        // Only a focused field shows its popup: an unfocused `/…` draft must not draw or hijack anything.
+        if (!field.focused || !autocomplete.open || autocomplete.items.length === 0) return;
+        const popup = autocompleteLayout(
+          field.frame,
+          field.rect,
+          autocomplete.items.length,
+          Math.max(1, field.props.maxAutocompleteRows ?? 5),
+        );
+        if (!popup) {
+          field.state.popupHidden = true;
+          return;
         }
+        field.state.popupRect = popup;
 
-        if (autocomplete.open) {
-          AutocompleteTrap(field, { x, y, columns: 0, rows: 0 });
+        const renderPopup = () => {
+          // Ownerless parts: clicking the popup or the backdrop must not retarget focus or turn into arrow keys.
+          const owner = field.frame.owner;
+          field.frame.owner = "";
+          try {
+            AutocompleteBackdrop(field, field.frame.rect);
+            AutocompletePopup(field, popup, (surfacePart) => {
+              const polarity = resolveTerminalPolarity();
+              const surfaces = createT3ElevatedSurfaceInputs(polarity);
+              const bg = (field.props.autocompleteStyle?.bg ?? surfaces.popoverSurface.bg ?? "#1c1f26") as Color;
+              const selectedBg = (field.props.autocompleteHighlightStyle?.bg ?? surfaces.popoverSelected.bg ?? "#2d4a7a") as Color;
+              const popover = createSurfacePalette(field.frame, bg, polarity, selectedBg);
+              paint(field.frame, popup, popover.base);
+              // Solid single-cell border using the same surface background; no transparent/checkerboard holes.
+              drawText(field.frame, popup.x, popup.y, "╭" + "─".repeat(Math.max(0, popup.columns - 2)) + "╮", popover.border, popup);
+              drawText(field.frame, popup.x, popup.y + popup.rows - 1, "╰" + "─".repeat(Math.max(0, popup.columns - 2)) + "╯", popover.border, popup);
+              for (let row = 1; row < popup.rows - 1; row += 1) {
+                drawText(field.frame, popup.x, popup.y + row, "│", popover.border, popup);
+                drawText(field.frame, popup.x + popup.columns - 1, popup.y + row, "│", popover.border, popup);
+              }
+              const visible = popup.itemRows;
+              if (autocomplete.index < field.state.autocompleteOffset) field.state.autocompleteOffset = autocomplete.index;
+              if (autocomplete.index >= field.state.autocompleteOffset + visible) {
+                field.state.autocompleteOffset = autocomplete.index - visible + 1;
+              }
+              field.state.autocompleteOffset = Math.max(0, Math.min(Math.max(0, autocomplete.items.length - visible), field.state.autocompleteOffset));
+              for (let row = 0; row < visible; row += 1) {
+                const itemIndex = field.state.autocompleteOffset + row;
+                if (itemIndex >= autocomplete.items.length) break;
+                AutocompleteItem(surfacePart, {
+                  x: popup.x + 1,
+                  y: popup.y + 1 + row,
+                  columns: Math.max(0, popup.columns - 2),
+                  rows: 1,
+                }, null, {
+                  value: `${itemIndex}`,
+                  label: labelOf(autocomplete.items[itemIndex] ?? { value: `${itemIndex}` }),
+                });
+              }
+              if (field.state.autocompleteOffset > 0) {
+                drawText(field.frame, popup.x + popup.columns - 2, popup.y, "▲", popover.accent, popup);
+              }
+              if (field.state.autocompleteOffset + visible < autocomplete.items.length) {
+                drawText(field.frame, popup.x + popup.columns - 2, popup.y + popup.rows - 1, "▼", popover.accent, popup);
+              }
+            });
+          } finally {
+            field.frame.owner = owner;
+          }
+        };
+        if (field.props.deferPopover === true) {
+          deferComposerPopover(field.frame, { id: `${field.core.id}/autocomplete`, render: renderPopup });
+        } else {
+          renderPopup();
         }
       },
     });

@@ -15,6 +15,7 @@ import {
 import {
   T3State,
 } from "../t3-bridge/index.ts";
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import type { SnoozePresetSettings } from "../state/threadOperations.ts";
 import type { T3Styles } from "./theme.ts";
 
@@ -35,6 +36,43 @@ export type SnoozeMenuItem =
     }
   | { readonly kind: "custom"; readonly id: "custom"; readonly label: "Custom…"; readonly detail: string }
   | { readonly kind: "unsnooze"; readonly id: "unsnooze"; readonly label: "Unsnooze"; readonly detail: string };
+
+interface SnoozePressButtonProps extends RootProps {
+  readonly text: string;
+  readonly style?: number;
+  readonly onPress: () => void;
+}
+
+const SnoozePressButton = definePrimitive({
+  name: "t3-snooze-press-button",
+  state: (_context: PrimitiveContext<SnoozePressButtonProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Button = slot("button", {
+      press: (part) => part.props.onPress(),
+      draw: (part) => {
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+      },
+    });
+    return { Root, Button };
+  },
+});
+
+function renderSnoozePressButton(
+  frame: Frame,
+  rect: Rect,
+  id: string,
+  label: string,
+  onPress: () => void,
+  style?: number,
+): void {
+  if (rect.columns <= 0 || rect.rows <= 0) return;
+  SnoozePressButton.Root(
+    frame,
+    { id, text: label, onPress, ...(style === undefined ? {} : { style }) },
+    (root) => SnoozePressButton.Button(root, rect, null, { value: "press", label }),
+  );
+}
 
 export function buildSnoozeMenuItems(input: {
   readonly clientSettings: SnoozePresetSettings;
@@ -242,13 +280,13 @@ export const SnoozeMenu = definePrimitive({
         if (!menuItem) return;
         const highlighted = item.api.current() === item.value;
         const styles = item.props.styles;
-        if (highlighted) paint(item.frame, item.rect, styles.sidebarSelected);
+        if (highlighted) paint(item.frame, item.rect, styles.popoverSelected);
         text(
           item.frame,
           item.rect.x + 1,
           item.rect.y,
           truncate(menuItem.label, Math.max(0, Math.floor(item.rect.columns / 2))),
-          highlighted ? styles.sidebarSelected : styles.text,
+          highlighted ? styles.popoverSelected : styles.surfaces.popover.text,
           item.rect,
         );
         const detailX = item.rect.x + Math.max(12, Math.floor(item.rect.columns / 2));
@@ -257,7 +295,7 @@ export const SnoozeMenu = definePrimitive({
           detailX,
           item.rect.y,
           truncate(menuItem.detail, Math.max(0, item.rect.x + item.rect.columns - detailX - 1)),
-          highlighted ? styles.sidebarSelected : styles.muted,
+          highlighted ? styles.popoverSelected : styles.surfaces.popover.muted,
           item.rect,
         );
       },
@@ -282,12 +320,12 @@ export const SnoozeMenu = definePrimitive({
         const thread = content.api.thread();
         if (!thread) return;
         const styles = content.props.styles;
-        paint(content.frame, content.rect, styles.modalFrame);
+        paint(content.frame, content.rect, styles.popoverSurface);
         const body = drawBox(content.frame.cells, content.rect, {
           border: "rounded",
-          style: styles.paneBorderFocused,
-          title: truncate(`Snooze ${thread.title}`, Math.max(0, content.rect.columns - 4)),
-          titleStyle: styles.modalTitle,
+          style: styles.surfaces.popover.border,
+          title: truncate(`Snooze ${thread.title}`, Math.max(0, content.rect.columns - 6)),
+          titleStyle: styles.surfaces.popover.bold,
         });
         if (body.rows <= 0) return;
         const rows = content.api.items();
@@ -300,12 +338,12 @@ export const SnoozeMenu = definePrimitive({
           y += 1;
         });
         if (y < body.y + body.rows) {
-          text(content.frame, body.x, y, "─".repeat(body.columns), styles.paneBorder, body);
+          text(content.frame, body.x, y, "─".repeat(body.columns), styles.surfaces.popover.rule, body);
           y += 1;
         }
         if (y < body.y + body.rows) {
           if (content.api.isEditingCustom()) {
-            text(content.frame, body.x, y, "❯", styles.accent, body);
+            text(content.frame, body.x, y, "❯", styles.surfaces.popover.accent, body);
             Input.Root(
               content.frame,
               {
@@ -320,16 +358,24 @@ export const SnoozeMenu = definePrimitive({
                 Input.Field(input, {
                   x: body.x + 2,
                   y,
-                  columns: Math.max(1, body.columns - 2),
+                  columns: Math.max(1, body.columns - 11),
                   rows: 1,
                 }),
+            );
+            renderSnoozePressButton(
+              content.frame,
+              { x: body.x + Math.max(2, body.columns - 8), y, columns: 8, rows: 1 },
+              `${content.core.id}-custom-apply`,
+              "[Apply]",
+              () => content.api.submitCustom(content.frame),
+              styles.surfaces.popover.accent,
             );
             if (content.frame.focused === `${content.core.id}/content`) {
               content.frame.focused = `${content.core.id}-custom/field`;
             }
             y += 1;
             if (content.api.customError() && y < body.y + body.rows) {
-              text(content.frame, body.x, y, truncate(content.api.customError() ?? "", body.columns), styles.status.error, body);
+              text(content.frame, body.x, y, truncate(content.api.customError() ?? "", body.columns), styles.surfaces.popover.danger, body);
             }
           } else {
             text(
@@ -337,11 +383,18 @@ export const SnoozeMenu = definePrimitive({
               body.x,
               y,
               truncate("Enter chooses · Custom accepts YYYY-MM-DD HH:mm", body.columns),
-              styles.muted,
+              styles.surfaces.popover.muted,
               body,
             );
           }
         }
+        renderOverlayCloseButton(
+          content.frame,
+          { x: content.rect.x + Math.max(0, content.rect.columns - 4), y: content.rect.y, columns: Math.min(3, content.rect.columns), rows: 1 },
+          "t3-snooze-menu-close",
+          () => content.api.close(content.frame),
+          { style: styles.surfaces.popover.muted, label: "Close snooze menu" },
+        );
       },
     });
     return { Root, Content, Item };
@@ -368,6 +421,7 @@ export function renderSnoozeMenu(
     menu(root.api);
     if (!root.api.isOpen()) return;
     const rect = snoozeMenuRect(boundary, root.api.anchor(), root.api.items().length);
+    renderOverlayBackdrop(frame, "t3-snooze-menu-backdrop", () => root.api.close(frame), { label: "Dismiss snooze menu" });
     SnoozeMenu.Content(root, rect);
   });
 }

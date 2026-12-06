@@ -1,6 +1,140 @@
 import type { TerminalOutput } from "tui";
 import { findSharedLibraryPath, getNodeFfi, type PorfforNodeFfi } from "./nodeFfi.ts";
 
+
+const ESC = 0x1b;
+const ANY_EVENT_MOUSE_ENABLE = "\x1b[?1003h";
+const BUTTON_MOTION_MOUSE_ENABLE = "\x1b[?1002h";
+const ANY_EVENT_MOUSE_DISABLE = "\x1b[?1003l";
+const BUTTON_MOTION_MOUSE_DISABLE = "\x1b[?1002l";
+const MOUSE_SEQUENCE_PREFIX = "\x1b[?1003";
+
+const ENABLE_BYTES = asciiBytes(ANY_EVENT_MOUSE_ENABLE);
+const ENABLE_TRANSLATED_BYTES = asciiBytes(BUTTON_MOTION_MOUSE_ENABLE);
+const DISABLE_BYTES = asciiBytes(ANY_EVENT_MOUSE_DISABLE);
+const DISABLE_TRANSLATED_BYTES = asciiBytes(BUTTON_MOTION_MOUSE_DISABLE + ANY_EVENT_MOUSE_DISABLE);
+
+function asciiBytes(value: string): Uint8Array {
+  return Uint8Array.from(value, (char) => char.charCodeAt(0));
+}
+
+function bytesMatch(data: Uint8Array, offset: number, sequence: Uint8Array): boolean {
+  if (offset + sequence.length > data.length) return false;
+  for (let index = 0; index < sequence.length; index += 1) {
+    if (data[offset + index] !== sequence[index]) return false;
+  }
+  return true;
+}
+
+/** True when `data[offset..]` is a strict prefix of a mouse-mode control sequence still being streamed. */
+function bytesArePartialPrefix(data: Uint8Array, offset: number): boolean {
+  const length = data.length - offset;
+  if (length >= ENABLE_BYTES.length) return false;
+  for (let index = 0; index < length; index += 1) {
+    if (data[offset + index] !== MOUSE_SEQUENCE_PREFIX.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function concatBytes(pieces: readonly Uint8Array[]): Uint8Array {
+  let length = 0;
+  for (const piece of pieces) length += piece.length;
+  const joined = new Uint8Array(length);
+  let offset = 0;
+  for (const piece of pieces) {
+    joined.set(piece, offset);
+    offset += piece.length;
+  }
+  return joined;
+}
+
+export interface MouseTrackingTranslator {
+  readonly pushString: (chunk: string) => string;
+  readonly pushBytes: (chunk: Uint8Array) => Uint8Array;
+  /** Returns (and clears) any partially received control-sequence prefix held back between writes. */
+  readonly flush: () => string;
+}
+
+/**
+ * Translates terminal mouse mode controls written by the underlying TUI driver. Any-event
+ * tracking (`1003`) floods the app with redraw-causing idle pointer moves, while button-motion
+ * tracking (`1002`) preserves press/release/drag/wheel behavior without that flood.
+ *
+ * String and byte writes share one pending prefix buffer, so a sequence split across a string write
+ * and a byte write still translates. Chunks without an ESC byte (large Kitty graphics frames, plain
+ * text) bypass scanning entirely.
+ */
+export function createMouseTrackingTranslator(): MouseTrackingTranslator {
+  let pending = "";
+  return {
+    pushString(chunk) {
+      if (pending === "" && !chunk.includes("\x1b")) return chunk;
+      const data = pending + chunk;
+      pending = "";
+      let output = "";
+      let copyFrom = 0;
+      let index = data.indexOf("\x1b");
+      while (index !== -1) {
+        const rest = data.slice(index);
+        if (rest.length < ANY_EVENT_MOUSE_ENABLE.length && MOUSE_SEQUENCE_PREFIX.startsWith(rest)) {
+          output += data.slice(copyFrom, index);
+          pending = rest;
+          copyFrom = data.length;
+          break;
+        }
+        if (rest.startsWith(ANY_EVENT_MOUSE_ENABLE)) {
+          output += data.slice(copyFrom, index) + BUTTON_MOTION_MOUSE_ENABLE;
+          index += ANY_EVENT_MOUSE_ENABLE.length;
+          copyFrom = index;
+        } else if (rest.startsWith(ANY_EVENT_MOUSE_DISABLE)) {
+          output += data.slice(copyFrom, index) + BUTTON_MOTION_MOUSE_DISABLE + ANY_EVENT_MOUSE_DISABLE;
+          index += ANY_EVENT_MOUSE_DISABLE.length;
+          copyFrom = index;
+        } else {
+          index += 1;
+        }
+        index = data.indexOf("\x1b", index);
+      }
+      return output + data.slice(copyFrom);
+    },
+    pushBytes(chunk) {
+      if (pending === "" && chunk.indexOf(ESC) === -1) return chunk;
+      const data = pending === "" ? chunk : concatBytes([asciiBytes(pending), chunk]);
+      pending = "";
+      const pieces: Uint8Array[] = [];
+      let copyFrom = 0;
+      let index = data.indexOf(ESC);
+      while (index !== -1) {
+        if (bytesArePartialPrefix(data, index)) {
+          pieces.push(data.subarray(copyFrom, index));
+          pending = String.fromCharCode(...data.subarray(index));
+          copyFrom = data.length;
+          break;
+        }
+        if (bytesMatch(data, index, ENABLE_BYTES)) {
+          pieces.push(data.subarray(copyFrom, index), ENABLE_TRANSLATED_BYTES);
+          index += ENABLE_BYTES.length;
+          copyFrom = index;
+        } else if (bytesMatch(data, index, DISABLE_BYTES)) {
+          pieces.push(data.subarray(copyFrom, index), DISABLE_TRANSLATED_BYTES);
+          index += DISABLE_BYTES.length;
+          copyFrom = index;
+        } else {
+          index += 1;
+        }
+        index = data.indexOf(ESC, index);
+      }
+      if (copyFrom < data.length) pieces.push(data.subarray(copyFrom));
+      return concatBytes(pieces);
+    },
+    flush() {
+      const value = pending;
+      pending = "";
+      return value;
+    },
+  };
+}
+
 export interface TtyWinsize {
   readonly columns: number;
   readonly rows: number;
@@ -252,6 +386,7 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
   private readonly listeners = new Set<() => void>();
   private readonly timer: ReturnType<typeof setInterval> | null = null;
   private readonly resizeHandler: () => void;
+  private readonly mouseTranslator = createMouseTrackingTranslator();
   private currentColumns: number;
   private currentRows: number;
   private disposed = false;
@@ -316,7 +451,8 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
   }
 
   write(bytes: Uint8Array | string): unknown {
-    return this.baseOutput.write(bytes);
+    if (typeof bytes === "string") return this.baseOutput.write(this.mouseTranslator.pushString(bytes));
+    return this.baseOutput.write(this.mouseTranslator.pushBytes(bytes));
   }
 
   on(event: "resize", listener: () => void): void {
@@ -349,6 +485,13 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // A held-back partial control sequence is real output; never swallow it.
+    const unsent = this.mouseTranslator.flush();
+    if (unsent !== "") {
+      try {
+        this.baseOutput.write(unsent);
+      } catch {}
+    }
     if (this.timer) clearInterval(this.timer);
     this.listeners.clear();
 

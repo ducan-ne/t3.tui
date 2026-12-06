@@ -47,6 +47,15 @@ mkdirSync(distDir, { recursive: true });
 const shared = copyArtifacts(sharedLibraryNames);
 const staticLibraries = copyArtifacts(staticLibraryNames);
 
+const tuiDistDir = join(rootDir, "tui", "dist");
+if (existsSync(tuiDistDir)) {
+  for (const name of sharedLibraryNames) {
+    const source = join(releaseDir, name);
+    if (!existsSync(source)) continue;
+    copyFileSync(source, join(tuiDistDir, basename(name)));
+  }
+}
+
 if (shared.length === 0) {
   console.error(`No shared rune-highlights library found in ${releaseDir}`);
   process.exit(1);

@@ -68,7 +68,7 @@ describe("pending approval and user-input prompt parity", () => {
     expect(app.focused()).toBe("t3-user-input-choices/content");
     expect(screenText(app)).toContain("Choose a deployment direction");
     app.press("2");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "Beta"]);
     expect(harness.state.pendingUserInput).toBeNull();
   });
 
@@ -78,7 +78,7 @@ describe("pending approval and user-input prompt parity", () => {
 
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", "beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", "Beta"]);
   });
 
   test("submits freeform pending user input", () => {
@@ -99,32 +99,61 @@ describe("pending approval and user-input prompt parity", () => {
   });
 });
 
+const SETTINGS_CATEGORY_INDEX = {
+  general: 0,
+  appearance: 1,
+  providers: 2,
+  keybindings: 3,
+  diffs: 4,
+  worktrees: 5,
+  "source-control": 6,
+  threads: 7,
+  projects: 8,
+  environments: 9,
+  labs: 10,
+  diagnostics: 11,
+  about: 12,
+} as const;
+
+function navigateSettingsCategories(
+  app: ReturnType<typeof mountParityApp>,
+  category: keyof typeof SETTINGS_CATEGORY_INDEX,
+): void {
+  for (let count = 0; count < SETTINGS_CATEGORY_INDEX[category]; count++) app.press("down");
+}
+
 describe("settings and connection dialog parity", () => {
-  test("opens Settings with Ctrl+, and navigates Connection Models Display Keybindings tabs", () => {
+  test("opens Settings with Ctrl+, and navigates the grouped settings sidebar", () => {
     const harness = createParityHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     app.press("ctrl+,");
     expect(harness.state.modal.kind).toBe("settings");
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    expect(screenText(app)).toContain("Status: connected");
-    expect(screenText(app)).toContain("Server: http://127.0.0.1:3773");
+    expect(screenText(app)).toContain("Settings / General");
+    expect(screenText(app)).toContain("In-app notifications");
+    expect(screenText(app)).toContain("Thread Notifications");
 
-    app.press("right");
-    expect(screenText(app)).toContain("Default model: gpt-5.3");
-    app.press("right");
-    expect(screenText(app)).toContain("Diff layout");
-    expect(screenText(app)).toContain("Unified diff");
-    app.press("right");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Appearance");
+    expect(screenText(app)).toContain("Theme Polarity");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Providers & Models");
+    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Keybindings");
     expect(screenText(app)).toContain("Command palette");
-    expect(screenText(app)).toContain("Copy selected tool block");
+    app.press("down");
+    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Diff Layout");
+    expect(screenText(app)).toContain("‹ Stacked ›");
   });
 
-  test("switches the default model from the Models tab", () => {
+  test("switches the default model from Providers & Models", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    app.press("right");
+    navigateSettingsCategories(app, "providers");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("down");
@@ -132,28 +161,30 @@ describe("settings and connection dialog parity", () => {
 
     expect(harness.calls).toContainEqual(["selectModel", "claude-sonnet-4.5"]);
     expect(harness.state.settings.defaultModel).toBe("claude-sonnet-4.5");
-    expect(screenText(app)).toContain("Default model: claude-sonnet-4.5");
+    expect(screenText(app)).toMatch(/Default model\s+claude-sonnet-4\.5/);
+    expect(screenText(app)).toContain("[Default]");
   });
 
-  test("toggles diff layout unified to split from the Display tab", () => {
+  test("toggles diff layout unified to split from the Diffs category", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    app.press("right");
-    app.press("right");
+    navigateSettingsCategories(app, "diffs");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-diff-layout/content");
-    app.press("down");
     app.press("enter");
 
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
     expect(harness.state.settings.diffLayout).toBe("split");
   });
 
-  test("invokes the reconnect action from the Connection settings tab", () => {
+  test("invokes the reconnect action from the Environments settings category", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
+    navigateSettingsCategories(app, "environments");
+    expect(screenText(app)).toContain("Status");
+    expect(screenText(app)).toContain("http://127.0.0.1:3773");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-connection-actions/content");
     app.press("enter");

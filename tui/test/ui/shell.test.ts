@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { text as drawText } from "tui";
+import { createIntegratedRenderOptions } from "../../src/app.ts";
 import { createHarness, createUiTestApp, screenText } from "./testUtils.ts";
 
 describe("T3 shell responsive layout", () => {
@@ -100,7 +101,7 @@ describe("projects and threads sidebar", () => {
   test("supports keyboard navigation and Enter selection", () => {
     const harness = createHarness({ activeThreadId: "t1" });
     const app = createUiTestApp(harness, { columns: 100, rows: 24 });
-    app.click(3, 4);
+    app.click(3, 5);
     expect(app.focused()).toBe("t3-sidebar-list/content");
     app.press("down");
     app.press("enter");
@@ -173,13 +174,24 @@ describe("thread transcript and tool cards", () => {
     expect(screenText(app)).toContain("H:const answer = 42;");
   });
 
-  test("copies the latest assistant reply from the header action", () => {
-    const harness = createHarness({ sidebarVisible: false });
-    const app = createUiTestApp(harness, { columns: 100, rows: 26 });
+  test("copies a fenced code block from the transcript copy action", () => {
+    const harness = createHarness({
+      sidebarVisible: false,
+      messages: [{ id: "code", role: "assistant", text: "```ts\nconst answer = 42;\n```" }],
+    });
+    const integrated = createIntegratedRenderOptions();
+    const app = createUiTestApp(harness, {
+      columns: 100,
+      rows: 26,
+      renderOptions: {
+        highlighter: integrated.highlighter,
+        renderMarkdownLines: integrated.renderMarkdownLines,
+      },
+    });
     const copy = app.find("[copy]");
     expect(copy).not.toBeNull();
     app.click(copy!.x, copy!.y);
-    expect(app.copied()).toContain("## Result\n\nImplemented `renderT3App` with **markdown** support.");
+    expect(app.copied()).toContain("const answer = 42;");
   });
 
   test("accepts injected markdown and composer renderers", () => {
@@ -264,7 +276,7 @@ describe("pending approval and user input prompts", () => {
     expect(app.focused()).toBe("t3-user-input-choices/content");
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "Beta"]);
   });
 
   test("submits a pending user-input choice through its number hotkey", () => {
@@ -281,7 +293,7 @@ describe("pending approval and user input prompts", () => {
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     app.press("2");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-hotkey", "beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-hotkey", "Beta"]);
   });
 
   test("submits freeform pending user input", () => {
@@ -315,9 +327,10 @@ describe("command palette, settings, connect, and diff overlays", () => {
     const harness = createHarness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     expect(app.focused()).toBe("t3-settings-tabs/list");
-    app.press("right");
+    for (let index = 0; index < 2; index += 1) app.press("down");
+    expect(screenText(app)).toContain("Settings / Providers & Models");
     expect(screenText(app)).toContain("Default model");
-    app.press("tab");
+    app.press("right");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("down");
     app.press("enter");
@@ -325,15 +338,15 @@ describe("command palette, settings, connect, and diff overlays", () => {
     expect(harness.state.settings.defaultModel).toBe("claude-sonnet");
   });
 
-  test("toggles diff layout from the Display settings tab", () => {
+  test("toggles diff layout from the Diffs settings category", () => {
     const harness = createHarness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
-    app.press("right");
-    app.press("right");
-    expect(screenText(app)).toContain("Unified diff");
-    const split = app.find("Split diff");
-    expect(split).not.toBeNull();
-    app.click(split!.x, split!.y);
+    for (let index = 0; index < 4; index += 1) app.press("down");
+    expect(screenText(app)).toContain("Settings / Diffs");
+    expect(screenText(app)).toContain("Diff Layout");
+    const layout = app.find("‹ Stacked ›");
+    expect(layout).not.toBeNull();
+    app.click(layout!.x + 3, layout!.y);
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
   });
 

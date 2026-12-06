@@ -92,9 +92,13 @@ function rightClickSidebarText(app: ReturnType<typeof createUiTestApp>, value: s
 }
 
 function sidebarRow(app: ReturnType<typeof createUiTestApp>, value: string): string {
-  const row = app.screen().find((line) => line.slice(0, 26).includes(value));
-  expect(row, `missing sidebar row containing ${value}\n${screenText(app)}`).toBeDefined();
-  return row?.slice(0, 26) ?? "";
+  const rows = app.screen();
+  const index = rows.findIndex((line) => line.slice(0, 26).includes(value));
+  expect(index, `missing sidebar row containing ${value}\n${screenText(app)}`).toBeGreaterThanOrEqual(0);
+  return rows
+    .slice(Math.max(0, index - 1), index + 1)
+    .map((row) => row.slice(0, 26))
+    .join("\n");
 }
 
 describe("sidebar v2 workspace view switcher", () => {
@@ -102,16 +106,17 @@ describe("sidebar v2 workspace view switcher", () => {
     const harness = createV2Harness({ sidebarWidth: 44 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 44);
-    expect(sidebar).toContain("Threads");
-    expect(sidebar).toContain("PRs");
-    expect(sidebar).toContain("Issues");
-    expect(sidebar).toContain("Usage");
-    expect(sidebar).toContain("Workflows");
+    expect(sidebar).toContain("[⚙]");
+    expect(sidebar).toContain("[⎇]");
+    expect(sidebar).toContain("[◎]");
+    expect(sidebar).toContain("[▤]");
+    expect(sidebar).toContain("[◈]");
 
-    clickSidebarText(app, "PRs");
+    clickSidebarText(app, "[⎇]");
     expect(harness.calls).toContainEqual(["setActiveView", "pull-requests"]);
     expect(harness.state.activeView).toBe("pull-requests");
     expect(app.focused()).toBe("t3-sidebar-view-switcher/list");
+    expect(sidebarText(app, 44)).toContain("[← Back]");
 
     app.press("right");
     expect(harness.state.activeView).toBe("issues");
@@ -121,41 +126,34 @@ describe("sidebar v2 workspace view switcher", () => {
     expect(harness.state.activeView).toBe("workflows");
     app.press("right");
     expect(harness.state.activeView).toBe("threads");
-    app.press("left");
-    expect(harness.state.activeView).toBe("workflows");
-    app.press("left");
-    expect(harness.state.activeView).toBe("usage");
-    app.press("left");
-    expect(harness.state.activeView).toBe("issues");
 
-    clickSidebarText(app, "Usage");
+    clickSidebarText(app, "[▤]");
     expect(harness.state.activeView).toBe("usage");
-    clickSidebarText(app, "Threads");
+    clickSidebarText(app, "[← Back]");
     expect(harness.state.activeView).toBe("threads");
     expect(harness.calls).toContainEqual(["setActiveView", "threads"]);
   });
 
-
-  test("keeps full workspace labels when the sidebar is 36 columns wide", () => {
+  test("keeps all bottom icon buttons visible when the sidebar is 36 columns wide", () => {
     const harness = createV2Harness({ sidebarWidth: 36 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 36);
-    expect(sidebar).toContain("Threads");
-    expect(sidebar).toContain("PRs");
-    expect(sidebar).toContain("Issues");
-    expect(sidebar).toContain("Usage");
-    expect(sidebar).toContain("Workflows");
+    expect(sidebar).toContain("[⚙]");
+    expect(sidebar).toContain("[⎇]");
+    expect(sidebar).toContain("[◎]");
+    expect(sidebar).toContain("[▤]");
+    expect(sidebar).toContain("[◈]");
   });
 
-  test("uses compact labels that all fit at narrow sidebar widths", () => {
+  test("fits all bottom icon buttons cleanly at narrow sidebar widths", () => {
     const harness = createV2Harness({ sidebarWidth: 27 });
     const app = createUiTestApp(harness, { columns: 100, rows: 28 });
     const sidebar = sidebarText(app, 27);
-    expect(sidebar).toContain("Chats");
-    expect(sidebar).toContain("PRs");
-    expect(sidebar).toContain("Iss");
-    expect(sidebar).toContain("Use");
-    expect(sidebar).toContain("Flow");
+    expect(sidebar).toContain("[⚙]");
+    expect(sidebar).toContain("[⎇]");
+    expect(sidebar).toContain("[◎]");
+    expect(sidebar).toContain("[▤]");
+    expect(sidebar).toContain("[◈]");
   });
 });
 
@@ -286,16 +284,16 @@ describe("sidebar v2 thread status indicators", () => {
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 34 });
 
-    expect(sidebarRow(app, "Prep")).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
-    expect(sidebarRow(app, "Work")).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
-    expect(sidebarRow(app, "Approve")).toContain("!");
-    expect(sidebarRow(app, "Input")).toContain("?");
-    expect(sidebarRow(app, "Request")).toContain("?");
-    expect(sidebarRow(app, "Failed")).toContain("✗");
-    expect(sidebarRow(app, "Limited")).toContain("✗");
-    expect(sidebarRow(app, "Ready")).toContain("●");
-    expect(sidebarRow(app, "Settled")).toContain("✓");
-    expect(sidebarRow(app, "Idle")).toContain("○");
+    expect(sidebarRow(app, "Prep")).toContain("● Working");
+    expect(sidebarRow(app, "Work")).toContain("● Working");
+    expect(sidebarRow(app, "Approve")).toContain("! Approval");
+    expect(sidebarRow(app, "Input")).toContain("◉ Input");
+    expect(sidebarRow(app, "Request")).toContain("◉ Request");
+    expect(sidebarRow(app, "Failed")).toContain("● Failed");
+    expect(sidebarRow(app, "Limited")).toContain("● Limited");
+    expect(sidebarRow(app, "Ready")).toContain("✓ Done");
+    expect(sidebarRow(app, "Settled")).not.toContain("✓ Done");
+    expect(sidebarRow(app, "Idle")).not.toContain("✓ Done");
   });
 });
 

@@ -236,6 +236,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers closing a tab and Ctrl+Shift+T reopening but not private-tab persistence, malformed migration, workspace availability, or browser-surface restoration."
@@ -342,6 +343,7 @@
       "classification": "partial",
       "priority": "P1",
       "tuiTests": [
+        "tui/test/diff/chatMarkdownFullParity.test.ts",
         "tui/test/diff/chatMarkdownParity.test.ts",
         "tui/test/diff/highlighter.test.ts",
         "tui/test/diff/nativeMarkdown.test.ts",
@@ -463,6 +465,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/parity/commandPalette.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/commandPaletteParityV4.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/shell.test.ts"
@@ -484,6 +487,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/parity/commandPalette.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/commandPaletteParityV4.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/shell.test.ts"
@@ -505,6 +509,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/parity/commandPalette.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/commandPaletteParityV4.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/shell.test.ts"
@@ -683,6 +688,7 @@
         "tui/test/diff/rightPanel.test.ts",
         "tui/test/diff/rightPanelDock.test.ts",
         "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers Diff/Files/Turns tabs, keyboard and mouse switching, counts, compact selection, closing, reopening, and presentation modes but not the full web surface keyboard-layout, browser, terminal-split, and sheet overlay behavior."
@@ -696,6 +702,7 @@
         "tui/test/diff/rightPanel.test.ts",
         "tui/test/diff/rightPanelDock.test.ts",
         "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers Diff/Files/Turns tabs, keyboard and mouse switching, counts, compact selection, closing, reopening, and presentation modes but not the full web surface keyboard-layout, browser, terminal-split, and sheet overlay behavior."
@@ -709,6 +716,7 @@
         "tui/test/diff/rightPanel.test.ts",
         "tui/test/diff/rightPanelDock.test.ts",
         "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers Diff/Files/Turns tabs, keyboard and mouse switching, counts, compact selection, closing, reopening, and presentation modes but not the full web surface keyboard-layout, browser, terminal-split, and sheet overlay behavior."
@@ -737,6 +745,7 @@
       "tuiTests": [
         "tui/test/parity/sidebar.parity.test.ts",
         "tui/test/parity/threadSearch.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarOlderSettledParity.test.ts",
         "tui/test/ui/sidebarV2.test.ts",
@@ -790,6 +799,7 @@
       "tuiTests": [
         "tui/test/parity/sidebar.parity.test.ts",
         "tui/test/parity/threadSearch.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarOlderSettledParity.test.ts",
         "tui/test/ui/sidebarV2.test.ts",
@@ -822,6 +832,7 @@
       "tuiTests": [
         "tui/test/parity/sidebar.parity.test.ts",
         "tui/test/parity/threadSearch.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarOlderSettledParity.test.ts",
         "tui/test/ui/sidebarV2.test.ts",
@@ -928,6 +939,8 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/emulator.test.ts",
         "tui/test/terminal/keyEncoder.test.ts",
@@ -944,6 +957,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/emulator.test.ts",
         "tui/test/terminal/keyEncoder.test.ts",
@@ -1040,9 +1054,11 @@
     {
       "webTest": "src/components/chat/ChatHeader.browser.test.tsx",
       "area": "chat",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P1",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/ui/headerBreadcrumbDetailsAndHistory.test.ts"
+      ],
       "reason": "No TUI test covers chat header.browser; the behavior remains unported."
     },
     {
@@ -1138,6 +1154,7 @@
         "tui/test/composer/controlsBar.test.ts",
         "tui/test/composer/modelPickerParity.test.ts",
         "tui/test/parity/promptsAndSettings.parity.test.ts",
+        "tui/test/parity/web-composer/composer-dispatch-and-queue.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts"
       ],
       "reason": "TUI covers grouped model picking, provider/model selection, effort cycling, and thread synchronization, but not descriptor traits, sticky options, aliases, runtime-disable reasons, or provider edge cases."
@@ -1487,9 +1504,11 @@
     {
       "webTest": "src/components/chat/ProviderModelPicker.browser.test.tsx",
       "area": "chat",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P1",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/composer/webComposerAndKittyIcons.test.ts"
+      ],
       "reason": "No TUI test covers provider model picker.browser; the behavior remains unported."
     },
     {
@@ -1581,9 +1600,11 @@
     {
       "webTest": "src/components/chat/ThreadDetailsPanel.browser.test.tsx",
       "area": "chat",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P1",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/ui/headerBreadcrumbDetailsAndHistory.test.ts"
+      ],
       "reason": "No TUI test covers the detailed git/worktree/machine controls in the thread-details panel."
     },
     {
@@ -1837,9 +1858,11 @@
     {
       "webTest": "src/components/chat/composerPromptHistory.test.ts",
       "area": "composer",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-composer/composer-draft-stash-history.web.test.ts"
+      ],
       "reason": "No TUI test covers composer prompt history; the behavior remains unported."
     },
     {
@@ -1852,6 +1875,7 @@
         "tui/test/composer/controlsBar.test.ts",
         "tui/test/composer/modelPickerParity.test.ts",
         "tui/test/parity/promptsAndSettings.parity.test.ts",
+        "tui/test/parity/web-composer/composer-dispatch-and-queue.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts"
       ],
       "reason": "TUI covers grouped model picking, provider/model selection, effort cycling, and thread synchronization, but not descriptor traits, sticky options, aliases, runtime-disable reasons, or provider edge cases."
@@ -1865,6 +1889,7 @@
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/parity/chatAndComposer.parity.test.ts",
         "tui/test/parity/composerDispatch.parity.test.ts",
+        "tui/test/parity/web-composer/composer-dispatch-and-queue.web.test.ts",
         "tui/test/ui/draftThreads.test.ts"
       ],
       "reason": "TUI covers send modes, steer/queue inversion, submission clearing, context payloads, and draft promotion, but not upload preparation, context-size rejection, approval-decline races, or provider-input limits."
@@ -1878,6 +1903,7 @@
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/parity/chatAndComposer.parity.test.ts",
         "tui/test/parity/composerDispatch.parity.test.ts",
+        "tui/test/parity/web-composer/composer-dispatch-and-queue.web.test.ts",
         "tui/test/ui/draftThreads.test.ts"
       ],
       "reason": "TUI covers send modes, steer/queue inversion, submission clearing, context payloads, and draft promotion, but not upload preparation, context-size rejection, approval-decline races, or provider-input limits."
@@ -2439,7 +2465,8 @@
       "tuiTests": [
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/composer/mentions.test.ts",
-        "tui/test/parity/chatAndComposer.parity.test.ts"
+        "tui/test/parity/chatAndComposer.parity.test.ts",
+        "tui/test/parity/web-composer/composer-draft-stash-history.web.test.ts"
       ],
       "reason": "TUI covers context chips and file mentions in submitted payloads but not binary attachment intake, upload state, image preprocessing, removal focus, or attachment limits."
     },
@@ -2479,7 +2506,8 @@
       "tuiTests": [
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/composer/mentions.test.ts",
-        "tui/test/composer/widget.test.ts"
+        "tui/test/composer/widget.test.ts",
+        "tui/test/parity/web-composer/composer-triggers-and-mentions.web.test.ts"
       ],
       "reason": "TUI covers context chip identity, parsing, rendering, removal, and payload survival but not the web-specific undo, paste, and rich-token presentation edge cases."
     },
@@ -2590,9 +2618,11 @@
     {
       "webTest": "src/components/diffs/DiffFileTree.browser.test.tsx",
       "area": "diff",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
+      ],
       "reason": "No TUI test covers diff file tree.browser; the behavior remains unported."
     },
     {
@@ -2618,7 +2648,8 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/diff/rightPanelDock.test.ts"
+        "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers canonical changed-file ordering and compact file selection but not nested directory tree aggregation, numeric name ordering, compaction, or expansion reconciliation."
     },
@@ -2824,7 +2855,8 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/diff/rightPanelDock.test.ts"
+        "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers highlighted workspace file reads but not exact path normalization, line reveal, revision invalidation, full-text retrieval, or ancestor loading behavior."
     },
@@ -2835,7 +2867,8 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/diff/rightPanelDock.test.ts"
+        "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers highlighted workspace file reads but not exact path normalization, line reveal, revision invalidation, full-text retrieval, or ancestor loading behavior."
     },
@@ -2894,7 +2927,8 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/diff/rightPanelDock.test.ts"
+        "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers highlighted workspace file reads but not exact path normalization, line reveal, revision invalidation, full-text retrieval, or ancestor loading behavior."
     },
@@ -3029,6 +3063,7 @@
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
         "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers workspace file tabs, syntax-highlighted reads, slash filtering, bounded reads, and reopening but not full explorer navigation, lazy directory entries, preview routing, refresh behavior, or picker state."
@@ -4541,6 +4576,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -4552,6 +4588,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/keyEncoder.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -4677,6 +4714,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/ui/usageDashboardParity.test.ts",
         "tui/test/ui/workspaceLiveParity.test.ts"
       ],
@@ -4716,6 +4754,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/usageDashboardParity.test.ts",
         "tui/test/ui/workspaceLiveParity.test.ts"
@@ -4728,6 +4767,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/usageDashboardParity.test.ts",
         "tui/test/ui/workspaceLiveParity.test.ts"
@@ -4772,6 +4812,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/usageDashboardParity.test.ts",
         "tui/test/ui/workspaceLiveParity.test.ts"
@@ -4893,7 +4934,8 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/composer/mentions.test.ts",
-        "tui/test/composer/widget.test.ts"
+        "tui/test/composer/widget.test.ts",
+        "tui/test/parity/web-composer/composer-triggers-and-mentions.web.test.ts"
       ],
       "reason": "TUI ports the mention, skill, citation, context-reference, and boundary cases except exact alternate citation source encoding for adjacent chips."
     },
@@ -4922,7 +4964,8 @@
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/composer/logic.test.ts",
         "tui/test/composer/widget.test.ts",
-        "tui/test/parity/chatAndComposer.parity.test.ts"
+        "tui/test/parity/chatAndComposer.parity.test.ts",
+        "tui/test/parity/web-composer/composer-triggers-and-mentions.web.test.ts"
       ],
       "reason": "TUI covers trigger detection, collapsed offsets, submission intent, and slash ranking, but not the web edge cases for live file matches, PR fragments, mention cursor mapping, or decomposed accents."
     },
@@ -4970,6 +5013,7 @@
       "tuiTests": [
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/composer/draftStore.test.ts",
+        "tui/test/parity/web-composer/composer-draft-stash-history.web.test.ts",
         "tui/test/ui/draftThreads.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
@@ -5105,6 +5149,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/parity/sidebar.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarOlderSettledParity.test.ts"
       ],
@@ -5193,9 +5238,11 @@
     {
       "webTest": "src/hooks/useDefaultTheme.test.ts",
       "area": "theme",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts"
+      ],
       "reason": "No TUI test covers global default theme preference resolution."
     },
     {
@@ -5209,9 +5256,11 @@
     {
       "webTest": "src/hooks/useEnvironmentTheme.test.ts",
       "area": "theme",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts"
+      ],
       "reason": "No TUI test covers per-environment theme override resolution."
     },
     {
@@ -5230,6 +5279,7 @@
       "tuiTests": [
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/parity/chatAndComposer.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/draftThreads.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
@@ -5282,9 +5332,11 @@
     {
       "webTest": "src/hooks/useRightPanelSurfaceClose.browser.test.tsx",
       "area": "right-panel",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts"
+      ],
       "reason": "No TUI test covers use right panel surface close.browser; the behavior remains unported."
     },
     {
@@ -5430,6 +5482,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/composer/keybindings.test.ts",
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/platform/keybindings.test.ts",
         "tui/test/ui/settingsParityV3.test.ts"
       ],
@@ -5442,6 +5495,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/composer/keybindings.test.ts",
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/platform/keybindings.test.ts",
         "tui/test/ui/settingsParityV3.test.ts"
       ],
@@ -5551,9 +5605,11 @@
     {
       "webTest": "src/lib/composerContextRecords.test.ts",
       "area": "composer",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-composer/composer-draft-stash-history.web.test.ts"
+      ],
       "reason": "No TUI test covers composer context records; the behavior remains unported."
     },
     {
@@ -5581,7 +5637,8 @@
         "tui/test/diff/diffView.test.ts",
         "tui/test/diff/parser.test.ts",
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/parity/diffJourney.parity.test.ts"
+        "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers patch parsing, intraline emphasis, renames, cut lines, layout, and rendering but not virtualized render keys, whitespace-insensitive content loading, folding algorithms, or all host path quoting cases."
     },
@@ -5594,7 +5651,8 @@
         "tui/test/diff/diffView.test.ts",
         "tui/test/diff/parser.test.ts",
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/parity/diffJourney.parity.test.ts"
+        "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers patch parsing, intraline emphasis, renames, cut lines, layout, and rendering but not virtualized render keys, whitespace-insensitive content loading, folding algorithms, or all host path quoting cases."
     },
@@ -5607,7 +5665,8 @@
         "tui/test/diff/diffView.test.ts",
         "tui/test/diff/parser.test.ts",
         "tui/test/diff/rightPanel.test.ts",
-        "tui/test/parity/diffJourney.parity.test.ts"
+        "tui/test/parity/diffJourney.parity.test.ts",
+        "tui/test/parity/web-rightpanel-diff/diff-and-file-tree.web.test.ts"
       ],
       "reason": "TUI covers patch parsing, intraline emphasis, renames, cut lines, layout, and rendering but not virtualized render keys, whitespace-insensitive content loading, folding algorithms, or all host path quoting cases."
     },
@@ -5885,6 +5944,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -5896,6 +5956,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -5929,6 +5990,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts",
         "tui/test/terminal/terminalFocusParity.test.ts"
@@ -6085,6 +6147,7 @@
         "tui/test/composer/controlsBar.test.ts",
         "tui/test/composer/modelPickerParity.test.ts",
         "tui/test/parity/promptsAndSettings.parity.test.ts",
+        "tui/test/parity/web-composer/composer-dispatch-and-queue.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts"
       ],
       "reason": "TUI covers basic model selection, synchronization, and fallback selection, but not runtime catalog omissions, custom aliases, provider options, account-specific catalogs, or fallback-instance option rules."
@@ -6210,6 +6273,7 @@
       "tuiTests": [
         "tui/test/composer/controlsBar.test.ts",
         "tui/test/composer/promptHistory.test.ts",
+        "tui/test/parity/web-composer/composer-draft-stash-history.web.test.ts",
         "tui/test/wave2Integration.test.ts"
       ],
       "reason": "TUI covers stash ordering, capacity, restore/remove/clear, and JSON serialization, but not attachments, image finalization, durable persistence, cross-tab updates, or citation/comment restoration."
@@ -6250,7 +6314,8 @@
         "tui/test/composer/composerParityV3.test.ts",
         "tui/test/composer/controlsBar.test.ts",
         "tui/test/composer/logic.test.ts",
-        "tui/test/composer/skillsAndPopovers.test.ts"
+        "tui/test/composer/skillsAndPopovers.test.ts",
+        "tui/test/parity/web-composer/composer-triggers-and-mentions.web.test.ts"
       ],
       "reason": "TUI covers skill triggers and fuzzy command ranking but not first-enabled duplicate resolution across provider skill definitions."
     },
@@ -6285,6 +6350,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers closing a tab and Ctrl+Shift+T reopening but not private-tab persistence, malformed migration, workspace availability, or browser-surface restoration."
@@ -6305,6 +6371,7 @@
       "tuiTests": [
         "tui/test/diff/rightPanel.test.ts",
         "tui/test/diff/rightPanelDock.test.ts",
+        "tui/test/parity/web-rightpanel-diff/right-panel-store-and-tabs.web.test.ts",
         "tui/test/wave3Integration.test.ts"
       ],
       "reason": "TUI covers per-thread dynamic surfaces, file tabs, terminal/PR/issue/thread/workflow surfaces, close/reopen, and modes but not persisted migration, split terminal panes, browser reconciliation, linked thread deduping, or index movement."
@@ -6331,6 +6398,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarV2.test.ts",
@@ -6365,6 +6433,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/composer/keybindings.test.ts",
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts",
         "tui/test/platform/keybindings.test.ts",
         "tui/test/ui/settingsParityV3.test.ts"
       ],
@@ -6377,6 +6446,7 @@
       "priority": "P0",
       "tuiTests": [
         "tui/test/parity/commandPalette.parity.test.ts",
+        "tui/test/parity/web-sidebar-palette/command-palette-and-search.web.test.ts",
         "tui/test/ui/commandPaletteParityV4.test.ts",
         "tui/test/ui/modalsAndViewsV2.test.ts",
         "tui/test/ui/shell.test.ts"
@@ -6534,6 +6604,7 @@
       "classification": "ported",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts",
         "tui/test/ui/sidebarInboxParity.test.ts",
         "tui/test/ui/sidebarOlderSettledParity.test.ts"
       ],
@@ -6685,6 +6756,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -6751,6 +6823,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/emulator.test.ts",
         "tui/test/terminal/keyEncoder.test.ts"
@@ -6763,6 +6836,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/emulator.test.ts",
         "tui/test/terminal/keyEncoder.test.ts"
@@ -6791,6 +6865,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-input-emulator.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/emulator.test.ts",
         "tui/test/terminal/keyEncoder.test.ts"
@@ -6811,6 +6886,7 @@
       "classification": "partial",
       "priority": "P0",
       "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/terminal-drawer-and-sessions.web.test.ts",
         "tui/test/terminal/drawer.test.ts",
         "tui/test/terminal/liveController.test.ts"
       ],
@@ -6835,9 +6911,11 @@
     {
       "webTest": "src/themeBackground.test.ts",
       "area": "theme",
-      "classification": "unported",
+      "classification": "partial",
       "priority": "P0",
-      "tuiTests": [],
+      "tuiTests": [
+        "tui/test/parity/web-terminal-settings-usage/usage-theme-and-keybindings.web.test.ts"
+      ],
       "reason": "No TUI test covers application theme background resolution."
     },
     {

@@ -6,11 +6,13 @@ import {
   threadFeedUpstream,
   type ThreadFeedProjection,
 } from "../../state/feedProjection.ts";
+import { collectProviderSkillsAndCommands } from "../../state/providerSkills.ts";
 import type { EnvironmentId, ThreadId, TurnItemId } from "../../t3-bridge/index.ts";
 import type { T3Styles } from "../theme.ts";
 import { statusGlyph } from "../theme.ts";
-import type { T3AppRenderOptions, TuiAppState } from "../types.ts";
+import type { RenderMarkdownLineOptions, T3AppRenderOptions, TuiAppState } from "../types.ts";
 import type { ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
+import { markdownDetailsStateRecord } from "./types.ts";
 
 type FeedEntry = ThreadFeedProjection["entries"][number];
 type FeedActivity = Extract<FeedEntry, { readonly type: "activity-group" }>["activities"][number];
@@ -21,7 +23,7 @@ export type RenderMarkdown = (
   frame: Frame,
   highlighter?: T3AppRenderOptions["highlighter"],
   render?: T3AppRenderOptions["renderMarkdownLines"],
-  options?: { readonly streaming?: boolean },
+  options?: RenderMarkdownLineOptions,
 ) => Line[];
 
 export interface BuildThreadFeedLinesInput {
@@ -102,9 +104,33 @@ function workspaceCwdForState(state: TuiAppState): string | undefined {
   return thread?.worktreePath ?? project?.workspaceRoot ?? undefined;
 }
 
+interface AssistantMarkdownContext {
+  readonly cwd: string | undefined;
+  readonly detailsOpenState: Record<string, boolean>;
+  readonly skills: readonly { readonly name: string; readonly displayName?: string }[];
+}
+
+function assistantMarkdownContext(input: BuildThreadFeedLinesInput): AssistantMarkdownContext {
+  const cwd = workspaceCwdForState(input.state);
+  const { serverConfig } = input.state;
+  const skills = serverConfig
+    ? collectProviderSkillsAndCommands({
+        serverConfig,
+        workspaceCwd: cwd ?? null,
+        selectedProvider: input.state.composerControls?.provider ?? input.state.settings.defaultProvider ?? null,
+        includeLocalFallback: false,
+      }).skills.map((skill) => ({
+        name: skill.name,
+        ...(skill.displayName === undefined ? {} : { displayName: skill.displayName }),
+      }))
+    : [];
+  return { cwd, skills, detailsOpenState: markdownDetailsStateRecord() };
+}
+
 function appendMessage(
   out: Line[],
   input: BuildThreadFeedLinesInput,
+  markdownContext: AssistantMarkdownContext,
   entry: Extract<FeedEntry, { readonly type: "message" }>,
 ): void {
   const { styles, frame, options, renderMarkdown } = input;
@@ -119,10 +145,15 @@ function appendMessage(
     ),
   );
   if (message.role === "assistant") {
+    const { cwd, skills, detailsOpenState } = markdownContext;
     const rows = indented(
       renderMarkdown(message.text, width, frame, options.highlighter, options.renderMarkdownLines, {
         streaming: message.streaming,
-        ...(workspaceCwdForState(input.state) === undefined ? {} : { workspaceCwd: workspaceCwdForState(input.state) }),
+        messageId: String(message.id),
+        copyScope: String(message.id),
+        detailsOpenState,
+        ...(cwd === undefined ? {} : { workspaceCwd: cwd }),
+        ...(skills.length === 0 ? {} : { skills }),
       }),
     );
     if (message.streaming && rows.length) {
@@ -139,8 +170,6 @@ function appendMessage(
   if (attachments) {
     out.push(line(`  [${attachments} attachment${attachments === 1 ? "" : "s"}]`, styles.muted));
   }
-  const citations = attachmentCount(objectField(message.context, "citations"));
-  if (citations) out.push(line(`  [${citations} citation${citations === 1 ? "" : "s"}]`, styles.muted));
   out.push([]);
 }
 
@@ -148,13 +177,8 @@ function appendSentMessage(out: Line[], input: BuildThreadFeedLinesInput, entry:
   const width = Math.max(4, input.columns - 2);
   out.push(spans(["❯ sent", input.styles.userRole]));
   out.push(...indented(plain(entry.text, width, input.styles.text)));
-  const citations = attachmentCount(objectField(entry, "citations"));
   const attachments = attachmentCount(objectField(entry, "attachments"));
-  const meta = [
-    citations ? `${citations} citation${citations === 1 ? "" : "s"}` : "",
-    attachments ? `${attachments} attachment${attachments === 1 ? "" : "s"}` : "",
-  ].filter(Boolean).join(" · ");
-  if (meta) out.push(line(`  [${meta}]`, input.styles.muted));
+  if (attachments) out.push(line(`  [${attachments} attachment${attachments === 1 ? "" : "s"}]`, input.styles.muted));
   out.push([]);
 }
 
@@ -208,14 +232,56 @@ function appendRunFold(
   out.push([]);
 }
 
-function commandOutputLines(input: BuildThreadFeedLinesInput, activity: FeedActivity): readonly Line[] {
+function commandOutputOf(
+  state: TuiAppState,
+  activity: FeedActivity,
+): ReturnType<typeof resolveThreadFeedCommandOutput> {
   const item = itemOf(activity);
-  if (item.type !== "command_execution") return [];
+  if (item.type !== "command_execution") return undefined;
   const itemId = item.id as TurnItemId | undefined;
-  const threadId = input.state.activeThreadId;
-  if (!itemId || !threadId) return [];
-  const environmentId = ((input.state as { activeEnvironmentId?: string }).activeEnvironmentId ?? "local") as EnvironmentId;
-  const output = resolveThreadFeedCommandOutput({ environmentId, threadId: threadId as ThreadId, itemId });
+  const threadId = state.activeThreadId;
+  if (!itemId || !threadId) return undefined;
+  const environmentId = ((state as { activeEnvironmentId?: string }).activeEnvironmentId ?? "local") as EnvironmentId;
+  return resolveThreadFeedCommandOutput({ environmentId, threadId: threadId as ThreadId, itemId });
+}
+
+/**
+ * Command output streams in through an external store, outside the feed projection.
+ * This signature changes whenever any visible command's output does, so callers
+ * caching rendered feed lines can invalidate on it.
+ */
+export function threadFeedCommandOutputSignature(state: TuiAppState, projection: ThreadFeedProjection): string {
+  const parts: string[] = [];
+  for (const entry of projection.entries) {
+    if (entry.type !== "activity-group") continue;
+    for (const activity of entry.activities) {
+      const output = commandOutputOf(state, activity);
+      if (output) parts.push(`${activity.id}:${output.output.text.length}:${output.output.truncated ? 1 : 0}:${output.running ? 1 : 0}`);
+    }
+  }
+  return parts.join("|");
+}
+
+/** Whether any rendered row animates a spinner glyph, so cached lines must refresh with the spinner tick. */
+export function threadFeedHasLiveSpinner(projection: ThreadFeedProjection): boolean {
+  if (projection.activeWorkStartedAt !== null) return true;
+  return projection.entries.some((entry) => {
+    if (entry.type === "work-toggle") return entry.live;
+    if (entry.type !== "activity-group") return false;
+    return entry.activities.some((activity) => {
+      const status = itemOf(activity).status;
+      return (
+        activity.live === true ||
+        activity.lifecycleStatus === "inProgress" ||
+        status === "running" ||
+        status === "waiting"
+      );
+    });
+  });
+}
+
+function commandOutputLines(input: BuildThreadFeedLinesInput, activity: FeedActivity): readonly Line[] {
+  const output = commandOutputOf(input.state, activity);
   if (!output?.output.text) return output?.running ? [line("  │ output streaming…", input.styles.muted)] : [];
   const rows = plain(output.output.text, Math.max(4, input.columns - 6), input.styles.toolDetail).slice(-30);
   return [
@@ -270,8 +336,9 @@ function appendSubagentCard(
   }
   if (active) {
     const start = out.length;
+    const stopId = stringField(item, "subagentId") ?? stringField(item, "id") ?? item.id;
     out.push(line("  [Stop]", input.styles.status.error));
-    recordAction(actions, out, start, { kind: "stop-subagent", itemId: item.id as TurnItemId });
+    recordAction(actions, out, start, { kind: "stop-subagent", itemId: stopId as TurnItemId });
   }
 }
 
@@ -384,10 +451,11 @@ function appendViewedImages(out: Line[], input: BuildThreadFeedLinesInput, entry
 export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFeedLines {
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
+  const markdownContext = assistantMarkdownContext(input);
   for (const entry of input.projection.entries) {
     switch (entry.type) {
       case "message":
-        appendMessage(out, input, entry);
+        appendMessage(out, input, markdownContext, entry);
         break;
       case "sent-message":
         appendSentMessage(out, input, entry);

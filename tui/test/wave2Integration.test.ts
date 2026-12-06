@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { widthOf } from "tui";
 import {
-  clickComposer,
   clickDiffViewport,
   clickText,
   createParityHarness,
@@ -62,9 +62,11 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 130, rows: 28 });
 
-    expect(screenText(app)).toContain("[effort: medium]");
-    expect(screenText(app)).toContain("[sandbox]");
-    clickComposer(app);
+    expect(screenText(app)).toContain("gpt-5.3 · medium ▾");
+    expect(screenText(app)).toContain("[↑ Send]");
+    expect(screenText(app)).not.toContain("[effort:");
+    expect(screenText(app)).not.toContain("[sandbox]");
+    clickText(app, "Ask anything...");
     app.type("remember this draft");
     app.press("enter");
     expect(harness.promptHistory.entries("thread-working").map((entry) => entry.prompt)).toContain("remember this draft");
@@ -94,9 +96,13 @@ describe("Wave 2 integrated app shell", () => {
     app.type("echo-wave2");
     expect(screenText(app)).not.toContain("echo-wave2");
 
-    const plus = app.find("[+]");
-    expect(plus).not.toBeNull();
-    app.click(plus!.x, plus!.y);
+    const rows = app.screen();
+    const plusRow = rows.findLastIndex((line) => line.includes("[+]"));
+    expect(plusRow).toBeGreaterThanOrEqual(0);
+    const plusLine = rows[plusRow] ?? "";
+    const plusIndex = plusLine.indexOf("[+]");
+    expect(plusIndex).toBeGreaterThanOrEqual(0);
+    app.click(widthOf(plusLine.slice(0, plusIndex)), plusRow);
     expect(screenText(app)).toContain("Terminal 2 offlin");
 
     app.press("ctrl+j");
@@ -108,7 +114,7 @@ describe("Wave 2 integrated app shell", () => {
     installWave2Actions(harness);
     const app = mountParityApp(harness, { columns: 130, rows: 28 });
 
-    clickComposer(app);
+    clickText(app, "Ask anything...");
     app.type("/prs");
     app.press("enter");
     expect(screenText(app)).toContain("Pull Requests");

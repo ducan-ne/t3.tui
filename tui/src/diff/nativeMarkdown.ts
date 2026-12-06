@@ -18,12 +18,8 @@ import type { HighlightedMarkdown } from "./markdown.ts";
 import { createRuneHighlightBackend, resolveRuneHighlightsLibPath } from "./runeBackend.ts";
 import {
   parseT3MarkdownAstJson,
-  resolveT3InlineCodeLinkTarget,
-  resolveT3MarkdownLinkTarget,
   type T3MarkdownAstDocument,
-  type T3MarkdownBlock,
   type T3MarkdownLinkTarget,
-  type T3MarkdownSpan,
 } from "./t3MarkdownLinks.ts";
 
 export type RenderedTerminalRole =
@@ -64,6 +60,9 @@ export interface NativeMarkdownLinesOptions {
   readonly onCopyCode?: (code: string) => void;
   readonly polarity?: TerminalPolarity;
   readonly workspaceCwd?: string;
+  readonly messageId?: string;
+  readonly copyScope?: string;
+  readonly detailsOpenState?: Readonly<Record<string, boolean>>;
 }
 
 export interface MarkdownCodeCopyTarget {
@@ -594,6 +593,36 @@ function isCopyTargetCopied(key: string): boolean {
   return false;
 }
 
+export function markdownCodeCopyTargetCopied(key: string): boolean {
+  return isCopyTargetCopied(key);
+}
+
+export function activeMarkdownCodeCopyKeys(): string {
+  return activeCopyKeys();
+}
+
+export function attachMarkdownCodeCopyTargetsToLine(
+  line: Line,
+  targets: readonly MarkdownCodeCopyTarget[],
+): void {
+  if (targets.length === 0) return;
+  const stored = [...targets];
+  copyTargetsByLinePart.set(line, stored);
+  const firstSpan = line[0];
+  if (firstSpan) copyTargetsByLinePart.set(firstSpan, stored);
+}
+
+export function attachMarkdownLinkTargetsToLine(
+  line: Line,
+  targets: readonly Omit<MarkdownLinkHitTarget, "lineIndex">[],
+): void {
+  if (targets.length === 0) return;
+  const stored = [...targets];
+  linkTargetsByLinePart.set(line, stored);
+  const firstSpan = line[0];
+  if (firstSpan) linkTargetsByLinePart.set(firstSpan, stored);
+}
+
 export function clearMarkdownCodeCopyFeedback(): void {
   copyFeedbackUntil.clear();
 }
@@ -851,265 +880,6 @@ function inputForSpan(span: RenderedTerminalSpan, theme: Theme): StyleInput {
   return mergeStyles(roleStyle(span.role, theme), over);
 }
 
-
-interface AstRenderContext {
-  readonly styles: Styles;
-  readonly width: number;
-  readonly polarity: TerminalPolarity;
-  readonly workspaceCwd?: string;
-  readonly highlightBackend: HighlightBackend | null;
-  readonly onCopyCode?: (code: string) => void;
-  readonly copyScope: string;
-}
-
-interface AstRenderOutput {
-  readonly lines: Line[];
-  readonly copyTargets: MarkdownCodeCopyTarget[];
-}
-
-function shiftAstOutput(output: AstRenderOutput, rows: number): AstRenderOutput {
-  return {
-    lines: output.lines,
-    copyTargets: output.copyTargets.map((target) => ({ ...target, row: target.row + rows })),
-  };
-}
-
-function combineAstOutputs(outputs: readonly AstRenderOutput[]): AstRenderOutput {
-  const lines: Line[] = [];
-  const copyTargets: MarkdownCodeCopyTarget[] = [];
-  for (const output of outputs) {
-    if (output.lines.length === 0) continue;
-    if (lines.length > 0 && !blank(lines[lines.length - 1])) lines.push([]);
-    const separator = lines.length > 0 && lines[lines.length - 1]?.length === 0 ? 0 : 0;
-    const shifted = shiftAstOutput(output, lines.length + separator);
-    lines.push(...shifted.lines);
-    copyTargets.push(...shifted.copyTargets);
-  }
-  return { lines, copyTargets };
-}
-
-function astLinkTarget(span: T3MarkdownSpan, workspaceCwd?: string): T3MarkdownLinkTarget {
-  if (span.href) {
-    return resolveT3MarkdownLinkTarget({
-      href: span.href,
-      label: span.text,
-      ...(workspaceCwd === undefined ? {} : { workspaceCwd }),
-    });
-  }
-  if (span.code === true) return resolveT3InlineCodeLinkTarget(span.text, workspaceCwd);
-  return { kind: "none" };
-}
-
-function oscLinkForTarget(target: T3MarkdownLinkTarget, href: string | undefined): string | undefined {
-  if (target.kind === "external-url") return target.url;
-  if (target.kind === "workspace-file") return `file://${target.path}`;
-  if (href?.startsWith("http://") || href?.startsWith("https://")) return href;
-  return undefined;
-}
-
-function astSpanInput(span: T3MarkdownSpan, target: T3MarkdownLinkTarget): StyleInput {
-  const input: StyleInput = {};
-  if (span.bold) input.bold = true;
-  if (span.italic) input.italic = true;
-  if (span.strike) input.strikethrough = true;
-  if (span.code) input.fg = 6;
-  if (span.footnoteRef) input.dim = true;
-  if (target.kind !== "none" || span.href) {
-    input.fg = 4;
-    input.underline = true;
-    const link = oscLinkForTarget(target, span.href);
-    if (link) input.link = link;
-  }
-  return input;
-}
-
-function recordLineLink(line: Line, startCol: number, endCol: number, target: T3MarkdownLinkTarget, spanStartCol = 0): void {
-  if (target.kind === "none" || endCol <= startCol) return;
-  const existing = linkTargetsByLinePart.get(line) ?? [];
-  const last = existing[existing.length - 1];
-  const entry = last && last.target.kind === target.kind && last.endCol === startCol && JSON.stringify(last.target) === JSON.stringify(target)
-    ? { ...last, endCol }
-    : { startCol, endCol, target };
-  const next = last && entry.startCol === last.startCol ? [...existing.slice(0, -1), entry] : [...existing, entry];
-  linkTargetsByLinePart.set(line, next);
-  const span = line[line.length - 1];
-  if (span) {
-    const relativeEntry = {
-      ...entry,
-      startCol: Math.max(0, entry.startCol - spanStartCol),
-      endCol: Math.max(0, entry.endCol - spanStartCol),
-    };
-    const spanTargets = linkTargetsByLinePart.get(span) ?? [];
-    const existingIndex = spanTargets.findIndex((candidate) => candidate.startCol === relativeEntry.startCol && JSON.stringify(candidate.target) === JSON.stringify(relativeEntry.target));
-    if (existingIndex < 0) linkTargetsByLinePart.set(span, [...spanTargets, relativeEntry]);
-    else linkTargetsByLinePart.set(span, spanTargets.map((candidate, index) => index === existingIndex ? relativeEntry : candidate));
-  }
-}
-
-function renderAstInlineSpans(spans: readonly T3MarkdownSpan[], width: number, context: AstRenderContext, forceBold = false): Line[] {
-  const rows: Line[] = [[]];
-  let used = 0;
-  const maxWidth = Math.max(1, width);
-  const newline = () => {
-    rows.push([]);
-    used = 0;
-  };
-  for (const span of spans) {
-    const target = astLinkTarget(span, context.workspaceCwd);
-    const style = context.styles.style({ ...astSpanInput(span, target), ...(forceBold ? { bold: true } : {}) });
-    let at = 0;
-    let spanStartCol = used;
-    while (at < span.text.length) {
-      const packed = clusterAt(span.text, at);
-      const end = clusterEnd(packed);
-      const cellWidth = clusterWidth(packed);
-      if (used + cellWidth > maxWidth && used > 0) {
-        newline();
-        spanStartCol = 0;
-      }
-      const startCol = used;
-      appendSpan(rows[rows.length - 1]!, span.text.slice(at, end), style);
-      used += cellWidth;
-      recordLineLink(rows[rows.length - 1]!, startCol, used, target, spanStartCol);
-      at = end;
-    }
-  }
-  return rows;
-}
-
-function plainSpanText(spans: readonly T3MarkdownSpan[]): string {
-  return spans.map((span) => span.text).join("");
-}
-
-function prefixAstOutput(output: AstRenderOutput, firstPrefix: string, laterPrefix: string, style: number): AstRenderOutput {
-  return {
-    lines: output.lines.map((line, index) => [
-      { text: index === 0 ? firstPrefix : laterPrefix, style },
-      ...line,
-    ]),
-    copyTargets: output.copyTargets,
-  };
-}
-
-function renderAstBlocks(blocks: readonly T3MarkdownBlock[], width: number, context: AstRenderContext, depth = 0): AstRenderOutput {
-  const outputs: AstRenderOutput[] = [];
-  for (const block of blocks) {
-    outputs.push(renderAstBlock(block, width, context, depth));
-  }
-  return combineAstOutputs(outputs);
-}
-
-function renderAstTable(block: Extract<T3MarkdownBlock, { kind: "table" }>, width: number, context: AstRenderContext): Line[] {
-  const rows = [block.header, ...block.rows];
-  const columnCount = Math.max(1, block.alignments.length, block.header.length, ...block.rows.map((row) => row.length));
-  const chrome = 3 * columnCount + 4;
-  const available = Math.max(columnCount * 3, width - chrome);
-  const widths: number[] = [];
-  for (let column = 0; column < columnCount; column += 1) {
-    widths[column] = Math.max(3, ...rows.map((row) => widthOf(plainSpanText(row[column] ?? []))));
-  }
-  const total = widths.reduce((sum, value) => sum + value, 0);
-  if (total > available) {
-    let remaining = available;
-    for (let column = 0; column < columnCount; column += 1) {
-      const columnsLeft = columnCount - column;
-      const proportional = Math.max(3, Math.floor((widths[column]! / total) * available));
-      widths[column] = Math.min(widths[column]!, Math.max(3, Math.min(proportional, remaining - (columnsLeft - 1) * 3)));
-      remaining -= widths[column]!;
-    }
-  }
-  const rowWidth = widths.reduce((sum, value) => sum + value, 0) + chrome;
-  const borderStyle = context.styles.style({ dim: true });
-  const headerStyle = context.styles.style({ bold: true });
-  const bodyStyle = context.styles.style({});
-  const horizontal = (left: string, joiner: string, right: string) =>
-    [[{ text: left + widths.map((value) => "─".repeat(value + 2)).join(joiner) + right, style: borderStyle }]];
-  const renderRow = (cells: readonly (readonly T3MarkdownSpan[])[], header: boolean): Line => {
-    const line: Line = [{ text: "│ ", style: borderStyle }];
-    for (let column = 0; column < columnCount; column += 1) {
-      if (column > 0) appendSpan(line, " │ ", borderStyle);
-      const value = truncate(plainSpanText(cells[column] ?? []), widths[column]!, "");
-      appendSpan(line, value + " ".repeat(Math.max(0, widths[column]! - widthOf(value))), header ? headerStyle : bodyStyle);
-    }
-    appendSpan(line, " │", borderStyle);
-    return fitLineToWidth(line, Math.min(width, rowWidth), bodyStyle);
-  };
-  return [
-    ...horizontal("┌", "┬", "┐"),
-    renderRow(block.header, true),
-    ...horizontal("├", "┼", "┤"),
-    ...block.rows.map((row) => renderRow(row, false)),
-    ...horizontal("└", "┴", "┘"),
-  ];
-}
-
-function renderAstBlock(block: T3MarkdownBlock, width: number, context: AstRenderContext, depth: number): AstRenderOutput {
-  switch (block.kind) {
-    case "heading":
-      return { lines: renderAstInlineSpans(block.spans, width, context, true), copyTargets: [] };
-    case "paragraph":
-      return { lines: renderAstInlineSpans(block.spans, width, context), copyTargets: [] };
-    case "code_block": {
-      const rendered = renderCodeBlock(
-        { kind: "code", source: block.rawCode, lang: block.lang ?? undefined, closed: true },
-        width,
-        0,
-        0,
-        context.polarity,
-        context.styles,
-        context.highlightBackend,
-        context.onCopyCode,
-        context.copyScope,
-      );
-      return { lines: rendered.lines, copyTargets: [rendered.target] };
-    }
-    case "blockquote": {
-      const inner = renderAstBlocks(block.blocks, Math.max(4, width - 2), context, depth + 1);
-      const alertStyle = context.styles.style(
-        block.alert === "warning" || block.alert === "caution"
-          ? { fg: 3, bold: true }
-          : block.alert === "important"
-            ? { fg: 5, bold: true }
-            : { fg: 4, bold: true },
-      );
-      const prefixed = prefixAstOutput(inner, "│ ", "│ ", alertStyle);
-      if (!block.alert) return prefixed;
-      return {
-        lines: [[{ text: `▌${block.alert.toUpperCase()}`, style: alertStyle }], ...prefixed.lines],
-        copyTargets: prefixed.copyTargets.map((target) => ({ ...target, row: target.row + 1 })),
-      };
-    }
-    case "list": {
-      const outputs: AstRenderOutput[] = [];
-      block.items.forEach((item, index) => {
-        const inner = renderAstBlocks(item.blocks, Math.max(4, width - 4), context, depth + 1);
-        const marker = item.checked === true ? "☑ " : item.checked === false ? "☐ " : block.ordered ? `${(block.start ?? 1) + index}. ` : "• ";
-        outputs.push(prefixAstOutput(inner, marker, "  ", context.styles.style({ fg: item.checked === true ? 2 : 4 })));
-      });
-      return combineAstOutputs(outputs);
-    }
-    case "table":
-      return { lines: renderAstTable(block, width, context), copyTargets: [] };
-    case "rule":
-      return { lines: [[{ text: "─".repeat(Math.max(1, width)), style: context.styles.style({ dim: true }) }]], copyTargets: [] };
-    case "footnote": {
-      const inner = renderAstBlocks(block.blocks, Math.max(4, width - block.label.length - 5), context, depth + 1);
-      return prefixAstOutput(inner, `[^${block.label}]: `, "    ", context.styles.style({ dim: true }));
-    }
-  }
-}
-
-function renderAstDocument(document: T3MarkdownAstDocument, width: number, context: AstRenderContext): NativeMarkdownRenderResult {
-  const rendered = renderAstBlocks(document.blocks, width, context);
-  const linkTargets: MarkdownLinkHitTarget[] = [];
-  rendered.lines.forEach((line, lineIndex) => {
-    for (const target of markdownLinkTargetsForLine(line)) {
-      linkTargets.push({ ...target, lineIndex });
-    }
-  });
-  return { lines: rendered.lines, copyTargets: rendered.copyTargets, linkTargets };
-}
-
 function compileRenderedLines(
   rendered: readonly RenderedTerminalLine[],
   styles: Styles,
@@ -1168,18 +938,7 @@ export function createNativeHighlightedMarkdown(
   const renderUncached = (source: string, width: number, renderOptions: NativeMarkdownLinesOptions): NativeMarkdownRenderResult => {
     const streaming = renderOptions.streaming === true;
     const polarity = renderOptions.polarity ?? resolveTerminalPolarity(options.themeMode);
-    const ast = backend?.renderAst?.(source, width, { streaming });
-    if (ast !== null && ast !== undefined) {
-      return renderAstDocument(ast, width, {
-        styles,
-        width,
-        polarity,
-        highlightBackend,
-        ...(renderOptions.workspaceCwd === undefined ? {} : { workspaceCwd: renderOptions.workspaceCwd }),
-        ...(renderOptions.onCopyCode === undefined ? {} : { onCopyCode: renderOptions.onCopyCode }),
-        copyScope,
-      });
-    }
+    const effectiveCopyScope = renderOptions.messageId ?? renderOptions.copyScope ?? copyScope;
     const segments = splitMarkdownFenceSegments(source);
     if (!segments.some((segment) => segment.kind === "code")) {
       return { lines: renderMarkdownSegment(source, width, streaming), copyTargets: [], linkTargets: [] };
@@ -1205,7 +964,7 @@ export function createNativeHighlightedMarkdown(
         styles,
         highlightBackend,
         renderOptions.onCopyCode,
-        copyScope,
+        effectiveCopyScope,
       );
       blockIndex += 1;
       if (separator) rows.push([]);
@@ -1226,7 +985,8 @@ export function createNativeHighlightedMarkdown(
       const polarity = renderOptions.polarity ?? resolveTerminalPolarity(options.themeMode);
       const callbackId = copyCallbackId(renderOptions.onCopyCode);
       const copyState = activeCopyKeys();
-      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${source}`;
+      const detailsKey = JSON.stringify(renderOptions.detailsOpenState ?? {});
+      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${source}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;

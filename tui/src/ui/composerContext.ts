@@ -8,6 +8,7 @@ import {
   type Rect,
   type StyleInput,
 } from "tui";
+import { uiIcons } from "./icons.ts";
 import type {
   AssistantCitation,
   ChatAttachment,
@@ -60,7 +61,7 @@ function chipForRecord(record: ComposerContextRecord): ComposerContextChip {
     case "image":
     case "mention": {
       const label = fileChipLabel(record);
-      return { ...base, icon: record.kind === "image" ? "🖼" : "📄", label };
+      return { ...base, icon: record.kind === "image" ? "🖼" : uiIcons().file, label };
     }
     case "review-comment":
       return {
@@ -71,7 +72,7 @@ function chipForRecord(record: ComposerContextRecord): ComposerContextChip {
     case "terminal":
       return { ...base, icon: "⌘", label: known.terminalLabel ?? record.label };
     case "thread":
-      return { ...base, icon: "🧵", label: known.title ?? record.label };
+      return { ...base, icon: uiIcons().thread, label: known.title ?? record.label };
     case "environment":
       return { ...base, icon: "⌂", label: record.label };
     case "response":
@@ -87,7 +88,7 @@ function chipForAttachment(attachment: ChatAttachment): ComposerContextChip {
   return {
     id: `attachment:${attachment.id}`,
     kind: attachment.type,
-    icon: attachment.type === "image" ? "🖼" : "📄",
+    icon: attachment.type === "image" ? "🖼" : uiIcons().file,
     label: basename(attachment.name),
     removable: true,
     attachment,

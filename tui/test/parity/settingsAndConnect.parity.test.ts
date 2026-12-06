@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { setActiveTerminalPolarity } from "../../src/platform/terminalTheme.ts";
 import {
   clickText,
   createParityHarness,
@@ -6,70 +7,67 @@ import {
   screenText,
 } from "./harness.ts";
 
-function openDisplay(columns = 120, rows = 30) {
+function openSettingsCategory(category: "Appearance" | "Diffs" | "Environments", columns = 120, rows = 30) {
   const harness = createParityHarness({ modal: { kind: "settings" }, sidebarWidth: 30 });
   const app = mountParityApp(harness, { columns, rows });
-  app.press("right");
-  app.press("right");
+  clickText(app, category);
   return { harness, app };
 }
 
+afterEach(() => setActiveTerminalPolarity(null));
+
 describe("settings and connection parity", () => {
-  test("navigates to Display and shows polarity, diff layout, resize, and terminal controls", () => {
-    const { app } = openDisplay();
-    const screen = screenText(app);
-    for (const expected of [
-      "Diff layout: unified",
-      "Theme Polarity: system",
-      "Unified diff",
-      "Split diff",
-      "- Sidebar width (now 30)",
-      "+ Sidebar width (now 30)",
-      "Show terminal drawer",
-    ]) {
-      expect(screen).toContain(expected);
+  test("navigates to Appearance and Diffs showing polarity and diff layout without legacy resize controls", () => {
+    const { app } = openSettingsCategory("Appearance");
+    const appearanceScreen = screenText(app);
+    for (const expected of ["Settings / Appearance", "Theme Polarity", "‹ System ›", "Chat Width"]) {
+      expect(appearanceScreen).toContain(expected);
+    }
+    for (const legacy of ["Sidebar width", "Show terminal drawer", "Unified diff"]) {
+      expect(appearanceScreen).not.toContain(legacy);
+    }
+
+    clickText(app, "Diffs");
+    const diffsScreen = screenText(app);
+    for (const expected of ["Settings / Diffs", "Diff Layout", "‹ Stacked ›"]) {
+      expect(diffsScreen).toContain(expected);
     }
   });
 
-  test("keeps unified-to-split diff keyboard navigation intact with Theme Polarity present", () => {
-    const { harness, app } = openDisplay();
+  test("keeps unified-to-split diff keyboard navigation intact in the Diffs category", () => {
+    const { harness, app } = openSettingsCategory("Diffs");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-diff-layout/content");
-    app.press("down");
     app.press("enter");
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
     expect(harness.state.settings.diffLayout).toBe("split");
   });
 
-  test("keeps sidebar resize and terminal drawer controls reachable after the diff rows", () => {
-    const { harness, app } = openDisplay();
-    harness.actions.resizeSidebar = (columns) => {
-      harness.calls.push(["resizeSidebar", columns]);
-      harness.setState((current) => ({ ...current, sidebarWidth: columns }));
+  test("changes Appearance preferences through clickable choice controls and cycles theme polarity", () => {
+    const { harness, app } = openSettingsCategory("Appearance");
+    harness.actions.setTuiThemePolarity = (polarity) => {
+      harness.calls.push(["setTuiThemePolarity", polarity]);
     };
-    harness.actions.toggleTerminalDrawer = () => {
-      harness.calls.push(["toggleTerminalDrawer"]);
-      harness.setState((current) => ({ ...current, terminalDrawerVisible: current.terminalDrawerVisible !== true }));
+    harness.actions.updateClientSettings = (patch) => {
+      harness.calls.push(["updateClientSettings", patch]);
     };
+    const polarity = app.find("‹ System ›");
+    expect(polarity).not.toBeNull();
+    app.click(polarity!.x + 3, polarity!.y);
+    expect(harness.calls).toContainEqual(["setTuiThemePolarity", "light"]);
 
-    app.press("tab");
-    app.press("down");
-    app.press("down");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["resizeSidebar", 27]);
-    expect(harness.state.sidebarWidth).toBe(27);
-
-    clickText(app, "Show terminal drawer");
-    expect(harness.calls).toContainEqual(["toggleTerminalDrawer"]);
-    expect(harness.state.terminalDrawerVisible).toBe(true);
+    const width = app.find("‹ Comfortable ›");
+    expect(width).not.toBeNull();
+    app.click(width!.x + 3, width!.y);
+    expect(harness.calls.some(([name, patch]) => name === "updateClientSettings" && (patch as { chatWidth?: string }).chatWidth === "wide")).toBe(true);
+    expect(harness.calls.some(([name]) => name === "resizeSidebar" || name === "toggleTerminalDrawer")).toBe(false);
   });
 
-  test("invokes reconnect from Settings connection actions and from the connect dialog", () => {
+  test("invokes reconnect from Settings Environments actions and from the connect dialog", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
-    app.press("tab");
-    expect(app.focused()).toBe("t3-settings-connection-actions/content");
-    app.press("enter");
+    clickText(app, "Environments");
+    clickText(app, "Reconnect now");
     expect(harness.calls).toContainEqual(["reconnect"]);
 
     const connectHarness = createParityHarness({

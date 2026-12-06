@@ -43,6 +43,13 @@ export type WorkspaceViewKind =
 export type ComposerRuntimeMode = "sandbox" | "full-access" | "approval-required";
 export type ComposerInteractionMode = "default" | "plan";
 
+export interface ProviderOptionDescriptor {
+  readonly id: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly defaultValue?: string;
+}
+
 export interface ProviderModelOption {
   readonly provider: string;
   readonly providerLabel: string;
@@ -50,11 +57,15 @@ export interface ProviderModelOption {
   readonly label: string;
   readonly instanceId?: string;
   readonly driver?: string;
+  readonly accentColor?: string;
+  readonly acpRegistryAgentId?: string;
+  readonly iconUrl?: string;
   readonly contextWindow?: number | string;
   readonly capabilities?: readonly string[];
   readonly capabilityBadges?: readonly string[];
   readonly reasoningEffortOptions?: readonly string[];
   readonly effortOptions?: readonly string[];
+  readonly providerOptions?: readonly ProviderOptionDescriptor[];
   readonly supportsReasoningEffort?: boolean;
   readonly authStatus?: string;
   readonly isUnavailable?: boolean;
@@ -64,11 +75,20 @@ export interface ProviderModelOption {
   readonly isRecent?: boolean;
 }
 
+export interface ProjectIconMetadata {
+  readonly kind?: "monogram" | "emoji" | "lucide" | "favicon" | string;
+  readonly value?: string;
+  readonly color?: string;
+}
+
 export interface ProjectSummary {
   readonly id: string;
   readonly title: string;
   readonly workspaceRoot?: string;
   readonly environmentId: string;
+  readonly faviconPath?: string | null;
+  readonly projectIcon?: ProjectIconMetadata | null;
+  readonly iconUrl?: string | null;
   readonly pinned?: boolean;
   readonly archived?: boolean;
   readonly threadIds: readonly string[];
@@ -98,6 +118,17 @@ export interface ThreadSummary {
   readonly archived?: boolean;
   readonly snoozedUntil?: string | null;
   readonly unseenCompletion?: boolean;
+  readonly parentThreadId?: string | null;
+  readonly providerStack?: readonly string[];
+  readonly runningTerminalCount?: number;
+  readonly pullRequestNumber?: number | string | null;
+  readonly pullRequestState?: string | null;
+  readonly linkedIssueCount?: number;
+  readonly runningSubagentCount?: number;
+  readonly workingStartedAt?: string | null;
+  readonly completedAt?: string | null;
+  readonly latestUserMessageAt?: string | null;
+  readonly woke?: boolean;
   readonly updatedAt: string;
   readonly unreadCount: number;
 }
@@ -123,19 +154,50 @@ export interface ThreadFeedMessage {
   readonly tools?: readonly ToolActivityEntry[];
 }
 
+export interface PendingApprovalOption {
+  readonly id: string;
+  readonly label: string;
+  readonly decision?: string;
+  readonly description?: string;
+}
+
 export interface PendingApprovalItem {
   readonly id: string;
+  readonly requestId?: string;
+  readonly requestKind?: string;
   readonly title: string;
+  readonly detail?: string;
+  readonly reason?: string;
+  readonly responseCapability?: string;
   readonly description?: string;
   readonly command?: string;
-  readonly options: readonly { readonly id: string; readonly label: string }[];
+  readonly options: readonly PendingApprovalOption[];
+}
+
+export interface PendingUserInputChoice {
+  readonly id: string;
+  readonly value?: string;
+  readonly label: string;
+  readonly description?: string;
+}
+
+export interface PendingUserInputQuestion {
+  readonly id: string;
+  readonly header?: string;
+  readonly question: string;
+  readonly options?: readonly PendingUserInputChoice[];
+  readonly multiSelect?: boolean;
+  readonly allowCustomAnswer?: boolean;
 }
 
 export interface PendingUserInputItem {
   readonly id: string;
+  readonly requestId?: string;
   readonly prompt: string;
-  readonly choices?: readonly { readonly id: string; readonly label: string; readonly description?: string }[];
+  readonly choices?: readonly PendingUserInputChoice[];
   readonly multiSelect?: boolean;
+  readonly allowCustomAnswer?: boolean;
+  readonly questions?: readonly PendingUserInputQuestion[];
 }
 
 export interface DiffFileEntry {
@@ -222,6 +284,9 @@ export interface TuiAppState {
   readonly activeRunActive?: boolean;
   readonly canStopRun?: boolean;
   readonly hasEarlierHistory?: boolean;
+  readonly historyLoading?: boolean;
+  readonly historyError?: string | null;
+  readonly threadDetailsOpen?: boolean;
   readonly workspaceFiles?: readonly string[];
   readonly pendingApproval: PendingApprovalItem | null;
   readonly pendingUserInput: PendingUserInputItem | null;
@@ -287,7 +352,7 @@ export interface TuiAppActions {
   submitComposer(text: string): void;
   updateComposerDraft(text: string): void;
   respondApproval(approvalId: string, optionId: string): void;
-  respondUserInput(inputId: string, answer: string): void;
+  respondUserInput(inputId: string, answer: string | Record<string, string | readonly string[]>): void;
   toggleToolCard(toolId: string): void;
   toggleSidebar(): void;
   toggleDiffDrawer(): void;
@@ -304,6 +369,8 @@ export interface TuiAppActions {
   setActiveView?(view: WorkspaceViewKind): void;
   stopActiveRun?(): void;
   loadEarlierHistory?(): void;
+  toggleThreadDetails?(): void;
+  openThreadActions?(): void;
   pinThread?(threadId: string, pinned: boolean): void;
   archiveThread?(threadId: string, archived: boolean): void;
   settleThread?(threadId: string, settled: boolean): void;
@@ -323,13 +390,21 @@ export interface TuiAppActions {
   promoteQueuedRun?(runId: string): void;
   cancelQueuedRun?(runId: string): void;
   updateClientSettings?(patch: Record<string, unknown>): void;
-  updateServerSettings?(patch: Record<string, unknown>, environmentId?: string): void;
+  updateServerSettings?(patch: Record<string, unknown>, environmentId?: string): void | Promise<void>;
+  upsertProviderInstance?(instanceId: string, instance: Record<string, unknown>, environmentId?: string): void;
   upsertKeybinding?(rule: unknown, environmentId?: string): void;
-  removeKeybinding?(command: string, environmentId?: string): void;
+  removeKeybinding?(
+    target: string | { readonly key: string; readonly command: string; readonly when?: string },
+    environmentId?: string,
+  ): void;
   searchWorkspaceFiles?(query: string): void;
   refreshUsageRates?(environmentId?: string): void;
   stopWorkflow?(input: { readonly threadId: string; readonly subagentId: string }): void;
+  stopSubagent?(input: { readonly threadId?: string; readonly itemId: string }): void;
   openRightPanelSurface?(kind: "pull-request" | "issue" | "workflow-run", key: string): void;
+  openCheckpointsSurface?(runId?: string): void;
+  setTuiThemePolarity?(polarity: "system" | "light" | "dark"): void;
+  insertComposerText?(text: string): void;
   reopenRightPanelTab?(): void;
   toggleRightPanelDockMode?(): void;
   openThreadSearch?(): void;
@@ -355,6 +430,10 @@ export interface SyntaxHighlighter {
 export interface RenderMarkdownLineOptions {
   readonly streaming?: boolean;
   readonly workspaceCwd?: string;
+  readonly messageId?: string;
+  readonly copyScope?: string;
+  readonly detailsOpenState?: Readonly<Record<string, boolean>>;
+  readonly skills?: readonly { readonly name: string; readonly displayName?: string }[];
 }
 
 export type RenderMarkdownLines = (
@@ -368,11 +447,14 @@ export type RenderMarkdownLines = (
 export interface T3AppRenderOptions {
   readonly olderSettledShelf?: OlderSettledShelfSnapshot;
   readonly onOpenExternalUrl?: (url: string) => void;
+  readonly onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  readonly tuiThemePolarity?: "system" | "light" | "dark";
   renderComposer?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   composerRows?: number | ((state: TuiAppState) => number);
   renderDiff?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   renderTerminal?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
   renderWorkspaceView?: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => void;
+  renderFloatingPopover?: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => void;
   renderOverlays?: (frame: Frame, state: TuiAppState, actions: TuiAppActions) => void;
   highlighter?: SyntaxHighlighter;
   renderMarkdownLines?: RenderMarkdownLines;

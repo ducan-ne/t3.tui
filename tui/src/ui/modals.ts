@@ -23,9 +23,10 @@ import {
   wrap,
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
+import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import { drawPane, split2 } from "./layout.ts";
-import { SETTINGS_TABS, renderSettingsTab, type SettingsTabValue } from "./settings/index.ts";
-import { connectionKind, type T3Styles } from "./theme.ts";
+import { handleSettingsEscape, handleSettingsPaneKey, renderSettingsTwoPane } from "./settings/twoPane.ts";
+import { connectionKind, type T3Styles, type T3SurfacePalette } from "./theme.ts";
 import type {
   DiffFileEntry,
   SyntaxHighlighter,
@@ -40,6 +41,10 @@ interface ModalShortcutTrapProps extends RootProps {
   onKey: (key: Key) => boolean;
 }
 
+function isCtrlC(key: Key): boolean {
+  return key.ctrl && key.name === "char" && key.text.toLowerCase() === "c";
+}
+
 const ModalShortcutTrap = definePrimitive({
   name: "t3-modal-shortcut-trap",
   state: (_context: PrimitiveContext<ModalShortcutTrapProps>) => ({}),
@@ -47,7 +52,8 @@ const ModalShortcutTrap = definePrimitive({
   slots: (slot, Root) => {
     const Trap = slot("trap", {
       trap: true,
-      keys: (key, part) => part.props.onKey(key),
+      // Ctrl+C is never captured by a modal: it falls through so the app can quit.
+      keys: (key, part) => (isCtrlC(key) ? false : part.props.onKey(key)),
     });
     return { Root, Trap };
   },
@@ -66,10 +72,80 @@ function paintOpaqueDialogSurface(
   paint(frame, rect, styles.modalFrame);
   return drawBox(frame.cells, rect, {
     border: "rounded",
-    style: styles.paneBorder,
+    style: styles.surfaces.modal.border,
     title,
-    titleStyle: styles.modalTitle,
+    titleStyle: styles.surfaces.modal.bold,
   });
+}
+
+interface ModalPressButtonProps extends RootProps {
+  readonly text: string;
+  readonly style?: number;
+  readonly onPress: () => void;
+}
+
+const ModalPressButton = definePrimitive({
+  name: "t3-modal-press-button",
+  state: (_context: PrimitiveContext<ModalPressButtonProps>) => ({}),
+  api: () => ({}),
+  slots: (slot, Root) => {
+    const Button = slot("button", {
+      press: (part) => part.props.onPress(),
+      draw: (part) => {
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+      },
+    });
+    return { Root, Button };
+  },
+});
+
+export function renderModalPressButton(
+  frame: Frame,
+  rect: Rect,
+  id: string,
+  label: string,
+  onPress: () => void,
+  style?: number,
+): void {
+  if (rect.columns <= 0 || rect.rows <= 0) return;
+  ModalPressButton.Root(
+    frame,
+    {
+      id,
+      text: label,
+      onPress,
+      ...(style === undefined ? {} : { style }),
+    },
+    (root) => ModalPressButton.Button(root, rect, null, { value: "press", label }),
+  );
+}
+
+function pointInsideRect(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+function renderDialogBackdrop(frame: Frame, rect: Rect, id: string, onDismiss: () => void, label: string): void {
+  renderOverlayBackdrop(frame, id, () => {
+    if (!pointInsideRect(frame, rect)) onDismiss();
+  }, {
+    label,
+    onKey: (key) => {
+      if (isCtrlC(key) || key.name !== "escape" || !key.alone) return false;
+      onDismiss();
+      return true;
+    },
+  });
+}
+
+function renderDialogCloseButton(frame: Frame, rect: Rect, id: string, onClose: () => void, styles: T3Styles): void {
+  renderOverlayCloseButton(
+    frame,
+    { x: rect.x + Math.max(0, rect.columns - 4), y: rect.y, columns: Math.min(3, rect.columns), rows: 1 },
+    id,
+    onClose,
+    { style: styles.surfaces.modal.muted, label: "Close" },
+  );
 }
 
 export interface CommandPaletteAction {
@@ -424,8 +500,10 @@ export function renderCommandPalette(
       const width = Math.max(24, Math.min(76, frame.rect.columns - 4));
       const height = Math.max(10, Math.min(22, frame.rect.rows - 4));
       const rect = center(frame.rect, width, height);
+      renderDialogBackdrop(frame, rect, "t3-command-palette-backdrop", () => closeModal(actions), "Dismiss command palette");
       Dialog.Content(dialog, rect, () => {
         paintOpaqueDialogSurface(frame, rect, styles, "Command Palette");
+        renderDialogCloseButton(frame, rect, "t3-command-palette-close", () => closeModal(actions), styles);
         const viewState = commandPaletteViewState(frame);
         if (viewState.generation !== 0 && frame.generation > viewState.generation + 1) {
           viewState.query = "";
@@ -480,7 +558,7 @@ export function renderCommandPalette(
               rows: rect.rows - 2,
             };
             if (content.rows <= 1) return;
-            text(frame, content.x, content.y, "❯", styles.accent, content);
+            text(frame, content.x, content.y, "❯", styles.surfaces.modal.accent, content);
             Input.Field(input, {
               x: content.x + 2,
               y: content.y,
@@ -496,7 +574,7 @@ export function renderCommandPalette(
             const allActions = buildCommandPaletteActions(state, actions);
             visibleActions = rankPaletteActions(allActions, query);
             viewState.highlightedIndex = highlightedIndex();
-            text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.paneBorder, content);
+            text(frame, content.x, content.y + 1, "─".repeat(content.columns), styles.surfaces.modal.rule, content);
             const listRect = {
               x: content.x,
               y: content.y + 2,
@@ -505,7 +583,7 @@ export function renderCommandPalette(
             };
             viewportRows = Math.max(1, listRect.rows);
             if (visibleActions.length === 0) {
-              text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.muted, listRect);
+              text(frame, listRect.x + 1, listRect.y + 1, "No matching commands", styles.surfaces.modal.muted, listRect);
               return;
             }
             Listbox.Root(
@@ -541,8 +619,8 @@ export function renderCommandPalette(
                       },
                       (itemPart) => {
                         const highlighted = actionIndex === index;
-                        paint(itemPart.frame, itemPart.rect, highlighted ? styles.sidebarSelected : styles.modalFrame);
-                        const baseStyle = highlighted ? styles.sidebarSelected : styles.text;
+                        paint(itemPart.frame, itemPart.rect, highlighted ? styles.surfaces.modal.selected : styles.surfaces.modal.base);
+                        const baseStyle = highlighted ? styles.surfaces.modal.selected : styles.surfaces.modal.text;
                         const labelWidth = Math.min(widthOf(itemPart.label), Math.max(0, itemPart.rect.columns - 2));
                         drawMatches(
                           itemPart.frame,
@@ -552,7 +630,7 @@ export function renderCommandPalette(
                           query,
                           baseStyle,
                           itemPart.rect,
-                          styles.sidebarMatch,
+                          highlighted ? styles.surfaces.popoverSelected.match : styles.surfaces.modal.match,
                         );
                         if (action.detail && labelWidth + 3 < itemPart.rect.columns) {
                           text(
@@ -560,7 +638,7 @@ export function renderCommandPalette(
                             itemPart.rect.x + labelWidth + 2,
                             itemPart.rect.y,
                             truncate(action.detail, Math.max(0, itemPart.rect.columns - labelWidth - 3)),
-                            highlighted ? styles.sidebarSelected : styles.muted,
+                            highlighted ? styles.surfaces.modal.selected : styles.surfaces.modal.muted,
                             itemPart.rect,
                           );
                         }
@@ -595,49 +673,73 @@ export function renderSettingsDialog(
       },
     },
     (dialog) => {
+      const preferredColumns = Math.floor(frame.rect.columns * 0.92);
+      const preferredRows = Math.floor(frame.rect.rows * 0.88);
       const rect = center(
         frame.rect,
-        Math.max(32, Math.min(82, frame.rect.columns - 4)),
-        Math.max(14, Math.min(25, frame.rect.rows - 4)),
+        Math.max(32, Math.min(118, preferredColumns, frame.rect.columns - 2)),
+        Math.max(14, Math.min(36, preferredRows, frame.rect.rows - 2)),
       );
+      renderDialogBackdrop(frame, rect, "t3-settings-backdrop", () => closeModal(actions), "Dismiss settings");
       Dialog.Content(dialog, rect, () => {
-        paintOpaqueDialogSurface(frame, rect, styles, "Settings");
+        const content = paintOpaqueDialogSurface(frame, rect, styles, "Settings");
+        renderDialogCloseButton(frame, rect, "t3-settings-close", () => closeModal(actions), styles);
         ModalShortcutTrap.Root(
           frame,
           {
             id: "t3-settings-trap",
             onKey: (key) => {
-              if (
-                key.name === "escape" ||
-                ((key.ctrl || key.alt) && key.name === "char" && key.text === ",")
-              ) {
+              if (key.name === "escape") {
+                if (handleSettingsEscape(actions)) return true;
                 closeModal(actions);
                 return true;
               }
-              return false;
+              if ((key.ctrl || key.alt) && key.name === "char" && key.text === ",") {
+                closeModal(actions);
+                return true;
+              }
+              return handleSettingsPaneKey(frame, actions, key);
             },
           },
           (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
         );
-        Tabs.Root(
-          frame,
-          { id: "t3-settings-tabs", label: "Settings tabs", items: [...SETTINGS_TABS] },
-          (tabs) => {
-            const content = {
-              x: rect.x + 2,
-              y: rect.y + 2,
-              columns: rect.columns - 4,
-              rows: rect.rows - 4,
-            };
-            Tabs.List(tabs, { x: content.x, y: rect.y + 1, columns: content.columns, rows: 1 });
-            text(frame, content.x, rect.y + 2, "─".repeat(content.columns), styles.paneBorder, content);
-            const body = { x: content.x, y: rect.y + 3, columns: content.columns, rows: Math.max(0, rect.rows - 5) };
-            renderSettingsTab(tabs.api.value() as SettingsTabValue, frame, body, state, actions, styles);
-          },
-        );
+        renderSettingsTwoPane(frame, content, state, actions, styles);
       });
     },
   );
+}
+
+type SurfaceListContentPart = Parameters<NonNullable<Parameters<typeof Listbox.Content>[2]>>[0];
+
+/**
+ * Draws Listbox rows on a solid surface palette (full-width highlight row, no default-bg inverse pills).
+ * `render` paints the row text; it receives whether the row is highlighted.
+ */
+function drawSurfaceListRows(
+  content: SurfaceListContentPart,
+  palette: T3SurfacePalette,
+  items: readonly { readonly value: string; readonly label: string }[],
+  render: (itemPart: { readonly frame: Frame; readonly rect: Rect }, item: { readonly value: string; readonly label: string }, highlighted: boolean) => void,
+): void {
+  const current = content.api.current();
+  const index = Math.max(0, items.findIndex((item) => item.value === current));
+  const offset = scrollIntoView(content.state.offset, index, content.rect.rows, items.length);
+  content.state.offset = offset;
+  paint(content.frame, content.rect, palette.base);
+  for (let row = 0; row < content.rect.rows && offset + row < items.length; row += 1) {
+    const item = items[offset + row];
+    if (!item) continue;
+    Listbox.Item(
+      content,
+      { x: content.rect.x, y: content.rect.y + row, columns: content.rect.columns, rows: 1 },
+      (itemPart) => {
+        const highlighted = item.value === current;
+        paint(itemPart.frame, itemPart.rect, highlighted ? palette.selected : palette.base);
+        render(itemPart, item, highlighted);
+      },
+      item,
+    );
+  }
 }
 
 export function renderConnectDialog(
@@ -663,44 +765,56 @@ export function renderConnectDialog(
         Math.max(30, Math.min(64, frame.rect.columns - 6)),
         Math.max(11, Math.min(16, frame.rect.rows - 6)),
       );
+      renderDialogBackdrop(frame, rect, "t3-connect-backdrop", () => closeModal(actions), "Dismiss connection dialog");
       Dialog.Content(dialog, rect, () => {
         paintOpaqueDialogSurface(frame, rect, styles, "Connection");
+        renderDialogCloseButton(frame, rect, "t3-connect-close", () => closeModal(actions), styles);
         const content = { x: rect.x + 2, y: rect.y + 2, columns: rect.columns - 4, rows: rect.rows - 4 };
         const kind = connectionKind(state.connection.phase);
-        text(frame, content.x, content.y, `Phase: ${state.connection.phase}`, styles.connection[kind], content);
-        text(frame, content.x, content.y + 1, `Server: ${state.connection.serverOrigin ?? "discovering…"}`, styles.text, content);
-        text(frame, content.x, content.y + 2, `Environment: ${state.connection.environmentName ?? "local"}`, styles.text, content);
+        const modal = styles.surfaces.modal;
+        const phaseStyle = kind === "connected" ? modal.success : kind === "pending" ? modal.warning : kind === "error" ? modal.danger : modal.muted;
+        text(frame, content.x, content.y, `Phase: ${state.connection.phase}`, phaseStyle, content);
+        text(frame, content.x, content.y + 1, `Server: ${state.connection.serverOrigin ?? "discovering…"}`, styles.surfaces.modal.text, content);
+        text(frame, content.x, content.y + 2, `Environment: ${state.connection.environmentName ?? "local"}`, styles.surfaces.modal.text, content);
         let row = content.y + 4;
         if (state.connection.errorMessage) {
           for (const line of wrap(state.connection.errorMessage, Math.max(4, content.columns)).slice(0, 3)) {
-            text(frame, content.x, row, line, styles.status.error, content);
+            text(frame, content.x, row, line, modal.danger, content);
             row++;
           }
         } else {
-          text(frame, content.x, row, "No connection error reported.", styles.muted, content);
+          text(frame, content.x, row, "No connection error reported.", styles.surfaces.modal.muted, content);
           row++;
         }
+        const connectItems = [
+          { value: "reconnect", label: "Reconnect" },
+          { value: "close", label: "Close" },
+        ];
         Listbox.Root(
           frame,
           {
             id: "t3-connect-actions",
             label: "Connection actions",
-            items: [
-              { value: "reconnect", label: "Reconnect" },
-              { value: "close", label: "Close" },
-            ],
+            items: connectItems,
             onValueChange: (value) => {
               if (value === "reconnect") actions.reconnect();
               if (value === "close") closeModal(actions);
             },
           },
           (list) =>
-            Listbox.Content(list, {
-              x: content.x,
-              y: Math.min(content.y + content.rows - 2, row + 1),
-              columns: content.columns,
-              rows: 2,
-            }),
+            Listbox.Content(
+              list,
+              {
+                x: content.x,
+                y: Math.min(content.y + content.rows - 2, row + 1),
+                columns: content.columns,
+                rows: 2,
+              },
+              (contentPart) =>
+                drawSurfaceListRows(contentPart, modal, connectItems, (itemPart, item, highlighted) => {
+                  text(itemPart.frame, itemPart.rect.x + 1, itemPart.rect.y, item.label, highlighted ? modal.selected : modal.text, itemPart.rect);
+                }),
+            ),
         );
       });
     },
@@ -712,6 +826,7 @@ function patchToLines(
   styles: T3Styles,
   frame: Frame,
   highlighter?: SyntaxHighlighter,
+  surface?: T3SurfacePalette,
 ): Line[] {
   if (highlighter) {
     try {
@@ -719,14 +834,15 @@ function patchToLines(
       if (highlighted.length > 0) return highlighted;
     } catch {}
   }
+  const palette = surface;
   return patch.split(/\r?\n/).map((line) => {
     const style = line.startsWith("+") && !line.startsWith("+++")
-      ? styles.diffAddition
+      ? (palette?.success ?? styles.diffAddition)
       : line.startsWith("-") && !line.startsWith("---")
-        ? styles.diffDeletion
+        ? (palette?.danger ?? styles.diffDeletion)
         : line.startsWith("@@")
-          ? styles.diffHunk
-          : styles.text;
+          ? (palette?.accent ?? styles.diffHunk)
+          : (palette?.text ?? styles.surfaces.modal.text);
     return line ? [{ text: line, style }] : [];
   });
 }
@@ -748,6 +864,7 @@ export function renderDiffContent(
   styles: T3Styles,
   options: T3AppRenderOptions = {},
   preferredFilePath?: string,
+  surface?: T3SurfacePalette,
 ): void {
   if (options.renderDiff) {
     options.renderDiff(frame, rect, state, actions);
@@ -756,7 +873,7 @@ export function renderDiffContent(
   if (rect.columns < 8 || rect.rows < 4) return;
   const files = state.diffFiles;
   if (files.length === 0) {
-    text(frame, rect.x + 1, rect.y + 1, "No changed files", styles.muted, rect);
+    text(frame, rect.x + 1, rect.y + 1, "No changed files", (surface ?? styles.surfaces.modal).muted, rect);
     return;
   }
   const horizontal = rect.columns >= 46;
@@ -778,9 +895,29 @@ export function renderDiffContent(
     },
     (list) => {
       const selected = selectedDiffFile(files, list.state.value.get(), preferredFilePath);
-      Listbox.Content(list, fileRect);
+      if (surface) {
+        Listbox.Content(list, fileRect, (contentPart) =>
+          drawSurfaceListRows(contentPart, surface, items, (itemPart, item, highlighted) => {
+            const file = files.find((candidate) => candidate.path === item.value);
+            const rowStyle = highlighted ? surface.selected : surface.text;
+            const stats = file ? ` +${file.additions} -${file.deletions}` : "";
+            const statsWidth = widthOf(stats);
+            const pathColumns = Math.max(0, itemPart.rect.columns - statsWidth - 1);
+            text(itemPart.frame, itemPart.rect.x + 1, itemPart.rect.y, truncate(item.value, pathColumns), rowStyle, itemPart.rect);
+            if (file && pathColumns > 0) {
+              const statsX = itemPart.rect.x + itemPart.rect.columns - statsWidth;
+              const plusText = ` +${file.additions}`;
+              text(itemPart.frame, statsX, itemPart.rect.y, plusText, highlighted ? surface.selected : surface.success, itemPart.rect);
+              text(itemPart.frame, statsX + widthOf(plusText), itemPart.rect.y, ` -${file.deletions}`, highlighted ? surface.selected : surface.danger, itemPart.rect);
+            }
+          }),
+        );
+      } else {
+        Listbox.Content(list, fileRect);
+      }
       if (!selected) return;
-      const lines = patchToLines(selected.patch, styles, frame, options.highlighter);
+      if (surface) paint(frame, patchRect, surface.base);
+      const lines = patchToLines(selected.patch, styles, frame, options.highlighter, surface);
       ScrollArea.Root(
         frame,
         {
@@ -836,8 +973,22 @@ export function renderDiffModal(
         Math.max(36, frame.rect.columns - 8),
         Math.max(14, frame.rect.rows - 6),
       );
+      renderDialogBackdrop(frame, rect, "t3-diff-backdrop", () => closeModal(actions), "Dismiss diff");
       Dialog.Content(dialog, rect, () => {
         paintOpaqueDialogSurface(frame, rect, styles, filePath ? `Diff — ${filePath}` : "Diff");
+        renderDialogCloseButton(frame, rect, "t3-diff-close", () => closeModal(actions), styles);
+        ModalShortcutTrap.Root(
+          frame,
+          {
+            id: "t3-diff-trap",
+            onKey: (key) => {
+              if (key.name !== "escape" || key.event === "release") return false;
+              closeModal(actions);
+              return true;
+            },
+          },
+          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
+        );
         renderDiffContent(
           frame,
           { x: rect.x + 1, y: rect.y + 1, columns: rect.columns - 2, rows: rect.rows - 2 },
@@ -846,6 +997,7 @@ export function renderDiffModal(
           styles,
           options,
           filePath,
+          styles.surfaces.modal,
         );
       });
     },
@@ -887,13 +1039,16 @@ export function renderConfirmThreadOperationDialog(
         Math.max(34, Math.min(62, frame.rect.columns - 6)),
         Math.max(7, Math.min(10, frame.rect.rows - 6)),
       );
+      renderDialogBackdrop(frame, rect, "t3-confirm-thread-operation-backdrop", cancel, "Dismiss confirmation");
       Dialog.Content(dialog, rect, () => {
         paintOpaqueDialogSurface(frame, rect, styles, modal.title);
+        renderDialogCloseButton(frame, rect, "t3-confirm-thread-operation-close", cancel, styles);
         ModalShortcutTrap.Root(
           frame,
           {
             id: "t3-confirm-thread-operation-trap",
             onKey: (key) => {
+              if (!key.alone || key.ctrl || key.alt) return false;
               if (key.name === "escape" || (key.name === "char" && key.text.toLowerCase() === "n")) {
                 cancel();
                 return true;
@@ -908,13 +1063,30 @@ export function renderConfirmThreadOperationDialog(
           (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
         );
         const content = { x: rect.x + 2, y: rect.y + 2, columns: rect.columns - 4, rows: rect.rows - 4 };
-        for (const [index, line] of wrap(modal.message, Math.max(8, content.columns)).slice(0, 3).entries()) {
-          text(frame, content.x, content.y + index, line, styles.text, content);
+        for (const [index, line] of wrap(modal.message ?? "", Math.max(8, content.columns)).slice(0, 3).entries()) {
+          text(frame, content.x, content.y + index, line, styles.surfaces.modal.text, content);
         }
         const footerY = rect.y + rect.rows - 2;
-        const confirmLabel = modal.operation === "delete" ? "[y] Delete" : modal.operation === "archive" ? "[y] Archive" : "[y] Unpin";
-        text(frame, content.x, footerY, confirmLabel, styles.status.error, content);
-        text(frame, content.x + widthOf(confirmLabel) + 2, footerY, "[n] Cancel", styles.muted, content);
+        const actionLabel = modal.operation === "delete" ? "Delete" : modal.operation === "archive" ? "Archive" : "Unpin";
+        const confirmLabel = `[${actionLabel}]`;
+        const confirmWidth = widthOf(confirmLabel) + 1;
+        renderModalPressButton(
+          frame,
+          { x: content.x, y: footerY, columns: confirmWidth, rows: 1 },
+          "t3-confirm-thread-operation-confirm",
+          confirmLabel,
+          run,
+          styles.surfaces.modal.danger,
+        );
+        const cancelLabel = "[Cancel]";
+        renderModalPressButton(
+          frame,
+          { x: content.x + confirmWidth + 2, y: footerY, columns: widthOf(cancelLabel) + 1, rows: 1 },
+          "t3-confirm-thread-operation-cancel",
+          cancelLabel,
+          cancel,
+          styles.surfaces.modal.muted,
+        );
       });
     },
   );

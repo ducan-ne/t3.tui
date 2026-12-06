@@ -10,6 +10,12 @@ import {
   text,
   widthOf,
 } from "tui";
+import {
+  attachMarkdownCodeCopyTargetsToLine,
+  attachMarkdownLinkTargetsToLine,
+  markdownCodeCopyLineTargets,
+  markdownLinkLineTargets,
+} from "../diff/nativeMarkdown.ts";
 import type { T3Styles } from "./theme.ts";
 
 export const THREAD_FIND_INPUT_ID = "t3-thread-find/field";
@@ -72,6 +78,8 @@ export function highlightThreadFindMatches(
   return lines.map((line, lineIndex) => {
     const rowMatches = byLine.get(lineIndex);
     if (!rowMatches?.length) return line;
+    const copyTargets = markdownCodeCopyLineTargets(line);
+    const linkTargets = markdownLinkLineTargets(line);
     const out: Line = [];
     let lineOffset = 0;
     for (const span of line) {
@@ -98,6 +106,14 @@ export function highlightThreadFindMatches(
         out.push({ text: span.text.slice(cursor - spanStart), style: span.style });
       }
     }
+    attachMarkdownCodeCopyTargetsToLine(
+      out,
+      copyTargets.map(({ target, column }) => ({ ...target, column })),
+    );
+    attachMarkdownLinkTargetsToLine(
+      out,
+      linkTargets.map(({ target, startCol, endCol }) => ({ target, startCol, endCol })),
+    );
     return out;
   });
 }
@@ -323,12 +339,14 @@ function findNavigationDelta(key: Key, inputFocused: boolean, inputNavigationMod
 }
 
 function threadFindScope(id: string): boolean {
+  if (id.startsWith("t3-thread-details")) return false;
   return (
     id.startsWith("composer") ||
     id.startsWith("t3-composer") ||
     id.startsWith("transcript") ||
     id.startsWith("t3-tool-cards") ||
     id.startsWith("t3-thread") ||
+    id.startsWith("t3-feed-action") ||
     id.startsWith("t3-load-earlier") ||
     id.startsWith("t3-approval") ||
     id.startsWith("t3-user-input")
