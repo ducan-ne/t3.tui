@@ -23,6 +23,7 @@ import {
   wrap,
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
+import { renderAddProjectDialog } from "./addProjectDialog.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import { drawPane, split2 } from "./layout.ts";
 import { handleSettingsEscape, handleSettingsPaneKey, renderSettingsTwoPane } from "./settings/twoPane.ts";
@@ -294,10 +295,23 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       label: "New thread in active project",
       detail: `ctrl+n${project ? ` · ${project.title}` : ""}`,
       keywords: ["create new thread project draft"],
+      closeModal: false,
       run: () => {
+        // Close the palette first: opening a draft or the project picker replaces it with the next modal.
+        closeModal(actions);
         if (actions.openNewThreadDialog) actions.openNewThreadDialog();
         else if (state.activeProjectId) actions.createThread(state.activeProjectId);
       },
+    });
+  }
+  if (actions.openAddProjectModal) {
+    commands.push({
+      value: "command:add-project",
+      label: "Add project",
+      detail: "open a folder as a project",
+      keywords: ["add project folder directory open workspace new"],
+      closeModal: false,
+      run: () => actions.openAddProjectModal?.(),
     });
   }
   commands.push({
@@ -1104,4 +1118,5 @@ export function renderActiveModal(
   else if (state.modal.kind === "connect") renderConnectDialog(frame, state, actions, styles);
   else if (state.modal.kind === "diff") renderDiffModal(frame, state, actions, styles, options);
   else if (state.modal.kind === "confirm-thread-operation") renderConfirmThreadOperationDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "add-project") renderAddProjectDialog(frame, state, actions, styles);
 }

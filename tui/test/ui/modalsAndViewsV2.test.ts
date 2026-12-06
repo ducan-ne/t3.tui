@@ -59,7 +59,7 @@ function augmentHarness(harness: UiHarness): UiHarness {
     harness.state = {
       ...harness.state,
       composerControls: {
-        runtimeMode: harness.state.composerControls?.runtimeMode ?? "sandbox",
+        runtimeMode: harness.state.composerControls?.runtimeMode ?? "auto",
         ...harness.state.composerControls,
         interactionMode: mode,
       },
@@ -75,7 +75,7 @@ function createV2Harness(initial: Partial<TuiAppState> = {}): UiHarness {
       activeRunActive: false,
       canStopRun: false,
       activeView: "threads",
-      composerControls: { runtimeMode: "sandbox", interactionMode: "default" },
+      composerControls: { runtimeMode: "auto", interactionMode: "default" },
       ...initial,
     }),
   );

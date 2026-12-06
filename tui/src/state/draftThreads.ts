@@ -5,12 +5,17 @@ import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
+  DEFAULT_RUNTIME_MODE,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  T3Shared,
   ThreadId,
   type ModelSelection,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ServerSettings,
+  type T3State,
 } from "../t3-bridge/index.ts";
 
 export type DraftId = string;
@@ -37,6 +42,8 @@ export interface DraftThreadSession {
 }
 
 export interface DraftThreadContextInput {
+  /** Opens (or re-opens) the draft under this exact id instead of reusing a draft by project scope. */
+  readonly draftId?: DraftId;
   readonly projectId: ProjectId | string;
   readonly environmentId: EnvironmentId | string;
   readonly branch?: string | null;
@@ -316,9 +323,9 @@ export function createDraftThreadStore(
         const environmentId = EnvironmentId.make(String(input.environmentId));
         const key = scopeKey(environmentId, projectId);
         const state = registry.get(stateAtom);
-        const existingId = state.draftIdByProjectScope[key];
+        const existingId = input.draftId ?? state.draftIdByProjectScope[key];
         const existing = existingId === undefined ? undefined : state.sessions[existingId];
-        if (existing !== undefined && existing.initialPrompt.trim().length === 0) {
+        if (existing !== undefined && (input.draftId !== undefined || existing.initialPrompt.trim().length === 0)) {
           const reused = patchSession(existing, input, now());
           registry.update(stateAtom, (current) => ({
             ...current,
@@ -331,7 +338,7 @@ export function createDraftThreadStore(
         const worktreePath = normalizeNullable(input.worktreePath) ?? null;
         const envMode = input.envMode ?? (worktreePath === null ? "local" : "worktree");
         const timestamp = now();
-        const draftId = makeDraftId();
+        const draftId = input.draftId ?? makeDraftId();
         const session: DraftThreadSession = {
           draftId,
           threadId: makeThreadId(),
@@ -343,7 +350,7 @@ export function createDraftThreadStore(
           envMode,
           startFromOrigin: input.startFromOrigin ?? false,
           ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-          runtimeMode: input.runtimeMode ?? options.defaultRuntimeMode ?? "full-access",
+          runtimeMode: input.runtimeMode ?? options.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: input.interactionMode ?? options.defaultInteractionMode ?? "default",
           initialPrompt: input.initialPrompt ?? "",
           createdAt: timestamp,
@@ -444,4 +451,67 @@ export function promoteDraftToThread<A, E>(
   createThreadWithOptions: CreateThreadWithOptions<A, E>,
 ) {
   return store.promoteDraftToThread(draftId, firstPrompt, createThreadWithOptions);
+}
+
+export interface NewDraftDefaultsInput {
+  /** The target environment's server settings; the contract defaults apply before they load. */
+  readonly serverSettings?: ServerSettings | null;
+  readonly project?: T3State.ModelsState.EnvironmentProject | null;
+  /** Explicit workspace root fallback when a newly created project has not yet hydrated into `rawProjects`. */
+  readonly workspaceRoot?: string | null;
+  readonly newProjectsRoot?: string | null;
+  readonly projectHasThreads: boolean;
+  readonly carryModelSelection?: ModelSelection | null;
+  readonly carryInteractionMode?: ProviderInteractionMode | null;
+  readonly providerDefaultModelSelection?: ModelSelection | null;
+}
+
+export interface NewDraftDefaults {
+  readonly envMode: DraftThreadEnvMode;
+  readonly startFromOrigin: boolean;
+  /** The `newWorktreesStartFromOrigin` setting itself, for drafts whose workspace the user flips to worktree. */
+  readonly newWorktreesStartFromOrigin: boolean;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly modelSelection?: ModelSelection;
+}
+
+/**
+ * Upstream `useHandleNewThread` defaults for a fresh draft: project-scoped settings win over the
+ * environment's, the model falls back project default -> carried-over -> provider default -> server
+ * fallback, and a worktree draft starts from origin only when `newWorktreesStartFromOrigin` allows it.
+ */
+export function resolveNewDraftDefaults(input: NewDraftDefaultsInput): NewDraftDefaults {
+  const serverSettings = input.serverSettings ?? DEFAULT_SERVER_SETTINGS;
+  const project = input.project ?? null;
+  const projectSettings = T3Shared.ProjectSettings.resolveProjectSettings(
+    serverSettings,
+    project?.id ?? null,
+    project,
+  );
+  const envMode = T3Shared.ProjectSettings.resolveNewThreadEnvMode({
+    projectSettings: T3Shared.ProjectSettings.resolveProjectSettings(
+      serverSettings,
+      project?.id ?? null,
+      project,
+      null,
+    ),
+    workspaceRoot: project?.workspaceRoot ?? input.workspaceRoot ?? null,
+    newProjectsRoot: input.newProjectsRoot,
+    projectHasThreads: input.projectHasThreads,
+  });
+  const modelSelection =
+    projectSettings.settings.defaultModelSelection ??
+    input.carryModelSelection ??
+    input.providerDefaultModelSelection ??
+    serverSettings.fallbackModelSelection ??
+    undefined;
+  return {
+    envMode,
+    startFromOrigin: envMode === "worktree" && projectSettings.settings.newWorktreesStartFromOrigin,
+    newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
+    runtimeMode: projectSettings.settings.defaultRuntimeMode,
+    interactionMode: input.carryInteractionMode ?? "default",
+    ...(modelSelection === undefined || modelSelection === null ? {} : { modelSelection }),
+  };
 }

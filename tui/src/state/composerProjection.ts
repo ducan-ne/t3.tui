@@ -24,8 +24,9 @@ import {
   type T3ComposerAutocompleteSuggestion,
 } from "../composer/T3Composer.ts";
 import {
+  DEFAULT_COMPOSER_RUNTIME_MODE,
   renderComposerControlsBar,
-  } from "../composer/controlsBar.ts";
+} from "../composer/controlsBar.ts";
 import {
   collectProviderSkillsAndCommands,
   searchProviderSkills,
@@ -839,7 +840,7 @@ export function createComposerSurface(options: ComposerSurfaceOptions) {
         provider: projected.modelSelection.provider,
         model: projected.modelSelection.model,
         effort: projected.modelSelection.effort,
-        runtimeMode: state.composerControls?.runtimeMode ?? "sandbox",
+        runtimeMode: state.composerControls?.runtimeMode ?? DEFAULT_COMPOSER_RUNTIME_MODE,
         interactionMode: state.composerControls?.interactionMode ?? "default",
       },
     } as TuiAppState;

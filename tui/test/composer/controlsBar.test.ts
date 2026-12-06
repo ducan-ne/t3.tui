@@ -41,7 +41,7 @@ function updateControls(
   harness.state = {
     ...harness.state,
     composerControls: {
-      runtimeMode: "sandbox",
+      runtimeMode: "auto",
       interactionMode: "default",
       ...harness.state.composerControls,
       ...patch,
@@ -101,7 +101,7 @@ function createControlsHarness(): UiHarness {
       provider: "claude",
       model: "claude-sonnet-4",
       effort: "medium",
-      runtimeMode: "sandbox",
+      runtimeMode: "auto",
       interactionMode: "default",
     },
   };
@@ -170,9 +170,10 @@ describe("provider/model fuzzy filtering", () => {
     expect(cycleComposerEffort("medium")).toBe("high");
     expect(cycleComposerEffort("high")).toBe("max");
     expect(cycleComposerEffort("max")).toBe("low");
-    expect(cycleComposerRuntimeMode("sandbox")).toBe("approval-required");
-    expect(cycleComposerRuntimeMode("approval-required")).toBe("full-access");
-    expect(cycleComposerRuntimeMode("full-access")).toBe("sandbox");
+    expect(cycleComposerRuntimeMode("approval-required")).toBe("auto-accept-edits");
+    expect(cycleComposerRuntimeMode("auto-accept-edits")).toBe("auto");
+    expect(cycleComposerRuntimeMode("auto")).toBe("full-access");
+    expect(cycleComposerRuntimeMode("full-access")).toBe("approval-required");
   });
 });
 
@@ -182,7 +183,7 @@ describe("provider/model fuzzy filtering", () => {
       { kind: "model" as const, label: "[claude-sonnet-4 ▾]", priority: 90 },
       { kind: "effort" as const, label: "[effort: medium]", priority: 50 },
       { kind: "interaction-mode" as const, label: "[default]", priority: 80 },
-      { kind: "runtime-mode" as const, label: "[sandbox]", priority: 70 },
+      { kind: "runtime-mode" as const, label: "[auto]", priority: 70 },
       { kind: "stop" as const, label: "[■ stop]", priority: 100 },
     ];
     const laidOut = layoutComposerControlPills(pills, 32);
@@ -199,7 +200,7 @@ describe("ComposerControlsBar", () => {
 
     expect(row).toContain("[claude-sonnet-4 ▾] · medium");
     expect(row).toContain("[default]");
-    expect(row).toContain("[sandbox]");
+    expect(row).toContain("[auto]");
     expect(row).toContain("[■ stop]");
 
     const stop = app.find("[■ stop]");
@@ -286,11 +287,12 @@ describe("ComposerControlsBar", () => {
     expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
     expect(app.screen()[10]).toContain("[plan]");
 
-    clickText(app, "[sandbox]");
-    clickText(app, "[approval]");
-    expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
+    clickText(app, "[auto]");
     expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
     expect(app.screen()[10]).toContain("[full-access]");
+    clickText(app, "[full-access]");
+    expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
+    expect(app.screen()[10]).toContain("[supervised]");
   });
 
   test("Tab moves from the composer into the pills and Enter activates them", () => {
@@ -317,7 +319,7 @@ describe("ComposerControlsBar", () => {
     app.press("tab");
     expect(app.focused()).toBe("t3-composer-controls/runtime-mode-pill");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
+    expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
   });
 
   test("clicking the stash badge pops the latest entry back into the composer draft", () => {

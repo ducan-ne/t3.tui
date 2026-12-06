@@ -64,7 +64,12 @@ export interface MouseTrackingTranslator {
  * and a byte write still translates. Chunks without an ESC byte (large Kitty graphics frames, plain
  * text) bypass scanning entirely.
  */
-export function createMouseTrackingTranslator(): MouseTrackingTranslator {
+export function createMouseTrackingTranslator(options: { readonly anyEventMouse?: boolean } = {}): MouseTrackingTranslator {
+  // Any-event tracking passes through untouched so passive hover reaches the pane splitters. Idle
+  // moves are cheap because no handler outside `PaneSplitter` answers a `move` event.
+  if (options.anyEventMouse === true) {
+    return { pushString: (chunk) => chunk, pushBytes: (chunk) => chunk, flush: () => "" };
+  }
   let pending = "";
   return {
     pushString(chunk) {
@@ -158,6 +163,8 @@ export interface CreateLiveTtyOutputOptions {
   readonly readWinsize?: TtyWinsizeReader;
   readonly pollIntervalMs?: number;
   readonly fd?: number;
+  /** Forward `?1003h` (any-event mouse) as is instead of downgrading it to button-motion `?1002h`. */
+  readonly anyEventMouse?: boolean;
 }
 
 type FfiFunction = (...args: unknown[]) => unknown;
@@ -386,7 +393,7 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
   private readonly listeners = new Set<() => void>();
   private readonly timer: ReturnType<typeof setInterval> | null = null;
   private readonly resizeHandler: () => void;
-  private readonly mouseTranslator = createMouseTrackingTranslator();
+  private readonly mouseTranslator: MouseTrackingTranslator;
   private currentColumns: number;
   private currentRows: number;
   private disposed = false;
@@ -394,6 +401,7 @@ class LiveTtyOutputImpl implements LiveTtyOutput {
   private processSubscribed = false;
 
   constructor(options: CreateLiveTtyOutputOptions) {
+    this.mouseTranslator = createMouseTrackingTranslator({ anyEventMouse: options.anyEventMouse === true });
     this.baseOutput = options.baseOutput ?? defaultBaseOutput();
     const nativeReader = createNativeWinsizeReader();
     const fd = options.fd ?? outputFd(options.baseOutput);

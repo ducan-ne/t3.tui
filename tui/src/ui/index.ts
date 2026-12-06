@@ -38,22 +38,41 @@ export * from "./graphics/index.ts";
 interface PaneSplitterProps extends RootProps {
   bodyRect: Rect;
   styles: T3Styles;
+  /** While a modal is open nothing underneath may show hover feedback. */
+  modalOpen?: boolean;
   onResizeSidebar?: (columns: number) => void;
   onResizeDiff?: (columns: number) => void;
 }
 
+type SplitterKind = "sidebar" | "diff";
+
 interface PaneSplitterState {
-  dragging: "sidebar" | "diff" | null;
+  dragging: SplitterKind | null;
+  /** The handle under an idle pointer. Only hover enter/leave redraws, never plain movement. */
+  hovered: SplitterKind | null;
+  sidebarRect: Rect | null;
+  diffRect: Rect | null;
+}
+
+/** Rows of the centered hover/drag indicator pill. */
+const SPLITTER_INDICATOR_ROWS = 5;
+
+function pointInRect(rect: Rect | null, x: number, y: number): boolean {
+  return rect !== null && x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
 }
 
 /**
  * Interactive mouse-draggable pane divider matching T3 Code Desktop's resizable sidebar/thread/diff
- * panes. Captures pointer drags across the whole body once pressed so fast drags never drop.
+ * panes. Invisible at rest; a centered indicator pill appears on hover or drag. Captures pointer
+ * drags across the whole body once pressed so fast drags never drop.
  */
 const PaneSplitter = definePrimitive({
   name: "t3-pane-splitter",
   state: (_context: PrimitiveContext<PaneSplitterProps>): PaneSplitterState => ({
     dragging: null,
+    hovered: null,
+    sidebarRect: null,
+    diffRect: null,
   }),
   api: (_context, state) => ({
     dragging: () => state.dragging,
@@ -64,6 +83,11 @@ const PaneSplitter = definePrimitive({
         const mouse = key.mouse;
         if (!mouse) return false;
         const kind = part.value === "diff" ? "diff" : "sidebar";
+        if (mouse.action === "move") {
+          if (part.state.hovered === kind) return false;
+          part.state.hovered = kind;
+          return true;
+        }
         if (mouse.action === "press" && mouse.button === "left") {
           part.state.dragging = kind;
           return true;
@@ -75,14 +99,18 @@ const PaneSplitter = definePrimitive({
         return false;
       },
       draw: (part) => {
-        if (part.rect.columns <= 0 || part.rect.rows <= 0) return;
         const kind = part.value === "diff" ? "diff" : "sidebar";
-        const active = part.state.dragging === kind;
-        const style = active ? part.props.styles.paneBorderFocused : part.props.styles.paneBorder;
-        const glyph = active ? "┃" : "│";
-        for (let row = 0; row < part.rect.rows; row += 1) {
-          text(part.frame, part.rect.x, part.rect.y + row, glyph, style, part.rect);
-        }
+        if (kind === "diff") part.state.diffRect = part.rect;
+        else part.state.sidebarRect = part.rect;
+        if (part.props.modalOpen === true) part.state.hovered = null;
+        if (part.rect.columns <= 0 || part.rect.rows <= 0) return;
+        const dragging = part.state.dragging === kind;
+        if (!dragging && part.state.hovered !== kind) return;
+        const style = dragging ? part.props.styles.accent : part.props.styles.paneBorderFocused;
+        const middle = part.rect.y + Math.floor(part.rect.rows / 2);
+        const first = Math.max(part.rect.y, middle - Math.floor(SPLITTER_INDICATOR_ROWS / 2));
+        const last = Math.min(part.rect.y + part.rect.rows - 1, middle + Math.floor(SPLITTER_INDICATOR_ROWS / 2));
+        for (let y = first; y <= last; y += 1) text(part.frame, part.rect.x, y, "┃", style, part.rect);
       },
     });
 
@@ -90,7 +118,16 @@ const PaneSplitter = definePrimitive({
       mouse: (key, part) => {
         const mouse = key.mouse;
         const dragging = part.state.dragging;
-        if (!mouse || dragging === null) return false;
+        if (!mouse) return false;
+        if (mouse.action === "move") {
+          const hovered = part.state.hovered;
+          if (hovered === null) return false;
+          const handle = hovered === "sidebar" ? part.state.sidebarRect : part.state.diffRect;
+          if (pointInRect(handle, mouse.x, mouse.y) && part.frame.traps.length === 0) return false;
+          part.state.hovered = null;
+          return true;
+        }
+        if (dragging === null) return false;
         if (mouse.action === "drag") {
           const body = part.props.bodyRect;
           if (dragging === "sidebar") {
@@ -157,6 +194,7 @@ export function renderT3App(
       label: "Pane resizer",
       bodyRect: layout.body,
       styles,
+      modalOpen: state.modal.kind !== "none",
       ...(actions.resizeSidebar ? { onResizeSidebar: actions.resizeSidebar } : {}),
       ...(actions.resizeDiffDrawer ? { onResizeDiff: actions.resizeDiffDrawer } : {}),
     },

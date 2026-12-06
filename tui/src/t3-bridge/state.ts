@@ -10,6 +10,7 @@ export * as OrchestrationState from "@t3tools/client-runtime/state/orchestration
 export * as PendingUserInputState from "@t3tools/client-runtime/state/pending-user-input";
 export * as ProjectGroupingState from "@t3tools/client-runtime/state/project-grouping";
 export * as ProjectsState from "@t3tools/client-runtime/state/projects";
+export * as ProjectsOperations from "@t3tools/client-runtime/operations/projects";
 export * as ProviderInstanceDisplayState from "@t3tools/client-runtime/state/provider-instance-display";
 export * as PullRequestsState from "@t3tools/client-runtime/state/pull-requests";
 export * as RuntimeState from "@t3tools/client-runtime/state/runtime";

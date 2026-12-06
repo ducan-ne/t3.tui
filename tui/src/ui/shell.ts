@@ -20,7 +20,7 @@ import {
 import { uiIcons, type UiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import { connectionKind, type T3Styles } from "./theme.ts";
-import { toggleThreadDetailsOpen } from "./threadDetails/index.ts";
+import { isThreadDetailsCurrentlyOpen, toggleThreadDetailsOpen } from "./threadDetails/index.ts";
 import type { TuiAppActions, TuiAppState } from "./types.ts";
 
 export interface TopBarActionRects {
@@ -197,17 +197,39 @@ export function layoutTopBar(
     : { x, y: rect.y, columns: 0, rows: 1 };
   if (environmentFits) x += widthOf(environmentLabel) + 3;
 
+  const draft = state.activeDraft ?? null;
   const project =
-    state.projects.find((candidate) => candidate.id === (state.activeProjectId ?? thread?.projectId ?? null)) ?? null;
+    state.projects.find((candidate) => candidate.id === (draft?.projectId ?? state.activeProjectId ?? thread?.projectId ?? null)) ??
+    (draft
+      ? {
+          id: draft.projectId,
+          environmentId: draft.environmentId,
+          title: draft.projectTitle,
+          threadIds: [] as readonly string[],
+        }
+      : null);
   const parentThread =
     thread?.parentThreadId != null
       ? state.threads.find((candidate) => candidate.id === thread.parentThreadId) ?? null
       : null;
-  const subject = [project?.title, parentThread?.title, thread?.title].filter(Boolean).join(" / ");
+  const effectiveThread =
+    thread ??
+    (draft
+      ? {
+          id: draft.draftId,
+          projectId: draft.projectId,
+          environmentId: draft.environmentId,
+          title: "New thread",
+          status: "idle" as const,
+          updatedAt: "",
+          unreadCount: 0,
+        }
+      : null);
+  const subject = [project?.title, parentThread?.title, effectiveThread?.title].filter(Boolean).join(" / ");
   const center = subject || "T3 Code";
   const centerX = x;
   const centerColumns = x < actionX ? fitWidth(actionX - centerX - 1) : 0;
-  const { entries: fitted, overflow } = fittedBreadcrumbEntries(project, parentThread, thread, centerColumns, icons);
+  const { entries: fitted, overflow } = fittedBreadcrumbEntries(project, parentThread, effectiveThread, centerColumns, icons);
   const breadcrumbs: TopBarBreadcrumbSegment[] = [];
   let moreAnchor: Rect | null = null;
   let breadcrumbX = centerX;
@@ -754,7 +776,7 @@ export function renderTopBar(
             "[Details ▾]",
             layout.actions.details,
             () => toggleThreadDetailsOpen(state, actions, frame),
-            state.threadDetailsOpen === true,
+            isThreadDetailsCurrentlyOpen(state, actions, frame),
           );
           button("terminal", "[Term]", layout.actions.terminal, () => actions.toggleTerminalDrawer?.(), state.terminalDrawerVisible === true);
           button(

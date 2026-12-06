@@ -49,7 +49,7 @@ describe("RightPanelDock dynamic surfaces", () => {
 
     app.press("2");
     expect(screenText(app)).toContain("Workspace (2)");
-    const file = app.find("src/app.ts");
+    const file = app.find("app.ts");
     expect(file).not.toBeNull();
     app.click(file!.x, file!.y);
 
@@ -107,11 +107,11 @@ describe("RightPanelDock dynamic surfaces", () => {
     const threadKey = rightPanelThreadKeyFor(harness.state);
 
     for (const [steps, expected] of [
-      [2, "terminal:primary"],
-      [3, "pull-request:pr-7"],
-      [4, "issue:T3-7"],
-      [5, `thread:${harness.state.activeThreadId}`],
-      [6, "workflow-run:derived:thread-working"],
+      [3, "terminal:primary"],
+      [4, "pull-request:pr-7"],
+      [5, "issue:T3-7"],
+      [6, `thread:${harness.state.activeThreadId}`],
+      [7, "workflow-run:derived:thread-working"],
     ] as const) {
       app.type("+");
       for (let index = 0; index < steps; index += 1) app.press("down");

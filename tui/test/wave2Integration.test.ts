@@ -130,7 +130,8 @@ describe("Wave 2 integrated app shell", () => {
 
     clickText(app, "[Back to Threads]");
     expect(harness.state.activeView).toBe("threads");
-    expect(screenText(app)).toContain("Thread");
+    expect(screenText(app)).toContain("Ask anything");
+    expect(screenText(app)).not.toMatch(/[╭┌] Thread/);
   });
 
   test("shows Diff, Files, and Turns tabs in the integrated right panel", () => {

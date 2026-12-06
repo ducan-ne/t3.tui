@@ -7,6 +7,7 @@ import {
   type PorfforNodeFfi,
 } from "../platform/nodeFfi.ts";
 import { resolveTerminalPolarity, type T3ThemeModeInput, type TerminalPolarity } from "../platform/terminalTheme.ts";
+import type { OverlaySource } from "../ui/graphics/fileIcons.ts";
 import { createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
 import {
   compileHighlightedTokenLines,
@@ -63,6 +64,8 @@ export interface NativeMarkdownLinesOptions {
   readonly messageId?: string;
   readonly copyScope?: string;
   readonly detailsOpenState?: Readonly<Record<string, boolean>>;
+  /** True when the terminal draws Kitty graphics, so file/thread links and images reserve overlay cells. */
+  readonly graphics?: boolean;
 }
 
 export interface MarkdownCodeCopyTarget {
@@ -90,10 +93,28 @@ export interface MarkdownLinkLineTarget {
   readonly endCol: number;
 }
 
+/** A Kitty graphics overlay anchored to a rendered markdown row. */
+export interface LineImageOverlay {
+  readonly startCol: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly source: OverlaySource;
+}
+
+export interface MarkdownImageOverlayHit extends LineImageOverlay {
+  readonly lineIndex: number;
+}
+
+export interface MarkdownImageOverlayLineTarget extends LineImageOverlay {
+  /** Column of the overlay inside the line as it is finally laid out (prefix spans included). */
+  readonly column: number;
+}
+
 export interface NativeMarkdownRenderResult {
   readonly lines: Line[];
   readonly copyTargets: readonly MarkdownCodeCopyTarget[];
   readonly linkTargets: readonly MarkdownLinkHitTarget[];
+  readonly imageOverlays?: readonly MarkdownImageOverlayHit[];
 }
 
 export interface MarkdownCodeCopyLineTarget {
@@ -182,6 +203,8 @@ const textDecoder = new TextDecoder();
 const backendCache = new Map<string, NativeMarkdownBackend>();
 const copyTargetsByLinePart = new WeakMap<object, readonly MarkdownCodeCopyTarget[]>();
 const linkTargetsByLinePart = new WeakMap<object, readonly Omit<MarkdownLinkHitTarget, "lineIndex">[]>();
+/** Overlays by rendered `Line` (and its first span, which survives re-prefixing the row). */
+export const markdownImageOverlaysByLine = new WeakMap<object, readonly LineImageOverlay[]>();
 const copyFeedbackUntil = new Map<string, number>();
 const copyCallbackIds = new WeakMap<(code: string) => void, number>();
 let nextCopyCallbackId = 1;
@@ -623,6 +646,29 @@ export function attachMarkdownLinkTargetsToLine(
   if (firstSpan) linkTargetsByLinePart.set(firstSpan, stored);
 }
 
+export function attachMarkdownImageOverlaysToLine(line: Line, overlays: readonly LineImageOverlay[]): void {
+  if (overlays.length === 0) return;
+  const stored = [...overlays];
+  markdownImageOverlaysByLine.set(line, stored);
+  const firstSpan = line[0];
+  if (firstSpan) markdownImageOverlaysByLine.set(firstSpan, stored);
+}
+
+/** Overlays of a rendered row with columns resolved against any spans prepended to it afterwards. */
+export function markdownImageOverlayLineTargets(line: Line): readonly MarkdownImageOverlayLineTarget[] {
+  const direct = markdownImageOverlaysByLine.get(line);
+  if (direct !== undefined) return direct.map((overlay) => ({ ...overlay, column: overlay.startCol }));
+  const targets: MarkdownImageOverlayLineTarget[] = [];
+  let prefixWidth = 0;
+  for (const span of line) {
+    for (const overlay of markdownImageOverlaysByLine.get(span) ?? []) {
+      targets.push({ ...overlay, column: prefixWidth + overlay.startCol });
+    }
+    prefixWidth += widthOf(span.text);
+  }
+  return targets;
+}
+
 export function clearMarkdownCodeCopyFeedback(): void {
   copyFeedbackUntil.clear();
 }
@@ -986,7 +1032,7 @@ export function createNativeHighlightedMarkdown(
       const callbackId = copyCallbackId(renderOptions.onCopyCode);
       const copyState = activeCopyKeys();
       const detailsKey = JSON.stringify(renderOptions.detailsOpenState ?? {});
-      const key = `${width}\0${streaming ? 1 : 0}\0${polarity}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${source}`;
+      const key = `${width}\0${streaming ? 1 : 0}\0${renderOptions.graphics === true ? 1 : 0}\0${polarity}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${source}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;

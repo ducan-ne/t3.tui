@@ -139,6 +139,11 @@ export function readBoundedTextFile(path: string, maxBytes = MAX_FILE_BYTES): Bo
   return result;
 }
 
+export function fileViewerLineCount(content: FileViewerContent): number {
+  if (content.error !== undefined || content.binary !== undefined || content.text.length === 0) return 0;
+  return content.text.replace(/\r\n?/g, "\n").split("\n").length;
+}
+
 export function createFileViewerState(): FileViewerState {
   return {
     offset: 0,

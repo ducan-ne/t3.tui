@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { AtomRegistry } from "effect/reactivity";
+import { DEFAULT_RUNTIME_MODE } from "../t3-bridge/index.ts";
+import { resolveNewDraftDefaults } from "./draftThreads.ts";
 import type {
+  ActiveDraftViewState,
   ComposerInteractionMode,
   ComposerRuntimeMode,
   TuiAppActions,
@@ -53,6 +58,7 @@ export function createInitialAppState(): TuiAppState {
     historyLoading: false,
     historyError: null,
     threadDetailsOpen: false,
+    threadDetailsInlineOpen: true,
     workspaceFiles: [],
     pendingApproval: null,
     pendingUserInput: null,
@@ -65,7 +71,7 @@ export function createInitialAppState(): TuiAppState {
       autoSyncEnabled: true,
     },
     composerControls: {
-      runtimeMode: "sandbox",
+      runtimeMode: DEFAULT_RUNTIME_MODE,
       interactionMode: "default",
     },
     sidebarVisible: true,
@@ -95,13 +101,100 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
 
   const actions: TuiAppActions = {
     selectProject(projectId) {
-      setState((prev) => ({ ...prev, activeProjectId: projectId }));
+      setState((prev) => ({
+        ...prev,
+        activeProjectId: projectId,
+        activeDraft: null,
+        activeDraftThreadId: null,
+      }));
     },
     selectThread(threadId) {
-      setState((prev) => ({ ...prev, activeThreadId: threadId, activeView: "threads" }));
+      setState((prev) => ({
+        ...prev,
+        activeThreadId: threadId,
+        activeDraft: null,
+        activeDraftThreadId: null,
+        activeView: "threads",
+      }));
     },
-    createThread() {
-      // Live thread creation is backed by `@t3tools/client-runtime` in `createLiveTuiStore`.
+    createThread(projectId) {
+      actions.openDraftThread?.(projectId);
+    },
+    setActiveDraft(draft: ActiveDraftViewState | null) {
+      setState((prev) =>
+        draft === null
+          ? { ...prev, activeDraft: null, activeDraftThreadId: null }
+          : {
+              ...prev,
+              activeDraft: draft,
+              activeDraftThreadId: draft.draftId,
+              activeThreadId: null,
+              activeProjectId: draft.projectId,
+              activeEnvironmentId: draft.environmentId,
+              activeView: "threads",
+              composerControls: {
+                ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
+                ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),
+                ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
+                runtimeMode: draft.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+                interactionMode: draft.interactionMode ?? "default",
+              },
+            },
+      );
+    },
+    openDraftThread(projectId, openOptions) {
+      const current = state;
+      const target = openOptions?.openPicker === true
+        ? undefined
+        : current.projects.find((project) => project.id === (projectId ?? current.activeProjectId)) ?? current.projects[0];
+      if (target === undefined) {
+        setState((prev) => ({ ...prev, modal: { kind: "new-thread" } }));
+        return;
+      }
+      const defaults = resolveNewDraftDefaults({
+        project: null,
+        projectHasThreads: current.threads.some((thread) => thread.projectId === target.id),
+        carryInteractionMode: current.activeThreadId === null ? null : current.composerControls?.interactionMode ?? null,
+      });
+      actions.setActiveDraft?.({
+        draftId: `draft-${randomUUID()}`,
+        projectId: target.id,
+        environmentId: target.environmentId,
+        projectTitle: target.title,
+        envMode: defaults.envMode,
+        branch: null,
+        worktreePath: null,
+        startFromOrigin: defaults.startFromOrigin,
+        runtimeMode: defaults.runtimeMode,
+        interactionMode: defaults.interactionMode,
+        modelLabel: null,
+      });
+    },
+    openNewThreadDialog() {
+      const current = state;
+      const contextual = current.activeThreadId !== null || current.activeDraft != null || current.projects.length === 1;
+      actions.openDraftThread?.(undefined, { openPicker: !contextual });
+    },
+    openAddProjectModal(modalOptions) {
+      setState((prev) => ({
+        ...prev,
+        modal: {
+          kind: "add-project",
+          ...(modalOptions?.environmentId === undefined ? {} : { environmentId: modalOptions.environmentId }),
+          ...(modalOptions?.draftId === undefined ? {} : { draftId: modalOptions.draftId }),
+        },
+      }));
+    },
+    setThreadDetailsInlineOpen(open: boolean) {
+      setState((prev) => ({ ...prev, threadDetailsInlineOpen: open }));
+    },
+    updateThreadDetailsOrder(order: readonly string[]) {
+      setState((prev) => ({
+        ...prev,
+        clientSettings: prev.clientSettings === undefined
+          ? prev.clientSettings
+          : { ...prev.clientSettings, threadDetailsOrder: [...order] },
+      }));
     },
     submitComposer(text) {
       const trimmed = text.trim();
@@ -160,7 +253,7 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
         ...prev,
         settings: { ...prev.settings, defaultModel: model },
         composerControls: {
-          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          runtimeMode: prev.composerControls?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: prev.composerControls?.interactionMode ?? "default",
           ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
           ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
@@ -173,7 +266,7 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
         ...prev,
         settings: { ...prev.settings, defaultProvider: provider, defaultModel: model },
         composerControls: {
-          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          runtimeMode: prev.composerControls?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: prev.composerControls?.interactionMode ?? "default",
           ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
           provider,
@@ -237,7 +330,7 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
       setState((prev) => ({
         ...prev,
         composerControls: {
-          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          runtimeMode: prev.composerControls?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
           ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),
           ...(prev.composerControls?.effort ? { effort: prev.composerControls.effort } : {}),
@@ -261,7 +354,7 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
       setState((prev) => ({
         ...prev,
         composerControls: {
-          runtimeMode: prev.composerControls?.runtimeMode ?? "sandbox",
+          runtimeMode: prev.composerControls?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: prev.composerControls?.interactionMode ?? "default",
           ...(prev.composerControls?.provider ? { provider: prev.composerControls.provider } : {}),
           ...(prev.composerControls?.model ? { model: prev.composerControls.model } : {}),

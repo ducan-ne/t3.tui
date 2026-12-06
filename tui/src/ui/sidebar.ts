@@ -1122,6 +1122,9 @@ interface SidebarListProps extends RootProps {
   viewport: Rect;
   collapseOnProjectClick: boolean;
   disableHover?: boolean;
+  /** No projects are loaded at all (not merely filtered out): the list offers `[+ Add project]`. */
+  emptyProjects: boolean;
+  onAddProject?(): void;
   onSelectProject(projectId: string): void;
   onSelectThread(threadId: string, projectId: string): void;
   onCreateThread(projectId: string): void;
@@ -1649,6 +1652,31 @@ const SidebarList = definePrimitive({
         const entries = content.api.entries();
         if (entries.length === 0) {
           text(content.frame, content.rect.x + 1, content.rect.y, "(no projects loaded)", content.props.styles.muted, content.rect);
+          const { onAddProject } = content.props;
+          if (content.props.emptyProjects && onAddProject !== undefined && content.rect.rows >= 2) {
+            const label = "[+ Add project]";
+            const addRect: Rect = {
+              x: content.rect.x + 1,
+              y: content.rect.y + 1,
+              columns: Math.min(widthOf(label), Math.max(0, content.rect.columns - 2)),
+              rows: 1,
+            };
+            text(content.frame, addRect.x, addRect.y, truncate(label, addRect.columns), content.props.styles.accent, content.rect);
+            SidebarMouseArea.Root(
+              content.frame,
+              {
+                id: "t3-sidebar-add-project",
+                label: "Add project",
+                onMouse: (key) => {
+                  const mouse = key.mouse;
+                  if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                  onAddProject();
+                  return true;
+                },
+              },
+              (area) => SidebarMouseArea.Area(area, addRect, null, { value: "add-project", label: "Add project" }),
+            );
+          }
           return;
         }
         const current = content.api.current();
@@ -1817,10 +1845,15 @@ interface ProjectScopePopoverProps extends RootProps {
   onSetSingleScope(projectKey: string): void;
   onToggleScope(projectKey: string): void;
   onSetMode(mode: "inbox" | "projects"): void;
+  /** Upstream's pinned `Add project` row: always first, never filtered out by the search. */
+  onAddProject?(): void;
 }
 
 interface ProjectScopePopoverState {
   open: boolean;
+  /** Keyboard focus sits on the pinned add-project row instead of the filtered list. */
+  addHighlighted: boolean;
+  hasAddProject: boolean;
   anchor: Rect | null;
   highlightedIndex: number;
   lastTotalItems: number;
@@ -1852,10 +1885,11 @@ function projectScopePopoverRect(
   anchor: Rect | null,
   projectCount: number,
   hasModeToggle: boolean,
+  hasAddProject = false,
 ): Rect {
   const columns = Math.max(24, Math.min(36, boundary.columns - 2));
   const extraFooterRows = hasModeToggle ? 2 : 0;
-  const contentRows = 2 + 1 + Math.max(1, projectCount) + extraFooterRows;
+  const contentRows = 2 + 1 + Math.max(1, projectCount) + extraFooterRows + (hasAddProject ? 1 : 0);
   const maxRows = Math.max(6, Math.min(boundary.rows - 2, boundary.rows >= 10 ? boundary.rows - 4 : boundary.rows - 2));
   const rows = Math.min(Math.max(6, contentRows + 2), maxRows);
   const preferredX = anchor === null ? boundary.x + 1 : Math.max(boundary.x, anchor.x - Math.floor(columns / 2));
@@ -1870,6 +1904,8 @@ const ProjectScopePopover = definePrimitive({
   name: "t3-sidebar-project-scope",
   state: (_context: PrimitiveContext<ProjectScopePopoverProps>): ProjectScopePopoverState => ({
     open: false,
+    addHighlighted: false,
+    hasAddProject: false,
     anchor: null,
     highlightedIndex: 0,
     lastTotalItems: 1,
@@ -1887,6 +1923,7 @@ const ProjectScopePopover = definePrimitive({
       state.open = true;
       state.anchor = { ...anchor };
       state.highlightedIndex = 0;
+      state.addHighlighted = false;
       state.scrollOffset = 0;
       state.followHighlight = true;
       state.lastQuery = "";
@@ -1930,11 +1967,24 @@ const ProjectScopePopover = definePrimitive({
         const total = Math.max(1, popover.state.lastTotalItems);
         const current = Math.max(0, Math.min(total - 1, popover.api.highlightedIndex()));
         if (key.name === "up" && key.alone) {
-          popover.api.setHighlightedIndex(current <= 0 ? total - 1 : current - 1);
+          if (popover.state.addHighlighted) {
+            popover.state.addHighlighted = false;
+            popover.api.setHighlightedIndex(total - 1);
+          } else if (current <= 0 && popover.state.hasAddProject) {
+            popover.state.addHighlighted = true;
+            popover.frame.redraw();
+          } else {
+            popover.api.setHighlightedIndex(current <= 0 ? total - 1 : current - 1);
+          }
           return true;
         }
         if (key.name === "down" && key.alone) {
-          popover.api.setHighlightedIndex(current >= total - 1 ? 0 : current + 1);
+          if (popover.state.addHighlighted) {
+            popover.state.addHighlighted = false;
+            popover.api.setHighlightedIndex(0);
+          } else {
+            popover.api.setHighlightedIndex(current >= total - 1 ? 0 : current + 1);
+          }
           return true;
         }
         if (key.name === "enter" && key.alone) {
@@ -2022,6 +2072,7 @@ const ProjectScopePopover = definePrimitive({
             onSubmit: () => popover.state.executeHighlighted?.(),
           },
           (searchInput) => {
+            popover.state.hasAddProject = props.onAddProject !== undefined;
             popover.state.clearSearch = () => searchInput.api.clear();
             const rawQuery = searchInput.state.value.get();
             const query = rawQuery.trim().toLowerCase();
@@ -2031,6 +2082,7 @@ const ProjectScopePopover = definePrimitive({
             const totalItems = 1 + filteredProjects.length;
             if (query !== popover.state.lastQuery) {
               popover.state.lastQuery = query;
+              popover.state.addHighlighted = false;
               popover.state.highlightedIndex = query.length > 0 && filteredProjects.length > 0 ? 1 : 0;
               popover.state.scrollOffset = 0;
               popover.state.followHighlight = true;
@@ -2038,6 +2090,11 @@ const ProjectScopePopover = definePrimitive({
             const highlighted = Math.max(0, Math.min(totalItems - 1, popover.api.highlightedIndex()));
 
             const executeAt = (index: number) => {
+              if (popover.state.addHighlighted) {
+                props.onAddProject?.();
+                popover.api.close(popover.frame);
+                return;
+              }
               if (index <= 0) {
                 props.onClearScope();
                 popover.api.close(popover.frame);
@@ -2095,7 +2152,29 @@ const ProjectScopePopover = definePrimitive({
 
             const hasModeToggle = props.mode !== null && body.rows >= 5;
             const modeRows = hasModeToggle ? 2 : 0;
-            const listStartY = body.y + 2;
+            const hasAddRow = props.onAddProject !== undefined && body.rows >= 4;
+            if (hasAddRow) {
+              const addRect: Rect = { x: body.x, y: body.y + 2, columns: body.columns, rows: 1 };
+              const addSurface = popover.state.addHighlighted ? styles.surfaces.popoverSelected : styles.surfaces.popover;
+              if (popover.state.addHighlighted) paint(popover.frame, addRect, addSurface.base);
+              text(popover.frame, body.x + 1, addRect.y, truncate("[+ Add project]", Math.max(1, body.columns - 2)), addSurface.accent, addRect);
+              SidebarMouseArea.Root(
+                popover.frame,
+                {
+                  id: "t3-sidebar-project-scope-add-project",
+                  label: "Add project",
+                  onMouse: (key) => {
+                    const mouse = key.mouse;
+                    if (!mouse || mouse.action !== "press" || mouse.button !== "left") return false;
+                    props.onAddProject?.();
+                    popover.api.close(popover.frame);
+                    return true;
+                  },
+                },
+                (area) => SidebarMouseArea.Area(area, addRect, null, { value: "add-project", label: "Add project" }),
+              );
+            }
+            const listStartY = body.y + 2 + (hasAddRow ? 1 : 0);
             const listEndY = body.y + body.rows - modeRows;
             const visibleRows = Math.max(0, listEndY - listStartY);
             popover.state.lastVisibleRows = Math.max(1, visibleRows);
@@ -2434,6 +2513,9 @@ export function renderSidebar(
             frame.redraw();
           }
         },
+        ...(actions.openAddProjectModal === undefined
+          ? {}
+          : { onAddProject: () => actions.openAddProjectModal?.() }),
         onSetMode: (nextMode) => {
           sidebarMemory.modeOverride = nextMode;
           if (actions.updateClientSettings) {
@@ -2810,6 +2892,10 @@ export function renderSidebar(
             },
             collapseOnProjectClick: sidebarV2Enabled,
             disableHover: state.modal.kind !== "none",
+            emptyProjects: state.projects.length === 0,
+            ...(actions.openAddProjectModal === undefined
+              ? {}
+              : { onAddProject: () => actions.openAddProjectModal?.() }),
             onSelectProject: (projectId) => actions.selectProject(projectId),
             onSelectThread: (threadId) => actions.selectThread(threadId),
             onCreateThread: (projectId) => actions.createThread(projectId),
@@ -2964,6 +3050,7 @@ export function renderSidebar(
                 scopePopover.api.anchor(),
                 projectScopeItems.length,
                 mode !== null,
+                actions.openAddProjectModal !== undefined,
               ),
             );
           }

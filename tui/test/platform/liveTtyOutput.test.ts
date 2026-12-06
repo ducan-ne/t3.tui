@@ -59,6 +59,25 @@ function waitForResize(output: ReturnType<typeof createLiveTtyOutput>, timeoutMs
 }
 
 describe("createLiveTtyOutput", () => {
+  test("anyEventMouse forwards ?1003h untouched so passive hover reaches the pane splitters", () => {
+    const base = new MockTerminalOutput();
+    const output = createLiveTtyOutput({
+      baseOutput: base,
+      readWinsize: () => ({ columns: 80, rows: 24 }),
+      pollIntervalMs: 1000,
+      anyEventMouse: true,
+    });
+    try {
+      output.write("\x1b[?1003h\x1b[?1006h");
+      output.write(Uint8Array.from("\x1b[?1003l", (char) => char.charCodeAt(0)));
+      const written = base.writes.map((chunk) => (typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"))).join("");
+      expect(written).toBe("\x1b[?1003h\x1b[?1006h\x1b[?1003l");
+      expect(written).not.toContain("\x1b[?1002h");
+    } finally {
+      output.dispose();
+    }
+  });
+
   test("reads the real initial winsize before frame zero and forwards writes", () => {
     let size: TtyWinsize = { columns: 120, rows: 35 };
     const base = new MockTerminalOutput(80, 24);

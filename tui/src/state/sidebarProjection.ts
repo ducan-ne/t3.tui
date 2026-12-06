@@ -361,6 +361,61 @@ function orderProjectGroups(
   return [...groups].sort((left, right) => rankOf(left) - rankOf(right));
 }
 
+type ProjectSortOrder = "updated_at" | "created_at" | "manual";
+type ThreadSortOrder = "updated_at" | "created_at";
+
+function projectSortOrderOf(state: TuiAppState): ProjectSortOrder {
+  const value = (state.clientSettings as { readonly sidebarProjectSortOrder?: unknown } | undefined)?.sidebarProjectSortOrder;
+  return value === "created_at" || value === "manual" ? value : "updated_at";
+}
+
+function threadSortOrderOf(state: TuiAppState): ThreadSortOrder {
+  const value = (state.clientSettings as { readonly sidebarThreadSortOrder?: unknown } | undefined)?.sidebarThreadSortOrder;
+  return value === "created_at" ? "created_at" : "updated_at";
+}
+
+/**
+ * Upstream `sortThreads` ordering (newest activity first) that keeps the partition's own order on exact
+ * timestamp ties, so `activeOrderKey` ordering still decides between threads with identical timestamps.
+ */
+function sortThreadsByActivity<T extends SidebarRawThread>(threads: readonly T[], sortOrder: ThreadSortOrder): T[] {
+  return threads
+    .map((thread, index) => ({
+      thread,
+      index,
+      timestamp: T3State.ThreadSortState.getThreadSortTimestamp(thread, sortOrder),
+    }))
+    .sort((left, right) => right.timestamp - left.timestamp || left.index - right.index)
+    .map(({ thread }) => thread);
+}
+
+/** Upstream `sortProjectsByActivity`: newest activity first (project dates when it has no threads); `manual` keeps order. */
+function sortGroupsBySidebarOrder<
+  T extends { readonly label: string; readonly key: string; readonly representative: SidebarRawProject; readonly threads: readonly SidebarRawThread[] },
+>(groups: readonly T[], sortOrder: ProjectSortOrder): T[] {
+  if (sortOrder === "manual") return [...groups];
+  const projectTimestamp = (project: SidebarRawProject) =>
+    T3State.ThreadSortState.toSortableTimestamp(
+      sortOrder === "created_at" ? project.createdAt : (project.updatedAt ?? project.createdAt),
+    ) ?? Number.NEGATIVE_INFINITY;
+  return groups
+    .map((group) => {
+      const live = group.threads.filter((thread) => thread.archivedAt == null);
+      const timestamp = live.length > 0
+        ? live.reduce(
+            (latest, thread) => Math.max(latest, T3State.ThreadSortState.getThreadSortTimestamp(thread, sortOrder)),
+            Number.NEGATIVE_INFINITY,
+          )
+        : projectTimestamp(group.representative);
+      return { group, timestamp };
+    })
+    .sort((left, right) => {
+      const byTimestamp = right.timestamp === left.timestamp ? 0 : right.timestamp > left.timestamp ? 1 : -1;
+      return byTimestamp || left.group.label.localeCompare(right.group.label) || left.group.key.localeCompare(right.group.key);
+    })
+    .map(({ group }) => group);
+}
+
 export function deriveSidebarModel(
   state: TuiAppState,
   options: SidebarProjectionOptions = {},
@@ -535,6 +590,8 @@ export function deriveSidebarModel(
   };
 
   const usesLegacyProjectRows = state.rawThreadShells === undefined || state.rawProjects === undefined;
+  const projectSortOrder = projectSortOrderOf(state);
+  const threadSortOrder = threadSortOrderOf(state);
   let projectGroups: SidebarProjectGroupModel[] = [];
   if (usesLegacyProjectRows) {
     projectGroups = state.projects.map((project) => {
@@ -575,8 +632,9 @@ export function deriveSidebarModel(
       const memberKeys = new Set(
         group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
       );
-      const groupThreads = partition.activeThreads.filter((thread) =>
-        memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+      const groupThreads = sortThreadsByActivity(
+        partition.activeThreads.filter((thread) => memberKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        threadSortOrder,
       );
       return {
         key: group.key,
@@ -590,6 +648,16 @@ export function deriveSidebarModel(
         rows: groupThreads.map((thread) => cachedRowFor(thread, "active")),
       };
     });
+  }
+
+  if (!usesLegacyProjectRows && projectSortOrder !== "manual") {
+    const byActivity = sortGroupsBySidebarOrder(projectGroups, projectSortOrder);
+    // Pinned projects stay on top and archived ones at the bottom, as in the grouped project order.
+    projectGroups = [
+      ...byActivity.filter((group) => group.pinned && !group.archived),
+      ...byActivity.filter((group) => !group.pinned && !group.archived),
+      ...byActivity.filter((group) => group.archived),
+    ];
   }
 
   return {

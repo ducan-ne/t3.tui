@@ -133,7 +133,8 @@ describe("sidebar behavior parity", () => {
     app.press("ctrl+b");
     expect(harness.state.sidebarVisible).toBe(false);
     expect(screenText(app)).not.toContain("Projects & Threads");
-    expect(screenText(app)).toContain("Thread");
+    expect(screenText(app)).toContain("Ask anything");
+    expect(screenText(app)).not.toMatch(/[╭┌] Thread/);
 
     app.press("ctrl+b");
     expect(harness.state.sidebarVisible).toBe(true);

@@ -7,11 +7,13 @@ import {
   type ThreadFeedProjection,
 } from "../../state/feedProjection.ts";
 import { collectProviderSkillsAndCommands } from "../../state/providerSkills.ts";
-import type { EnvironmentId, ThreadId, TurnItemId } from "../../t3-bridge/index.ts";
+import { T3Shared, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
+import { resolveLocalImage, subagentAvatarStatus } from "../graphics/fileIcons.ts";
+import { uiIcons } from "../icons.ts";
 import type { T3Styles } from "../theme.ts";
 import { statusGlyph } from "../theme.ts";
 import type { RenderMarkdownLineOptions, T3AppRenderOptions, TuiAppState } from "../types.ts";
-import type { ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
+import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
 import { markdownDetailsStateRecord } from "./types.ts";
 
 type FeedEntry = ThreadFeedProjection["entries"][number];
@@ -23,7 +25,7 @@ export type RenderMarkdown = (
   frame: Frame,
   highlighter?: T3AppRenderOptions["highlighter"],
   render?: T3AppRenderOptions["renderMarkdownLines"],
-  options?: RenderMarkdownLineOptions,
+  options?: RenderMarkdownLineOptions & { readonly graphics?: boolean },
 ) => Line[];
 
 export interface BuildThreadFeedLinesInput {
@@ -98,6 +100,32 @@ function attachmentCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+const WORK_LOG_ICON_GLYPHS: Readonly<Record<string, string>> = {
+  agent: "◆",
+  alert: "✗",
+  browser: "▣",
+  computer: "▣",
+  code: "‹",
+  check: "✓",
+  command: "❯",
+  edit: "◫",
+  eye: "◉",
+  globe: "◎",
+  search: "⌕",
+  stop: "⊘",
+  hammer: "◈",
+  lock: "⊘",
+  message: "•",
+  warning: "▲",
+  wrench: "⚙",
+  zap: "✦",
+};
+
+/** Maps an upstream work-log (Lucide) icon name to a width-1 glyph; names are never printed as text. */
+export function workLogIconGlyph(name: string): string {
+  return WORK_LOG_ICON_GLYPHS[name] ?? "•";
+}
+
 function workspaceCwdForState(state: TuiAppState): string | undefined {
   const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
   const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
@@ -137,18 +165,14 @@ function appendMessage(
   const message = entry.message;
   const width = Math.max(4, input.columns - 2);
   const roleStyle = message.role === "user" ? styles.userRole : styles.assistantRole;
-  out.push(
-    spans(
-      [message.role === "user" ? "❯ " : "◆ ", roleStyle],
-      [message.role, roleStyle],
-      ...(message.streaming ? [[" · streaming", styles.status.working] as const] : []),
-    ),
-  );
+  // Assistant prose is the default voice of the thread: it carries no role header, only user and system rows do.
+  if (message.role !== "assistant") out.push(spans([message.role === "user" ? "❯ " : "◆ ", roleStyle], [message.role, roleStyle]));
   if (message.role === "assistant") {
     const { cwd, skills, detailsOpenState } = markdownContext;
     const rows = indented(
       renderMarkdown(message.text, width, frame, options.highlighter, options.renderMarkdownLines, {
         streaming: message.streaming,
+        graphics: frame.graphics === true,
         messageId: String(message.id),
         copyScope: String(message.id),
         detailsOpenState,
@@ -156,7 +180,8 @@ function appendMessage(
         ...(skills.length === 0 ? {} : { skills }),
       }),
     );
-    if (message.streaming && rows.length) {
+    if (message.streaming) {
+      if (rows.length === 0) rows.push([{ text: "  ", style: 0 }]);
       const last = rows[rows.length - 1] ?? [];
       rows[rows.length - 1] = [...last, { text: " ▌", style: styles.assistantRole }];
     }
@@ -222,10 +247,13 @@ function appendRunFold(
   const start = out.length;
   const working = entry.workingSince !== undefined;
   const chevron = working ? "•" : entry.expanded ? "▾" : "▸";
+  const label = truncate(entry.label, Math.max(4, input.columns - 8));
+  const used = widthOf(label) + 5;
   out.push(
     spans(
-      [` ${chevron} `, working ? input.styles.status.working : input.styles.accent],
-      [entry.label, input.styles.muted],
+      [`${label} `, input.styles.muted],
+      [chevron, working ? input.styles.status.working : input.styles.accent],
+      [` ${"─".repeat(Math.max(0, input.columns - used))}`, input.styles.paneBorder],
     ),
   );
   if (!working) recordAction(actions, out, start, { kind: "toggle-run-fold", runId: entry.runId });
@@ -274,7 +302,8 @@ export function threadFeedHasLiveSpinner(projection: ThreadFeedProjection): bool
         activity.live === true ||
         activity.lifecycleStatus === "inProgress" ||
         status === "running" ||
-        status === "waiting"
+        status === "waiting" ||
+        status === "pending"
       );
     });
   });
@@ -308,36 +337,150 @@ function appendPlanCard(
   recordAction(actions, out, start, { kind: "implement-plan", prompt: "Implement the plan" });
 }
 
+const DELEGATED_TITLE = /^(?:delegated task|subagent)\s*[:·-]?\s*["“'‘](.+?)["”'’]\s*(?:finished|failed|stopped|completed)?\s*$/i;
+
+/** `Delegated task "Audit R3" finished` reads as just `Audit R3`; the status is shown on the right. */
+function cleanSubagentTitle(raw: string): string {
+  const title = raw.replace(/\s+/g, " ").trim();
+  const match = DELEGATED_TITLE.exec(title);
+  return (match?.[1] ?? title).replace(/\*\*/g, "").trim();
+}
+
+function singleLinePreview(raw: string | undefined): string {
+  if (raw === undefined) return "";
+  return raw
+    .replace(/```[a-z]*\n?/gi, " ")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSubagentLike(activity: FeedActivity): boolean {
+  const item = itemOf(activity);
+  if (item.type === "subagent") return true;
+  const sourceKind = stringField(item.source, "kind");
+  if (item.type === "notification" && (sourceKind === "subagent" || sourceKind === "delegated_task")) return true;
+  return typeof item.childThreadId === "string" && item.childThreadId.length > 0;
+}
+
+function elapsedLabel(fromIso: string): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(fromIso)) / 1000));
+  if (Number.isNaN(seconds)) return "";
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
 function appendSubagentCard(
   out: Line[],
   actions: ThreadFeedActionRow[],
+  overlays: FeedImageOverlay[],
   input: BuildThreadFeedLinesInput,
   activity: FeedActivity,
 ): void {
+  const { styles, frame, columns } = input;
   const item = itemOf(activity);
-  const title = activity.summary || stringField(item, "prompt") || "Subagent";
-  const active = activity.live === true || item.status === "running" || item.status === "waiting";
-  out.push(
-    spans(
-      [`${active ? statusGlyph("working", input.frame) : item.status === "failed" ? "✗" : "✓"} `, active ? input.styles.status.working : input.styles.muted],
-      ["subagent", input.styles.toolKind],
-      [` · ${truncate(title, Math.max(4, input.columns - 14))}`, input.styles.toolTitle],
-    ),
+  const notification = item.type === "notification";
+  const outcome = notification ? String(item.outcome ?? "") : "";
+  const rawStatus = notification ? outcome : String(item.status ?? "");
+  const failed = notification ? outcome === "failed" : rawStatus === "failed";
+  const stopped = notification
+    ? outcome === "cancelled" || outcome === "interrupted"
+    : rawStatus === "cancelled" || rawStatus === "interrupted";
+  const idle = !notification && rawStatus === "idle";
+  const updated = notification && (outcome === "updated" || outcome === "unknown");
+  const active = !notification && (activity.live === true || rawStatus === "running" || rawStatus === "waiting" || rawStatus === "pending");
+  const title = cleanSubagentTitle(
+    activity.summary || stringField(item, "title") || stringField(item, "prompt")?.split("\n", 1)[0] || stringField(item, "summary") || "Subagent",
   );
-  const progress = stringField(item, "progress");
-  if (progress) appendPlain(out, progress, Math.max(4, input.columns - 6), input.styles.muted, "  │ ");
-  const result = stringField(item, "result");
-  if (result && !active) appendPlain(out, result, Math.max(4, input.columns - 6), input.styles.toolDetail, "  │ ");
-  const childThreadId = item.childThreadId;
-  if (typeof childThreadId === "string" && childThreadId.length) {
-    const start = out.length;
-    out.push(line("  [Open child thread]", input.styles.accent));
-    recordAction(actions, out, start, { kind: "open-child-thread", threadId: childThreadId as ThreadId });
+  const result = singleLinePreview(stringField(item, "result") ?? (notification ? stringField(item, "detail") : undefined));
+  const progress = singleLinePreview(stringField(item, "progress"));
+  const preview = active ? progress || result : result || progress;
+  const childThreadId = stringField(item, "childThreadId") ?? stringField(item.source, "childThreadId");
+
+  const statusText = active
+    ? "Working"
+    : failed
+      ? "Failed"
+      : stopped
+        ? "Stopped"
+        : idle
+          ? "Idle · resumable"
+          : updated
+            ? "Updated"
+            : "Finished";
+  const statusStyle = active ? styles.status.working : failed ? styles.status.error : styles.muted;
+  const timeText = active
+    ? elapsedLabel(activity.createdAt)
+    : T3Shared.MessageTimestamp.formatMessageTimestamp(activity.createdAt);
+  const rightParts = [
+    ...(active ? [`${statusGlyph("working", frame)} `] : []),
+    statusText,
+    ...(timeText ? [`  ${timeText}`] : []),
+    ...(childThreadId ? ["  >"] : []),
+  ];
+  const right = rightParts.join("");
+  const rightWidth = widthOf(right);
+
+  const avatarStatus = updated
+    ? undefined
+    : failed
+      ? "failed"
+      : stopped || idle
+        ? "canceled"
+        : active
+          ? "running"
+          : subagentAvatarStatus(rawStatus === "" ? "completed" : rawStatus);
+  const provider = stringField(item, "driver") ?? stringField(item, "providerInstanceId") ?? title;
+  const row = out.length;
+  const lead: Line = frame.graphics === true
+    ? [{ text: "     ", style: 0 }]
+    : [
+        { text: "  ", style: 0 },
+        {
+          text: updated ? uiIcons().thread : "●",
+          style: updated
+            ? styles.muted
+            : failed
+              ? styles.status.error
+              : active
+                ? styles.status.working
+                : stopped || idle
+                  ? styles.muted
+                  : styles.status.settled,
+        },
+        { text: updated ? " " : ` ${uiIcons().thread} `, style: styles.muted },
+      ];
+  const leadWidth = lead.reduce((sum, span) => sum + widthOf(span.text), 0);
+  if (frame.graphics === true) {
+    overlays.push({
+      line: row,
+      column: 2,
+      columns: 2,
+      rows: 1,
+      source: avatarStatus === undefined ? { kind: "avatar", provider } : { kind: "avatar", provider, status: avatarStatus },
+    });
   }
+  const titleRoom = Math.max(4, columns - leadWidth - rightWidth - 2);
+  const shownTitle = truncate(title, titleRoom);
+  const gap = Math.max(1, columns - leadWidth - widthOf(shownTitle) - rightWidth - 1);
+  out.push([
+    ...lead,
+    { text: shownTitle, style: frame.styles.style({ bold: true }) },
+    { text: " ".repeat(gap), style: 0 },
+    { text: right, style: statusStyle },
+  ]);
+  const detail = preview || (active ? "Working…" : "");
+  out.push([
+    { text: " ".repeat(leadWidth), style: 0 },
+    { text: truncate(detail || statusText, Math.max(4, columns - leadWidth - 1)), style: failed ? styles.status.error : styles.muted },
+  ]);
+  if (childThreadId) recordAction(actions, out, row, { kind: "open-child-thread", threadId: childThreadId as ThreadId });
   if (active) {
     const start = out.length;
     const stopId = stringField(item, "subagentId") ?? stringField(item, "id") ?? item.id;
-    out.push(line("  [Stop]", input.styles.status.error));
+    out.push(line(`${" ".repeat(leadWidth)}[Stop]`, styles.status.error));
     recordAction(actions, out, start, { kind: "stop-subagent", itemId: stopId as TurnItemId });
   }
 }
@@ -353,6 +496,7 @@ function appendFailureBanner(out: Line[], input: BuildThreadFeedLinesInput, acti
 function appendActivity(
   out: Line[],
   actions: ThreadFeedActionRow[],
+  overlays: FeedImageOverlay[],
   input: BuildThreadFeedLinesInput,
   activity: FeedActivity,
 ): void {
@@ -361,8 +505,8 @@ function appendActivity(
     appendPlanCard(out, actions, input, activity);
     return;
   }
-  if (kind === "subagent") {
-    appendSubagentCard(out, actions, input, activity);
+  if (isSubagentLike(activity)) {
+    appendSubagentCard(out, actions, overlays, input, activity);
     return;
   }
   if (kind === "runtime.error" || activity.lifecycleStatus === "failed") {
@@ -374,7 +518,7 @@ function appendActivity(
   const icon = active ? statusGlyph("working", input.frame) : activity.lifecycleStatus === "failed" ? "✗" : "✓";
   const iconStyle = active ? input.styles.status.working : activity.lifecycleStatus === "failed" ? input.styles.status.error : input.styles.status.settled;
   const label = truncate(activity.summary || activity.workEntry.label || kind, Math.max(4, input.columns - 10));
-  out.push(spans(["  ", 0], [icon, iconStyle], [` ${activity.icon}`, input.styles.toolKind], [` · ${label}`, input.styles.toolTitle]));
+  out.push(spans(["  ", 0], [icon, iconStyle], [` ${workLogIconGlyph(activity.icon)}`, input.styles.toolKind], [` ${label}`, input.styles.toolTitle]));
   const detail = activity.detail && activity.detail !== activity.summary ? activity.detail : "";
   if (detail) appendPlain(out, detail, Math.max(4, input.columns - 6), input.styles.toolDetail, "  │ ");
   out.push(...commandOutputLines(input, activity));
@@ -383,6 +527,7 @@ function appendActivity(
 function appendActivityGroup(
   out: Line[],
   actions: ThreadFeedActionRow[],
+  overlays: FeedImageOverlay[],
   input: BuildThreadFeedLinesInput,
   entry: Extract<FeedEntry, { type: "activity-group" }>,
 ): void {
@@ -401,7 +546,7 @@ function appendActivityGroup(
     out.push([]);
     return;
   }
-  for (const activity of entry.activities) appendActivity(out, actions, input, activity);
+  for (const activity of entry.activities) appendActivity(out, actions, overlays, input, activity);
   out.push([]);
 }
 
@@ -439,11 +584,22 @@ function appendMcpApp(out: Line[], actions: ThreadFeedActionRow[], input: BuildT
   out.push([]);
 }
 
-function appendViewedImages(out: Line[], input: BuildThreadFeedLinesInput, entry: Extract<FeedEntry, { type: "viewed-images" }>): void {
+function appendViewedImages(
+  out: Line[],
+  overlays: FeedImageOverlay[],
+  input: BuildThreadFeedLinesInput,
+  entry: Extract<FeedEntry, { type: "viewed-images" }>,
+): void {
+  const cwd = workspaceCwdForState(input.state);
   for (const image of entry.images) {
     const pending = objectField(image, "pending") === true;
     const path = stringField(image, "path") ?? String(objectField(image, "path") ?? "image");
     out.push(spans(["◉ ", input.styles.toolKind], [pending ? "viewing image… " : "viewed image ", input.styles.muted], [truncate(path, Math.max(4, input.columns - 18)), input.styles.toolTitle]));
+    const local = input.frame.graphics === true && !pending ? resolveLocalImage(path, cwd) : null;
+    if (local === null) continue;
+    const columns = Math.min(local.columns, Math.max(1, input.columns - 2));
+    overlays.push({ line: out.length, column: 2, columns, rows: local.rows, source: { kind: "image", path: local.path } });
+    for (let row = 0; row < local.rows; row += 1) out.push([{ text: " ".repeat(columns + 2), style: 0 }]);
   }
   out.push([]);
 }
@@ -451,6 +607,7 @@ function appendViewedImages(out: Line[], input: BuildThreadFeedLinesInput, entry
 export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFeedLines {
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
+  const overlays: FeedImageOverlay[] = [];
   const markdownContext = assistantMarkdownContext(input);
   for (const entry of input.projection.entries) {
     switch (entry.type) {
@@ -470,7 +627,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
         appendRunFold(out, actions, input, entry);
         break;
       case "activity-group":
-        appendActivityGroup(out, actions, input, entry);
+        appendActivityGroup(out, actions, overlays, input, entry);
         break;
       case "html-render":
         appendHtmlRender(out, actions, input, entry);
@@ -479,7 +636,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
         appendMcpApp(out, actions, input, entry);
         break;
       case "viewed-images":
-        appendViewedImages(out, input, entry);
+        appendViewedImages(out, overlays, input, entry);
         break;
       default:
         out.push(line(`● ${String((entry as { type?: string }).type ?? "feed entry")}`, input.styles.muted));
@@ -488,5 +645,9 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
     }
   }
   while (out.length && (out[out.length - 1]?.length ?? 0) === 0) out.pop();
-  return { lines: out.length ? out : [line("◆ Connected to T3 Code. Ask anything in the composer below.", input.styles.muted)], actionRows: actions };
+  return {
+    lines: out.length ? out : [line("◆ Connected to T3 Code. Ask anything in the composer below.", input.styles.muted)],
+    actionRows: actions,
+    imageOverlays: overlays,
+  };
 }

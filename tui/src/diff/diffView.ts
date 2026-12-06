@@ -4,6 +4,7 @@ import {
   paint,
   text,
   truncate,
+  widthOf,
   type ChangeDetails,
   type Frame,
   type Key,
@@ -45,6 +46,12 @@ export interface DiffViewProps extends RootProps {
   narrowColumns?: number;
   showLineNumbers?: boolean;
   showFileHeader?: boolean;
+  wordWrap?: boolean;
+  defaultWordWrap?: boolean;
+  onWordWrapChange?: (wordWrap: boolean, details: ChangeDetails) => void;
+  ignoreWhitespace?: boolean;
+  defaultIgnoreWhitespace?: boolean;
+  onIgnoreWhitespaceChange?: (ignoreWhitespace: boolean, details: ChangeDetails) => void;
 }
 
 interface UnifiedDiffRow {
@@ -52,6 +59,9 @@ interface UnifiedDiffRow {
   readonly hunkIndex: number;
   readonly line?: ParsedDiffLine;
   readonly header?: string;
+  readonly wrapStart?: number;
+  readonly wrapEnd?: number;
+  readonly isContinuation?: boolean;
 }
 
 interface SplitDiffRow {
@@ -60,6 +70,12 @@ interface SplitDiffRow {
   readonly left?: ParsedDiffLine;
   readonly right?: ParsedDiffLine;
   readonly header?: string;
+  readonly leftWrapStart?: number;
+  readonly leftWrapEnd?: number;
+  readonly leftContinuation?: boolean;
+  readonly rightWrapStart?: number;
+  readonly rightWrapEnd?: number;
+  readonly rightContinuation?: boolean;
 }
 
 type ViewRow = UnifiedDiffRow | SplitDiffRow;
@@ -112,19 +128,172 @@ function materialize(inputs: readonly DiffViewInputFile[]): ParsedDiffFile[] {
   });
 }
 
-function buildUnifiedRows(file: ParsedDiffFile): UnifiedDiffRow[] {
+function isPureWhitespaceGroup(group: readonly ParsedDiffLine[]): boolean {
+  const deletions = group.filter((line) => line.kind === "deletion");
+  const additions = group.filter((line) => line.kind === "addition");
+  const delNorm = deletions.map((line) => line.text.replace(/\s+/g, "")).join("");
+  const addNorm = additions.map((line) => line.text.replace(/\s+/g, "")).join("");
+  return delNorm === addNorm;
+}
+
+const whitespaceFilteredCache = new WeakMap<ParsedDiffFile, ParsedDiffFile>();
+
+export function filterWhitespaceFromParsedDiff(file: ParsedDiffFile): ParsedDiffFile {
+  const cached = whitespaceFilteredCache.get(file);
+  if (cached !== undefined) return cached;
+  const hunks: ParsedDiffHunk[] = [];
+  let additions = 0;
+  let deletions = 0;
+  for (const hunk of file.hunks) {
+    const kept: ParsedDiffLine[] = [];
+    let index = 0;
+    while (index < hunk.lines.length) {
+      const line = hunk.lines[index];
+      if (!line) break;
+      if (line.kind === "context") {
+        kept.push(line);
+        index += 1;
+        continue;
+      }
+      const group: ParsedDiffLine[] = [];
+      if (line.changeId !== undefined) {
+        while (index < hunk.lines.length && hunk.lines[index]?.changeId === line.changeId) {
+          const item = hunk.lines[index];
+          if (item) group.push(item);
+          index += 1;
+        }
+      } else {
+        while (index < hunk.lines.length && hunk.lines[index]?.kind !== "context") {
+          const item = hunk.lines[index];
+          if (item) group.push(item);
+          index += 1;
+        }
+      }
+      if (isPureWhitespaceGroup(group)) continue;
+      for (const item of group) {
+        kept.push(item);
+        if (item.kind === "addition") additions += 1;
+        else if (item.kind === "deletion") deletions += 1;
+      }
+    }
+    if (kept.some((line) => line.kind !== "context")) {
+      hunks.push({ ...hunk, lines: kept });
+    }
+  }
+  const filtered: ParsedDiffFile = { ...file, hunks, additions, deletions };
+  whitespaceFilteredCache.set(file, filtered);
+  return filtered;
+}
+
+const diffGraphemeSegmenter =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+function wrapRangesForText(value: string, width: number): readonly { readonly start: number; readonly end: number }[] {
+  if (width <= 0 || value.length === 0 || widthOf(value) <= width) return [{ start: 0, end: value.length }];
+  const ranges: { start: number; end: number }[] = [];
+  let start = 0;
+  let used = 0;
+  let lastEnd = 0;
+  const step = (segment: string, index: number) => {
+    const segEnd = index + segment.length;
+    const segWidth = Math.max(0, widthOf(segment));
+    if (used > 0 && used + segWidth > width) {
+      ranges.push({ start, end: index });
+      start = index;
+      used = 0;
+    }
+    used += segWidth;
+    lastEnd = segEnd;
+  };
+  if (diffGraphemeSegmenter !== null) {
+    for (const part of diffGraphemeSegmenter.segment(value)) {
+      step(part.segment, part.index);
+    }
+  } else {
+    let idx = 0;
+    for (const cp of value) {
+      step(cp, idx);
+      idx += cp.length;
+    }
+  }
+  if (start < value.length || ranges.length === 0) {
+    ranges.push({ start, end: Math.max(lastEnd, value.length) });
+  }
+  return ranges;
+}
+
+function sliceLineSpans(spans: Line, start: number, end: number): Line {
+  if (start <= 0 && end >= spans.reduce((sum, s) => sum + s.text.length, 0)) return spans;
+  const out: Line = [];
+  let cursor = 0;
+  for (const span of spans) {
+    const spanStart = cursor;
+    const spanEnd = cursor + span.text.length;
+    cursor = spanEnd;
+    if (spanEnd <= start || spanStart >= end) continue;
+    const localStart = Math.max(0, start - spanStart);
+    const localEnd = Math.min(span.text.length, end - spanStart);
+    if (localEnd > localStart) {
+      out.push({ text: span.text.slice(localStart, localEnd), style: span.style });
+    }
+  }
+  return out;
+}
+
+function buildUnifiedRows(file: ParsedDiffFile, wrapWidth?: number): UnifiedDiffRow[] {
   const rows: UnifiedDiffRow[] = [];
   file.hunks.forEach((hunk, hunkIndex) => {
     rows.push({ kind: "hunk", hunkIndex, header: hunk.header });
     for (const line of hunk.lines) {
-      rows.push({ kind: "line", hunkIndex, line });
+      if (wrapWidth === undefined) {
+        rows.push({ kind: "line", hunkIndex, line });
+      } else {
+        const ranges = wrapRangesForText(line.text, wrapWidth);
+        ranges.forEach((range, idx) => {
+          rows.push({
+            kind: "line",
+            hunkIndex,
+            line,
+            wrapStart: range.start,
+            wrapEnd: range.end,
+            isContinuation: idx > 0,
+          });
+        });
+      }
     }
   });
   return rows;
 }
 
-function buildSplitRows(file: ParsedDiffFile): SplitDiffRow[] {
+function buildSplitRows(file: ParsedDiffFile, sideWrapWidth?: number): SplitDiffRow[] {
   const rows: SplitDiffRow[] = [];
+  const pushPair = (hunkIndex: number, left: ParsedDiffLine | undefined, right: ParsedDiffLine | undefined): void => {
+    if (sideWrapWidth === undefined) {
+      rows.push({ kind: "line", hunkIndex, left, right });
+      return;
+    }
+    const leftRanges = left ? wrapRangesForText(left.text, sideWrapWidth) : [];
+    const rightRanges = right ? wrapRangesForText(right.text, sideWrapWidth) : [];
+    const count = Math.max(1, leftRanges.length, rightRanges.length);
+    for (let idx = 0; idx < count; idx += 1) {
+      const lr = leftRanges[idx];
+      const rr = rightRanges[idx];
+      rows.push({
+        kind: "line",
+        hunkIndex,
+        left: lr ? left : undefined,
+        right: rr ? right : undefined,
+        leftWrapStart: lr?.start,
+        leftWrapEnd: lr?.end,
+        leftContinuation: idx > 0,
+        rightWrapStart: rr?.start,
+        rightWrapEnd: rr?.end,
+        rightContinuation: idx > 0,
+      });
+    }
+  };
   file.hunks.forEach((hunk, hunkIndex) => {
     rows.push({ kind: "hunk", hunkIndex, header: hunk.header });
     let index = 0;
@@ -132,7 +301,7 @@ function buildSplitRows(file: ParsedDiffFile): SplitDiffRow[] {
       const line = hunk.lines[index];
       if (!line) break;
       if (line.kind === "context" || !line.changeId) {
-        rows.push({ kind: "line", hunkIndex, left: line, right: line });
+        pushPair(hunkIndex, line, line);
         index += 1;
         continue;
       }
@@ -146,7 +315,7 @@ function buildSplitRows(file: ParsedDiffFile): SplitDiffRow[] {
       const additions = group.filter((item) => item.kind === "addition");
       const count = Math.max(deletions.length, additions.length);
       for (let at = 0; at < count; at += 1) {
-        rows.push({ kind: "line", hunkIndex, left: deletions[at], right: additions[at] });
+        pushPair(hunkIndex, deletions[at], additions[at]);
       }
     }
   });
@@ -155,7 +324,10 @@ function buildSplitRows(file: ParsedDiffFile): SplitDiffRow[] {
 
 const rowCache = new WeakMap<ParsedDiffFile, { unified?: UnifiedDiffRow[]; split?: SplitDiffRow[] }>();
 
-function rowsFor(file: ParsedDiffFile, layout: DiffLayoutMode): ViewRow[] {
+function rowsFor(file: ParsedDiffFile, layout: DiffLayoutMode, wrapWidth?: number): ViewRow[] {
+  if (wrapWidth !== undefined) {
+    return layout === "split" ? buildSplitRows(file, wrapWidth) : buildUnifiedRows(file, wrapWidth);
+  }
   let cached = rowCache.get(file);
   if (!cached) {
     cached = {};
@@ -333,28 +505,33 @@ function drawUnifiedLine(
   line: ParsedDiffLine,
   highlighter: SyntaxHighlighter,
   showLineNumbers: boolean,
+  wrapStart?: number,
+  wrapEnd?: number,
+  isContinuation = false,
 ): void {
   const background = lineBackground(line.kind);
   const base: StyleInput = background ? { bg: background } : {};
   paintRow(frame, rect.x, y, rect.columns, base);
   const metrics = unifiedMetrics(file, showLineNumbers);
   const gutterStyle: StyleInput = { fg: MUTED_FG, bg: background };
-  if (showLineNumbers) {
+  if (showLineNumbers && !isContinuation) {
     const oldText = line.oldLineNo === undefined ? " ".repeat(metrics.numberWidth) : String(line.oldLineNo).padStart(metrics.numberWidth);
     const newText = line.newLineNo === undefined ? " ".repeat(metrics.numberWidth) : String(line.newLineNo).padStart(metrics.numberWidth);
     text(frame, rect.x, y, oldText, gutterStyle, rect);
     text(frame, rect.x + metrics.numberWidth + 1, y, newText, gutterStyle, rect);
   }
   const signX = showLineNumbers ? rect.x + metrics.numberWidth * 2 + 2 : rect.x;
-  const sign = line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
+  const sign = isContinuation ? " " : line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
   text(frame, signX, y, sign, { fg: lineForeground(line.kind), bg: background, bold: line.kind !== "context" }, rect);
   const contentX = rect.x + metrics.contentOffset;
   if (contentX >= rect.x + rect.columns) return;
+  const styled = styledContentLine(frame, highlighter, file, line);
+  const spans = wrapStart !== undefined && wrapEnd !== undefined ? sliceLineSpans(styled, wrapStart, wrapEnd) : styled;
   writeSpans(
     frame,
     contentX,
     y,
-    styledContentLine(frame, highlighter, file, line),
+    spans,
     { x: contentX, y, columns: Math.max(0, rect.x + rect.columns - contentX), rows: 1 },
   );
 }
@@ -370,25 +547,30 @@ function drawSplitSide(
   highlighter: SyntaxHighlighter,
   numberWidth: number,
   showLineNumbers: boolean,
+  wrapStart?: number,
+  wrapEnd?: number,
+  isContinuation = false,
 ): void {
   if (columns <= 0) return;
   if (!line) return;
   const background = lineBackground(line.kind);
   paintRow(frame, x, y, columns, background ? { bg: background } : {});
   const number = side === "old" ? line.oldLineNo : line.newLineNo;
-  const sign = line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
+  const sign = isContinuation ? " " : line.kind === "addition" ? "+" : line.kind === "deletion" ? "-" : " ";
   const gutterWidth = showLineNumbers ? numberWidth + 3 : 2;
   if (gutterWidth >= columns) return;
   const gutter = showLineNumbers
-    ? `${number === undefined ? " ".repeat(numberWidth) : String(number).padStart(numberWidth)} ${sign} `
+    ? `${isContinuation || number === undefined ? " ".repeat(numberWidth) : String(number).padStart(numberWidth)} ${sign} `
     : `${sign} `;
   text(frame, x, y, gutter, { fg: lineForeground(line.kind), bg: background, dim: line.kind === "context" }, { x, y, columns, rows: 1 });
   const contentX = x + gutterWidth;
+  const styled = styledContentLine(frame, highlighter, file, line);
+  const spans = wrapStart !== undefined && wrapEnd !== undefined ? sliceLineSpans(styled, wrapStart, wrapEnd) : styled;
   writeSpans(
     frame,
     contentX,
     y,
-    styledContentLine(frame, highlighter, file, line),
+    spans,
     { x: contentX, y, columns: Math.max(0, x + columns - contentX), rows: 1 },
   );
 }
@@ -435,6 +617,20 @@ export const DiffView = definePrimitive({
       context.props().defaultOffset ?? 0,
       (props, value, details) => props.onOffsetChange?.(value, details),
     ),
+    wordWrap: controllable(
+      context,
+      "wordWrap",
+      (props) => props.wordWrap,
+      context.props().defaultWordWrap ?? false,
+      (props, value, details) => props.onWordWrapChange?.(value, details),
+    ),
+    ignoreWhitespace: controllable(
+      context,
+      "ignoreWhitespace",
+      (props) => props.ignoreWhitespace,
+      context.props().defaultIgnoreWhitespace ?? false,
+      (props, value, details) => props.onIgnoreWhitespaceChange?.(value, details),
+    ),
     rowsVisible: 0,
     columns: 0,
     renderedLayout: "unified" as DiffLayoutMode,
@@ -471,11 +667,21 @@ export const DiffView = definePrimitive({
     }
 
     function file(): ParsedDiffFile | undefined {
-      return files()[fileIndex()];
+      const raw = files()[fileIndex()];
+      if (!raw) return undefined;
+      return state.ignoreWhitespace.get() ? filterWhitespaceFromParsedDiff(raw) : raw;
     }
 
     function layout(): DiffLayoutMode {
       return state.layout.get();
+    }
+
+    function wordWrap(): boolean {
+      return state.wordWrap.get();
+    }
+
+    function ignoreWhitespace(): boolean {
+      return state.ignoreWhitespace.get();
     }
 
     function effectiveLayout(columns = state.columns): DiffLayoutMode {
@@ -483,10 +689,25 @@ export const DiffView = definePrimitive({
       return layout() === "split" && columns >= narrow ? "split" : "unified";
     }
 
+    function wrapWidthFor(current: ParsedDiffFile, renderedLayout: DiffLayoutMode, columns: number): number | undefined {
+      if (!wordWrap() || columns <= 0) return undefined;
+      const showLineNumbers = context.props().showLineNumbers !== false;
+      if (renderedLayout === "unified") {
+        const metrics = unifiedMetrics(current, showLineNumbers);
+        return Math.max(8, columns - metrics.contentOffset - 1);
+      }
+      const available = Math.max(8, columns - 1);
+      const sideWidth = Math.floor((available - 1) / 2);
+      const numberWidth = lineNumberWidth(current, showLineNumbers);
+      const gutterWidth = showLineNumbers ? numberWidth + 3 : 2;
+      return Math.max(8, sideWidth - gutterWidth);
+    }
+
     function currentRows(): ViewRow[] {
       const current = file();
       if (!current) return [];
-      return rowsFor(current, state.renderedLayout || effectiveLayout());
+      const renderedLayout = state.renderedLayout || effectiveLayout();
+      return rowsFor(current, renderedLayout, wrapWidthFor(current, renderedLayout, state.columns));
     }
 
     function total(): number {
@@ -528,6 +749,14 @@ export const DiffView = definePrimitive({
     function toggleLayout(key: Key | null = null): boolean {
       const next = layout() === "split" ? "unified" : "split";
       return state.layout.set(next, key ? "keyboard" : "imperative", key);
+    }
+
+    function toggleWordWrap(key: Key | null = null): boolean {
+      return state.wordWrap.set(!wordWrap(), key ? "keyboard" : "imperative", key);
+    }
+
+    function toggleIgnoreWhitespace(key: Key | null = null): boolean {
+      return state.ignoreWhitespace.set(!ignoreWhitespace(), key ? "keyboard" : "imperative", key);
     }
 
     function hunkHeaders(): { row: number; hunkIndex: number }[] {
@@ -592,6 +821,7 @@ export const DiffView = definePrimitive({
       if (char === "n") return jumpNextHunk(key);
       if (char === "p") return jumpPreviousHunk(key);
       if (char === "v") return toggleLayout(key);
+      if (char === "w") return toggleWordWrap(key);
       if (char === "y") return copyCurrentHunk(frame);
       return false;
     }
@@ -601,6 +831,9 @@ export const DiffView = definePrimitive({
       file,
       fileIndex,
       layout,
+      wordWrap,
+      ignoreWhitespace,
+      wrapWidthFor,
       effectiveLayout,
       rows: currentRows,
       total,
@@ -609,8 +842,11 @@ export const DiffView = definePrimitive({
       selectFile,
       moveFile,
       toggleLayout,
+      toggleWordWrap,
+      toggleIgnoreWhitespace,
       jumpNextHunk,
       jumpPreviousHunk,
+      hunkHeaders,
       copyCurrentHunk,
       handleKey,
       highlighter: ownedHighlighter,
@@ -686,7 +922,7 @@ export const DiffView = definePrimitive({
           text(frame, rect.x, rect.y, truncate(label, Math.max(1, rect.columns - 1)), { fg: "#c9d1d9", bg: HEADER_BG, bold: true }, rect);
         }
 
-        const rows = rowsFor(file, layout);
+        const rows = rowsFor(file, layout, viewport.api.wrapWidthFor(file, layout, rect.columns));
         const total = rows.length;
         const offset = viewport.api.offset();
         const bar = total > contentRect.rows && contentRect.columns > 8 ? 1 : 0;
@@ -699,6 +935,10 @@ export const DiffView = definePrimitive({
         const showLineNumbers = props.showLineNumbers !== false;
         const numberWidth = lineNumberWidth(file, showLineNumbers);
 
+        if (rows.length === 0) {
+          text(frame, bodyRect.x + 1, bodyRect.y + 1, "(no visible changes)", frame.theme.muted, bodyRect);
+        }
+
         for (let row = 0; row < bodyRect.rows; row += 1) {
           const item = rows[offset + row];
           if (!item) break;
@@ -708,8 +948,21 @@ export const DiffView = definePrimitive({
             continue;
           }
           if (layout === "unified") {
-            const line = (item as UnifiedDiffRow).line;
-            if (line) drawUnifiedLine(frame, bodyRect, y, file, line, highlighter, showLineNumbers);
+            const unified = item as UnifiedDiffRow;
+            if (unified.line) {
+              drawUnifiedLine(
+                frame,
+                bodyRect,
+                y,
+                file,
+                unified.line,
+                highlighter,
+                showLineNumbers,
+                unified.wrapStart,
+                unified.wrapEnd,
+                unified.isContinuation,
+              );
+            }
           } else {
             const splitRow = item as SplitDiffRow;
             const available = bodyRect.columns;
@@ -721,9 +974,37 @@ export const DiffView = definePrimitive({
             const separator = 1;
             const leftWidth = Math.floor((available - separator) / 2);
             const rightWidth = Math.max(0, available - separator - leftWidth);
-            drawSplitSide(frame, bodyRect.x, y, leftWidth, file, splitRow.left, "old", highlighter, numberWidth, showLineNumbers);
+            drawSplitSide(
+              frame,
+              bodyRect.x,
+              y,
+              leftWidth,
+              file,
+              splitRow.left,
+              "old",
+              highlighter,
+              numberWidth,
+              showLineNumbers,
+              splitRow.leftWrapStart,
+              splitRow.leftWrapEnd,
+              splitRow.leftContinuation,
+            );
             text(frame, bodyRect.x + leftWidth, y, "│", { fg: "#30363d" }, { x: bodyRect.x + leftWidth, y, columns: 1, rows: 1 });
-            drawSplitSide(frame, bodyRect.x + leftWidth + separator, y, rightWidth, file, splitRow.right, "new", highlighter, numberWidth, showLineNumbers);
+            drawSplitSide(
+              frame,
+              bodyRect.x + leftWidth + separator,
+              y,
+              rightWidth,
+              file,
+              splitRow.right,
+              "new",
+              highlighter,
+              numberWidth,
+              showLineNumbers,
+              splitRow.rightWrapStart,
+              splitRow.rightWrapEnd,
+              splitRow.rightContinuation,
+            );
           }
         }
         if (bar) scrollbar(frame, { x: bodyRect.x + bodyRect.columns, y: bodyRect.y, columns: 1, rows: bodyRect.rows }, total, offset);

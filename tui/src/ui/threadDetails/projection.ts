@@ -5,22 +5,27 @@ import type {
   ThreadPullRequestLink,
 } from "../../t3-bridge/index.ts";
 import { T3Shared, T3State } from "../../t3-bridge/index.ts";
+import { normalizeUsageRateLimits, type UsageRateLimitWindow } from "../../state/workspaceProjection.ts";
 import type { TuiAppState } from "../types.ts";
 
 export const THREAD_DETAILS_ITEMS = [
-  { id: "workspace", label: "Workspace & branch", defaultVisible: true },
-  { id: "git", label: "Git & changes", defaultVisible: true },
-  { id: "usage", label: "Context & usage", defaultVisible: false },
-  { id: "tasks", label: "Tasks", defaultVisible: false },
-  { id: "pullRequests", label: "Pull requests", defaultVisible: true },
-  { id: "issues", label: "Issues", defaultVisible: true },
+  { id: "environment", label: "Environment and worktree", defaultVisible: true },
+  { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },
-  { id: "relationships", label: "Relationships", defaultVisible: true },
+  { id: "branch", label: "Branch and pull request", defaultVisible: true },
+  { id: "gitActions", label: "Git actions", defaultVisible: true },
+  { id: "changes", label: "Changes", defaultVisible: true },
+  { id: "servers", label: "Servers", defaultVisible: true },
+  { id: "automations", label: "Automations", defaultVisible: true },
+  { id: "lineage", label: "Lineage", defaultVisible: true },
+  { id: "sideChats", label: "Side chats", defaultVisible: true },
+  { id: "tasks", label: "Agent tasks", defaultVisible: false },
+  { id: "usage", label: "Usage limits", defaultVisible: false },
+  { id: "context", label: "Context window", defaultVisible: false },
   { id: "machineLoad", label: "Machine load", defaultVisible: false },
 ] as const;
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
-export type ThreadDetailsBlockId = ThreadDetailsItemId;
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
 export interface ThreadDetailsItemSettings {
@@ -29,20 +34,8 @@ export interface ThreadDetailsItemSettings {
   readonly threadDetailsOrder?: readonly string[];
 }
 
-const ITEM_ALIASES: Readonly<Record<ThreadDetailsItemId, readonly string[]>> = {
-  workspace: ["workspace", "environment", "openIn"],
-  git: ["git", "gitActions", "changes"],
-  usage: ["usage", "context"],
-  tasks: ["tasks"],
-  pullRequests: ["pullRequests", "branch"],
-  issues: ["issues", "branch"],
-  scripts: ["scripts"],
-  relationships: ["relationships", "lineage", "sideChats"],
-  machineLoad: ["machineLoad"],
-};
-
 function itemDefault(id: ThreadDetailsItemId, settings: ThreadDetailsItemSettings): boolean {
-  if (id === "usage") return settings.threadDetailsUsageEnabled === true;
+  if (id === "usage" || id === "context") return settings.threadDetailsUsageEnabled === true;
   return THREAD_DETAILS_ITEMS.find((item) => item.id === id)?.defaultVisible ?? true;
 }
 
@@ -50,26 +43,27 @@ function configuredVisibility(
   settings: ThreadDetailsItemSettings,
   id: ThreadDetailsItemId,
 ): boolean | undefined {
-  const overrides = settings.threadDetailsItems ?? {};
-  for (const key of ITEM_ALIASES[id]) {
-    const value = overrides[key];
-    if (typeof value === "boolean") return value;
-  }
-  return undefined;
+  const value = settings.threadDetailsItems?.[id];
+  return typeof value === "boolean" ? value : undefined;
 }
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings = {},
 ): ThreadDetailsVisibility {
   return {
-    workspace: configuredVisibility(settings, "workspace") ?? itemDefault("workspace", settings),
-    git: configuredVisibility(settings, "git") ?? itemDefault("git", settings),
-    usage: configuredVisibility(settings, "usage") ?? itemDefault("usage", settings),
-    tasks: configuredVisibility(settings, "tasks") ?? itemDefault("tasks", settings),
-    pullRequests: configuredVisibility(settings, "pullRequests") ?? itemDefault("pullRequests", settings),
-    issues: configuredVisibility(settings, "issues") ?? itemDefault("issues", settings),
+    environment: configuredVisibility(settings, "environment") ?? itemDefault("environment", settings),
+    openIn: configuredVisibility(settings, "openIn") ?? itemDefault("openIn", settings),
     scripts: configuredVisibility(settings, "scripts") ?? itemDefault("scripts", settings),
-    relationships: configuredVisibility(settings, "relationships") ?? itemDefault("relationships", settings),
+    branch: configuredVisibility(settings, "branch") ?? itemDefault("branch", settings),
+    gitActions: configuredVisibility(settings, "gitActions") ?? itemDefault("gitActions", settings),
+    changes: configuredVisibility(settings, "changes") ?? itemDefault("changes", settings),
+    servers: configuredVisibility(settings, "servers") ?? itemDefault("servers", settings),
+    automations: configuredVisibility(settings, "automations") ?? itemDefault("automations", settings),
+    lineage: configuredVisibility(settings, "lineage") ?? itemDefault("lineage", settings),
+    sideChats: configuredVisibility(settings, "sideChats") ?? itemDefault("sideChats", settings),
+    tasks: configuredVisibility(settings, "tasks") ?? itemDefault("tasks", settings),
+    usage: configuredVisibility(settings, "usage") ?? itemDefault("usage", settings),
+    context: configuredVisibility(settings, "context") ?? itemDefault("context", settings),
     machineLoad: configuredVisibility(settings, "machineLoad") ?? itemDefault("machineLoad", settings),
   };
 }
@@ -83,10 +77,41 @@ export function setThreadDetailsItem(
   return visible === itemDefault(item, settings) ? rest : { ...rest, [item]: visible };
 }
 
-export const THREAD_DETAILS_BLOCK_ORDER = THREAD_DETAILS_ITEMS.map((item) => item.id);
+export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility): boolean {
+  return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+}
 
-function isDetailsBlockId(value: string): value is ThreadDetailsBlockId {
-  return (THREAD_DETAILS_BLOCK_ORDER as readonly string[]).includes(value);
+export const RESET_THREAD_DETAILS_ITEMS = {
+  threadDetailsItems: {},
+  threadDetailsOrder: [],
+  threadDetailsUsageEnabled: false,
+} as const;
+
+export const THREAD_DETAILS_BLOCKS = [
+  { id: "environment", group: "workspace", label: "Environment and worktree" },
+  { id: "openIn", group: "workspace", label: "Open in editor" },
+  { id: "scripts", group: "workspace", label: "Project scripts" },
+  { id: "branch", group: "versionControl", label: "Branch and pull request" },
+  { id: "git", group: "versionControl", label: "Git actions" },
+  { id: "repositories", group: "versionControl", label: "Repositories" },
+  { id: "servers", group: null, label: "Servers" },
+  { id: "automations", group: null, label: "Automations" },
+  { id: "relationships", group: null, label: "Lineage and side chats" },
+  { id: "tasks", group: null, label: "Agent tasks" },
+  { id: "usage", group: null, label: "Usage limits" },
+  { id: "context", group: null, label: "Context window" },
+  { id: "machineLoad", group: null, label: "Machine load" },
+] as const;
+
+export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
+export type ThreadDetailsBlockGroup = (typeof THREAD_DETAILS_BLOCKS)[number]["group"];
+
+export const THREAD_DETAILS_BLOCK_ORDER = THREAD_DETAILS_BLOCKS.map((block) => block.id);
+
+function normalizeBlockId(value: string): ThreadDetailsBlockId | null {
+  return (THREAD_DETAILS_BLOCK_ORDER as readonly string[]).includes(value)
+    ? (value as ThreadDetailsBlockId)
+    : null;
 }
 
 export function resolveThreadDetailsOrder(
@@ -94,7 +119,8 @@ export function resolveThreadDetailsOrder(
 ): readonly ThreadDetailsBlockId[] {
   const order: ThreadDetailsBlockId[] = [];
   for (const value of settings.threadDetailsOrder ?? []) {
-    if (isDetailsBlockId(value) && !order.includes(value)) order.push(value);
+    const normalized = normalizeBlockId(value);
+    if (normalized !== null && !order.includes(normalized)) order.push(normalized);
   }
   THREAD_DETAILS_BLOCK_ORDER.forEach((id, index) => {
     if (order.includes(id)) return;
@@ -122,9 +148,44 @@ export function moveThreadDetailsBlock(
   return isDefaultThreadDetailsOrder(next) ? [] : next;
 }
 
-export interface ThreadDetailsWorkspaceBlock {
-  readonly id: "workspace";
-  readonly title: "Workspace";
+export function shiftThreadDetailsBlock(
+  order: readonly ThreadDetailsBlockId[],
+  id: ThreadDetailsBlockId,
+  delta: -1 | 1,
+  visibleBlocks?: readonly ThreadDetailsBlockId[],
+): readonly ThreadDetailsBlockId[] {
+  if (visibleBlocks !== undefined && visibleBlocks.length > 0) {
+    const visibleIndex = visibleBlocks.indexOf(id);
+    if (visibleIndex < 0) return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+    const targetVisibleIndex = visibleIndex + delta;
+    if (targetVisibleIndex < 0 || targetVisibleIndex >= visibleBlocks.length) {
+      return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+    }
+    const target = visibleBlocks[targetVisibleIndex];
+    if (target === undefined) return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+    return moveThreadDetailsBlock(order, id, target);
+  }
+  const index = order.indexOf(id);
+  if (index < 0) return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+  const targetIndex = index + delta;
+  if (targetIndex < 0 || targetIndex >= order.length) {
+    return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+  }
+  const target = order[targetIndex];
+  if (target === undefined) return isDefaultThreadDetailsOrder(order) ? [] : [...order];
+  return moveThreadDetailsBlock(order, id, target);
+}
+
+export type ThreadDetailsCardDensity = "full" | "compact" | "essential";
+
+export function resolveThreadDetailsCardDensity(rows: number): ThreadDetailsCardDensity {
+  if (rows >= 24) return "full";
+  if (rows >= 16) return "compact";
+  return "essential";
+}
+
+export interface ThreadDetailsEnvironmentBlock {
+  readonly id: "environment";
   readonly environmentId: string | null;
   readonly environmentName: string | null;
   readonly projectId: string | null;
@@ -133,60 +194,16 @@ export interface ThreadDetailsWorkspaceBlock {
   readonly workspaceRoot: string | null;
   readonly worktreePath: string | null;
   readonly branch: string | null;
-  readonly branchMismatch: boolean;
 }
 
-export interface ThreadDetailsGitBlock {
-  readonly id: "git";
-  readonly title: "Git";
-  readonly branch: string | null;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly fileCount: number;
-  readonly aheadCount: number;
-  readonly behindCount: number;
-  readonly dirty: boolean;
-  readonly openChanges: boolean;
+export interface ThreadDetailsOpenInBlock {
+  readonly id: "openIn";
+  readonly cwd: string;
 }
 
-export interface ThreadDetailsContextUsage {
-  readonly usedTokens: number;
-  readonly maxTokens: number | null;
-  readonly usedPercentage: number | null;
-  readonly remainingTokens: number | null;
-  readonly autoCompactThreshold: number | null;
-}
-
-export interface ThreadDetailsTokenUsage {
-  readonly inputTokens: number | null;
-  readonly cachedInputTokens: number | null;
-  readonly outputTokens: number | null;
-  readonly reasoningOutputTokens: number | null;
-  readonly totalProcessedTokens: number | null;
-  readonly cost: { readonly amount: number; readonly currency: string } | null;
-}
-
-export interface ThreadDetailsUsageBlock {
-  readonly id: "usage";
-  readonly title: "Usage";
-  readonly context: ThreadDetailsContextUsage | null;
-  readonly tokens: ThreadDetailsTokenUsage;
-}
-
-export interface ThreadDetailsTaskStep {
-  readonly id: string;
-  readonly text: string;
-  readonly status: "pending" | "running" | "completed";
-  readonly durationMs?: number;
-}
-
-export interface ThreadDetailsTasksBlock {
-  readonly id: "tasks";
-  readonly title: "Tasks";
-  readonly steps: readonly ThreadDetailsTaskStep[];
-  readonly completedCount: number;
-  readonly totalCount: number;
-  readonly currentStepId: string | null;
+export interface ThreadDetailsScriptsBlock {
+  readonly id: "scripts";
+  readonly scripts: readonly ProjectScript[];
 }
 
 export interface ThreadDetailsPullRequestRow {
@@ -206,12 +223,6 @@ export interface ThreadDetailsPullRequestRow {
   readonly source: "linked" | "branch" | "workspace";
 }
 
-export interface ThreadDetailsPullRequestsBlock {
-  readonly id: "pullRequests";
-  readonly title: "Pull requests";
-  readonly rows: readonly ThreadDetailsPullRequestRow[];
-}
-
 export interface ThreadDetailsIssueRow {
   readonly key: string;
   readonly surfaceKey: string;
@@ -225,16 +236,53 @@ export interface ThreadDetailsIssueRow {
   readonly source: "linked" | "workspace";
 }
 
-export interface ThreadDetailsIssuesBlock {
-  readonly id: "issues";
-  readonly title: "Issues";
-  readonly rows: readonly ThreadDetailsIssueRow[];
+export interface ThreadDetailsBranchBlock {
+  readonly id: "branch";
+  readonly branch: string | null;
+  readonly branchMismatch: boolean;
+  readonly pullRequests: readonly ThreadDetailsPullRequestRow[];
+  readonly issues: readonly ThreadDetailsIssueRow[];
 }
 
-export interface ThreadDetailsScriptsBlock {
-  readonly id: "scripts";
-  readonly title: "Scripts";
-  readonly scripts: readonly ProjectScript[];
+export interface ThreadDetailsGitBlock {
+  readonly id: "git";
+  readonly branch: string | null;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly fileCount: number;
+  readonly aheadCount: number;
+  readonly behindCount: number;
+  readonly dirty: boolean;
+  readonly openChanges: boolean;
+  readonly showActions: boolean;
+  readonly showChanges: boolean;
+}
+
+export interface ThreadDetailsRepositoriesBlock {
+  readonly id: "repositories";
+  readonly folders: readonly string[];
+}
+
+export interface ThreadDetailsServerRow {
+  readonly key: string;
+  readonly label: string;
+  readonly status: string;
+}
+
+export interface ThreadDetailsServersBlock {
+  readonly id: "servers";
+  readonly rows: readonly ThreadDetailsServerRow[];
+}
+
+export interface ThreadDetailsAutomationRow {
+  readonly key: string;
+  readonly label: string;
+  readonly status: string;
+}
+
+export interface ThreadDetailsAutomationsBlock {
+  readonly id: "automations";
+  readonly rows: readonly ThreadDetailsAutomationRow[];
 }
 
 export interface ThreadDetailsRelationshipRow {
@@ -249,99 +297,98 @@ export interface ThreadDetailsRelationshipRow {
 
 export interface ThreadDetailsRelationshipsBlock {
   readonly id: "relationships";
-  readonly title: "Relationships";
   readonly rows: readonly ThreadDetailsRelationshipRow[];
+}
+
+export interface ThreadDetailsTaskStep {
+  readonly id: string;
+  readonly text: string;
+  readonly status: "pending" | "running" | "completed";
+  readonly durationMs?: number;
+}
+
+export interface ThreadDetailsTasksBlock {
+  readonly id: "tasks";
+  readonly steps: readonly ThreadDetailsTaskStep[];
+  readonly completedCount: number;
+  readonly totalCount: number;
+  readonly currentStepId: string | null;
+}
+
+export interface ThreadDetailsUsageBlock {
+  readonly id: "usage";
+  readonly windows: readonly UsageRateLimitWindow[];
+}
+
+export interface ThreadDetailsContextBlock {
+  readonly id: "context";
+  readonly usedTokens: number;
+  readonly maxTokens: number | null;
+  readonly usedPercentage: number | null;
+  readonly remainingTokens: number | null;
+  readonly autoCompactThreshold: number | null;
 }
 
 export interface ThreadDetailsMachineLoadBlock {
   readonly id: "machineLoad";
-  readonly title: "Machine load";
   readonly cpuFraction: number | null;
   readonly cpuLabel: string;
   readonly cpuPressure: HostPressureLevel;
   readonly memoryFraction: number | null;
   readonly memoryLabel: string;
   readonly memoryPressure: HostPressureLevel;
+  readonly diskFraction: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskLabel: string | null;
+  readonly diskPressure: HostPressureLevel;
 }
 
 export type ThreadDetailsBlock =
-  | ThreadDetailsWorkspaceBlock
-  | ThreadDetailsGitBlock
-  | ThreadDetailsUsageBlock
-  | ThreadDetailsTasksBlock
-  | ThreadDetailsPullRequestsBlock
-  | ThreadDetailsIssuesBlock
+  | ThreadDetailsEnvironmentBlock
+  | ThreadDetailsOpenInBlock
   | ThreadDetailsScriptsBlock
+  | ThreadDetailsBranchBlock
+  | ThreadDetailsGitBlock
+  | ThreadDetailsRepositoriesBlock
+  | ThreadDetailsServersBlock
+  | ThreadDetailsAutomationsBlock
   | ThreadDetailsRelationshipsBlock
+  | ThreadDetailsTasksBlock
+  | ThreadDetailsUsageBlock
+  | ThreadDetailsContextBlock
   | ThreadDetailsMachineLoadBlock;
 
 export interface ThreadDetailsBlockMap {
-  readonly workspace: ThreadDetailsWorkspaceBlock | null;
-  readonly git: ThreadDetailsGitBlock | null;
-  readonly usage: ThreadDetailsUsageBlock | null;
-  readonly tasks: ThreadDetailsTasksBlock | null;
-  readonly pullRequests: ThreadDetailsPullRequestsBlock | null;
-  readonly issues: ThreadDetailsIssuesBlock | null;
+  readonly environment: ThreadDetailsEnvironmentBlock | null;
+  readonly openIn: ThreadDetailsOpenInBlock | null;
   readonly scripts: ThreadDetailsScriptsBlock | null;
+  readonly branch: ThreadDetailsBranchBlock | null;
+  readonly git: ThreadDetailsGitBlock | null;
+  readonly repositories: ThreadDetailsRepositoriesBlock | null;
+  readonly servers: ThreadDetailsServersBlock | null;
+  readonly automations: ThreadDetailsAutomationsBlock | null;
   readonly relationships: ThreadDetailsRelationshipsBlock | null;
+  readonly tasks: ThreadDetailsTasksBlock | null;
+  readonly usage: ThreadDetailsUsageBlock | null;
+  readonly context: ThreadDetailsContextBlock | null;
   readonly machineLoad: ThreadDetailsMachineLoadBlock | null;
 }
-
-export type ThreadDetailsAction =
-  | { readonly id: "open-changes"; readonly kind: "open-changes"; readonly block: "git"; readonly label: string }
-  | {
-      readonly id: `script:${string}`;
-      readonly kind: "run-script";
-      readonly block: "scripts";
-      readonly label: string;
-      readonly script: ProjectScript;
-    }
-  | {
-      readonly id: `pull-request:${string}`;
-      readonly kind: "open-pull-request";
-      readonly block: "pullRequests";
-      readonly label: string;
-      readonly row: ThreadDetailsPullRequestRow;
-    }
-  | {
-      readonly id: `issue:${string}`;
-      readonly kind: "open-issue";
-      readonly block: "issues";
-      readonly label: string;
-      readonly row: ThreadDetailsIssueRow;
-    }
-  | {
-      readonly id: `thread:${string}`;
-      readonly kind: "select-thread";
-      readonly block: "relationships";
-      readonly label: string;
-      readonly row: ThreadDetailsRelationshipRow;
-    }
-  | {
-      readonly id: `stop-subagent:${string}`;
-      readonly kind: "stop-subagent";
-      readonly block: "relationships";
-      readonly label: string;
-      readonly row: ThreadDetailsRelationshipRow;
-    };
 
 export interface ThreadDetailsModel {
   readonly threadId: string | null;
   readonly projectId: string | null;
   readonly environmentId: string | null;
+  readonly isDraft: boolean;
   readonly visibility: ThreadDetailsVisibility;
   readonly order: readonly ThreadDetailsBlockId[];
   readonly blocks: ThreadDetailsBlockMap;
   readonly orderedBlocks: readonly ThreadDetailsBlockId[];
-  readonly actions: readonly ThreadDetailsAction[];
 }
 
 type UnknownRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): UnknownRecord | null {
-  return typeof value === "object" && value !== null ? value as UnknownRecord : null;
+  return typeof value === "object" && value !== null ? (value as UnknownRecord) : null;
 }
 
 function stringValue(...values: readonly unknown[]): string | null {
@@ -359,16 +406,21 @@ function numberValue(...values: readonly unknown[]): number | null {
 }
 
 function activeThreadSummary(state: TuiAppState) {
-  return state.threads.find((thread) => thread.id === state.activeThreadId) ??
+  return (
+    state.threads.find((thread) => thread.id === state.activeThreadId) ??
     state.threads.find((thread) => thread.projectId === state.activeProjectId) ??
-    null;
+    null
+  );
 }
 
 function activeRawThread(state: TuiAppState): T3State.ModelsState.EnvironmentThreadShell | null {
   return state.rawThreadShells?.find((thread) => String(thread.id) === state.activeThreadId) ?? null;
 }
 
-function activeRawProject(state: TuiAppState, projectId: string | null): T3State.ModelsState.EnvironmentProject | null {
+function activeRawProject(
+  state: TuiAppState,
+  projectId: string | null,
+): T3State.ModelsState.EnvironmentProject | null {
   return state.rawProjects?.find((project) => String(project.id) === projectId) ?? null;
 }
 
@@ -405,37 +457,64 @@ export function formatThreadDetailsTokens(value: number | null): string {
   return value === null ? "0" : compactNumber(value);
 }
 
-export function formatThreadDetailsCost(cost: ThreadDetailsTokenUsage["cost"]): string | null {
-  if (cost === null) return null;
-  const maximumFractionDigits = cost.amount >= 10 ? 2 : cost.amount >= 1 ? 3 : 4;
-  return new Intl.NumberFormat("en", {
-    style: "currency",
-    currency: cost.currency,
-    maximumFractionDigits,
-  }).format(cost.amount);
+export function formatThreadDetailsBytes(value: number): string {
+  if (Math.round(value) < 1024) return `${Math.round(value)} B`;
+  const units = ["KB", "MB", "GB", "TB"] as const;
+  let scaled = value / 1024;
+  let unit = 0;
+  while (scaled >= 1024 && unit < units.length - 1) {
+    scaled /= 1024;
+    unit += 1;
+  }
+  const digits = scaled < 10 ? 2 : scaled < 100 ? 1 : 0;
+  return `${scaled.toFixed(digits)} ${units[unit]}`;
 }
 
-function deriveContextUsage(state: TuiAppState): ThreadDetailsContextUsage | null {
+export function formatTaskDuration(durationMs: number): string {
+  const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
+function deriveContextBlock(state: TuiAppState): ThreadDetailsContextBlock | null {
   const snapshot = state.activeContextWindow;
   if (snapshot !== null && snapshot !== undefined) {
-    const maxTokens = typeof snapshot.maxTokens === "number" && snapshot.maxTokens > 0 ? snapshot.maxTokens : null;
+    const maxTokens =
+      typeof snapshot.maxTokens === "number" && snapshot.maxTokens > 0 ? snapshot.maxTokens : null;
+    const usedTokens = snapshot.usedTokens ?? 0;
     return {
-      usedTokens: snapshot.usedTokens ?? 0,
+      id: "context",
+      usedTokens,
       maxTokens,
-      usedPercentage: snapshot.usedPercentage ?? (maxTokens === null ? null : Math.min(100, ((snapshot.usedTokens ?? 0) / maxTokens) * 100)),
-      remainingTokens: snapshot.remainingTokens ?? (maxTokens === null ? null : Math.max(0, maxTokens - (snapshot.usedTokens ?? 0))),
+      usedPercentage:
+        snapshot.usedPercentage ??
+        (maxTokens === null ? null : Math.min(100, (usedTokens / maxTokens) * 100)),
+      remainingTokens:
+        snapshot.remainingTokens ?? (maxTokens === null ? null : Math.max(0, maxTokens - usedTokens)),
       autoCompactThreshold: snapshot.autoCompactThreshold ?? null,
     };
   }
-  let latest: { readonly usedTokens: number; readonly maxTokens?: number | null; readonly autoCompactThreshold?: number; readonly updatedAt: string } | null = null;
+  let latest: {
+    readonly usedTokens: number;
+    readonly maxTokens?: number | null;
+    readonly autoCompactThreshold?: number;
+    readonly updatedAt: string;
+  } | null = null;
   for (const turn of state.activeThreadProjection?.providerTurns ?? []) {
     const usage = turn.tokenUsage;
     if (usage === undefined) continue;
     if (latest === null || Date.parse(usage.updatedAt) >= Date.parse(latest.updatedAt)) latest = usage;
   }
   if (latest === null) return null;
-  const maxTokens = typeof latest.maxTokens === "number" && latest.maxTokens > 0 ? latest.maxTokens : null;
+  const maxTokens =
+    typeof latest.maxTokens === "number" && latest.maxTokens > 0 ? latest.maxTokens : null;
   return {
+    id: "context",
     usedTokens: latest.usedTokens,
     maxTokens,
     usedPercentage: maxTokens === null ? null : Math.min(100, (latest.usedTokens / maxTokens) * 100),
@@ -444,35 +523,20 @@ function deriveContextUsage(state: TuiAppState): ThreadDetailsContextUsage | nul
   };
 }
 
-function deriveTokenUsage(state: TuiAppState): ThreadDetailsTokenUsage {
-  let inputTokens: number | null = null;
-  let cachedInputTokens: number | null = null;
-  let outputTokens: number | null = null;
-  let reasoningOutputTokens: number | null = null;
-  for (const turn of state.activeThreadProjection?.providerTurns ?? []) {
-    const usage = turn.turnTokenUsage;
-    if (usage === undefined) continue;
-    if (typeof usage.inputTokens === "number") inputTokens = (inputTokens ?? 0) + usage.inputTokens;
-    if (typeof usage.cachedInputTokens === "number") cachedInputTokens = (cachedInputTokens ?? 0) + usage.cachedInputTokens;
-    if (typeof usage.outputTokens === "number") outputTokens = (outputTokens ?? 0) + usage.outputTokens;
-    if (typeof usage.reasoningTokens === "number") reasoningOutputTokens = (reasoningOutputTokens ?? 0) + usage.reasoningTokens;
-  }
-  const snapshot = state.activeContextWindow;
-  return {
-    inputTokens: inputTokens ?? snapshot?.inputTokens ?? null,
-    cachedInputTokens: cachedInputTokens ?? snapshot?.cachedInputTokens ?? null,
-    outputTokens: outputTokens ?? snapshot?.outputTokens ?? null,
-    reasoningOutputTokens: reasoningOutputTokens ?? snapshot?.reasoningOutputTokens ?? null,
-    totalProcessedTokens: snapshot?.totalProcessedTokens ?? null,
-    cost: snapshot?.cost ?? null,
-  };
+function deriveUsageBlock(state: TuiAppState): ThreadDetailsUsageBlock | null {
+  const windows = normalizeUsageRateLimits(state.usageSummary, state.serverConfig?.providers ?? []);
+  if (windows.length === 0) return null;
+  return { id: "usage", windows };
 }
 
 function deriveTaskSteps(state: TuiAppState): readonly ThreadDetailsTaskStep[] {
   const projection = state.activeThreadProjection;
   if (projection === null || projection === undefined) return [];
   const runOrdinals = new Map(projection.runs.map((run) => [run.id, run.ordinal] as const));
-  let latest: Extract<NonNullable<typeof projection>["plans"][number], { readonly kind: "todo_list" }> | null = null;
+  let latest: Extract<
+    NonNullable<typeof projection>["plans"][number],
+    { readonly kind: "todo_list" }
+  > | null = null;
   for (const plan of projection.plans) {
     if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
     const planOrdinal = plan.runId === null ? undefined : runOrdinals.get(plan.runId);
@@ -484,21 +548,27 @@ function deriveTaskSteps(state: TuiAppState): readonly ThreadDetailsTaskStep[] {
   if (latest !== null && latest.steps.length > 0) return latest.steps.map((step) => ({ ...step }));
   for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
     const item = projection.turnItems[index];
-    if (item?.type === "todo_list" && item.steps.length > 0) return item.steps.map((step) => ({ ...step }));
+    if (item?.type === "todo_list" && item.steps.length > 0) {
+      return item.steps.map((step) => ({ ...step }));
+    }
   }
   for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
     const item = projection.turnItems[index];
     if (item?.type !== "proposed_plan") continue;
-    const lines = item.markdown.split("\n").filter((line) => /^\s*(?:[-*]\s+\[[ xX]\]|\d+\.\s+)/.test(line));
-    return lines.map((line, stepIndex) => {
-      const checked = /^\s*[-*]\s+\[[xX]\]/.test(line);
-      const half = /^\s*[-*]\s+\[[-~]\]/.test(line);
-      return {
-        id: `proposed-${index}-${stepIndex}`,
-        text: line.replace(/^\s*(?:[-*]\s+\[[ xX\-~]\]|\d+\.\s+)\s*/, "").trim(),
-        status: checked ? "completed" as const : half ? "running" as const : "pending" as const,
-      };
-    }).filter((step) => step.text.length > 0);
+    const lines = item.markdown
+      .split("\n")
+      .filter((line) => /^\s*(?:[-*]\s+\[[ xX]\]|\d+\.\s+)/.test(line));
+    return lines
+      .map((line, stepIndex) => {
+        const checked = /^\s*[-*]\s+\[[xX]\]/.test(line);
+        const half = /^\s*[-*]\s+\[[-~]\]/.test(line);
+        return {
+          id: `proposed-${index}-${stepIndex}`,
+          text: line.replace(/^\s*(?:[-*]\s+\[[ xX\-~]\]|\d+\.\s+)\s*/, "").trim(),
+          status: checked ? ("completed" as const) : half ? ("running" as const) : ("pending" as const),
+        };
+      })
+      .filter((step) => step.text.length > 0);
   }
   return [];
 }
@@ -506,24 +576,23 @@ function deriveTaskSteps(state: TuiAppState): readonly ThreadDetailsTaskStep[] {
 function threadLinkRows(state: TuiAppState): readonly ThreadPullRequestLink[] {
   const raw = activeRawThread(state);
   const projectionThread = state.activeThreadProjection?.thread ?? null;
-  const rows = [
-    ...(projectionThread?.pullRequests ?? []),
-    ...(raw?.pullRequests ?? []),
-  ];
+  const rows = [...(projectionThread?.pullRequests ?? []), ...(raw?.pullRequests ?? [])];
   const linked = projectionThread?.linkedPullRequest ?? raw?.linkedPullRequest ?? null;
   const branch = projectionThread?.branchPullRequest ?? raw?.branchPullRequest ?? null;
   const synthesized = [linked, branch].flatMap((entry) => {
     if (entry == null) return [];
-    return [{
-      host: "github.com",
-      repository: entry.repository,
-      number: entry.number,
-      url: entry.url,
-      source: "manual" as const,
-      linkedAt: "",
-      snapshot: null,
-      stack: null,
-    }];
+    return [
+      {
+        host: "github.com",
+        repository: entry.repository,
+        number: entry.number,
+        url: entry.url,
+        source: "manual" as const,
+        linkedAt: "",
+        snapshot: null,
+        stack: null,
+      },
+    ];
   });
   const seen = new Set<string>();
   return [...rows, ...synthesized].filter((row) => {
@@ -541,23 +610,25 @@ function normalizedPullRequestListEntries(state: TuiAppState) {
     const number = numberValue(record.number);
     const title = stringValue(record.title);
     if (number === null || title === null) return [];
-    return [{
-      number,
-      title,
-      key: stringValue(record.key, record.id) ?? `${number}`,
-      repository: stringValue(record.repository),
-      projectId: stringValue(record.projectId),
-      threadId: stringValue(record.threadId),
-      headBranch: stringValue(record.headBranch),
-      baseBranch: stringValue(record.baseBranch),
-      state: stringValue(record.state) ?? "open",
-      url: stringValue(record.url),
-      checksState: stringValue(record.checksState, asRecord(record.checks)?.state),
-      additions: numberValue(record.additions),
-      deletions: numberValue(record.deletions),
-      changedFiles: numberValue(record.changedFiles),
-      isDraft: record.isDraft === true,
-    }];
+    return [
+      {
+        number,
+        title,
+        key: stringValue(record.key, record.id) ?? `${number}`,
+        repository: stringValue(record.repository),
+        projectId: stringValue(record.projectId),
+        threadId: stringValue(record.threadId),
+        headBranch: stringValue(record.headBranch),
+        baseBranch: stringValue(record.baseBranch),
+        state: stringValue(record.state) ?? "open",
+        url: stringValue(record.url),
+        checksState: stringValue(record.checksState, asRecord(record.checks)?.state),
+        additions: numberValue(record.additions),
+        deletions: numberValue(record.deletions),
+        changedFiles: numberValue(record.changedFiles),
+        isDraft: record.isDraft === true,
+      },
+    ];
   });
 }
 
@@ -568,17 +639,45 @@ function derivePullRequests(
 ): readonly ThreadDetailsPullRequestRow[] {
   const entries = normalizedPullRequestListEntries(state);
   const rows: ThreadDetailsPullRequestRow[] = [];
-  const seen = new Set<string>();
+  const indexByKey = new Map<string, number>();
+  const richnessScore = (row: ThreadDetailsPullRequestRow): number => {
+    const synthetic = row.title === `Pull request #${row.number}`;
+    return (
+      (synthetic ? 0 : 4) +
+      (row.headBranch !== null ? 2 : 0) +
+      (row.checksState !== null ? 1 : 0) +
+      (row.url !== null ? 1 : 0) +
+      (row.additions !== null || row.deletions !== null ? 1 : 0)
+    );
+  };
+  const prDedupeKey = (row: ThreadDetailsPullRequestRow): string => {
+    const parts = row.key.split(":");
+    const repo = parts.length >= 3 ? parts.slice(1, -1).join(":").trim().toLowerCase() : "";
+    return repo.length > 0 ? `${repo}:${row.number}` : `#${row.number}`;
+  };
   const push = (row: ThreadDetailsPullRequestRow) => {
-    const key = `${row.headBranch ?? ""}:${row.number}:${row.title}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    const dedupeKey = prDedupeKey(row);
+    const numberKey = `#${row.number}`;
+    const existingIndex = indexByKey.get(dedupeKey) ?? indexByKey.get(numberKey);
+    if (existingIndex !== undefined) {
+      const existing = rows[existingIndex]!;
+      if (richnessScore(row) > richnessScore(existing)) {
+        rows[existingIndex] = row;
+      }
+      indexByKey.set(dedupeKey, existingIndex);
+      indexByKey.set(numberKey, existingIndex);
+      return;
+    }
+    const nextIndex = rows.length;
     rows.push(row);
+    indexByKey.set(dedupeKey, nextIndex);
+    indexByKey.set(numberKey, nextIndex);
   };
   for (const link of threadLinkRows(state)) {
-    const match = entries.find((entry) =>
-      entry.number === link.number &&
-      (entry.repository === null || entry.repository === link.repository)
+    const match = entries.find(
+      (entry) =>
+        entry.number === link.number &&
+        (entry.repository === null || entry.repository === link.repository),
     );
     const snapshot = link.snapshot;
     push({
@@ -644,6 +743,30 @@ function derivePullRequests(
       });
     }
   }
+  if (rows.length === 0) {
+    const thread = activeThreadSummary(state);
+    if (thread?.pullRequestNumber !== null && thread?.pullRequestNumber !== undefined) {
+      const num = Number(thread.pullRequestNumber);
+      if (Number.isFinite(num)) {
+        push({
+          key: `thread:${num}`,
+          surfaceKey: `${num}`,
+          number: num,
+          title: `Pull request #${num}`,
+          state: thread.pullRequestState ?? "open",
+          url: null,
+          checksState: null,
+          additions: null,
+          deletions: null,
+          changedFiles: null,
+          headBranch: thread.branch ?? null,
+          baseBranch: null,
+          isDraft: false,
+          source: "linked",
+        });
+      }
+    }
+  }
   return rows;
 }
 
@@ -668,21 +791,31 @@ function normalizedIssueEntries(state: TuiAppState) {
     const key = stringValue(record.key, record.id, record.displayKey);
     if (title === null || key === null) return [];
     const stateRecord = asRecord(record.state);
-    return [{
-      key,
-      displayKey: stringValue(record.displayKey, record.key) ?? key,
-      title,
-      state: stringValue(stateRecord?.name, typeof record.state === "string" ? record.state : null, stateRecord?.category) ?? "open",
-      url: stringValue(record.url),
-      tracker: stringValue(record.tracker),
-      scope: stringValue(record.scope),
-      projectId: stringValue(record.projectId),
-      commentCount: numberValue(record.commentCount),
-    }];
+    return [
+      {
+        key,
+        displayKey: stringValue(record.displayKey, record.key) ?? key,
+        title,
+        state:
+          stringValue(
+            stateRecord?.name,
+            typeof record.state === "string" ? record.state : null,
+            stateRecord?.category,
+          ) ?? "open",
+        url: stringValue(record.url),
+        tracker: stringValue(record.tracker),
+        scope: stringValue(record.scope),
+        projectId: stringValue(record.projectId),
+        commentCount: numberValue(record.commentCount),
+      },
+    ];
   });
 }
 
-function deriveIssues(state: TuiAppState, projectId: string | null): readonly ThreadDetailsIssueRow[] {
+function deriveIssues(
+  state: TuiAppState,
+  projectId: string | null,
+): readonly ThreadDetailsIssueRow[] {
   const entries = normalizedIssueEntries(state);
   const rows: ThreadDetailsIssueRow[] = [];
   const seen = new Set<string>();
@@ -692,7 +825,10 @@ function deriveIssues(state: TuiAppState, projectId: string | null): readonly Th
     rows.push(row);
   };
   for (const link of threadIssueLinks(state)) {
-    const match = entries.find((entry) => entry.key === link.key || entry.displayKey === link.displayKey || entry.url === link.url);
+    const match = entries.find(
+      (entry) =>
+        entry.key === link.key || entry.displayKey === link.displayKey || entry.url === link.url,
+    );
     push({
       key: link.key,
       surfaceKey: link.displayKey,
@@ -726,7 +862,10 @@ function deriveIssues(state: TuiAppState, projectId: string | null): readonly Th
   return rows;
 }
 
-function deriveRelationships(state: TuiAppState): readonly ThreadDetailsRelationshipRow[] {
+function deriveRelationships(
+  state: TuiAppState,
+  visibility: ThreadDetailsVisibility,
+): readonly ThreadDetailsRelationshipRow[] {
   const activeId = state.activeThreadId;
   if (activeId === null) return [];
   const rows: ThreadDetailsRelationshipRow[] = [];
@@ -742,46 +881,81 @@ function deriveRelationships(state: TuiAppState): readonly ThreadDetailsRelation
     seen.add(key);
     rows.push(row);
   };
-  const lineage = state.activeThreadProjection?.thread.lineage ?? activeRawThread(state)?.lineage ?? null;
-  if (lineage?.parentThreadId != null) {
-    const parentId = String(lineage.parentThreadId);
-    push({
-      key: `parent:${parentId}`,
-      threadId: parentId,
-      title: titleFor(parentId, "Parent thread"),
-      relation: "parent",
-      status: lineage.relationshipToParent ?? "parent",
-      subagentId: null,
-      stoppable: false,
-    });
+  if (visibility.lineage) {
+    const lineage =
+      state.activeThreadProjection?.thread.lineage ?? activeRawThread(state)?.lineage ?? null;
+    if (lineage?.parentThreadId != null) {
+      const parentId = String(lineage.parentThreadId);
+      push({
+        key: `parent:${parentId}`,
+        threadId: parentId,
+        title: titleFor(parentId, "Parent thread"),
+        relation: "parent",
+        status: lineage.relationshipToParent ?? "parent",
+        subagentId: null,
+        stoppable: false,
+      });
+    } else {
+      const activeSummary = activeThreadSummary(state);
+      if (activeSummary?.parentThreadId != null) {
+        const parentId = activeSummary.parentThreadId;
+        push({
+          key: `parent:${parentId}`,
+          threadId: parentId,
+          title: titleFor(parentId, "Parent thread"),
+          relation: "parent",
+          status: "parent",
+          subagentId: null,
+          stoppable: false,
+        });
+      }
+    }
   }
-  const subagents = state.activeTurnSubagents?.subagents ?? state.activeThreadProjection?.subagents ?? [];
-  for (const subagent of subagents) {
-    if (subagent.childThreadId === null) continue;
-    const childId = String(subagent.childThreadId);
-    const active = subagent.status === "pending" || subagent.status === "running" || subagent.status === "waiting";
-    push({
-      key: `child:${childId}:${String(subagent.id)}`,
-      threadId: childId,
-      title: titleFor(childId, subagent.title ?? subagent.prompt ?? "Subagent"),
-      relation: "child",
-      status: subagent.status,
-      subagentId: String(subagent.id),
-      stoppable: active,
-    });
-  }
-  for (const shell of state.rawThreadShells ?? []) {
-    if (String(shell.lineage.parentThreadId ?? "") !== activeId) continue;
-    const childId = String(shell.id);
-    push({
-      key: `child:${childId}`,
-      threadId: childId,
-      title: shell.title,
-      relation: "child",
-      status: shell.runtime?.status ?? shell.latestRun?.status ?? "active",
-      subagentId: null,
-      stoppable: false,
-    });
+  if (visibility.sideChats || visibility.lineage) {
+    const subagents =
+      state.activeTurnSubagents?.subagents ?? state.activeThreadProjection?.subagents ?? [];
+    for (const subagent of subagents) {
+      if (subagent.childThreadId === null) continue;
+      const childId = String(subagent.childThreadId);
+      const active =
+        subagent.status === "pending" ||
+        subagent.status === "running" ||
+        subagent.status === "waiting";
+      push({
+        key: `child:${childId}:${String(subagent.id)}`,
+        threadId: childId,
+        title: titleFor(childId, subagent.title ?? subagent.prompt ?? "Subagent"),
+        relation: "child",
+        status: subagent.status,
+        subagentId: String(subagent.id),
+        stoppable: active,
+      });
+    }
+    for (const shell of state.rawThreadShells ?? []) {
+      if (String(shell.lineage.parentThreadId ?? "") !== activeId) continue;
+      const childId = String(shell.id);
+      push({
+        key: `child:${childId}`,
+        threadId: childId,
+        title: shell.title,
+        relation: "child",
+        status: shell.runtime?.status ?? shell.latestRun?.status ?? "active",
+        subagentId: null,
+        stoppable: false,
+      });
+    }
+    for (const thread of state.threads) {
+      if (thread.parentThreadId !== activeId) continue;
+      push({
+        key: `child:${thread.id}`,
+        threadId: thread.id,
+        title: thread.title,
+        relation: "child",
+        status: thread.status,
+        subagentId: null,
+        stoppable: false,
+      });
+    }
   }
   return rows;
 }
@@ -808,94 +982,152 @@ function pressureLabel(fraction: number | null, level: HostPressureLevel, calm: 
 }
 
 function deriveMachineLoad(state: TuiAppState): ThreadDetailsMachineLoadBlock | null {
+  if (state.connection.phase !== "connected") return null;
   const pressure = state.serverConfig?.hostPressure;
   if (pressure === undefined) return null;
   const record = asRecord(pressure) ?? {};
-  const nested = asRecord(record.resources) ?? asRecord(record.hostResources) ?? asRecord(record.snapshot) ?? {};
+  const nested =
+    asRecord(record.resources) ??
+    asRecord(record.hostResources) ??
+    asRecord(record.snapshot) ??
+    {};
   const cpuFraction =
     percentMetric(record, ["cpuUtilization", "cpuUsedPercent", "cpuPercent", "cpuFraction"]) ??
     percentMetric(nested, ["cpuUtilization", "cpuUsedPercent", "cpuPercent"]) ??
     pressureFallback(pressure.cpu);
   let memoryFraction =
-    percentMetric(record, ["memoryUtilization", "memoryUsedPercent", "memoryPercent", "memoryFraction"]) ??
-    percentMetric(nested, ["memoryUtilization", "memoryUsedPercent", "memoryPercent"]);
+    percentMetric(record, [
+      "memoryUtilization",
+      "memoryUsedPercent",
+      "memoryPercent",
+      "memoryFraction",
+    ]) ?? percentMetric(nested, ["memoryUtilization", "memoryUsedPercent", "memoryPercent"]);
   const totalMemory = numberValue(record.totalMemoryBytes, nested.totalMemoryBytes);
   const availableMemory = numberValue(record.availableMemoryBytes, nested.availableMemoryBytes);
-  const usedMemory = numberValue(record.usedMemoryBytes, nested.usedMemoryBytes, totalMemory !== null && availableMemory !== null ? totalMemory - availableMemory : null);
+  const usedMemory = numberValue(
+    record.usedMemoryBytes,
+    nested.usedMemoryBytes,
+    totalMemory !== null && availableMemory !== null ? totalMemory - availableMemory : null,
+  );
   if (memoryFraction === null && totalMemory !== null && totalMemory > 0 && usedMemory !== null) {
     memoryFraction = Math.max(0, Math.min(1, usedMemory / totalMemory));
   }
   memoryFraction ??= pressureFallback(pressure.memory);
   const diskFree = pressure.diskFreeBytes;
+  const diskTotal = numberValue(record.diskTotalBytes, nested.diskTotalBytes);
+  const diskFraction =
+    percentMetric(record, ["diskUtilization", "diskUsedPercent", "diskPercent"]) ??
+    percentMetric(nested, ["diskUtilization", "diskUsedPercent", "diskPercent"]) ??
+    (diskFree !== null && diskTotal !== null && diskTotal > 0
+      ? Math.max(0, Math.min(1, (diskTotal - diskFree) / diskTotal))
+      : pressureFallback(pressure.disk));
   return {
     id: "machineLoad",
-    title: "Machine load",
     cpuFraction,
     cpuLabel: pressureLabel(cpuFraction, pressure.cpu, "calm"),
     cpuPressure: pressure.cpu,
     memoryFraction,
     memoryLabel: pressureLabel(memoryFraction, pressure.memory, "calm"),
     memoryPressure: pressure.memory,
+    diskFraction,
     diskFreeBytes: diskFree,
     diskLabel: diskFree === null ? null : `${formatThreadDetailsBytes(diskFree)} free`,
+    diskPressure: pressure.disk,
   };
 }
 
-export function formatThreadDetailsBytes(value: number): string {
-  if (Math.round(value) < 1024) return `${Math.round(value)} B`;
-  const units = ["KB", "MB", "GB", "TB"] as const;
-  let scaled = value / 1024;
-  let unit = 0;
-  while (scaled >= 1024 && unit < units.length - 1) {
-    scaled /= 1024;
-    unit += 1;
-  }
-  const digits = scaled < 10 ? 2 : scaled < 100 ? 1 : 0;
-  return `${scaled.toFixed(digits)} ${units[unit]}`;
-}
-
-function buildWorkspace(state: TuiAppState, thread: ReturnType<typeof activeThreadSummary>, projectId: string | null): ThreadDetailsWorkspaceBlock | null {
-  if (thread === null) return null;
+function buildEnvironment(
+  state: TuiAppState,
+  thread: ReturnType<typeof activeThreadSummary>,
+  projectId: string | null,
+): ThreadDetailsEnvironmentBlock | null {
+  const draft = state.activeDraft ?? null;
+  if (draft === null && thread === null && projectId === null) return null;
   const rawThread = activeRawThread(state);
   const projectionThread = state.activeThreadProjection?.thread ?? null;
   const rawProject = activeRawProject(state, projectId);
   const project = activeProjectSummary(state, projectId);
-  const environmentId = thread.environmentId ?? project?.environmentId ?? rawProject?.environmentId ?? state.activeEnvironmentId ?? null;
+  const environmentId =
+    draft?.environmentId ??
+    thread?.environmentId ??
+    project?.environmentId ??
+    rawProject?.environmentId ??
+    state.activeEnvironmentId ??
+    null;
   const environment = state.environments?.find((entry) => entry.environmentId === environmentId);
-  const branch = thread.branch ?? rawThread?.branch ?? projectionThread?.branch ?? null;
-  const vcs = isVcsStatus(state.activeVcsStatus) ? state.activeVcsStatus : null;
-  const worktreePath = thread.worktreePath ?? rawThread?.worktreePath ?? projectionThread?.worktreePath ?? null;
+  const branch =
+    draft?.branch ?? thread?.branch ?? rawThread?.branch ?? projectionThread?.branch ?? null;
+  const worktreePath =
+    draft !== null
+      ? draft.worktreePath
+      : (thread?.worktreePath ?? rawThread?.worktreePath ?? projectionThread?.worktreePath ?? null);
+  const mode: "local" | "worktree" =
+    draft !== null ? draft.envMode : worktreePath === null ? "local" : "worktree";
   return {
-    id: "workspace",
-    title: "Workspace",
+    id: "environment",
     environmentId: environmentId === null ? null : String(environmentId),
-    environmentName: environment?.label ?? state.connection.environmentName ?? null,
+    environmentName: environment?.label ?? state.connection.environmentName ?? "Local",
     projectId,
-    projectName: project?.title ?? rawProject?.title ?? null,
-    mode: worktreePath === null ? "local" : "worktree",
+    projectName: draft?.projectTitle ?? project?.title ?? rawProject?.title ?? null,
+    mode,
     workspaceRoot: rawProject?.workspaceRoot ?? project?.workspaceRoot ?? null,
     worktreePath,
     branch,
-    branchMismatch: Boolean(branch && vcs?.refName && branch !== vcs.refName),
   };
 }
 
-function buildGit(state: TuiAppState, branch: string | null): ThreadDetailsGitBlock | null {
+function buildOpenIn(
+  environment: ThreadDetailsEnvironmentBlock | null,
+): ThreadDetailsOpenInBlock | null {
+  const cwd = environment?.worktreePath ?? environment?.workspaceRoot ?? null;
+  if (cwd === null || cwd.length === 0) return null;
+  return { id: "openIn", cwd };
+}
+
+function buildBranch(
+  state: TuiAppState,
+  environment: ThreadDetailsEnvironmentBlock | null,
+  projectId: string | null,
+  isDraft: boolean,
+): ThreadDetailsBranchBlock | null {
+  const vcs = isVcsStatus(state.activeVcsStatus) ? state.activeVcsStatus : null;
+  const branch = environment?.branch ?? vcs?.refName ?? null;
+  const pullRequests = isDraft ? [] : derivePullRequests(state, branch, projectId);
+  const issues = isDraft ? [] : deriveIssues(state, projectId);
+  if (branch === null && pullRequests.length === 0 && issues.length === 0) return null;
+  return {
+    id: "branch",
+    branch,
+    branchMismatch: Boolean(branch && vcs?.refName && branch !== vcs.refName),
+    pullRequests,
+    issues,
+  };
+}
+
+function buildGit(
+  state: TuiAppState,
+  branch: string | null,
+  visibility: ThreadDetailsVisibility,
+): ThreadDetailsGitBlock | null {
+  if (!visibility.gitActions && !visibility.changes) return null;
   const vcs = isVcsStatus(state.activeVcsStatus) ? state.activeVcsStatus : null;
   const diffAdditions = state.diffFiles.reduce((total, file) => total + file.additions, 0);
   const diffDeletions = state.diffFiles.reduce((total, file) => total + file.deletions, 0);
-  const additions = state.diffFiles.length > 0
-    ? diffAdditions
-    : vcs?.branchChanges?.insertions ?? vcs?.workingTree?.insertions ?? 0;
-  const deletions = state.diffFiles.length > 0
-    ? diffDeletions
-    : vcs?.branchChanges?.deletions ?? vcs?.workingTree?.deletions ?? 0;
-  const fileCount = state.diffFiles.length > 0 ? state.diffFiles.length : vcs?.workingTree?.files?.length ?? 0;
-  const dirty = state.diffFiles.length > 0 || vcs?.hasWorkingTreeChanges === true || additions + deletions > 0;
+  const additions =
+    state.diffFiles.length > 0
+      ? diffAdditions
+      : (vcs?.branchChanges?.insertions ?? vcs?.workingTree?.insertions ?? 0);
+  const deletions =
+    state.diffFiles.length > 0
+      ? diffDeletions
+      : (vcs?.branchChanges?.deletions ?? vcs?.workingTree?.deletions ?? 0);
+  const fileCount =
+    state.diffFiles.length > 0 ? state.diffFiles.length : (vcs?.workingTree?.files?.length ?? 0);
+  const dirty =
+    state.diffFiles.length > 0 || vcs?.hasWorkingTreeChanges === true || additions + deletions > 0;
   if (branch === null && vcs?.isRepo !== true && state.diffFiles.length === 0) return null;
   return {
     id: "git",
-    title: "Git",
     branch,
     additions,
     deletions,
@@ -904,24 +1136,20 @@ function buildGit(state: TuiAppState, branch: string | null): ThreadDetailsGitBl
     behindCount: vcs?.behindCount ?? 0,
     dirty,
     openChanges: true,
+    showActions: visibility.gitActions,
+    showChanges: visibility.changes,
   };
-}
-
-function buildUsage(state: TuiAppState): ThreadDetailsUsageBlock | null {
-  const context = deriveContextUsage(state);
-  const tokens = deriveTokenUsage(state);
-  const hasTokens = tokens.inputTokens !== null || tokens.outputTokens !== null || tokens.cachedInputTokens !== null || tokens.totalProcessedTokens !== null || tokens.cost !== null;
-  if (context === null && !hasTokens) return null;
-  return { id: "usage", title: "Usage", context, tokens };
 }
 
 function buildTasks(state: TuiAppState): ThreadDetailsTasksBlock | null {
   const steps = deriveTaskSteps(state);
   if (steps.length === 0) return null;
-  const current = steps.find((step) => step.status === "running") ?? steps.find((step) => step.status === "pending") ?? null;
+  const current =
+    steps.find((step) => step.status === "running") ??
+    steps.find((step) => step.status === "pending") ??
+    null;
   return {
     id: "tasks",
-    title: "Tasks",
     steps,
     completedCount: steps.filter((step) => step.status === "completed").length,
     totalCount: steps.length,
@@ -929,7 +1157,10 @@ function buildTasks(state: TuiAppState): ThreadDetailsTasksBlock | null {
   };
 }
 
-function buildScripts(state: TuiAppState, projectId: string | null): ThreadDetailsScriptsBlock | null {
+function buildScripts(
+  state: TuiAppState,
+  projectId: string | null,
+): ThreadDetailsScriptsBlock | null {
   const rawProject = activeRawProject(state, projectId);
   if (rawProject === null) return null;
   const scripts = state.serverConfig
@@ -939,75 +1170,117 @@ function buildScripts(state: TuiAppState, projectId: string | null): ThreadDetai
       })
     : rawProject.scripts;
   if (scripts.length === 0) return null;
-  return { id: "scripts", title: "Scripts", scripts };
+  return { id: "scripts", scripts };
 }
 
-function blockHasContent(block: ThreadDetailsBlock | null): block is ThreadDetailsBlock {
-  return block !== null;
+function buildServers(state: TuiAppState, isDraft: boolean): ThreadDetailsServersBlock | null {
+  if (isDraft) return null;
+  const rows: ThreadDetailsServerRow[] = [];
+  for (const entry of state.terminalSessions ?? []) {
+    const record = asRecord(entry);
+    if (record === null) continue;
+    const label = stringValue(record.title, record.label, record.command, record.name);
+    if (label === null) continue;
+    const status = stringValue(record.status) ?? "running";
+    if (record.isServer === true || record.kind === "server") {
+      rows.push({
+        key: stringValue(record.id, record.sessionId) ?? label,
+        label,
+        status,
+      });
+    }
+  }
+  if (rows.length === 0) return null;
+  return { id: "servers", rows };
+}
+
+function buildAutomations(
+  state: TuiAppState,
+  isDraft: boolean,
+): ThreadDetailsAutomationsBlock | null {
+  if (isDraft) return null;
+  const rows: ThreadDetailsAutomationRow[] = [];
+  const queued = state.activeQueueWorkflow?.queuedRuns ?? [];
+  for (const item of queued) {
+    rows.push({
+      key: `queued:${String(item.run.id)}`,
+      label: item.text.trim().slice(0, 40) || "Queued run",
+      status: "queued",
+    });
+  }
+  if (rows.length === 0) return null;
+  return { id: "automations", rows };
+}
+
+function buildRepositories(
+  state: TuiAppState,
+  projectId: string | null,
+): ThreadDetailsRepositoriesBlock | null {
+  const rawProject = activeRawProject(state, projectId);
+  const folders = (rawProject?.trackedFolders ?? []).map((folder) => folder.name || folder.path);
+  if (folders.length === 0) return null;
+  return { id: "repositories", folders };
+}
+
+function blockVisible(
+  id: ThreadDetailsBlockId,
+  visibility: ThreadDetailsVisibility,
+): boolean {
+  if (id === "git") return visibility.gitActions || visibility.changes;
+  if (id === "repositories") return visibility.gitActions;
+  if (id === "relationships") return visibility.lineage || visibility.sideChats;
+  return visibility[id];
 }
 
 export function deriveThreadDetailsModel(state: TuiAppState): ThreadDetailsModel {
-  const thread = activeThreadSummary(state);
-  const projectId = thread?.projectId ?? state.activeProjectId;
-  const workspace = buildWorkspace(state, thread, projectId);
-  const branch = workspace?.branch ?? (isVcsStatus(state.activeVcsStatus) ? state.activeVcsStatus.refName ?? null : null);
-  const git = buildGit(state, branch);
-  const usage = buildUsage(state);
-  const tasks = buildTasks(state);
-  const pullRequestRows = derivePullRequests(state, branch, projectId);
-  const issueRows = deriveIssues(state, projectId);
-  const scripts = buildScripts(state, projectId);
-  const relationshipRows = deriveRelationships(state);
-  const machineLoad = deriveMachineLoad(state);
-  const blocks: ThreadDetailsBlockMap = {
-    workspace,
-    git,
-    usage,
-    tasks,
-    pullRequests: pullRequestRows.length > 0 ? { id: "pullRequests", title: "Pull requests", rows: pullRequestRows } : null,
-    issues: issueRows.length > 0 ? { id: "issues", title: "Issues", rows: issueRows } : null,
-    scripts,
-    relationships: relationshipRows.length > 0 ? { id: "relationships", title: "Relationships", rows: relationshipRows } : null,
-    machineLoad,
-  };
+  const isDraft = state.activeDraft != null;
+  const thread = isDraft ? null : activeThreadSummary(state);
+  const projectId = state.activeDraft?.projectId ?? thread?.projectId ?? state.activeProjectId;
   const visibility = resolveThreadDetailsVisibility(state.clientSettings ?? {});
   const order = resolveThreadDetailsOrder(state.clientSettings ?? {});
-  const orderedBlocks = order.filter((id) => visibility[id] && blockHasContent(blocks[id]));
-  const actions: ThreadDetailsAction[] = [];
-  if (orderedBlocks.includes("git") && git?.openChanges === true) {
-    actions.push({ id: "open-changes", kind: "open-changes", block: "git", label: "Open Changes" });
-  }
-  if (orderedBlocks.includes("scripts")) {
-    for (const script of scripts?.scripts ?? []) {
-      actions.push({ id: `script:${script.id}`, kind: "run-script", block: "scripts", label: `▶ Run ${script.name}`, script });
-    }
-  }
-  if (orderedBlocks.includes("pullRequests")) {
-    for (const row of pullRequestRows) {
-      actions.push({ id: `pull-request:${row.key}`, kind: "open-pull-request", block: "pullRequests", label: `Open PR #${row.number}`, row });
-    }
-  }
-  if (orderedBlocks.includes("issues")) {
-    for (const row of issueRows) {
-      actions.push({ id: `issue:${row.key}`, kind: "open-issue", block: "issues", label: `Open issue ${row.displayKey}`, row });
-    }
-  }
-  if (orderedBlocks.includes("relationships")) {
-    for (const row of relationshipRows) {
-      actions.push({ id: `thread:${row.key}`, kind: "select-thread", block: "relationships", label: `Open ${row.title}`, row });
-      if (row.stoppable) {
-        actions.push({ id: `stop-subagent:${row.key}`, kind: "stop-subagent", block: "relationships", label: `Stop ${row.title}`, row });
-      }
-    }
-  }
+
+  const environment = buildEnvironment(state, thread, projectId);
+  const openIn = buildOpenIn(environment);
+  const scripts = buildScripts(state, projectId);
+  const branch = buildBranch(state, environment, projectId, isDraft);
+  const git = buildGit(state, branch?.branch ?? environment?.branch ?? null, visibility);
+  const repositories = buildRepositories(state, projectId);
+  const servers = buildServers(state, isDraft);
+  const automations = buildAutomations(state, isDraft);
+  const relationshipRows = isDraft ? [] : deriveRelationships(state, visibility);
+  const relationships: ThreadDetailsRelationshipsBlock | null =
+    relationshipRows.length > 0 ? { id: "relationships", rows: relationshipRows } : null;
+  const tasks = isDraft ? null : buildTasks(state);
+  const usage = deriveUsageBlock(state);
+  const context = isDraft ? null : deriveContextBlock(state);
+  const machineLoad = deriveMachineLoad(state);
+
+  const blocks: ThreadDetailsBlockMap = {
+    environment,
+    openIn,
+    scripts,
+    branch,
+    git,
+    repositories,
+    servers,
+    automations,
+    relationships,
+    tasks,
+    usage,
+    context,
+    machineLoad,
+  };
+
+  const orderedBlocks = order.filter((id) => blockVisible(id, visibility) && blocks[id] !== null);
+
   return {
-    threadId: thread?.id ?? state.activeThreadId,
+    threadId: isDraft ? null : (thread?.id ?? state.activeThreadId),
     projectId,
-    environmentId: workspace?.environmentId ?? null,
+    environmentId: environment?.environmentId ?? null,
+    isDraft,
     visibility,
     order,
     blocks,
     orderedBlocks,
-    actions,
   };
 }

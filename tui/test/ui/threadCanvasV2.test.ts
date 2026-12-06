@@ -12,19 +12,13 @@ function wave2Actions(harness: UiHarness): void {
 }
 
 describe("thread canvas v2 header actions and history", () => {
-  test("shows and clicks [■ Stop] only when the active run can stop", () => {
+  test("the thread canvas has no header row, so [■ Stop] lives only in the composer controls", () => {
     const harness = createHarness({ sidebarVisible: false, activeRunActive: true, canStopRun: true });
     wave2Actions(harness);
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
-    const stop = app.find("[■ Stop]");
-    expect(stop).not.toBeNull();
-    app.click(stop!.x, stop!.y);
-    expect(harness.calls).toContainEqual(["stopActiveRun"]);
-
-    const quiet = createHarness({ sidebarVisible: false, activeRunActive: true, canStopRun: false });
-    const quietApp = createUiTestApp(quiet, { columns: 110, rows: 26 });
-    expect(screenText(quietApp)).not.toContain("[■ Stop]");
+    expect(app.find("[■ Stop]")).toBeNull();
+    expect(app.screen()[1] ?? "").toContain("user");
   });
 
   test("clicking the diff stats pill toggles the diff drawer", () => {
@@ -72,6 +66,28 @@ describe("thread canvas v2 header actions and history", () => {
     harness.calls.length = 0;
     expect(app.focused()).toBe("t3-load-earlier/button");
     app.press("enter");
+    expect(harness.calls).toContainEqual(["loadEarlierHistory"]);
+  });
+});
+
+describe("thread canvas v2 scrollable history banner", () => {
+  test("Load previous turns scrolls with the transcript: hidden at the bottom, visible and clickable at the top", () => {
+    const feedEntries = Array.from({ length: 30 }, (_, index) => ({
+      type: "message",
+      id: `u-${index}`,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      message: { id: `u-${index}`, role: "user", text: `question ${index}`, attachments: [], runId: `run-${index}`, streaming: false, visibility: "visible" },
+    })) as never[];
+    const harness = createHarness({ sidebarVisible: false, messages: [], feedEntries, hasEarlierHistory: true });
+    wave2Actions(harness);
+    const app = createUiTestApp(harness, { columns: 110, rows: 26 });
+
+    expect(screenText(app)).toContain("question 29");
+    expect(screenText(app)).not.toContain("↑ Load previous turns");
+    for (let step = 0; step < 50; step += 1) app.wheel(40, 8, "up");
+    const banner = app.find("↑ Load previous turns");
+    expect(banner).not.toBeNull();
+    app.click(banner!.x, banner!.y);
     expect(harness.calls).toContainEqual(["loadEarlierHistory"]);
   });
 });

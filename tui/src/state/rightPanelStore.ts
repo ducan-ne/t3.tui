@@ -276,6 +276,10 @@ export interface RightPanelStore {
   activateSurface(threadKey: string, surfaceId: string): boolean;
   closeSurface(threadKey: string, surfaceId: string): boolean;
   closeActiveSurface(threadKey: string): boolean;
+  closeOtherTabs(threadKey: string, surfaceId: string): boolean;
+  closeTabsToRight(threadKey: string, surfaceId: string): boolean;
+  closeAllTabs(threadKey: string): boolean;
+  moveTab(threadKey: string, surfaceId: string, direction: "left" | "right" | number): boolean;
   reopenLastClosedTab(threadKey?: string): RightPanelSurface | null;
   setMode(threadKey: string, mode: RightPanelDockMode): void;
   cycleMode(threadKey: string): RightPanelDockMode;
@@ -446,6 +450,82 @@ export function createRightPanelStore(options: {
     closeActiveSurface(threadKey) {
       const active = store.activeSurface(threadKey);
       return active ? store.closeSurface(threadKey, active.id) : false;
+    },
+    closeOtherTabs(threadKey, surfaceId) {
+      const thread = store.thread(threadKey);
+      const keep = thread.surfaces.find((surface) => surface.id === surfaceId);
+      if (!keep) return false;
+      const closing = thread.surfaces.filter((surface) => surface.id !== surfaceId && isRightPanelSurfaceClosable(surface));
+      if (closing.length === 0) return false;
+      const timestamp = now();
+      const closedEntries: ClosedRightPanelTab[] = closing.map((surface) => ({ threadKey, surface, closedAt: timestamp }));
+      const closingIds = new Set(closing.map((surface) => surface.id));
+      updateThread(
+        threadKey,
+        (current) => {
+          const surfaces = current.surfaces.filter((surface) => !closingIds.has(surface.id));
+          const activeSurfaceId = current.activeSurfaceId !== null && surfaces.some((surface) => surface.id === current.activeSurfaceId)
+            ? current.activeSurfaceId
+            : keep.id;
+          return { ...current, surfaces, activeSurfaceId };
+        },
+        (_thread, snapshot) => ({ ...snapshot, closedTabs: [...snapshot.closedTabs, ...closedEntries].slice(-100) }),
+      );
+      return true;
+    },
+    closeTabsToRight(threadKey, surfaceId) {
+      const thread = store.thread(threadKey);
+      const index = thread.surfaces.findIndex((surface) => surface.id === surfaceId);
+      if (index < 0 || index >= thread.surfaces.length - 1) return false;
+      const closing = thread.surfaces.slice(index + 1).filter((surface) => isRightPanelSurfaceClosable(surface));
+      if (closing.length === 0) return false;
+      const timestamp = now();
+      const closedEntries: ClosedRightPanelTab[] = closing.map((surface) => ({ threadKey, surface, closedAt: timestamp }));
+      const closingIds = new Set(closing.map((surface) => surface.id));
+      updateThread(
+        threadKey,
+        (current) => {
+          const surfaces = current.surfaces.filter((surface) => !closingIds.has(surface.id));
+          const activeStillOpen = current.activeSurfaceId !== null && surfaces.some((surface) => surface.id === current.activeSurfaceId);
+          const activeSurfaceId = activeStillOpen ? current.activeSurfaceId : surfaces[Math.min(index, surfaces.length - 1)]?.id ?? null;
+          return { ...current, surfaces, activeSurfaceId };
+        },
+        (_thread, snapshot) => ({ ...snapshot, closedTabs: [...snapshot.closedTabs, ...closedEntries].slice(-100) }),
+      );
+      return true;
+    },
+    closeAllTabs(threadKey) {
+      const thread = store.thread(threadKey);
+      const closing = thread.surfaces.filter((surface) => isRightPanelSurfaceClosable(surface));
+      if (closing.length === 0) return false;
+      const timestamp = now();
+      const closedEntries: ClosedRightPanelTab[] = closing.map((surface) => ({ threadKey, surface, closedAt: timestamp }));
+      const closingIds = new Set(closing.map((surface) => surface.id));
+      updateThread(
+        threadKey,
+        (current) => {
+          const surfaces = current.surfaces.filter((surface) => !closingIds.has(surface.id));
+          return { ...current, surfaces, activeSurfaceId: surfaces[0]?.id ?? null };
+        },
+        (_thread, snapshot) => ({ ...snapshot, closedTabs: [...snapshot.closedTabs, ...closedEntries].slice(-100) }),
+      );
+      return true;
+    },
+    moveTab(threadKey, surfaceId, direction) {
+      const thread = store.thread(threadKey);
+      const index = thread.surfaces.findIndex((surface) => surface.id === surfaceId);
+      if (index < 0) return false;
+      const rawTarget = direction === "left" ? index - 1 : direction === "right" ? index + 1 : direction;
+      const targetIndex = Math.max(0, Math.min(thread.surfaces.length - 1, rawTarget));
+      if (targetIndex === index) return false;
+      updateThread(threadKey, (current) => {
+        const next = [...current.surfaces];
+        const [moved] = next.splice(index, 1);
+        if (!moved) return current;
+        next.splice(targetIndex, 0, moved);
+        return { ...current, surfaces: next };
+      });
+      return true;
     },
     reopenLastClosedTab(threadKey) {
       const snapshot = store.snapshot();

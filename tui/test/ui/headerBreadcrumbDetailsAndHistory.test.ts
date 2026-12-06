@@ -119,28 +119,20 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     useBreadcrumbThreads(harness);
     const app = createUiTestApp(harness, { columns: 128, rows: 30 });
     const topBar = app.screen()[0] ?? "";
-    const header = app.screen()[2] ?? "";
+    const screen = screenText(app);
 
     expect(topBar).toContain("t3code / Parent mission / Implement TUI shell");
     expect(topBar).toContain("[Details ▾]");
     expect(topBar).toContain("[Panel ▸]");
 
-    expect(header).not.toContain("connected");
-    expect(header).not.toContain("claude-");
-    expect(header).not.toContain("gpt-");
-    expect(header).not.toContain("Implement TUI shell");
-    expect(header).not.toContain("[Panel ▸]");
-    expect(header).not.toContain("⑂ main");
-    expect(header).toContain("● working");
-    expect(header).toContain("[+12 -3]");
-    expect(header).toContain("[■ Stop]");
-
-    clickInRow(app, 2, "[■ Stop]");
-    expect(harness.calls).toContainEqual(["stopActiveRun"]);
-
-    const noDiff = createHarness({ sidebarVisible: false, diffFiles: [] });
-    const noDiffApp = createUiTestApp(noDiff, { columns: 110, rows: 26 });
-    expect(noDiffApp.screen()[2] ?? "").not.toContain("[±0]");
+    // The main thread view has no header row of its own: no pane title, no status bar, no rule.
+    expect(screen).not.toMatch(/[╭┌] Thread/);
+    expect(screen).not.toContain("settled");
+    expect(screen).not.toContain("connected");
+    expect(screen).not.toContain("claude-");
+    expect(screen).not.toContain("gpt-");
+    expect(app.screen()[1] ?? "").toContain("user");
+    expect(app.screen()[2] ?? "").not.toContain("[■ Stop]");
   });
 
   test("dispatches project, parent thread, and active thread actions from the top bar breadcrumb", () => {
@@ -190,107 +182,89 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
 });
 
 describe("thread details panel", () => {
-  test("opens all eight blocks, invokes customizer settings, and closes with Escape", () => {
+  test("opens upstream inline card by default on wide screens, supports customize menu, and closes cleanly", () => {
     const harness = createHarness({ sidebarVisible: false, ...detailsState() });
     installActions(harness);
     const app = createUiTestApp(harness, { columns: 128, rows: 34 });
 
-    clickInRow(app, 0, "[Details ▾]");
-    let screen = screenText(app);
-    expect(screen).toContain("Thread details");
-    expect(screen).toContain("Workspace");
-    expect(screen).toContain("Model");
-    expect(screen).toContain("gpt-5");
-    expect(screen).toContain("Branch");
+    // Inline card is open by default on wide screens with no legacy "Thread details" title or in-list "Customize".
+    const screen = screenText(app);
+    expect(screen).not.toContain("Thread details");
+    expect(screen).not.toContain("Customize");
     expect(screen).toContain("main");
-    expect(screen).toContain("Pull Requests");
-    expect(screen).toContain("#123 Ship breadcrumbs");
-    expect(screen).toContain("Linked Issues");
-    expect(screen).toContain("T3-1 Linked issue");
-    expect(screen).toContain("Subagents");
-    expect(screen).toContain("Checkpoints");
-    expect(screen).toContain("Turn #1");
-    expect(screen).not.toContain("Plan / Tasks");
+    expect(screen).toContain("#123");
     expect(screen).not.toContain("Context & Usage");
 
-    app.press("end");
-    screen = screenText(app);
-    expect(screen).toContain("Customize");
-    expect(screen).toContain("Show context & usage");
-    expect(screen).toContain("Usage details");
+    // Clicking [Details ▾] toggles the inline card closed, and clicking again reopens it.
+    clickInRow(app, 0, "[Details ▾]");
+    expect(screenText(app)).not.toContain("#123");
+    clickInRow(app, 0, "[Details ▾]");
+    expect(screenText(app)).toContain("#123");
 
-    const toggle = app.find("Show context & usage");
+    // Focus the inline card and press 'm' to open the upstream "Show in thread details" customize menu.
+    const branchCell = app.find("main");
+    expect(branchCell).not.toBeNull();
+    app.click(branchCell!.x, branchCell!.y);
+    app.press("m");
+    expect(screenText(app)).toContain("Show in thread details");
+    const toggle = app.find("Usage");
     expect(toggle).not.toBeNull();
     app.click(toggle!.x, toggle!.y);
     const patchCall = harness.calls.find(([name]) => name === "updateClientSettings");
     expect(patchCall).toBeDefined();
-    const patch = patchCall?.[1] as { readonly threadDetailsItems?: Record<string, unknown> } | undefined;
-    expect(patch?.threadDetailsItems?.usage).toBe(true);
+    app.press("escape");
+    expect(screenText(app)).not.toContain("Show in thread details");
+  });
+
+  test("narrow screen falls back to popover and clicking outside backdrop or Escape closes ThreadDetails", () => {
+    const harness = createHarness({ sidebarVisible: false, ...detailsState() });
+    installActions(harness);
+    const app = createUiTestApp(harness, { columns: 74, rows: 24 });
+
+    // Narrow layout starts closed (no inline fit).
+    expect(screenText(app)).not.toContain("#123");
+    clickInRow(app, 0, "[Details ▾]");
+    expect(screenText(app)).toContain("#123");
 
     app.press("escape");
     expect(harness.state.threadDetailsOpen).toBe(false);
-    expect(screenText(app)).not.toContain("Thread details");
-  });
-
-  test("clicking the close button or outside backdrop closes ThreadDetails", () => {
-    const harness = createHarness({ sidebarVisible: false, ...detailsState() });
-    installActions(harness);
-    const app = createUiTestApp(harness, { columns: 128, rows: 34 });
+    expect(screenText(app)).not.toContain("#123");
 
     clickInRow(app, 0, "[Details ▾]");
-    expect(screenText(app)).toContain("Thread details");
-
-    const close = app.find("×");
-    expect(close).not.toBeNull();
-    app.click(close!.x, close!.y);
-    expect(harness.state.threadDetailsOpen).toBe(false);
-    expect(screenText(app)).not.toContain("Thread details");
-
-    clickInRow(app, 0, "[Details ▾]");
-    expect(screenText(app)).toContain("Thread details");
+    expect(screenText(app)).toContain("#123");
     app.click(1, app.screen().length - 2);
     expect(harness.state.threadDetailsOpen).toBe(false);
   });
 
-  test("pull request click uses canonical surfaceKey and checkpoint click passes runId", () => {
+  test("pull request click uses canonical surfaceKey in inline thread details", () => {
     const harness = createHarness({ sidebarVisible: false, ...detailsState() });
     installActions(harness);
     harness.actions.openRightPanelSurface = (kind, key) => {
       harness.calls.push(["openRightPanelSurface", kind, key]);
     };
-    harness.actions.openCheckpointsSurface = (runId) => {
-      harness.calls.push(["openCheckpointsSurface", runId]);
-    };
     const app = createUiTestApp(harness, { columns: 128, rows: 34 });
-    clickInRow(app, 0, "[Details ▾]");
-    expect(screenText(app)).toContain("Thread details");
+    expect(screenText(app)).toContain("#123");
 
-    const pr = app.find("#123 Ship breadcrumbs");
+    const pr = app.find("#123");
     expect(pr).not.toBeNull();
     app.click(pr!.x, pr!.y);
     const prCall = harness.calls.find(([name]) => name === "openRightPanelSurface");
     expect(String(prCall?.[2])).toBe("123");
-
-    const turn = app.find("Turn #1");
-    expect(turn).not.toBeNull();
-    app.click(turn!.x, turn!.y);
-    const checkpointCall = harness.calls.find(([name]) => name === "openCheckpointsSurface");
-    expect(checkpointCall?.[1]).toBe("run-1");
   });
 
-  test("Ctrl+I uses the fallback open state and toggles the panel without a store action", () => {
+  test("Ctrl+I uses the fallback inline open state and toggles the panel without a store action", () => {
     const harness = createHarness({ sidebarVisible: false, ...detailsState() });
     harness.actions.loadEarlierHistory = () => {
       harness.calls.push(["loadEarlierHistory"]);
     };
     const app = createUiTestApp(harness, { columns: 128, rows: 34 });
 
-    expect(screenText(app)).not.toContain("Thread details");
+    // Wide layout starts inline-open by default; Ctrl+I closes, second Ctrl+I reopens.
+    expect(screenText(app)).toContain("#123");
     app.press("ctrl+i");
-    expect(screenText(app)).toContain("Thread details");
-    expect(app.focused()).toBe("t3-thread-details/content");
+    expect(screenText(app)).not.toContain("#123");
     app.press("ctrl+i");
-    expect(screenText(app)).not.toContain("Thread details");
+    expect(screenText(app)).toContain("#123");
   });
 });
 
@@ -422,12 +396,11 @@ describe("narrow TopBar layout and shell footer", () => {
     installActions(harness);
     harness.state = { ...harness.state, threads: [], activeThreadId: null };
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
-    const headerRow = app.screen()[2] ?? "";
-    expect(headerRow).toContain("No thread selected");
-    expect(headerRow).not.toContain("No thread selected ▾");
+    const topBar = app.screen()[0] ?? "";
+    expect(topBar).not.toContain("No thread selected ▾");
+    expect(app.screen()[2] ?? "").not.toContain("No thread selected");
     harness.calls.length = 0;
-    const x = headerRow.indexOf("No thread selected");
-    app.click(widthOf(headerRow.slice(0, x)) + 2, 2);
+    app.click(widthOf(topBar.slice(0, Math.max(0, topBar.indexOf("t3code")))) + 2, 2);
     expect(harness.calls.some(([name]) => name === "openThreadActions" || name === "toggleThreadDetails")).toBe(false);
   });
 });

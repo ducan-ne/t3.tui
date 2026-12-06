@@ -8,6 +8,7 @@ import {
   markdownLinkLineTargets,
   markdownLinkTargetsForLine,
 } from "../../src/diff/index.ts";
+import { uiIcons } from "../../src/ui/icons.ts";
 
 function rgbValue(hex: string): number {
   return 0x1000000 + Number.parseInt(hex.slice(1), 16);
@@ -181,7 +182,7 @@ describe("chat markdown full native parity", () => {
     const citation = "t3-citation://v1/env/thread/message?text=quoted+text&start=0&end=11&prefix=&suffix=";
     const source = `[release](t3-thread://v2/env/thread-9) and [Assistant quote](${citation}) and [thread ctx](t3-context://v1/thread/thread-9)`;
     const { text, result } = renderMarkdown(source, 110);
-    expect(text).toContain("↗ release");
+    expect(text).toContain(`${uiIcons().thread} release`);
     expect(text).toContain("[1]");
     expect(text).toContain("◈ thread · thread ctx");
     expect(result.linkTargets.map((target) => target.target.kind)).toEqual(["thread", "citation", "composer-context"]);
@@ -261,7 +262,7 @@ describe("chat markdown full native parity", () => {
   test("renders image video and audio as structured media pills", () => {
     const source = "![cover](cover.png)\n\n![clip](demo.mp4)\n\n![song](song.mp3)";
     const { text } = renderMarkdown(source, 80, { workspaceCwd: "/repo" });
-    expect(text).toContain("▣ cover · cover.png");
+    expect(text).toContain("[image: cover]");
     expect(text).toContain("▶ clip · demo.mp4");
     expect(text).toContain("♪ song · song.mp3");
   });

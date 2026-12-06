@@ -40,7 +40,11 @@ export type WorkspaceViewKind =
   | "usage"
   | "workflows";
 
-export type ComposerRuntimeMode = "sandbox" | "full-access" | "approval-required";
+export type ComposerRuntimeMode =
+  | "approval-required"
+  | "auto-accept-edits"
+  | "auto"
+  | "full-access";
 export type ComposerInteractionMode = "default" | "plan";
 
 export interface ProviderOptionDescriptor {
@@ -235,7 +239,27 @@ export type ActiveModal =
       readonly threadId: string;
       readonly title: string;
       readonly message: string;
+    }
+  | {
+      readonly kind: "add-project";
+      readonly environmentId?: string;
+      readonly draftId?: string;
     };
+
+export interface ActiveDraftViewState {
+  readonly draftId: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+  readonly projectTitle: string;
+  readonly workspaceRoot?: string | null;
+  readonly envMode: "local" | "worktree";
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly startFromOrigin?: boolean;
+  readonly runtimeMode?: ComposerRuntimeMode;
+  readonly interactionMode?: ComposerInteractionMode;
+  readonly modelLabel?: string | null;
+}
 
 export interface ComposerExecutionState {
   readonly provider?: string;
@@ -262,7 +286,12 @@ export interface CreateThreadOptionsInput {
   readonly interactionMode?: ComposerInteractionMode;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly envMode?: "local" | "worktree";
+  readonly startFromOrigin?: boolean;
   readonly initialPrompt?: string;
+  readonly providerText?: string;
+  readonly attachments?: readonly ChatAttachment[];
+  readonly context?: { readonly version: 1; readonly records: readonly ComposerContextRecord[] };
 }
 
 export interface TuiAppState {
@@ -287,6 +316,8 @@ export interface TuiAppState {
   readonly historyLoading?: boolean;
   readonly historyError?: string | null;
   readonly threadDetailsOpen?: boolean;
+  /** Whether the inline docked Thread Details card is open when layout width allows it (upstream default: true). */
+  readonly threadDetailsInlineOpen?: boolean;
   readonly workspaceFiles?: readonly string[];
   readonly pendingApproval: PendingApprovalItem | null;
   readonly pendingUserInput: PendingUserInputItem | null;
@@ -327,6 +358,7 @@ export interface TuiAppState {
   readonly rightPanel?: unknown;
   readonly usageRange?: "7d" | "30d" | "90d" | "all";
   readonly activeDraftThreadId?: string | null;
+  readonly activeDraft?: ActiveDraftViewState | null;
   readonly activeProjectScope?: ReadonlySet<string> | null;
   readonly usageModelFilter?: unknown;
   readonly rightPanelStore?: RightPanelStore;
@@ -409,6 +441,29 @@ export interface TuiAppActions {
   toggleRightPanelDockMode?(): void;
   openThreadSearch?(): void;
   openNewThreadDialog?(): void;
+  openDraftThread?(projectId?: string, options?: { readonly openPicker?: boolean }): void;
+  setActiveDraft?(draft: ActiveDraftViewState | null): void;
+  openAddProjectModal?(options?: { readonly environmentId?: string; readonly draftId?: string }): void;
+  addProject?(input: {
+    readonly environmentId: string;
+    readonly rawPath: string;
+    readonly draftId?: string;
+  }): Promise<{ readonly ok: boolean; readonly projectId?: string; readonly error?: string }> | void;
+  createNewProject?(input: {
+    readonly environmentId: string;
+    readonly name: string;
+    readonly draftId?: string;
+  }): Promise<{ readonly ok: boolean; readonly projectId?: string; readonly error?: string }> | void;
+  browseFilesystem?(input: {
+    readonly environmentId: string;
+    readonly partialPath: string;
+    readonly cwd?: string;
+  }): Promise<
+    | { readonly parentPath: string; readonly entries: readonly { readonly name: string; readonly fullPath: string }[] }
+    | { readonly error: string }
+  >;
+  setThreadDetailsInlineOpen?(open: boolean): void;
+  updateThreadDetailsOrder?(order: readonly string[]): void;
   openSnoozeMenu?(threadId: string): void;
   confirmThreadOperation?(threadId: string, operation: "delete" | "archive" | "unpin"): void;
   cancelThreadOperation?(): void;

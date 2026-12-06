@@ -2,6 +2,7 @@ import {
   definePrimitive,
   drawBox,
   type Frame,
+  type Key,
   paint,
   type PrimitiveContext,
   type Rect,
@@ -11,36 +12,43 @@ import {
   widthOf,
 } from "tui";
 
-import { renderOverlayBackdrop, renderOverlayCloseButton } from "../overlayBackdrop.ts";
-import {
-  deriveThreadDetailsModel,
-  formatThreadDetailsCost,
-  formatThreadDetailsTokens,
-  type ThreadDetailsIssueRow,
-  type ThreadDetailsModel,
-  type ThreadDetailsPullRequestRow,
-  type ThreadDetailsRelationshipRow,
-  resolveThreadDetailsVisibility,
-} from "./projection.ts";
+import { uiIcons } from "../icons.ts";
+import { renderOverlayBackdrop } from "../overlayBackdrop.ts";
 import {
   getRightPanelStoreForIntegrationKey,
   rightPanelThreadKeyFor,
 } from "../../state/rightPanelStore.ts";
 import type { T3Styles } from "../theme.ts";
-import type { ThreadSummary, TuiAppActions, TuiAppState } from "../types.ts";
+import type { TuiAppActions, TuiAppState } from "../types.ts";
+import {
+  deriveThreadDetailsModel,
+  formatTaskDuration,
+  formatThreadDetailsTokens,
+  isDefaultThreadDetailsOrder,
+  isDefaultThreadDetailsVisibility,
+  RESET_THREAD_DETAILS_ITEMS,
+  resolveThreadDetailsCardDensity,
+  setThreadDetailsItem,
+  shiftThreadDetailsBlock,
+  THREAD_DETAILS_BLOCKS,
+  THREAD_DETAILS_ITEMS,
+  type ThreadDetailsBlockGroup,
+  type ThreadDetailsBlockId,
+  type ThreadDetailsCardDensity,
+  type ThreadDetailsModel,
+} from "./projection.ts";
 
-type PanelDataBlockId =
-  | "workspace"
-  | "pullRequests"
-  | "issues"
-  | "subagents"
-  | "checkpoints"
-  | "tasks"
-  | "usage";
+const MIN_CHAT_COLUMNS = 54;
+const MIN_INLINE_ROWS = 10;
 
-type PanelBlockId = PanelDataBlockId | "customize";
+type PanelRowKind =
+  | "text"
+  | "action"
+  | "centered-action"
+  | "meter"
+  | "divider";
 
-type PanelRowKind = "section" | "text" | "action" | "toggle" | "meter";
+type ToneKind = "error" | "warning" | null;
 
 interface ThreadDetailsPanelActionInput {
   readonly state: TuiAppState;
@@ -50,36 +58,68 @@ interface ThreadDetailsPanelActionInput {
 export interface ThreadDetailsPanelRow {
   readonly id: string;
   readonly kind: PanelRowKind;
-  readonly block: PanelBlockId;
+  readonly block: ThreadDetailsBlockId;
   readonly label: string;
   readonly detail?: string;
-  readonly checked?: boolean;
-  readonly fraction?: number | null;
+  readonly icon?: string;
+  readonly fillPercent?: number | null;
+  readonly tickPercent?: number | null;
+  readonly tone?: ToneKind;
   readonly action?: (input: ThreadDetailsPanelActionInput) => void;
 }
 
-interface PanelBlockSetting {
-  readonly id: PanelDataBlockId;
-  readonly label: string;
-  readonly aliases: readonly string[];
+const fallbackDetailsOpen = new WeakMap<TuiAppActions, boolean>();
+const fallbackInlineOpen = new WeakMap<TuiAppActions, boolean>();
+const lastFitsInline = new WeakMap<TuiAppActions, boolean>();
+const detailsModelCache = new WeakMap<TuiAppState, ThreadDetailsModel>();
+
+function computeInlineLayout(containerRect: Rect): {
+  readonly cardWidth: number;
+  readonly fits: boolean;
+} {
+  const cardWidth = Math.max(28, Math.min(34, Math.round(containerRect.columns * 0.28)));
+  const fits =
+    containerRect.columns - cardWidth - 2 >= MIN_CHAT_COLUMNS &&
+    containerRect.rows >= MIN_INLINE_ROWS;
+  return { cardWidth, fits };
 }
 
-const PANEL_BLOCK_SETTINGS: readonly PanelBlockSetting[] = [
-  { id: "workspace", label: "Show workspace & branch", aliases: ["workspace", "environment", "openIn", "branch", "gitActions", "changes"] },
-  { id: "pullRequests", label: "Show pull requests", aliases: ["pullRequests", "branch"] },
-  { id: "issues", label: "Show linked issues", aliases: ["issues"] },
-  { id: "subagents", label: "Show subagents", aliases: ["subagents", "relationships", "lineage", "sideChats"] },
-  { id: "checkpoints", label: "Show checkpoints", aliases: ["checkpoints"] },
-  { id: "tasks", label: "Show plan & tasks", aliases: ["tasks"] },
-  { id: "usage", label: "Show context & usage", aliases: ["usage", "context"] },
-];
+export function resolveThreadDetailsInlineOpen(
+  state: TuiAppState,
+  actions: TuiAppActions,
+): boolean {
+  return state.threadDetailsInlineOpen ?? fallbackInlineOpen.get(actions) ?? true;
+}
 
-const fallbackDetailsOpen = new WeakMap<TuiAppActions, boolean>();
-const detailsModelCache = new WeakMap<TuiAppState, ThreadDetailsModel>();
-const detailsRowsCache = new WeakMap<TuiAppState, readonly ThreadDetailsPanelRow[]>();
-
-export function resolveThreadDetailsOpen(state: TuiAppState, actions: TuiAppActions): boolean {
+export function resolveThreadDetailsOpen(
+  state: TuiAppState,
+  actions: TuiAppActions,
+): boolean {
   return state.threadDetailsOpen ?? fallbackDetailsOpen.get(actions) ?? false;
+}
+
+function hasThreadDetailsTarget(state: TuiAppState): boolean {
+  return state.activeThreadId !== null || state.activeDraft != null;
+}
+
+export function measureInlineThreadDetailsWidth(
+  containerRect: Rect,
+  state: TuiAppState,
+  actions: TuiAppActions,
+): number {
+  const { cardWidth, fits } = computeInlineLayout(containerRect);
+  lastFitsInline.set(actions, fits);
+  if (!fits || !hasThreadDetailsTarget(state)) return 0;
+  return resolveThreadDetailsInlineOpen(state, actions) ? cardWidth + 1 : 0;
+}
+
+function isInlineMode(actions: TuiAppActions, frame?: Frame): boolean {
+  const recorded = lastFitsInline.get(actions);
+  if (recorded !== undefined) return recorded;
+  if (frame !== undefined) {
+    return computeInlineLayout({ x: 0, y: 0, columns: frame.cells.columns, rows: frame.cells.rows }).fits;
+  }
+  return false;
 }
 
 export function setThreadDetailsOpen(
@@ -88,6 +128,20 @@ export function setThreadDetailsOpen(
   open: boolean,
   frame?: Frame,
 ): void {
+  if (isInlineMode(actions, frame)) {
+    fallbackInlineOpen.set(actions, open);
+    if (actions.setThreadDetailsInlineOpen) {
+      actions.setThreadDetailsInlineOpen(open);
+    } else {
+      actions.toggleThreadDetails?.();
+    }
+    if (resolveThreadDetailsOpen(state, actions) && actions.setThreadDetailsInlineOpen) {
+      if (state.threadDetailsOpen === undefined) fallbackDetailsOpen.set(actions, false);
+      actions.toggleThreadDetails?.();
+    }
+    frame?.redraw();
+    return;
+  }
   const current = resolveThreadDetailsOpen(state, actions);
   if (current === open) return;
   if (state.threadDetailsOpen === undefined) {
@@ -97,7 +151,29 @@ export function setThreadDetailsOpen(
   frame?.redraw();
 }
 
-export function toggleThreadDetailsOpen(state: TuiAppState, actions: TuiAppActions, frame?: Frame): void {
+function pointInsideRect(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
+}
+
+export function isThreadDetailsCurrentlyOpen(
+  state: TuiAppState,
+  actions: TuiAppActions,
+  frame?: Frame,
+): boolean {
+  if (isInlineMode(actions, frame)) return resolveThreadDetailsInlineOpen(state, actions);
+  return resolveThreadDetailsOpen(state, actions);
+}
+
+export function toggleThreadDetailsOpen(
+  state: TuiAppState,
+  actions: TuiAppActions,
+  frame?: Frame,
+): void {
+  if (isInlineMode(actions, frame)) {
+    setThreadDetailsOpen(state, actions, !resolveThreadDetailsInlineOpen(state, actions), frame);
+    return;
+  }
   setThreadDetailsOpen(state, actions, !resolveThreadDetailsOpen(state, actions), frame);
 }
 
@@ -107,49 +183,6 @@ function detailsModel(state: TuiAppState): ThreadDetailsModel {
   const model = deriveThreadDetailsModel(state);
   detailsModelCache.set(state, model);
   return model;
-}
-
-function activeThread(state: TuiAppState): ThreadSummary | null {
-  return state.threads.find((thread) => thread.id === state.activeThreadId) ??
-    state.threads.find((thread) => thread.projectId === state.activeProjectId) ??
-    null;
-}
-
-function detailItems(state: TuiAppState): Record<string, boolean> {
-  const value: unknown = state.clientSettings?.threadDetailsItems;
-  if (typeof value !== "object" || value === null) return {};
-  const result: Record<string, boolean> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof item === "boolean") result[key] = item;
-  }
-  return result;
-}
-
-function panelBlockVisible(state: TuiAppState, id: PanelDataBlockId): boolean {
-  const overrides = detailItems(state);
-  const direct = overrides[id];
-  if (direct !== undefined) return direct;
-  const setting = PANEL_BLOCK_SETTINGS.find((candidate) => candidate.id === id);
-  for (const alias of setting?.aliases ?? []) {
-    const value = overrides[alias];
-    if (value !== undefined) return value;
-  }
-  const canonical = resolveThreadDetailsVisibility(state.clientSettings ?? {});
-  if (id === "workspace") return canonical.workspace || canonical.git;
-  if (id === "pullRequests") return canonical.pullRequests;
-  if (id === "issues") return canonical.issues;
-  if (id === "subagents") return canonical.relationships;
-  if (id === "tasks") return canonical.tasks;
-  if (id === "usage") return canonical.usage;
-  return true;
-}
-
-function visiblePanelBlocks(state: TuiAppState): ReadonlySet<PanelDataBlockId> {
-  return new Set(PANEL_BLOCK_SETTINGS.filter((setting) => panelBlockVisible(state, setting.id)).map((setting) => setting.id));
-}
-
-function withDetailItem(state: TuiAppState, id: PanelDataBlockId, visible: boolean): Record<string, boolean> {
-  return { ...detailItems(state), [id]: visible };
 }
 
 function revealRightPanelWhenHidden(state: TuiAppState, actions: TuiAppActions): void {
@@ -176,173 +209,59 @@ function openIssueSurface(state: TuiAppState, actions: TuiAppActions, key: strin
   revealRightPanelWhenHidden(state, actions);
 }
 
-function openCheckpointsSurface(state: TuiAppState, actions: TuiAppActions, runId?: string): void {
-  if (actions.openCheckpointsSurface) {
-    actions.openCheckpointsSurface(runId);
-    revealRightPanelWhenHidden(state, actions);
-    return;
-  }
-  const store = getRightPanelStoreForIntegrationKey(actions);
-  store.openCheckpoints(rightPanelThreadKeyFor(state), runId);
-  revealRightPanelWhenHidden(state, actions);
-}
-
 function openChangesSurface(state: TuiAppState, actions: TuiAppActions): void {
   const store = getRightPanelStoreForIntegrationKey(actions);
   store.open(rightPanelThreadKeyFor(state), "diff");
   revealRightPanelWhenHidden(state, actions);
 }
 
-function activeProviderAndModel(state: TuiAppState, thread: ThreadSummary | null): {
-  readonly provider: string | null;
-  readonly model: string | null;
-} {
-  const selection = state.activeThreadProjection?.thread.modelSelection ?? null;
-  return {
-    provider: thread?.provider ?? selection?.instanceId ?? state.composerControls?.provider ?? state.settings.defaultProvider ?? null,
-    model: thread?.modelLabel ?? selection?.model ?? state.composerControls?.model ?? state.settings.defaultModel ?? null,
-  };
+function prStatusGlyph(state: string, isDraft: boolean, checksState: string | null): string {
+  if (isDraft) return "○";
+  if (checksState === "failing" || checksState === "failure" || checksState === "error") return "×";
+  if (state === "merged") return "✓";
+  if (checksState === "passing" || checksState === "success") return "✓";
+  return "●";
 }
 
-function valueRow(block: PanelBlockId, id: string, label: string, value: string | null): ThreadDetailsPanelRow {
-  return { id: `${block}:${id}`, kind: "text", block, label, detail: value ?? "—" };
+function limitTone(leftPercent: number): ToneKind {
+  if (leftPercent <= 10) return "error";
+  if (leftPercent <= 20) return "warning";
+  return null;
 }
 
-function sectionRow(block: PanelBlockId, title: string, detail?: string): ThreadDetailsPanelRow {
-  return {
-    id: `section:${block}`,
-    kind: "section",
-    block,
-    label: title,
-    ...(detail === undefined ? {} : { detail }),
-  };
+function contextTone(usedPercent: number | null): ToneKind {
+  if (usedPercent === null) return null;
+  if (usedPercent >= 90) return "error";
+  if (usedPercent >= 80) return "warning";
+  return null;
 }
 
-function textRow(block: PanelBlockId, id: string, label: string, detail?: string): ThreadDetailsPanelRow {
-  return {
-    id: `${block}:${id}`,
-    kind: "text",
-    block,
-    label,
-    ...(detail === undefined ? {} : { detail }),
-  };
+function pressureTone(level: "none" | "elevated" | "severe"): ToneKind {
+  if (level === "severe") return "error";
+  if (level === "elevated") return "warning";
+  return null;
 }
 
-function pullRequestMeta(row: ThreadDetailsPullRequestRow): string {
-  const parts = [row.state];
-  if (row.checksState !== null) parts.push(`checks ${row.checksState}`);
-  if (row.additions !== null || row.deletions !== null) parts.push(`+${row.additions ?? 0} -${row.deletions ?? 0}`);
-  if (row.changedFiles !== null) parts.push(`${row.changedFiles} files`);
-  return parts.join(" · ");
+function blockGroupOf(id: ThreadDetailsBlockId): ThreadDetailsBlockGroup {
+  return THREAD_DETAILS_BLOCKS.find((block) => block.id === id)?.group ?? null;
 }
 
-function issueMeta(row: ThreadDetailsIssueRow): string {
-  return [row.state, row.tracker, row.commentCount === null ? null : `${row.commentCount} comments`].filter((part) => part !== null).join(" · ");
+export interface BuildPanelRowsOptions {
+  readonly density?: ThreadDetailsCardDensity;
+  readonly tasksExpanded?: boolean;
+  readonly prExpanded?: boolean;
+  readonly onToggleTasks?: () => void;
+  readonly onTogglePr?: () => void;
+  readonly onOpenMenu?: () => void;
 }
 
-interface PullRequestDisplayRow {
-  readonly key: string;
-  readonly surfaceKey: string;
-  readonly label: string;
-  readonly title: string;
-  readonly meta: string;
-}
-
-function pullRequestDisplayRows(state: TuiAppState, model: ThreadDetailsModel): readonly PullRequestDisplayRow[] {
-  const projected = model.blocks.pullRequests?.rows ?? [];
-  const rows = projected.map((row) => ({
-    key: row.key,
-    surfaceKey: row.surfaceKey,
-    label: `#${row.number}`,
-    title: row.title,
-    meta: pullRequestMeta(row),
-  }));
-  if (rows.length > 0) return rows;
-  const thread = activeThread(state);
-  if (thread?.pullRequestNumber === null || thread?.pullRequestNumber === undefined) return [];
-  const number = String(thread.pullRequestNumber);
-  return [{
-    key: `thread:${number}`,
-    surfaceKey: number,
-    label: `#${number}`,
-    title: `Pull request #${number}`,
-    meta: thread.pullRequestState ?? "linked",
-  }];
-}
-
-interface IssueDisplayRow {
-  readonly key: string;
-  readonly label: string;
-  readonly title: string;
-  readonly meta: string;
-}
-
-function issueDisplayRows(state: TuiAppState, model: ThreadDetailsModel): readonly IssueDisplayRow[] {
-  return (model.blocks.issues?.rows ?? []).map((row) => ({
-    key: row.key,
-    label: row.displayKey,
-    title: row.title,
-    meta: issueMeta(row),
-  }));
-}
-
-function subagentRows(model: ThreadDetailsModel): readonly ThreadDetailsRelationshipRow[] {
-  return (model.blocks.relationships?.rows ?? []).filter((row) => row.relation === "child");
-}
-
-function checkpointTotals(checkpoint: NonNullable<TuiAppState["checkpoints"]>[number]): {
-  readonly count: number;
-  readonly additions: number;
-  readonly deletions: number;
-} {
-  if (checkpoint.filesTotal !== undefined) return checkpoint.filesTotal;
-  return {
-    count: checkpoint.files.length,
-    additions: checkpoint.files.reduce((total, file) => total + file.additions, 0),
-    deletions: checkpoint.files.reduce((total, file) => total + file.deletions, 0),
-  };
-}
-
-function percentageText(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value)}%`;
-}
-
-function usageRows(state: TuiAppState, model: ThreadDetailsModel): readonly ThreadDetailsPanelRow[] {
-  const usage = model.blocks.usage;
-  if (usage === null) {
-    return [textRow("usage", "empty", "No context or usage data yet")];
-  }
-  const rows: ThreadDetailsPanelRow[] = [];
-  const context = usage.context;
-  if (context !== null) {
-    const maximum = context.maxTokens === null ? "∞" : formatThreadDetailsTokens(context.maxTokens);
-    rows.push({
-      id: "usage:context",
-      kind: "meter",
-      block: "usage",
-      label: "Context",
-      detail: `${formatThreadDetailsTokens(context.usedTokens)}/${maximum} · ${percentageText(context.usedPercentage)}`,
-      fraction: context.usedPercentage === null ? null : Math.max(0, Math.min(1, context.usedPercentage / 100)),
-    });
-    rows.push(valueRow("usage", "remaining", "Remaining", context.remainingTokens === null ? null : `${formatThreadDetailsTokens(context.remainingTokens)} tokens`));
-  }
-  const usageEnabled = state.clientSettings?.threadDetailsUsageEnabled === true;
-  if (usageEnabled) {
-    rows.push(valueRow("usage", "input", "Input", usage.tokens.inputTokens === null ? null : formatThreadDetailsTokens(usage.tokens.inputTokens)));
-    rows.push(valueRow("usage", "cached", "Cached", usage.tokens.cachedInputTokens === null ? null : formatThreadDetailsTokens(usage.tokens.cachedInputTokens)));
-    rows.push(valueRow("usage", "output", "Output", usage.tokens.outputTokens === null ? null : formatThreadDetailsTokens(usage.tokens.outputTokens)));
-    rows.push(valueRow("usage", "cost", "Cost", formatThreadDetailsCost(usage.tokens.cost)));
-  } else {
-    rows.push(textRow("usage", "usage-disabled", "Token usage details are off"));
-  }
-  return rows;
-}
-
-function buildRowsUncached(state: TuiAppState): readonly ThreadDetailsPanelRow[] {
+export function buildThreadDetailsPanelRows(
+  state: TuiAppState,
+  options: BuildPanelRowsOptions = {},
+): readonly ThreadDetailsPanelRow[] {
   const model = detailsModel(state);
-  const thread = activeThread(state);
-  const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId)) ?? null;
-  const visible = visiblePanelBlocks(state);
+  const density = options.density ?? "full";
+  const icons = uiIcons();
   const rows: ThreadDetailsPanelRow[] = [];
   const usedIds = new Map<string, number>();
   const push = (row: ThreadDetailsPanelRow): void => {
@@ -351,241 +270,440 @@ function buildRowsUncached(state: TuiAppState): readonly ThreadDetailsPanelRow[]
     rows.push(count === 0 ? row : { ...row, id: `${row.id}:${count}` });
   };
 
-  const renderBlock = (blockId: PanelBlockId): void => {
-    if (blockId === "workspace") {
-      const workspace = model.blocks.workspace;
-      const git = model.blocks.git;
-      const selection = activeProviderAndModel(state, thread);
-      push(sectionRow("workspace", "Workspace"));
-      push(valueRow("workspace", "project", "Project", project?.title ?? workspace?.projectName ?? null));
-      push(valueRow("workspace", "environment", "Environment", workspace?.environmentName ?? state.connection.environmentName ?? null));
-      push(valueRow("workspace", "provider", "Provider", selection.provider));
-      push(valueRow("workspace", "model", "Model", selection.model));
-      push(valueRow("workspace", "branch", "Branch", workspace?.branch ?? thread?.branch ?? null));
-      push(valueRow("workspace", "worktree", "Worktree", workspace?.worktreePath ?? thread?.worktreePath ?? null));
-      push(valueRow("workspace", "path", "Path", workspace?.workspaceRoot ?? project?.workspaceRoot ?? null));
-      if (git !== null) {
-        const changeDetail = `${git.fileCount} files · +${git.additions} -${git.deletions}`;
-        push(valueRow("workspace", "changes", "Changes", changeDetail));
-        if (git.dirty) {
-          push({
-            id: "workspace:open-changes",
-            kind: "action",
-            block: "workspace",
-            label: "Open changes",
-            detail: "right panel",
-            action: ({ state: current, actions }) => openChangesSurface(current, actions),
-          });
-        }
+  const shownBlocks = model.orderedBlocks.filter((id) => {
+    if (density !== "full") {
+      if (id === "environment" || id === "servers" || id === "automations" || id === "relationships") {
+        return false;
       }
-      return;
+    }
+    if (density === "essential") {
+      if (id === "openIn" || id === "repositories") {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const blockRowsFor = (id: ThreadDetailsBlockId): readonly ThreadDetailsPanelRow[] => {
+    const out: ThreadDetailsPanelRow[] = [];
+
+    if (id === "environment") {
+      const env = model.blocks.environment;
+      if (env === null) return out;
+      const envLabel = env.environmentName ?? "Local";
+      out.push({
+        id: "environment:run-on",
+        kind: "text",
+        block: "environment",
+        icon: icons.categoryEnvironments,
+        label: `Run on · ${envLabel}`,
+      });
+      out.push({
+        id: "environment:mode",
+        kind: "text",
+        block: "environment",
+        icon: icons.folder,
+        label: env.mode === "worktree" ? "Worktree" : "Local",
+        ...(env.projectName !== null ? { detail: env.projectName } : {}),
+      });
+      return out;
     }
 
-    if (blockId === "pullRequests") {
-      const links = pullRequestDisplayRows(state, model);
-      push(sectionRow("pullRequests", "Pull Requests", `${links.length}`));
-      if (links.length === 0) push(textRow("pullRequests", "empty", "No linked pull requests"));
-      for (const link of links) {
-        push({
-          id: `pullRequests:${link.key}`,
+    if (id === "openIn") {
+      const openIn = model.blocks.openIn;
+      if (openIn === null) return out;
+      out.push({
+        id: "openIn:editor",
+        kind: "action",
+        block: "openIn",
+        icon: icons.file,
+        label: "Open in editor",
+        action: ({ actions }) => {
+          actions.openThreadActions?.();
+        },
+      });
+      return out;
+    }
+
+    if (id === "scripts") {
+      const scripts = model.blocks.scripts;
+      if (scripts === null) return out;
+      for (const script of scripts.scripts) {
+        out.push({
+          id: `scripts:${script.id}`,
           kind: "action",
-          block: "pullRequests",
-          label: `${link.label} ${link.title}`,
-          detail: link.meta,
-          action: ({ state: current, actions }) => openPullRequestSurface(current, actions, link.surfaceKey),
+          block: "scripts",
+          icon: icons.terminal,
+          label: script.name,
+          detail: "Run",
+          action: ({ actions }) => {
+            actions.openThreadActions?.();
+          },
         });
       }
-      return;
+      return out;
     }
 
-    if (blockId === "issues") {
-      const issues = issueDisplayRows(state, model);
-      push(sectionRow("issues", "Linked Issues", `${issues.length}`));
-      if (issues.length === 0) push(textRow("issues", "empty", "No linked issues"));
-      for (const issue of issues) {
-        push({
-          id: `issues:${issue.key}`,
+    if (id === "branch") {
+      const branch = model.blocks.branch;
+      if (branch === null) return out;
+      if (branch.branch !== null) {
+        out.push({
+          id: "branch:name",
+          kind: "text",
+          block: "branch",
+          icon: icons.branch,
+          label: branch.branch,
+          ...(branch.branchMismatch ? { detail: "mismatch" } : {}),
+        });
+      }
+      const prs = branch.pullRequests;
+      const prExpanded = options.prExpanded === true;
+      const visiblePrs = prExpanded ? prs : prs.slice(0, 1);
+      for (const pr of visiblePrs) {
+        const glyph = prStatusGlyph(pr.state, pr.isDraft, pr.checksState);
+        out.push({
+          id: `branch:pr:${pr.key}`,
           kind: "action",
-          block: "issues",
-          label: `${issue.label} ${issue.title}`,
-          detail: issue.meta,
+          block: "branch",
+          icon: icons.pullRequest,
+          label: `#${pr.number}: ${pr.title}`,
+          detail: glyph,
+          action: ({ state: current, actions }) => openPullRequestSurface(current, actions, pr.surfaceKey),
+        });
+      }
+      if (prs.length > 1) {
+        out.push({
+          id: "branch:pr-toggle",
+          kind: "action",
+          block: "branch",
+          label: prExpanded ? "Show less" : `Show ${prs.length - 1} more`,
+          detail: prExpanded ? "▾" : "▸",
+          action: () => options.onTogglePr?.(),
+        });
+      }
+      for (const issue of branch.issues) {
+        out.push({
+          id: `branch:issue:${issue.key}`,
+          kind: "action",
+          block: "branch",
+          icon: icons.issue,
+          label: `${issue.displayKey}: ${issue.title}`,
+          detail: issue.state,
           action: ({ state: current, actions }) => openIssueSurface(current, actions, issue.key),
         });
       }
-      return;
+      return out;
     }
 
-    if (blockId === "subagents") {
-      const subagents = subagentRows(model);
-      push(sectionRow("subagents", "Subagents", `${subagents.length}`));
-      if (subagents.length === 0) {
-        const count = thread?.runningSubagentCount ?? 0;
-        push(textRow("subagents", "empty", count > 0 ? `${count} running subagent${count === 1 ? "" : "s"}` : "No subagents"));
-      }
-      for (const subagent of subagents) {
-        push({
-          id: `subagents:${subagent.key}`,
+    if (id === "git") {
+      const git = model.blocks.git;
+      if (git === null) return out;
+      if (git.showActions) {
+        const aheadBehind: string[] = [];
+        if (git.aheadCount > 0) aheadBehind.push(`↑${git.aheadCount}`);
+        if (git.behindCount > 0) aheadBehind.push(`↓${git.behindCount}`);
+        out.push({
+          id: "git:actions",
           kind: "action",
-          block: "subagents",
-          label: subagent.title,
-          detail: subagent.status,
-          action: ({ actions }) => actions.selectThread(subagent.threadId),
-        });
-        if (subagent.stoppable && subagent.subagentId !== null) {
-          push({
-            id: `subagents:stop:${subagent.key}`,
-            kind: "action",
-            block: "subagents",
-            label: `Stop ${subagent.title}`,
-            detail: "subagent",
-            action: ({ state: current, actions }) => {
-              const threadId = current.activeThreadId;
-              if (threadId !== null) actions.stopWorkflow?.({ threadId, subagentId: subagent.subagentId ?? "" });
-            },
-          });
-        }
-      }
-      return;
-    }
-
-    if (blockId === "checkpoints") {
-      const checkpoints = [...(state.checkpoints ?? [])]
-        .sort((left, right) => right.checkpointTurnCount - left.checkpointTurnCount)
-        .slice(0, 6);
-      push(sectionRow("checkpoints", "Checkpoints", `${state.checkpoints?.length ?? 0}`));
-      if (checkpoints.length === 0) push(textRow("checkpoints", "empty", "No checkpoints yet"));
-      for (const checkpoint of checkpoints) {
-        const totals = checkpointTotals(checkpoint);
-        push({
-          id: `checkpoints:${String(checkpoint.runId)}:${checkpoint.checkpointTurnCount}`,
-          kind: "action",
-          block: "checkpoints",
-          label: `Turn #${checkpoint.checkpointTurnCount}`,
-          detail: `${totals.count} files · +${totals.additions} -${totals.deletions} · ${checkpoint.status}`,
-          action: ({ state: current, actions }) => openCheckpointsSurface(current, actions, String(checkpoint.runId)),
+          block: "git",
+          icon: icons.branch,
+          label: "Commit / Push / PR",
+          ...(aheadBehind.length > 0 ? { detail: aheadBehind.join(" ") } : {}),
+          action: ({ actions }) => actions.openThreadActions?.(),
         });
       }
-      const hiddenCount = Math.max(0, (state.checkpoints?.length ?? 0) - checkpoints.length);
-      if (hiddenCount > 0) push(textRow("checkpoints", "more", `… ${hiddenCount} earlier checkpoints`));
-      return;
+      if (git.showChanges) {
+        out.push({
+          id: "git:changes",
+          kind: "action",
+          block: "git",
+          icon: icons.file,
+          label: `+${git.additions} -${git.deletions} · ${git.fileCount} files`,
+          detail: "Diff",
+          action: ({ state: current, actions }) => openChangesSurface(current, actions),
+        });
+      }
+      return out;
     }
 
-    if (blockId === "tasks") {
+    if (id === "repositories") {
+      const repos = model.blocks.repositories;
+      if (repos === null) return out;
+      for (const folder of repos.folders.slice(0, 3)) {
+        out.push({
+          id: `repositories:${folder}`,
+          kind: "text",
+          block: "repositories",
+          icon: icons.folder,
+          label: folder,
+        });
+      }
+      return out;
+    }
+
+    if (id === "servers") {
+      const servers = model.blocks.servers;
+      if (servers === null) return out;
+      for (const server of servers.rows) {
+        out.push({
+          id: `servers:${server.key}`,
+          kind: "text",
+          block: "servers",
+          icon: icons.terminal,
+          label: server.label,
+          detail: server.status,
+        });
+      }
+      return out;
+    }
+
+    if (id === "automations") {
+      const automations = model.blocks.automations;
+      if (automations === null) return out;
+      for (const automation of automations.rows) {
+        out.push({
+          id: `automations:${automation.key}`,
+          kind: "text",
+          block: "automations",
+          icon: icons.tip,
+          label: automation.label,
+          detail: automation.status,
+        });
+      }
+      return out;
+    }
+
+    if (id === "relationships") {
+      const rels = model.blocks.relationships;
+      if (rels === null) return out;
+      for (const rel of rels.rows) {
+        out.push({
+          id: `relationships:${rel.key}`,
+          kind: "action",
+          block: "relationships",
+          icon: icons.thread,
+          label: rel.relation === "parent" ? `Parent: ${rel.title}` : rel.title,
+          detail: rel.status,
+          action: ({ actions }) => actions.selectThread(rel.threadId),
+        });
+      }
+      return out;
+    }
+
+    if (id === "tasks") {
       const tasks = model.blocks.tasks;
-      push(sectionRow("tasks", "Plan / Tasks", tasks === null ? "0" : `${tasks.completedCount}/${tasks.totalCount}`));
-      if (tasks === null) {
-        push(textRow("tasks", "empty", "No plan or task list yet"));
-      } else {
-        for (const step of tasks.steps.slice(0, 8)) {
-          const glyph = step.status === "completed" ? "✓" : step.status === "running" ? "◐" : "○";
-          push(textRow("tasks", step.id, `${glyph} ${step.text}`, step.status));
-        }
-        if (tasks.steps.length > 8) push(textRow("tasks", "more", `… ${tasks.steps.length - 8} more tasks`));
-      }
-      return;
-    }
-
-    if (blockId === "usage") {
-      push(sectionRow("usage", "Context & Usage"));
-      for (const row of usageRows(state, model)) push(row);
-    }
-  };
-
-  const renderedBlocks = new Set<PanelDataBlockId>();
-  const mapProjectionBlock = (id: string): PanelDataBlockId | null => {
-    if (id === "relationships") return "subagents";
-    if (id === "workspace" || id === "pullRequests" || id === "issues" || id === "tasks" || id === "usage") return id;
-    return null;
-  };
-  for (const id of model.orderedBlocks) {
-    const panelBlock = mapProjectionBlock(id);
-    if (panelBlock !== null && visible.has(panelBlock) && !renderedBlocks.has(panelBlock)) {
-      renderedBlocks.add(panelBlock);
-      renderBlock(panelBlock);
-    }
-  }
-  for (const id of model.order) {
-    const panelBlock = mapProjectionBlock(id);
-    if (panelBlock !== null && visible.has(panelBlock) && !renderedBlocks.has(panelBlock)) {
-      renderedBlocks.add(panelBlock);
-      renderBlock(panelBlock);
-    }
-  }
-  if (visible.has("checkpoints") && !renderedBlocks.has("checkpoints")) {
-    renderedBlocks.add("checkpoints");
-    renderBlock("checkpoints");
-  }
-
-  push(sectionRow("customize", "Customize"));
-  push(textRow("customize", "hint", "Show in thread details"));
-  for (const setting of PANEL_BLOCK_SETTINGS) {
-    const visibleNow = panelBlockVisible(state, setting.id);
-    push({
-      id: `customize:${setting.id}`,
-      kind: "toggle",
-      block: "customize",
-      label: setting.label,
-      checked: visibleNow,
-      action: ({ state: current, actions }) => {
-        actions.updateClientSettings?.({
-          threadDetailsItems: withDetailItem(current, setting.id, !visibleNow),
+      if (tasks === null) return out;
+      const current =
+        tasks.steps.find((step) => step.id === tasks.currentStepId) ?? null;
+      const summaryText = current?.text ?? "All done";
+      const countText = `${tasks.completedCount}/${tasks.totalCount}`;
+      if (density === "compact" || density === "essential" || options.tasksExpanded !== true) {
+        out.push({
+          id: "tasks:summary",
+          kind: density === "full" ? "action" : "text",
+          block: "tasks",
+          label: `Tasks · ${summaryText}`,
+          detail: density === "full" ? `${countText} ▸` : countText,
+          ...(density === "full" ? { action: () => options.onToggleTasks?.() } : {}),
         });
-      },
+        return out;
+      }
+      out.push({
+        id: "tasks:header",
+        kind: "action",
+        block: "tasks",
+        label: "Tasks",
+        detail: `${countText} ▾`,
+        action: () => options.onToggleTasks?.(),
+      });
+      for (const step of tasks.steps) {
+        const glyph =
+          step.status === "completed" ? "✓" : step.status === "running" ? "◐" : "○";
+        out.push({
+          id: `tasks:${step.id}`,
+          kind: "text",
+          block: "tasks",
+          icon: glyph,
+          label: step.text,
+          ...(step.durationMs !== undefined ? { detail: formatTaskDuration(step.durationMs) } : {}),
+        });
+      }
+      return out;
+    }
+
+    if (id === "usage") {
+      const usage = model.blocks.usage;
+      if (usage === null) return out;
+      for (const win of usage.windows) {
+        const left = Math.round(win.remainingPercent);
+        out.push({
+          id: `usage:${win.key}`,
+          kind: "meter",
+          block: "usage",
+          label: win.label,
+          fillPercent: left,
+          tone: limitTone(left),
+          detail: `${left}% left`,
+          action: ({ actions }) => actions.setActiveView?.("usage"),
+        });
+      }
+      return out;
+    }
+
+    if (id === "context") {
+      const ctx = model.blocks.context;
+      if (ctx === null) return out;
+      const used = formatThreadDetailsTokens(ctx.usedTokens);
+      const max = ctx.maxTokens !== null ? formatThreadDetailsTokens(ctx.maxTokens) : null;
+      const tickPercent =
+        ctx.maxTokens !== null &&
+        ctx.autoCompactThreshold !== null &&
+        ctx.autoCompactThreshold > 0 &&
+        ctx.autoCompactThreshold < ctx.maxTokens
+          ? (ctx.autoCompactThreshold / ctx.maxTokens) * 100
+          : null;
+      out.push({
+        id: "context:window",
+        kind: "meter",
+        block: "context",
+        label: "Context",
+        fillPercent: ctx.usedPercentage,
+        tickPercent,
+        tone: contextTone(ctx.usedPercentage),
+        detail: max !== null ? `${used}/${max}` : used,
+      });
+      return out;
+    }
+
+    if (id === "machineLoad") {
+      const load = model.blocks.machineLoad;
+      if (load === null) return out;
+      out.push({
+        id: "machineLoad:cpu",
+        kind: "meter",
+        block: "machineLoad",
+        label: "CPU",
+        fillPercent: load.cpuFraction === null ? null : Math.round(load.cpuFraction * 100),
+        tone: pressureTone(load.cpuPressure),
+        detail: load.cpuLabel,
+      });
+      out.push({
+        id: "machineLoad:mem",
+        kind: "meter",
+        block: "machineLoad",
+        label: "Mem",
+        fillPercent: load.memoryFraction === null ? null : Math.round(load.memoryFraction * 100),
+        tone: pressureTone(load.memoryPressure),
+        detail: load.memoryLabel,
+      });
+      if (load.diskLabel !== null) {
+        out.push({
+          id: "machineLoad:disk",
+          kind: "meter",
+          block: "machineLoad",
+          label: "Disk",
+          fillPercent: load.diskFraction === null ? null : Math.round(load.diskFraction * 100),
+          tone: pressureTone(load.diskPressure),
+          detail: load.diskLabel,
+        });
+      }
+      return out;
+    }
+
+    return out;
+  };
+
+  // Group adjacent blocks with the same non-null group into runs, separated by thin dividers.
+  const runs: { readonly group: ThreadDetailsBlockGroup; readonly rows: ThreadDetailsPanelRow[] }[] = [];
+  for (const blockId of shownBlocks) {
+    const blockRows = blockRowsFor(blockId);
+    if (blockRows.length === 0) continue;
+    const group = blockGroupOf(blockId);
+    const last = runs[runs.length - 1];
+    if (last !== undefined && group !== null && last.group === group) {
+      last.rows.push(...blockRows);
+    } else {
+      runs.push({ group, rows: [...blockRows] });
+    }
+  }
+
+  runs.forEach((run, index) => {
+    if (index > 0 && run.rows[0] !== undefined) {
+      push({
+        id: `divider:${index}`,
+        kind: "divider",
+        block: run.rows[0].block,
+        label: "",
+      });
+    }
+    for (const row of run.rows) push(row);
+  });
+
+  if (rows.length === 0) {
+    push({
+      id: "empty:choose",
+      kind: "centered-action",
+      block: "environment",
+      label: "[Choose what to show]",
+      action: () => options.onOpenMenu?.(),
     });
   }
-  const usageDetailsEnabled = state.clientSettings?.threadDetailsUsageEnabled === true;
-  push({
-    id: "customize:usage-details",
-    kind: "toggle",
-    block: "customize",
-    label: "Usage details",
-    checked: usageDetailsEnabled,
-    action: ({ actions }) => {
-      actions.updateClientSettings?.({ threadDetailsUsageEnabled: !usageDetailsEnabled });
-    },
-  });
-  return rows;
-}
 
-export function buildThreadDetailsPanelRows(state: TuiAppState): readonly ThreadDetailsPanelRow[] {
-  const cached = detailsRowsCache.get(state);
-  if (cached !== undefined) return cached;
-  const rows = buildRowsUncached(state);
-  detailsRowsCache.set(state, rows);
   return rows;
 }
 
 export function threadDetailsPanelRect(boundary: Rect): Rect {
-  const columns = Math.max(28, Math.min(68, Math.floor(boundary.columns * 0.62), boundary.columns - 2));
-  const rows = Math.max(7, Math.min(24, boundary.rows - 2));
-  const x = Math.max(boundary.x + 1, boundary.x + boundary.columns - columns - 1);
-  const y = Math.min(boundary.y + 1, boundary.y + Math.max(0, boundary.rows - rows));
+  const columns = Math.max(
+    24,
+    Math.min(34, Math.round(boundary.columns * 0.45), boundary.columns - 2),
+  );
+  const rows = Math.max(6, Math.min(24, boundary.rows));
+  const x = Math.max(boundary.x, boundary.x + boundary.columns - columns);
+  const y = boundary.y;
   return { x, y, columns, rows };
 }
 
 interface ThreadDetailsPanelState {
   scroll: number;
   highlighted: string;
-  wasOpen: boolean;
+  wasPopoverOpen: boolean;
   viewportRows: number;
+  tasksExpanded: boolean;
+  prExpanded: boolean;
+  menuOpen: boolean;
+  menuX: number;
+  menuY: number;
+  menuHighlighted: number;
+  menuScroll: number;
+  menuViewportRows: number;
 }
 
 interface ThreadDetailsPanelApi {
   rows(): readonly ThreadDetailsPanelRow[];
   row(id: string): ThreadDetailsPanelRow | null;
   current(): string;
+  currentBlock(): ThreadDetailsBlockId | null;
   move(direction: -1 | 1, viewportRows: number): boolean;
   scrollRows(delta: number, viewportRows: number): boolean;
   scrollToStart(): boolean;
   scrollToEnd(viewportRows: number): boolean;
   activate(id: string): boolean;
   activateCurrent(): boolean;
+  reorderCurrent(delta: -1 | 1): boolean;
+  openMenu(x?: number, y?: number): void;
+  closeMenu(): void;
+  moveMenu(direction: -1 | 1): void;
+  scrollMenu(delta: number): boolean;
+  activateMenuItem(index: number): void;
   close(): void;
   normalize(viewportRows: number): void;
 }
 
 interface ThreadDetailsPanelProps extends RootProps {
   readonly open: boolean;
+  readonly isInline: boolean;
+  readonly density: ThreadDetailsCardDensity;
   readonly state: TuiAppState;
   readonly actions: TuiAppActions;
   readonly styles: T3Styles;
@@ -596,21 +714,102 @@ function clampScroll(value: number, total: number, viewportRows: number): number
   return Math.max(0, Math.min(value, Math.max(0, total - viewportRows)));
 }
 
+function menuItemCount(): number {
+  // 14 items + 1 Reset to default button
+  return THREAD_DETAILS_ITEMS.length + 1;
+}
+
 export const ThreadDetailsPanel = definePrimitive({
-  name: "t3-thread-details-panel",
+  name: "t3-thread-details",
   state: (_context: PrimitiveContext<ThreadDetailsPanelProps>): ThreadDetailsPanelState => ({
     scroll: 0,
     highlighted: "",
-    wasOpen: false,
+    wasPopoverOpen: false,
     viewportRows: 1,
+    tasksExpanded: false,
+    prExpanded: false,
+    menuOpen: false,
+    menuX: 0,
+    menuY: 0,
+    menuHighlighted: 0,
+    menuScroll: 0,
+    menuViewportRows: THREAD_DETAILS_ITEMS.length + 2,
   }),
   api: (context, state): ThreadDetailsPanelApi => {
-    const rows = () => buildThreadDetailsPanelRows(context.props().state);
-    const interactiveRows = () => rows().filter((row) => row.action !== undefined);
+    const menuTotalRows = THREAD_DETAILS_ITEMS.length + 2;
+    const menuRowForIndex = (index: number): number =>
+      index < THREAD_DETAILS_ITEMS.length ? index : THREAD_DETAILS_ITEMS.length + 1;
+    const ensureMenuHighlightVisible = () => {
+      const viewRows = Math.max(1, state.menuViewportRows);
+      const row = menuRowForIndex(state.menuHighlighted);
+      if (row < state.menuScroll) state.menuScroll = row;
+      else if (row >= state.menuScroll + viewRows) state.menuScroll = row - viewRows + 1;
+      state.menuScroll = clampScroll(state.menuScroll, menuTotalRows, viewRows);
+    };
+    const openMenu = (x?: number, y?: number) => {
+      state.menuOpen = true;
+      if (x !== undefined) state.menuX = x;
+      if (y !== undefined) state.menuY = y;
+      state.menuHighlighted = 0;
+      state.menuScroll = 0;
+      context.redraw();
+    };
+    const closeMenu = () => {
+      if (!state.menuOpen) return;
+      state.menuOpen = false;
+      context.redraw();
+    };
+    const rows = () => {
+      const props = context.props();
+      return buildThreadDetailsPanelRows(props.state, {
+        density: props.density,
+        tasksExpanded: state.tasksExpanded,
+        prExpanded: state.prExpanded,
+        onToggleTasks: () => {
+          state.tasksExpanded = !state.tasksExpanded;
+          context.redraw();
+        },
+        onTogglePr: () => {
+          state.prExpanded = !state.prExpanded;
+          context.redraw();
+        },
+        onOpenMenu: () => openMenu(),
+      });
+    };
+    const selectableRows = () => {
+      const all = rows();
+      const blocksWithAction = new Set<ThreadDetailsBlockId>();
+      for (const row of all) {
+        if (row.action !== undefined) blocksWithAction.add(row.block);
+      }
+      const seenFallback = new Set<ThreadDetailsBlockId>();
+      return all.filter((row) => {
+        if (row.kind === "divider") return false;
+        if (row.action !== undefined) return true;
+        if (!blocksWithAction.has(row.block) && !seenFallback.has(row.block)) {
+          seenFallback.add(row.block);
+          return true;
+        }
+        return false;
+      });
+    };
     const current = () => {
-      const interactive = interactiveRows();
-      if (interactive.some((row) => row.id === state.highlighted)) return state.highlighted;
-      return interactive[0]?.id ?? "";
+      const selectable = selectableRows();
+      if (selectable.some((row) => row.id === state.highlighted)) return state.highlighted;
+      return selectable[0]?.id ?? "";
+    };
+    const currentBlock = (): ThreadDetailsBlockId | null => {
+      const id = current();
+      const row = rows().find((candidate) => candidate.id === id) ?? rows().find((candidate) => candidate.kind !== "divider");
+      return row?.block ?? null;
+    };
+    const visibleBlockIds = (): readonly ThreadDetailsBlockId[] => {
+      const seen: ThreadDetailsBlockId[] = [];
+      for (const row of rows()) {
+        if (row.kind === "divider" || row.kind === "centered-action") continue;
+        if (!seen.includes(row.block)) seen.push(row.block);
+      }
+      return seen;
     };
     const activate = (id: string) => {
       const row = rows().find((candidate) => candidate.id === id);
@@ -624,15 +823,35 @@ export const ThreadDetailsPanel = definePrimitive({
       else if (rowIndex >= state.scroll + viewportRows) state.scroll = rowIndex - viewportRows + 1;
       state.scroll = clampScroll(state.scroll, rows().length, viewportRows);
     };
+    const activateMenuItem = (index: number) => {
+      const { state: appState, actions } = context.props();
+      const settings = appState.clientSettings ?? {};
+      if (index < THREAD_DETAILS_ITEMS.length) {
+        const item = THREAD_DETAILS_ITEMS[index];
+        if (item === undefined) return;
+        const model = detailsModel(appState);
+        const nextVisible = !model.visibility[item.id];
+        actions.updateClientSettings?.({
+          threadDetailsItems: setThreadDetailsItem(settings, item.id, nextVisible),
+        });
+        context.redraw();
+        return;
+      }
+      if (index === THREAD_DETAILS_ITEMS.length) {
+        actions.updateClientSettings?.({ ...RESET_THREAD_DETAILS_ITEMS });
+        context.redraw();
+      }
+    };
     return {
       rows,
       row: (id) => rows().find((candidate) => candidate.id === id) ?? null,
       current,
+      currentBlock,
       move(direction, viewportRows) {
-        const interactive = interactiveRows();
-        if (interactive.length === 0) return false;
-        const at = Math.max(0, interactive.findIndex((row) => row.id === current()));
-        const next = interactive[(at + direction + interactive.length) % interactive.length];
+        const selectable = selectableRows();
+        if (selectable.length === 0) return false;
+        const at = Math.max(0, selectable.findIndex((row) => row.id === current()));
+        const next = selectable[(at + direction + selectable.length) % selectable.length];
         if (next === undefined) return false;
         state.highlighted = next.id;
         const rowIndex = rows().findIndex((row) => row.id === next.id);
@@ -665,6 +884,38 @@ export const ThreadDetailsPanel = definePrimitive({
         const id = current();
         return id !== "" && activate(id);
       },
+      reorderCurrent(delta) {
+        const block = currentBlock();
+        if (block === null) return false;
+        const { state: appState, actions } = context.props();
+        const model = detailsModel(appState);
+        const visible = visibleBlockIds();
+        const nextOrder = shiftThreadDetailsBlock(model.order, block, delta, visible.length > 0 ? visible : undefined);
+        if (actions.updateThreadDetailsOrder) {
+          actions.updateThreadDetailsOrder(nextOrder);
+        } else {
+          actions.updateClientSettings?.({ threadDetailsOrder: [...nextOrder] });
+        }
+        context.redraw();
+        return true;
+      },
+      openMenu,
+      closeMenu,
+      moveMenu(direction) {
+        const count = menuItemCount();
+        state.menuHighlighted = (state.menuHighlighted + direction + count) % count;
+        ensureMenuHighlightVisible();
+        context.redraw();
+      },
+      scrollMenu(delta) {
+        const viewRows = Math.max(1, state.menuViewportRows);
+        const before = state.menuScroll;
+        state.menuScroll = clampScroll(state.menuScroll + delta, menuTotalRows, viewRows);
+        if (state.menuScroll === before) return false;
+        context.redraw();
+        return true;
+      },
+      activateMenuItem,
       close() {
         context.props().onClose();
       },
@@ -675,102 +926,158 @@ export const ThreadDetailsPanel = definePrimitive({
     };
   },
   slots: (slot, Root) => {
-    const meterText = (fraction: number | null, columns: number): string => {
-      if (columns <= 0) return "";
-      if (fraction === null) return "░".repeat(columns);
-      const filled = Math.max(0, Math.min(columns, Math.round(fraction * columns)));
-      return `${"█".repeat(filled)}${"░".repeat(columns - filled)}`;
+    const drawHairlineBar = (
+      frame: Frame,
+      x: number,
+      y: number,
+      columns: number,
+      fillPercent: number | null | undefined,
+      tickPercent: number | null | undefined,
+      tone: ToneKind | undefined,
+      surface: T3Styles["surfaces"]["popover"],
+      rect: Rect,
+    ): void => {
+      if (columns <= 0) return;
+      const filled =
+        fillPercent === null || fillPercent === undefined
+          ? 0
+          : Math.max(0, Math.min(columns, Math.round((fillPercent / 100) * columns)));
+      const tickCol =
+        tickPercent !== null && tickPercent !== undefined
+          ? Math.max(0, Math.min(columns - 1, Math.round((tickPercent / 100) * (columns - 1))))
+          : -1;
+      const fillStyle =
+        tone === "error"
+          ? surface.danger
+          : tone === "warning"
+            ? surface.warning
+            : surface.accent;
+      for (let col = 0; col < columns; col += 1) {
+        if (col === tickCol) {
+          text(frame, x + col, y, "╷", surface.muted, rect);
+        } else if (col < filled) {
+          text(frame, x + col, y, "━", fillStyle, rect);
+        } else {
+          text(frame, x + col, y, "─", surface.muted, rect);
+        }
+      }
     };
 
     const Item = slot("item", {
       focusable: false,
-      press: (item) => {
+      press: (item, key) => {
+        if (key?.mouse?.button === "right") {
+          item.api.openMenu(key.mouse.x, key.mouse.y);
+          return;
+        }
+        item.state.highlighted = item.value;
         item.api.activate(item.value);
       },
       mouse: (key, item) => {
-        if (key.mouse?.action === "scroll-up") return item.api.scrollRows(-3, Math.max(1, item.state.viewportRows));
-        if (key.mouse?.action === "scroll-down") return item.api.scrollRows(3, Math.max(1, item.state.viewportRows));
+        if (key.mouse?.action === "press" && key.mouse?.button === "right") {
+          item.api.openMenu(key.mouse.x, key.mouse.y);
+          return true;
+        }
+        if (key.mouse?.action === "scroll-up") {
+          return item.api.scrollRows(-3, Math.max(1, item.state.viewportRows));
+        }
+        if (key.mouse?.action === "scroll-down") {
+          return item.api.scrollRows(3, Math.max(1, item.state.viewportRows));
+        }
         return false;
       },
       draw: (item) => {
         const row = item.api.row(item.value);
         if (row === null || item.rect.columns <= 0) return;
         const styles = item.props.styles;
-        const interactive = row.action !== undefined;
-        const highlighted = interactive && item.api.current() === row.id;
         const surface = styles.surfaces.popover;
-        if (highlighted) paint(item.frame, item.rect, surface.selected);
-        const baseStyle = highlighted
-          ? surface.selected
-          : row.kind === "section"
-            ? surface.accent
-            : row.kind === "toggle" || row.kind === "action"
-              ? surface.accent
-              : surface.text;
         const x = item.rect.x;
         const y = item.rect.y;
         const columns = item.rect.columns;
-        if (row.kind === "section") {
-          text(item.frame, x + 1, y, truncate(row.label, Math.max(0, columns - 2)), baseStyle, item.rect);
-          if (row.detail !== undefined) {
-            const detail = truncate(row.detail, Math.max(0, columns - widthOf(row.label) - 4));
-            const detailX = x + columns - widthOf(detail) - 1;
-            if (detailX > x + 1) text(item.frame, detailX, y, detail, highlighted ? baseStyle : surface.muted, item.rect);
-          }
+
+        if (row.kind === "divider") {
+          text(frameFor(item), x, y, "─".repeat(columns), surface.border, item.rect);
           return;
         }
-        if (row.kind === "toggle") {
-          text(item.frame, x + 1, y, row.checked === true ? "[x]" : "[ ]", baseStyle, item.rect);
-          text(item.frame, x + 5, y, truncate(row.label, Math.max(0, columns - 6)), baseStyle, item.rect);
+
+        const highlighted = item.api.current() === row.id;
+        if (highlighted) paint(item.frame, item.rect, surface.selected);
+        const baseStyle = highlighted ? surface.selected : surface.text;
+        const mutedStyle = highlighted ? surface.selected : surface.muted;
+
+        if (row.kind === "centered-action") {
+          const label = truncate(row.label, Math.max(0, columns - 2));
+          const pad = Math.max(0, Math.floor((columns - widthOf(label)) / 2));
+          text(item.frame, x + pad, y, label, highlighted ? surface.selected : surface.accent, item.rect);
           return;
         }
+
         if (row.kind === "meter") {
-          const labelColumns = Math.min(10, Math.max(6, Math.floor(columns * 0.24)));
-          const barColumns = Math.min(12, Math.max(5, Math.floor(columns * 0.24)));
-          text(item.frame, x + 1, y, truncate(row.label, labelColumns), highlighted ? baseStyle : surface.muted, item.rect);
-          const barX = x + labelColumns + 2;
-          text(item.frame, barX, y, meterText(row.fraction ?? null, barColumns), baseStyle, item.rect);
-          const detailX = barX + barColumns + 1;
-          if (row.detail !== undefined && detailX < x + columns - 1) {
-            text(item.frame, detailX, y, truncate(row.detail, Math.max(0, x + columns - detailX - 1)), baseStyle, item.rect);
+          const labelMax = Math.min(8, Math.max(3, Math.floor(columns * 0.28)));
+          const labelStr = truncate(row.label, labelMax);
+          const labelW = widthOf(labelStr);
+          text(item.frame, x + 1, y, labelStr, mutedStyle, item.rect);
+
+          const detailStr = row.detail ?? "";
+          const detailW = widthOf(detailStr);
+          const barX = x + 1 + labelW + 1;
+          const detailSpace = detailW > 0 ? detailW + 1 : 0;
+          const barCols = Math.max(4, columns - 1 - labelW - 1 - detailSpace - 1);
+          drawHairlineBar(
+            item.frame,
+            barX,
+            y,
+            barCols,
+            row.fillPercent,
+            row.tickPercent,
+            row.tone,
+            surface,
+            item.rect,
+          );
+          if (detailW > 0) {
+            const detailX = x + columns - detailW - 1;
+            const valueStyle =
+              highlighted
+                ? surface.selected
+                : row.tone === "error"
+                  ? surface.danger
+                  : row.tone === "warning"
+                    ? surface.warning
+                    : surface.text;
+            if (detailX > barX + 1) {
+              text(item.frame, detailX, y, detailStr, valueStyle, item.rect);
+            }
           }
           return;
         }
-        if (row.kind === "action") {
-          text(item.frame, x + 1, y, "›", baseStyle, item.rect);
-          const labelX = x + 3;
-          const detailWidth = row.detail === undefined ? 0 : Math.min(widthOf(row.detail), Math.max(0, Math.floor(columns * 0.38)));
-          const labelWidth = Math.max(0, columns - 4 - detailWidth);
-          text(item.frame, labelX, y, truncate(row.label, labelWidth), baseStyle, item.rect);
-          if (row.detail !== undefined && detailWidth > 0) {
-            const shown = truncate(row.detail, detailWidth);
-            text(item.frame, x + columns - widthOf(shown) - 1, y, shown, highlighted ? baseStyle : surface.muted, item.rect);
-          }
-          return;
+
+        const iconOffset = row.icon !== undefined ? 2 : 0;
+        if (row.icon !== undefined) {
+          text(item.frame, x + 1, y, row.icon, highlighted ? surface.selected : surface.muted, item.rect);
         }
-        const labelColumns = Math.min(12, Math.max(7, Math.floor(columns * 0.28)));
-        if (row.detail === undefined) {
-          text(item.frame, x + 1, y, truncate(row.label, Math.max(0, columns - 2)), row.label.startsWith("No ") || row.label.startsWith("Token usage") ? surface.muted : baseStyle, item.rect);
-          return;
-        }
-        text(item.frame, x + 1, y, truncate(row.label, labelColumns), highlighted ? baseStyle : surface.muted, item.rect);
+        const labelX = x + 1 + iconOffset;
+        const detailStr = row.detail !== undefined ? truncate(row.detail, Math.max(0, Math.floor(columns * 0.35))) : "";
+        const detailW = widthOf(detailStr);
+        const labelMax = Math.max(0, columns - 1 - iconOffset - (detailW > 0 ? detailW + 2 : 1));
         text(
           item.frame,
-          x + labelColumns + 2,
+          labelX,
           y,
-          truncate(row.detail, Math.max(0, columns - labelColumns - 3)),
-          baseStyle,
+          truncate(row.label, labelMax),
+          row.kind === "action" && !highlighted ? surface.text : baseStyle,
           item.rect,
         );
+        if (detailW > 0) {
+          text(item.frame, x + columns - detailW - 1, y, detailStr, mutedStyle, item.rect);
+        }
       },
     });
 
-    const Content = slot("content", {
-      focusable: true,
-      trap: true,
-      keys: (key, content) => {
+    const contentHandlers = {
+      focusable: true as const,
+      keys: (key: Key, content: { readonly rect: Rect; readonly props: ThreadDetailsPanelProps; readonly api: ThreadDetailsPanelApi }) => {
         const viewportRows = Math.max(1, content.rect.rows - 2);
-        if (key.name === "escape" && key.alone) {
+        if (key.name === "escape" && key.alone && !content.props.isInline) {
           content.api.close();
           return true;
         }
@@ -778,31 +1085,49 @@ export const ThreadDetailsPanel = definePrimitive({
           content.api.close();
           return true;
         }
+        if (key.name === "char" && key.text === "m" && !key.ctrl && !key.alt && key.alone) {
+          content.api.openMenu(content.rect.x + 1, content.rect.y + 1);
+          return true;
+        }
+        if (key.name === "char" && (key.text === "[" || key.text === "]") && !key.ctrl && !key.alt) {
+          return content.api.reorderCurrent(key.text === "[" ? -1 : 1);
+        }
         if (key.name === "up" && key.alone) return content.api.move(-1, viewportRows);
         if (key.name === "down" && key.alone) return content.api.move(1, viewportRows);
-        if (key.name === "pageup" && key.alone) return content.api.scrollRows(-Math.max(1, viewportRows - 1), viewportRows);
-        if (key.name === "pagedown" && key.alone) return content.api.scrollRows(Math.max(1, viewportRows - 1), viewportRows);
+        if (key.name === "pageup" && key.alone) {
+          return content.api.scrollRows(-Math.max(1, viewportRows - 1), viewportRows);
+        }
+        if (key.name === "pagedown" && key.alone) {
+          return content.api.scrollRows(Math.max(1, viewportRows - 1), viewportRows);
+        }
         if (key.name === "home" && key.alone) return content.api.scrollToStart();
         if (key.name === "end" && key.alone) return content.api.scrollToEnd(viewportRows);
-        const pressed = key.name === "enter" || ((key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt);
+        const pressed =
+          key.name === "enter" ||
+          ((key.name === "char" || key.base === "space") &&
+            key.text === " " &&
+            !key.ctrl &&
+            !key.alt);
         if (pressed && key.alone) return content.api.activateCurrent();
         return false;
       },
-      mouse: (key, content) => {
+      mouse: (key: Key, content: { readonly rect: Rect; readonly api: ThreadDetailsPanelApi }) => {
         const viewportRows = Math.max(1, content.rect.rows - 2);
+        if (key.mouse?.action === "press" && key.mouse?.button === "right") {
+          content.api.openMenu(key.mouse.x, key.mouse.y);
+          return true;
+        }
         if (key.mouse?.action === "scroll-up") return content.api.scrollRows(-3, viewportRows);
         if (key.mouse?.action === "scroll-down") return content.api.scrollRows(3, viewportRows);
         return false;
       },
-      draw: (content) => {
+      draw: (content: Parameters<NonNullable<Parameters<typeof slot>[1]["draw"]>>[0]) => {
         const styles = content.props.styles;
         const surface = styles.surfaces.popover;
         paint(content.frame, content.rect, surface.base);
         const body = drawBox(content.frame.cells, content.rect, {
           border: "rounded",
           style: surface.border,
-          title: "Thread details",
-          titleStyle: surface.bold,
         });
         const allRows = content.api.rows();
         content.api.normalize(body.rows);
@@ -811,6 +1136,16 @@ export const ThreadDetailsPanel = definePrimitive({
         const needsBar = allRows.length > body.rows && body.columns > 8;
         const rowColumns = needsBar ? body.columns - 1 : body.columns;
         const visible = allRows.slice(state.scroll, state.scroll + body.rows);
+
+        if (allRows.length === 1 && allRows[0]?.kind === "centered-action") {
+          const midY = body.y + Math.floor(Math.max(0, body.rows - 1) / 2);
+          Item(content, { x: body.x, y: midY, columns: rowColumns, rows: 1 }, null, {
+            value: allRows[0].id,
+            label: allRows[0].label,
+          });
+          return;
+        }
+
         for (const [index, row] of visible.entries()) {
           Item(content, { x: body.x, y: body.y + index, columns: rowColumns, rows: 1 }, null, {
             value: row.id,
@@ -823,58 +1158,256 @@ export const ThreadDetailsPanel = definePrimitive({
           const most = Math.max(1, allRows.length - body.rows);
           const top = Math.round(((body.rows - thumb) * state.scroll) / most);
           for (let row = 0; row < body.rows; row += 1) {
-            text(content.frame, x, body.y + row, row >= top && row < top + thumb ? "┃" : "│", row >= top && row < top + thumb ? surface.accent : surface.muted, body);
+            text(
+              content.frame,
+              x,
+              body.y + row,
+              row >= top && row < top + thumb ? "┃" : "│",
+              row >= top && row < top + thumb ? surface.accent : surface.muted,
+              body,
+            );
+          }
+        }
+      },
+    };
+
+    const Content = slot("content", {
+      ...contentHandlers,
+      trap: false,
+    });
+
+    const PopoverContent = slot("popover-content", {
+      ...contentHandlers,
+      trap: true,
+    });
+
+    const MenuItem = slot("menu-item", {
+      focusable: false,
+      press: (item) => {
+        const index = Number(item.value);
+        if (Number.isFinite(index)) item.api.activateMenuItem(index);
+      },
+      draw: (item) => {
+        const index = Number(item.value);
+        const styles = item.props.styles;
+        const surface = styles.surfaces.popover;
+        const highlighted = item.state.menuHighlighted === index;
+        if (highlighted) paint(item.frame, item.rect, surface.selected);
+        const baseStyle = highlighted ? surface.selected : surface.text;
+        const x = item.rect.x;
+        const y = item.rect.y;
+        const columns = item.rect.columns;
+
+        if (index < THREAD_DETAILS_ITEMS.length) {
+          const itemDef = THREAD_DETAILS_ITEMS[index];
+          if (itemDef === undefined) return;
+          const model = detailsModel(item.props.state);
+          const checked = model.visibility[itemDef.id];
+          const box = checked ? "[✓]" : "[ ]";
+          text(item.frame, x + 1, y, box, highlighted ? surface.selected : surface.accent, item.rect);
+          text(item.frame, x + 5, y, truncate(itemDef.label, Math.max(0, columns - 6)), baseStyle, item.rect);
+          return;
+        }
+
+        const model = detailsModel(item.props.state);
+        const disabled =
+          isDefaultThreadDetailsVisibility(model.visibility) &&
+          isDefaultThreadDetailsOrder(model.order);
+        const labelStyle = highlighted
+          ? surface.selected
+          : disabled
+            ? surface.muted
+            : surface.accent;
+        text(item.frame, x + 1, y, truncate("[Reset to default]", Math.max(0, columns - 2)), labelStyle, item.rect);
+      },
+    });
+
+    const Menu = slot("menu", {
+      focusable: true,
+      trap: true,
+      keys: (key, menu) => {
+        if (key.name === "escape" && key.alone) {
+          menu.api.closeMenu();
+          return true;
+        }
+        if (key.name === "up" && key.alone) {
+          menu.api.moveMenu(-1);
+          return true;
+        }
+        if (key.name === "down" && key.alone) {
+          menu.api.moveMenu(1);
+          return true;
+        }
+        const pressed =
+          key.name === "enter" ||
+          ((key.name === "char" || key.base === "space") &&
+            key.text === " " &&
+            !key.ctrl &&
+            !key.alt);
+        if (pressed && key.alone) {
+          menu.api.activateMenuItem(menu.state.menuHighlighted);
+          return true;
+        }
+        return false;
+      },
+      mouse: (key, menu) => {
+        if (key.mouse?.action === "scroll-up") return menu.api.scrollMenu(-2);
+        if (key.mouse?.action === "scroll-down") return menu.api.scrollMenu(2);
+        return false;
+      },
+      draw: (menu) => {
+        const styles = menu.props.styles;
+        const surface = styles.surfaces.popover;
+        paint(menu.frame, menu.rect, surface.base);
+        const body = drawBox(menu.frame.cells, menu.rect, {
+          border: "rounded",
+          style: surface.border,
+          title: "Show in thread details",
+          titleStyle: surface.bold,
+        });
+        const totalRows = THREAD_DETAILS_ITEMS.length + 2;
+        menu.state.menuViewportRows = Math.max(1, body.rows);
+        menu.state.menuScroll = clampScroll(menu.state.menuScroll, totalRows, menu.state.menuViewportRows);
+        const needsBar = totalRows > body.rows && body.columns > 8;
+        const rowCols = needsBar ? body.columns - 1 : body.columns;
+        const sepVirtualRow = THREAD_DETAILS_ITEMS.length;
+        const resetVirtualRow = sepVirtualRow + 1;
+        for (let offset = 0; offset < body.rows; offset += 1) {
+          const virtualRow = menu.state.menuScroll + offset;
+          if (virtualRow >= totalRows) break;
+          const y = body.y + offset;
+          if (virtualRow < THREAD_DETAILS_ITEMS.length) {
+            MenuItem(
+              menu,
+              { x: body.x, y, columns: rowCols, rows: 1 },
+              null,
+              { value: String(virtualRow), label: THREAD_DETAILS_ITEMS[virtualRow]!.label },
+            );
+          } else if (virtualRow === sepVirtualRow) {
+            text(menu.frame, body.x, y, "─".repeat(rowCols), surface.border, body);
+          } else if (virtualRow === resetVirtualRow) {
+            MenuItem(
+              menu,
+              { x: body.x, y, columns: rowCols, rows: 1 },
+              null,
+              { value: String(THREAD_DETAILS_ITEMS.length), label: "Reset to default" },
+            );
+          }
+        }
+        if (needsBar) {
+          const x = body.x + body.columns - 1;
+          const thumb = Math.max(1, Math.round((body.rows * body.rows) / totalRows));
+          const most = Math.max(1, totalRows - body.rows);
+          const top = Math.round(((body.rows - thumb) * menu.state.menuScroll) / most);
+          for (let row = 0; row < body.rows; row += 1) {
+            text(
+              menu.frame,
+              x,
+              body.y + row,
+              row >= top && row < top + thumb ? "┃" : "│",
+              row >= top && row < top + thumb ? surface.accent : surface.muted,
+              body,
+            );
           }
         }
       },
     });
-    return { Root, Content, Item };
+
+    return { Root, Content, PopoverContent, Item, Menu, MenuItem };
   },
 });
 
+function frameFor(item: { readonly frame: Frame }): Frame {
+  return item.frame;
+}
+
 export function renderThreadDetailsPanel(
   frame: Frame,
-  boundary: Rect,
+  containerRect: Rect,
   state: TuiAppState,
   actions: TuiAppActions,
   styles: T3Styles,
-  open = resolveThreadDetailsOpen(state, actions),
+  open?: boolean,
 ): void {
+  const { cardWidth, fits } = computeInlineLayout(containerRect);
+  lastFitsInline.set(actions, fits);
+  const density = resolveThreadDetailsCardDensity(containerRect.rows);
+
+  // Upstream parity: entering wide inline mode clears any lingering narrow-popover open flag
+  // so resizing wide -> narrow later never reopens the popover unasked.
+  if (fits && resolveThreadDetailsOpen(state, actions)) {
+    fallbackDetailsOpen.set(actions, false);
+    if (state.threadDetailsOpen === true && actions.setThreadDetailsInlineOpen !== undefined) {
+      actions.toggleThreadDetails?.();
+    }
+  }
+
+  const hasTarget = hasThreadDetailsTarget(state);
+  const inlineOpen = hasTarget && fits && resolveThreadDetailsInlineOpen(state, actions);
+  const popoverOpen = hasTarget && !fits && (open ?? resolveThreadDetailsOpen(state, actions));
+  const shouldRender = inlineOpen || popoverOpen;
+
   ThreadDetailsPanel.Root(
     frame,
     {
       id: "t3-thread-details",
       label: "Thread details",
-      open,
+      open: shouldRender,
+      isInline: fits,
+      density,
       state,
       actions,
       styles,
       onClose: () => setThreadDetailsOpen(state, actions, false, frame),
     },
     (panel) => {
-      if (open && !panel.state.wasOpen) {
-        panel.state.wasOpen = true;
-        frame.focused = "t3-thread-details/content";
-      } else if (!open && panel.state.wasOpen) {
-        panel.state.wasOpen = false;
+      if (popoverOpen && !panel.state.wasPopoverOpen) {
+        panel.state.wasPopoverOpen = true;
+        frame.focused = "t3-thread-details/popover-content";
+      } else if (!popoverOpen && panel.state.wasPopoverOpen) {
+        panel.state.wasPopoverOpen = false;
       }
-      if (!open) return;
-      const close = () => setThreadDetailsOpen(state, actions, false, frame);
-      renderOverlayBackdrop(frame, "t3-thread-details-backdrop", close);
-      const panelRect = threadDetailsPanelRect(boundary);
-      ThreadDetailsPanel.Content(panel, panelRect);
-      renderOverlayCloseButton(
-        frame,
-        {
-          x: panelRect.x + panelRect.columns - 4,
-          y: panelRect.y,
-          columns: 3,
-          rows: 1,
-        },
-        "t3-thread-details-close",
-        close,
-        { style: styles.surfaces.popover.muted, label: "Close thread details" },
-      );
+
+      if (!shouldRender) {
+        panel.state.menuOpen = false;
+        return;
+      }
+
+      const cardRect: Rect = fits
+        ? {
+            x: containerRect.x + containerRect.columns - cardWidth,
+            y: containerRect.y,
+            columns: cardWidth,
+            rows: containerRect.rows,
+          }
+        : threadDetailsPanelRect(containerRect);
+
+      if (popoverOpen) {
+        const close = () => {
+          if (!pointInsideRect(frame, cardRect)) setThreadDetailsOpen(state, actions, false, frame);
+        };
+        renderOverlayBackdrop(frame, "t3-thread-details-backdrop", close);
+        ThreadDetailsPanel.PopoverContent(panel, cardRect);
+      } else {
+        ThreadDetailsPanel.Content(panel, cardRect);
+      }
+
+      if (panel.state.menuOpen) {
+        const menuW = Math.min(34, Math.max(26, frame.cells.columns - 2));
+        const menuH = Math.min(THREAD_DETAILS_ITEMS.length + 4, Math.max(6, frame.cells.rows - 2));
+        const rawX = panel.state.menuX > 0 ? panel.state.menuX : cardRect.x;
+        const rawY = panel.state.menuY > 0 ? panel.state.menuY : cardRect.y;
+        const menuX = Math.max(0, Math.min(rawX, frame.cells.columns - menuW));
+        const menuY = Math.max(0, Math.min(rawY, frame.cells.rows - menuH));
+        const menuRect: Rect = { x: menuX, y: menuY, columns: menuW, rows: menuH };
+        renderOverlayBackdrop(frame, "t3-thread-details-menu-backdrop", () => {
+          if (!pointInsideRect(frame, menuRect)) panel.api.closeMenu();
+        });
+        ThreadDetailsPanel.Menu(panel, menuRect);
+        if (frame.focused !== "t3-thread-details/menu") {
+          frame.focused = "t3-thread-details/menu";
+        }
+      }
     },
   );
 }

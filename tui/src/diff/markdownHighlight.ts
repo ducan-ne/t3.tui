@@ -12,6 +12,7 @@ import {
   type Theme,
 } from "tui";
 import { resolveTerminalPolarity, type T3ThemeModeInput, type TerminalPolarity } from "../platform/terminalTheme.ts";
+import { resolveLocalImage, type OverlaySource } from "../ui/graphics/fileIcons.ts";
 import { uiIcons } from "../ui/icons.ts";
 import { createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
 import {
@@ -25,11 +26,13 @@ import {
   activateMarkdownCodeCopyTarget,
   activeMarkdownCodeCopyKeys,
   attachMarkdownCodeCopyTargetsToLine,
+  attachMarkdownImageOverlaysToLine,
   attachMarkdownLinkTargetsToLine,
   createNativeHighlightedMarkdown as createMetadataMarkdown,
   createNativeMarkdownBackend,
   markdownCodeCopyTargetCopied,
   type MarkdownCodeCopyTarget,
+  type MarkdownImageOverlayHit,
   type NativeHighlightedMarkdown,
   type NativeHighlightedMarkdownOptions,
   type NativeMarkdownLinesOptions,
@@ -77,16 +80,30 @@ interface LinkEntry {
   readonly target: T3MarkdownLinkTarget;
 }
 
+interface OverlayEntry {
+  readonly line: number;
+  readonly startCol: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly source: OverlaySource;
+}
+
 interface RenderOutput {
   readonly lines: Line[];
   readonly copyTargets: MarkdownCodeCopyTarget[];
   readonly links: readonly LinkEntry[];
+  readonly overlays?: readonly OverlayEntry[];
 }
 
 interface InlinePiece {
   readonly text: string;
   readonly input: StyleInput;
   readonly target?: T3MarkdownLinkTarget;
+  /** Leading characters that reserve a Kitty icon slot (or hold its width-1 glyph) and never wrap away from the next word. */
+  readonly glue?: number;
+  readonly overlay?: OverlaySource;
+  /** A whole-block image: it owns `rows` full rows and is drawn as one Kitty image. */
+  readonly block?: { readonly columns: number; readonly rows: number };
 }
 
 interface RenderContext {
@@ -94,6 +111,7 @@ interface RenderContext {
   readonly theme: Theme;
   readonly width: number;
   readonly polarity: TerminalPolarity;
+  readonly graphics: boolean;
   readonly workspaceCwd?: string;
   readonly parentSuffixByPath: ReadonlyMap<string, string>;
   readonly skills: readonly T3MarkdownInlineSkill[];
@@ -157,11 +175,16 @@ function hashText(text: string): string {
   return (hash >>> 0).toString(16);
 }
 
+function shiftOverlays(overlays: readonly OverlayEntry[] | undefined, rows: number, columns = 0): OverlayEntry[] {
+  return (overlays ?? []).map((overlay) => ({ ...overlay, line: overlay.line + rows, startCol: overlay.startCol + columns }));
+}
+
 function shiftOutput(output: RenderOutput, rows: number): RenderOutput {
   return {
     lines: output.lines,
     copyTargets: output.copyTargets.map((target) => ({ ...target, row: target.row + rows })),
     links: output.links.map((link) => ({ ...link, line: link.line + rows })),
+    overlays: shiftOverlays(output.overlays, rows),
   };
 }
 
@@ -169,6 +192,7 @@ function combineOutputs(outputs: readonly RenderOutput[]): RenderOutput {
   const lines: Line[] = [];
   const copyTargets: MarkdownCodeCopyTarget[] = [];
   const links: LinkEntry[] = [];
+  const overlays: OverlayEntry[] = [];
   for (const output of outputs) {
     if (output.lines.length === 0) continue;
     if (lines.length > 0 && !blank(lines[lines.length - 1])) lines.push([]);
@@ -176,21 +200,24 @@ function combineOutputs(outputs: readonly RenderOutput[]): RenderOutput {
     lines.push(...shifted.lines);
     copyTargets.push(...shifted.copyTargets);
     links.push(...shifted.links);
+    overlays.push(...(shifted.overlays ?? []));
   }
-  return { lines, copyTargets, links };
+  return { lines, copyTargets, links, overlays };
 }
 
 function concatOutputs(outputs: readonly RenderOutput[]): RenderOutput {
   const lines: Line[] = [];
   const copyTargets: MarkdownCodeCopyTarget[] = [];
   const links: LinkEntry[] = [];
+  const overlays: OverlayEntry[] = [];
   for (const output of outputs) {
     const shifted = shiftOutput(output, lines.length);
     lines.push(...shifted.lines);
     copyTargets.push(...shifted.copyTargets);
     links.push(...shifted.links);
+    overlays.push(...(shifted.overlays ?? []));
   }
-  return { lines, copyTargets, links };
+  return { lines, copyTargets, links, overlays };
 }
 
 function clipLineToWidth(line: Line, width: number): Line {
@@ -227,6 +254,10 @@ function prefixOutput(output: RenderOutput, firstPrefix: string, laterPrefix: st
       ...link,
       startCol: link.startCol + (link.line === 0 ? firstWidth : laterWidth),
       endCol: link.endCol + (link.line === 0 ? firstWidth : laterWidth),
+    })),
+    overlays: (output.overlays ?? []).map((overlay) => ({
+      ...overlay,
+      startCol: overlay.startCol + (overlay.line === 0 ? firstWidth : laterWidth),
     })),
   };
 }
@@ -377,34 +408,56 @@ function fileNameOf(source: string): string {
   return PathShared.fileBasename(clean) || clean || "media";
 }
 
+function iconPrefix(context: RenderContext, glyph: string): string {
+  return context.graphics ? "  " : `${glyph} `;
+}
+
+function filePiece(target: Extract<T3MarkdownLinkTarget, { readonly kind: "workspace-file" }>, input: StyleInput, href: string | undefined, context: RenderContext): InlinePiece {
+  return {
+    text: `${iconPrefix(context, uiIcons().file)}${target.label}`,
+    input: targetInput(input, target, href),
+    target,
+    glue: 2,
+    ...(context.graphics ? { overlay: { kind: "file", path: target.path } as const } : {}),
+  };
+}
+
 function mediaPieces(span: T3MarkdownSpan, context: RenderContext): InlinePiece[] {
   const src = span.imageSrc ?? "";
   const imageSource = MarkdownLinks.classifyMarkdownImageSource(src, context.workspaceCwd);
   const mediaKind = MediaPreview.mediaKindFromPath(src);
-  if (MarkdownLinks.shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
-    const target = resolveT3MarkdownLinkTarget({
-      href: src,
-      label: span.imageAlt ?? span.text,
-      ...(context.workspaceCwd === undefined ? {} : { workspaceCwd: context.workspaceCwd }),
-      parentSuffixByPath: context.parentSuffixByPath,
-    });
-    if (target.kind === "workspace-file") {
-      return [{ text: target.label, input: targetInput(baseSpanInput(span, context), target, src), target }];
-    }
-  }
-  const kind = mediaKind ?? "image";
-  const icon = kind === "audio" ? "♪" : kind === "video" ? "▶" : "▣";
-  const alt = (span.imageAlt ?? span.text).trim();
-  const filename = fileNameOf(src);
-  const label = alt && alt !== filename
-    ? `${icon} ${alt} · ${filename}`
-    : `${icon} ${kind}${filename && filename !== kind ? ` · ${filename}` : ""}`;
-  const target = resolveT3MarkdownLinkTarget({
+  const resolveLink = (label: string) => resolveT3MarkdownLinkTarget({
     href: src,
-    label: alt,
+    label,
     ...(context.workspaceCwd === undefined ? {} : { workspaceCwd: context.workspaceCwd }),
     parentSuffixByPath: context.parentSuffixByPath,
   });
+  if (MarkdownLinks.shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
+    const target = resolveLink(span.imageAlt ?? span.text);
+    if (target.kind === "workspace-file") return [filePiece(target, baseSpanInput(span, context), src, context)];
+  }
+  const kind = mediaKind ?? "image";
+  const alt = (span.imageAlt ?? span.text).trim();
+  const filename = fileNameOf(src);
+  const target = resolveLink(alt);
+  if (context.graphics && kind === "image") {
+    const local = resolveLocalImage(src, context.workspaceCwd);
+    if (local !== null) {
+      return [{
+        text: "",
+        input: baseSpanInput(span, context),
+        ...(target.kind === "none" ? {} : { target }),
+        block: { columns: local.columns, rows: local.rows },
+        overlay: { kind: "image", path: local.path },
+      }];
+    }
+  }
+  const icon = kind === "audio" ? "♪" : "▶";
+  const label = kind === "image"
+    ? `[image: ${alt || filename || "image"}]`
+    : alt && alt !== filename
+      ? `${icon} ${alt} · ${filename}`
+      : `${icon} ${kind}${filename && filename !== kind ? ` · ${filename}` : ""}`;
   const input = mergeStyles(baseSpanInput(span, context), { fg: 5 });
   return [{ text: label, input: targetInput(input, target, src), ...(target.kind === "none" ? {} : { target }) }];
 }
@@ -435,7 +488,14 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
   if (target.kind === "thread") {
     const written = span.text.trim();
     const label = written && !written.includes("t3-thread://") ? written : target.threadId;
-    return [{ text: `↗ ${label || "Thread"}`, input: targetInput({ ...base, bold: true }, target, span.href), target }];
+    const title = label || "Thread";
+    return [{
+      text: `${iconPrefix(context, uiIcons().thread)}${title}`,
+      input: targetInput({ ...base, bold: true }, target, span.href),
+      target,
+      glue: 2,
+      ...(context.graphics ? { overlay: { kind: "avatar", provider: title } as const } : {}),
+    }];
   }
   if (target.kind === "citation") {
     let index = context.citationNumbers.get(target.href);
@@ -453,7 +513,7 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
     return [{ text: `◈ ${target.contextKind} · ${label}`, input: targetInput({ ...base, bold: true }, target, span.href), target }];
   }
   if (target.kind === "workspace-file") {
-    return [{ text: target.label, input: targetInput({ ...base, bold: span.code === true }, target, span.href), target }];
+    return [filePiece(target, { ...base, bold: span.code === true }, span.href, context)];
   }
   if (target.kind === "external-url") {
     const label = span.text || target.url;
@@ -467,57 +527,153 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
   return skillPieces(span, targetInput(base, target, span.href), context);
 }
 
+interface InlineSegment {
+  readonly text: string;
+  readonly style: number;
+  readonly piece: InlinePiece;
+  readonly overlay?: OverlaySource;
+}
+
+type InlineToken =
+  | { readonly kind: "newline" }
+  | { readonly kind: "space"; readonly segments: InlineSegment[] }
+  | { readonly kind: "word"; readonly segments: InlineSegment[] }
+  | { readonly kind: "block"; readonly piece: InlinePiece; readonly style: number };
+
+const inlineTokenPattern = /(\n)|([^\S\n]+)|(\S+)/gu;
+
+/**
+ * Splits styled pieces into words and whitespace. Adjacent word fragments from different pieces
+ * (`foo**bar**`) stay one word, and an icon slot is glued to the word after it, so wrapping can only
+ * ever happen between words.
+ */
+function tokenizeInlinePieces(pieces: readonly InlinePiece[], context: RenderContext): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  let word: InlineSegment[] | null = null;
+  const pushSegmentAsWord = (segment: InlineSegment) => {
+    if (word === null) {
+      word = [segment];
+      tokens.push({ kind: "word", segments: word });
+    } else word.push(segment);
+  };
+  for (const piece of pieces) {
+    const style = context.styles.style(piece.input);
+    if (piece.block !== undefined) {
+      word = null;
+      tokens.push({ kind: "block", piece, style });
+      continue;
+    }
+    if (piece.text.length === 0) continue;
+    let rest = piece.text;
+    if (piece.glue !== undefined && piece.glue > 0) {
+      pushSegmentAsWord({ text: rest.slice(0, piece.glue), style, piece, ...(piece.overlay === undefined ? {} : { overlay: piece.overlay }) });
+      rest = rest.slice(piece.glue);
+    }
+    for (const match of rest.matchAll(inlineTokenPattern)) {
+      if (match[1] !== undefined) {
+        word = null;
+        tokens.push({ kind: "newline" });
+      } else if (match[2] !== undefined) {
+        word = null;
+        tokens.push({ kind: "space", segments: [{ text: match[2], style, piece }] });
+      } else if (match[3] !== undefined) {
+        pushSegmentAsWord({ text: match[3], style, piece });
+      }
+    }
+  }
+  return tokens;
+}
+
+function segmentsWidth(segments: readonly InlineSegment[]): number {
+  return segments.reduce((sum, segment) => sum + widthOf(segment.text), 0);
+}
+
 function renderInlinePieces(pieces: readonly InlinePiece[], width: number, context: RenderContext): RenderOutput {
   const rows: Line[] = [[]];
   const links: LinkEntry[] = [];
+  const overlays: OverlayEntry[] = [];
   let used = 0;
+  let softWrapped = false;
+  let breakPending = false;
   const maxWidth = Math.max(1, width);
   const newline = () => {
     rows.push([]);
     used = 0;
   };
-  for (const piece of pieces) {
-    if (piece.text.length === 0) continue;
-    const style = context.styles.style(piece.input);
-    const targetKey = piece.target ? JSON.stringify(piece.target) : "";
-    const pieceWidth = widthOf(piece.text);
-    if (
-      piece.target &&
-      piece.target.kind !== "none" &&
-      !piece.text.includes("\n") &&
-      pieceWidth <= maxWidth &&
-      used > 0 &&
-      used + pieceWidth > maxWidth
-    ) {
+  const noteLink = (piece: InlinePiece, startCol: number, lineIndex: number) => {
+    if (!piece.target || piece.target.kind === "none") return;
+    const previous = links[links.length - 1];
+    if (previous && previous.line === lineIndex && previous.endCol === startCol && JSON.stringify(previous.target) === JSON.stringify(piece.target)) {
+      links[links.length - 1] = { ...previous, endCol: used };
+    } else {
+      links.push({ line: lineIndex, startCol, endCol: used, target: piece.target });
+    }
+  };
+  /** Places one segment cluster by cluster, breaking inside it only when a single word exceeds the width. */
+  const place = (segment: InlineSegment) => {
+    if (segment.overlay !== undefined && used > 0 && used + 2 > maxWidth) {
       newline();
     }
+    if (segment.overlay !== undefined && used + 2 <= maxWidth) {
+      overlays.push({ line: rows.length - 1, startCol: used, columns: 2, rows: 1, source: segment.overlay });
+    }
     let at = 0;
-    while (at < piece.text.length) {
-      if (piece.text[at] === "\n") {
-        newline();
-        at += 1;
-        continue;
-      }
-      const packed = clusterAt(piece.text, at);
+    while (at < segment.text.length) {
+      const packed = clusterAt(segment.text, at);
       const end = clusterEnd(packed);
       const cellWidth = clusterWidth(packed);
       if (used + cellWidth > maxWidth && used > 0) newline();
       const startCol = used;
-      appendSpan(rows[rows.length - 1]!, piece.text.slice(at, end), style);
+      appendSpan(rows[rows.length - 1]!, segment.text.slice(at, end), segment.style);
       used += cellWidth;
-      if (piece.target && piece.target.kind !== "none") {
-        const lineIndex = rows.length - 1;
-        const previous = links[links.length - 1];
-        if (previous && previous.line === lineIndex && previous.endCol === startCol && JSON.stringify(previous.target) === targetKey) {
-          links[links.length - 1] = { ...previous, endCol: used };
-        } else {
-          links.push({ line: lineIndex, startCol, endCol: used, target: piece.target });
-        }
-      }
+      noteLink(segment.piece, startCol, rows.length - 1);
       at = end;
     }
+    softWrapped = false;
+  };
+  for (const token of tokenizeInlinePieces(pieces, context)) {
+    if (breakPending) {
+      newline();
+      breakPending = false;
+    }
+    if (token.kind === "newline") {
+      newline();
+      softWrapped = false;
+      continue;
+    }
+    if (token.kind === "block") {
+      const block = token.piece.block!;
+      if (used > 0) newline();
+      const columns = Math.min(block.columns, maxWidth);
+      const first = rows.length - 1;
+      for (let row = 0; row < block.rows; row += 1) {
+        if (row > 0) rows.push([]);
+        appendSpan(rows[rows.length - 1]!, " ".repeat(columns), token.style);
+        if (token.piece.target && token.piece.target.kind !== "none") {
+          links.push({ line: rows.length - 1, startCol: 0, endCol: columns, target: token.piece.target });
+        }
+      }
+      if (token.piece.overlay !== undefined) {
+        overlays.push({ line: first, startCol: 0, columns, rows: block.rows, source: token.piece.overlay });
+      }
+      used = columns;
+      breakPending = true;
+      continue;
+    }
+    const tokenWidth = segmentsWidth(token.segments);
+    if (token.kind === "space") {
+      if (softWrapped) continue;
+      if (used + tokenWidth > maxWidth) {
+        newline();
+        softWrapped = true;
+        continue;
+      }
+    } else if (used > 0 && used + tokenWidth > maxWidth && tokenWidth <= maxWidth) {
+      newline();
+    }
+    for (const segment of token.segments) place(segment);
   }
-  return { lines: rows, copyTargets: [], links };
+  return { lines: rows, copyTargets: [], links, overlays };
 }
 
 function renderInlineSpans(spans: readonly T3MarkdownSpan[], width: number, context: RenderContext, forceBold = false): RenderOutput {
@@ -667,7 +823,7 @@ function renderTableCell(
   context: RenderContext,
   header: boolean,
 ): { readonly lines: readonly Line[]; readonly links: readonly LinkEntry[] } {
-  const rendered = renderInlineSpans(spans, width, context, header);
+  const rendered = renderInlineSpans(spans, width, { ...context, graphics: false }, header);
   return { lines: rendered.lines, links: rendered.links };
 }
 
@@ -779,7 +935,7 @@ function renderBlock(block: T3MarkdownBlock, width: number, context: RenderConte
   if (block.kind === "details") {
     const detailsKey = `${context.copyScopePrefix}:details:${blockPath}`;
     const open = context.detailsOpenState[detailsKey] ?? block.open;
-    const summary = renderInlineSpans(block.summary, Math.max(1, width - 2), context, true);
+    const summary = renderInlineSpans(block.summary, Math.max(1, width - 2), { ...context, graphics: false }, true);
     const marker = open ? "▾" : "▸";
     const summaryStyle = context.styles.style({ bold: true });
     const summaryRows = summary.lines.map((row, index) =>
@@ -823,6 +979,7 @@ function renderBlock(block: T3MarkdownBlock, width: number, context: RenderConte
         ...summaryLinks,
         ...prefixed.links.map((link) => ({ ...link, line: link.line + bodyOffset })),
       ],
+      overlays: shiftOverlays(prefixed.overlays, bodyOffset),
     };
   }
   switch (block.kind) {
@@ -848,6 +1005,7 @@ function renderBlock(block: T3MarkdownBlock, width: number, context: RenderConte
         lines: [[{ text: `┃ ${alert.icon} ${alert.label}`, style: alertStyle }], ...prefixed.lines],
         copyTargets: prefixed.copyTargets.map((target) => ({ ...target, row: target.row + 1 })),
         links: prefixed.links.map((link) => ({ ...link, line: link.line + 1 })),
+        overlays: shiftOverlays(prefixed.overlays, 1),
       };
     }
     case "list": {
@@ -938,6 +1096,13 @@ function resultFromOutput(output: RenderOutput): NativeMarkdownRenderResult {
   return {
     lines: output.lines,
     copyTargets: output.copyTargets,
+    imageOverlays: (output.overlays ?? []).map((overlay) => ({
+      lineIndex: overlay.line,
+      startCol: overlay.startCol,
+      columns: overlay.columns,
+      rows: overlay.rows,
+      source: overlay.source,
+    })),
     linkTargets: output.links.map((link) => ({
       lineIndex: link.line,
       startCol: link.startCol,
@@ -968,6 +1133,17 @@ function attachInteractiveMetadata(result: NativeMarkdownRenderResult): void {
   for (const [lineIndex, targets] of linkLines) {
     const line = result.lines[lineIndex];
     if (line) attachMarkdownLinkTargetsToLine(line, targets);
+  }
+
+  const overlayLines = new Map<number, MarkdownImageOverlayHit[]>();
+  for (const overlay of result.imageOverlays ?? []) {
+    const entries = overlayLines.get(overlay.lineIndex) ?? [];
+    entries.push(overlay);
+    overlayLines.set(overlay.lineIndex, entries);
+  }
+  for (const [lineIndex, overlays] of overlayLines) {
+    const line = result.lines[lineIndex];
+    if (line) attachMarkdownImageOverlaysToLine(line, overlays);
   }
 }
 
@@ -1010,6 +1186,7 @@ export function createNativeHighlightedMarkdown(
       theme,
       width,
       polarity,
+      graphics: renderOptions.graphics === true,
       ...(renderOptions.workspaceCwd === undefined ? {} : { workspaceCwd: renderOptions.workspaceCwd }),
       parentSuffixByPath,
       skills: renderOptions.skills ?? [],

@@ -11,6 +11,7 @@ import {
   type Frame,
   type Key,
   type Line,
+  paint,
   type PrimitiveContext,
   type Rect,
   type RootProps,
@@ -24,12 +25,13 @@ import {
   wrap,
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
-import { drawPane } from "./layout.ts";
-import { drawThreadHeader as drawRichThreadHeader } from "./threadHeader.ts";
+import { drawOverlaySource } from "./graphics/fileIcons.ts";
+import { uiIcons } from "./icons.ts";
 import {
   collectProviderSkillsAndCommands,
 } from "../state/providerSkills.ts";
 import {
+  measureInlineThreadDetailsWidth,
   renderThreadDetailsPanel,
   resolveThreadDetailsOpen,
   toggleThreadDetailsOpen,
@@ -50,11 +52,12 @@ import {
   activateMarkdownCodeCopyTarget,
   activeMarkdownCodeCopyKeys,
   markdownCodeCopyLineTargets,
+  markdownImageOverlayLineTargets,
   markdownLinkLineTargets,
 } from "../diff/nativeMarkdown.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
-import type { ThreadFeedAction, ThreadFeedLines } from "./threadFeed/types.ts";
+import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedLines } from "./threadFeed/types.ts";
 import { markdownDetailsStateRecord, toggleMarkdownDetailsOpen } from "./threadFeed/types.ts";
 import { scheduleThrottledSpinnerRedraw, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
@@ -78,6 +81,7 @@ export {
 export type { ThreadFindMatch } from "./threadFind.ts";
 
 import type {
+  ActiveDraftViewState,
   SyntaxHighlighter,
   T3AppRenderOptions,
   ThreadActivityStatus,
@@ -261,7 +265,7 @@ export function renderMarkdownLines(
   frame: Frame,
   highlighter?: SyntaxHighlighter,
   render?: T3AppRenderOptions["renderMarkdownLines"],
-  options?: RenderMarkdownLineOptions,
+  options?: RenderMarkdownLineOptions & { readonly graphics?: boolean },
 ): Line[] {
   if (render) return render(source, columns, frame, highlighter, options);
   if (highlighter) return highlightedMarkdownLines(source, columns, frame, highlighter);
@@ -658,6 +662,7 @@ export function buildTranscriptLines(
           options.renderMarkdownLines,
           {
             streaming: message.streaming === true,
+            graphics: frame.graphics === true,
             messageId: message.id,
             copyScope: message.id,
             detailsOpenState: markdownDetailsStateRecord(),
@@ -1241,6 +1246,7 @@ interface FeedLinesCacheKey {
   readonly activeWorkStartedAt: ThreadFeedProjection["activeWorkStartedAt"];
   readonly columns: number;
   readonly polarity: T3Styles["polarity"];
+  readonly graphics: boolean;
   readonly frameStyles: Frame["styles"];
   readonly frameTheme: Frame["theme"];
   readonly threadId: TuiAppState["activeThreadId"];
@@ -1280,6 +1286,7 @@ function memoizedThreadFeedLines(
     activeWorkStartedAt: projection.activeWorkStartedAt,
     columns: input.columns,
     polarity: styles.polarity,
+    graphics: frame.graphics === true,
     frameStyles: frame.styles,
     frameTheme: frame.theme,
     threadId: state.activeThreadId,
@@ -1425,6 +1432,149 @@ function runMarkdownLinkTarget(
   else frame.copy(url);
 }
 
+// ── Scrollable "Load previous turns" banner ─────────────────────────────────
+
+interface HistoryBanner {
+  readonly kind: "load" | "loading" | "error";
+  readonly line: Line;
+  /** Width of the right-aligned `[Retry]` button, error banners only. */
+  readonly retryWidth: number;
+}
+
+const LOAD_PREVIOUS_LABEL = "↑ Load previous turns";
+const RETRY_LABEL = "[Retry]";
+
+function historyBannerFor(state: TuiAppState, columns: number, styles: T3Styles): HistoryBanner | null {
+  if (state.historyLoading === true) {
+    return { kind: "loading", line: [{ text: truncate("⟳ Loading previous turns…", columns), style: styles.approval }], retryWidth: 0 };
+  }
+  if (state.historyError) {
+    const retryWidth = widthOf(RETRY_LABEL);
+    const prefix = truncate(`⚠ Failed to load previous turns: ${state.historyError}`, Math.max(1, columns - retryWidth - 2));
+    return {
+      kind: "error",
+      // The clickable `[Retry]` button is drawn directly by `ActionButton` at the right edge of row 0.
+      line: [{ text: prefix, style: styles.approval }],
+      retryWidth,
+    };
+  }
+  if (state.hasEarlierHistory === true) {
+    return { kind: "load", line: [{ text: LOAD_PREVIOUS_LABEL, style: styles.accent }], retryWidth: 0 };
+  }
+  return null;
+}
+
+const bannerLinesCache = new WeakMap<Line[], Map<string, Line[]>>();
+
+/** `[banner, ...lines]`, memoized per source array so scrolling never re-spreads a long transcript. */
+function linesWithBanner(lines: Line[], banner: HistoryBanner): Line[] {
+  let byBanner = bannerLinesCache.get(lines);
+  if (!byBanner) {
+    byBanner = new Map();
+    bannerLinesCache.set(lines, byBanner);
+  }
+  const key = `${banner.kind}\0${banner.line.map((span) => span.text).join("")}`;
+  let shifted = byBanner.get(key);
+  if (!shifted) {
+    shifted = [banner.line, ...lines];
+    byBanner.set(key, shifted);
+  }
+  return shifted;
+}
+
+// ── Draft hero ──────────────────────────────────────────────────────────────
+
+function centeredLine(parts: readonly (readonly [string, number])[], columns: number): Line {
+  const used = parts.reduce((sum, [value]) => sum + widthOf(value), 0);
+  const pad = Math.max(0, Math.floor((columns - used) / 2));
+  return [...(pad > 0 ? [{ text: " ".repeat(pad), style: 0 }] : []), ...parts.map(([text, style]) => ({ text, style }))];
+}
+
+/** The upstream empty-draft hero: a prompt line and the Project · Environment · Branch pill bar. */
+function draftHeroLines(draft: ActiveDraftViewState, columns: number, rows: number, styles: T3Styles): Line[] {
+  const icons = uiIcons();
+  const project = truncate(draft.projectTitle || "Project", Math.max(8, columns - 34));
+  const pills = [
+    ` ${icons.folder} ${project} `,
+    draft.envMode === "worktree" ? ` ${icons.branch} Worktree ` : " Local ",
+    ` ${icons.branch} ${truncate(draft.branch ?? "current branch", 24)} `,
+  ];
+  const bar: (readonly [string, number])[] = [];
+  pills.forEach((pill, index) => {
+    if (index > 0) bar.push([" · ", styles.muted]);
+    bar.push([pill, styles.pillSurface]);
+  });
+  const top = Math.max(0, Math.floor((rows - 3) / 2) - 1);
+  return [
+    ...Array.from({ length: top }, (): Line => []),
+    centeredLine([["What should we work on?", styles.accent]], columns),
+    [],
+    centeredLine(bar, columns),
+  ];
+}
+
+// ── Kitty overlays ──────────────────────────────────────────────────────────
+
+/** Overlays recorded by feed rows plus the ones markdown attached to rendered lines, as `[line, column]` anchored boxes. */
+function collectVisibleOverlays(
+  lines: readonly Line[],
+  feedOverlays: readonly FeedImageOverlay[],
+  offset: number,
+  rows: number,
+): readonly FeedImageOverlay[] {
+  const visible: FeedImageOverlay[] = [];
+  const viewEnd = offset + rows;
+  const consider = (overlay: FeedImageOverlay) => {
+    if (overlay.rows <= 1) {
+      if (overlay.line >= offset && overlay.line < viewEnd) visible.push(overlay);
+      return;
+    }
+    if (overlay.line < viewEnd && overlay.line + overlay.rows > offset) visible.push(overlay);
+  };
+  for (const overlay of feedOverlays) consider(overlay);
+  const scanStart = Math.max(0, offset - 8);
+  for (let index = scanStart; index < Math.min(lines.length, viewEnd); index += 1) {
+    const line = lines[index];
+    if (!line) continue;
+    for (const target of markdownImageOverlayLineTargets(line)) {
+      consider({ line: index, column: target.column, columns: target.columns, rows: target.rows, source: target.source });
+    }
+  }
+  return visible;
+}
+
+function drawOverlays(
+  frame: Frame,
+  viewport: Rect,
+  overlays: readonly FeedImageOverlay[],
+  offset: number,
+  styles: T3Styles,
+): void {
+  if (frame.graphics !== true) return;
+  const viewEnd = offset + viewport.rows;
+  for (const overlay of overlays) {
+    if (overlay.column < 0 || overlay.column + overlay.columns > viewport.columns) continue;
+    const clippedStart = Math.max(overlay.line, offset);
+    const clippedEnd = Math.min(overlay.line + overlay.rows, viewEnd);
+    const visibleRows = clippedEnd - clippedStart;
+    if (visibleRows <= 0) continue;
+    const rect: Rect = {
+      x: viewport.x + overlay.column,
+      y: viewport.y + clippedStart - offset,
+      columns: overlay.columns,
+      rows: visibleRows,
+    };
+    const isPartial = clippedStart > overlay.line || visibleRows < overlay.rows;
+    if (isPartial && overlay.source.kind !== "image") continue;
+    drawOverlaySource(frame, rect, overlay.source, {
+      polarity: styles.polarity,
+      ...(isPartial
+        ? { crop: { startRow: clippedStart - overlay.line, visibleRows, totalRows: overlay.rows } }
+        : {}),
+    });
+  }
+}
+
 export function renderThreadView(
   frame: Frame,
   rect: Rect,
@@ -1434,35 +1584,18 @@ export function renderThreadView(
   options: T3AppRenderOptions = {},
 ): void {
   if (rect.columns < 4 || rect.rows < 4) return;
-  const focused =
-    frame.focused.startsWith("composer") ||
-    frame.focused.startsWith("t3-composer") ||
-    frame.focused.startsWith("transcript") ||
-    frame.focused.startsWith("t3-tool-cards") ||
-    frame.focused.startsWith("t3-thread") ||
-    frame.focused.startsWith("t3-load-earlier") ||
-    frame.focused.startsWith("t3-approval") ||
-    frame.focused.startsWith("t3-user-input");
-  const inner = drawPane(frame, rect, { title: "Thread", focused, styles });
+  // The thread is a borderless painted canvas: no pane title and no header row, only a one-cell inset.
+  paint(frame, rect, styles.pane);
+  const inner: Rect = { x: rect.x + 1, y: rect.y, columns: Math.max(0, rect.columns - 2), rows: rect.rows };
   if (inner.columns < 4 || inner.rows < 4) return;
 
-  const detailsOpen = resolveThreadDetailsOpen(state, actions);
-  drawRichThreadHeader(
-    frame,
-    { x: inner.x, y: inner.y, columns: inner.columns, rows: 1 },
-    state,
-    styles,
-    actions,
-    { detailsOpen },
-  );
-  text(frame, inner.x, inner.y + 1, "─".repeat(inner.columns), styles.paneBorder, inner);
+  const detailsWidth = measureInlineThreadDetailsWidth(inner, state, actions);
   const work = {
     x: inner.x,
-    y: inner.y + 2,
-    columns: inner.columns,
-    rows: Math.max(0, inner.rows - 2),
+    y: inner.y,
+    columns: Math.max(20, inner.columns - detailsWidth),
+    rows: inner.rows,
   };
-  if (work.rows <= 0) return;
 
   const latest = latestAssistantText(state);
   const copyLatest = () => {
@@ -1500,14 +1633,12 @@ export function renderThreadView(
           : Math.min(2, maximumComposerRows);
         const composerRows = clamp(desiredRows, minimumComposerRows, maximumComposerRows);
         const findRows = find.state.open ? 1 : 0;
-        const historyRows =
-          state.hasEarlierHistory === true || state.historyLoading === true || Boolean(state.historyError) ? 1 : 0;
         const queuedRuns = feedProjection.queueWorkflow
           ? feedProjection.queueWorkflow.queuedRuns
           : [];
         const queuedRows = queuedRuns.length > 0 ? 1 : 0;
         const runtimeErrorRows = feedProjection.runtime?.lastError ? 1 : 0;
-        const chromeRows = findRows + historyRows + queuedRows + runtimeErrorRows;
+        const chromeRows = findRows + queuedRows + runtimeErrorRows;
         const neededPromptRows = pendingPromptRows(state);
         const promptRows = Math.min(
           neededPromptRows,
@@ -1515,21 +1646,15 @@ export function renderThreadView(
         );
         const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - chromeRows);
         const findRect = { x: work.x, y: work.y, columns: work.columns, rows: findRows };
-        const historyRect = {
-          x: work.x,
-          y: work.y + findRows,
-          columns: work.columns,
-          rows: historyRows,
-        };
         const queuedRect = {
           x: work.x,
-          y: work.y + findRows + historyRows,
+          y: work.y + findRows,
           columns: work.columns,
           rows: queuedRows,
         };
         const runtimeErrorRect = {
           x: work.x,
-          y: work.y + findRows + historyRows + queuedRows,
+          y: work.y + findRows + queuedRows,
           columns: work.columns,
           rows: runtimeErrorRows,
         };
@@ -1622,17 +1747,38 @@ export function renderThreadView(
                   renderMarkdown: renderMarkdownLines,
                 })
               : null;
-            const transcript = feedLines
-              ? { lines: feedLines.lines, toolRows: [] as readonly ToolRowMetadata[] }
-              : buildTranscriptLines(
-                  frame,
-                  state,
-                  Math.max(8, transcriptRect.columns - 1),
-                  styles,
-                  options,
-                  toolCards.api.current(),
-                  toolCards.focusWithin,
-                );
+            const transcriptColumns = Math.max(8, transcriptRect.columns - 1);
+            const draftHero =
+              state.activeDraft != null && state.messages.length === 0 && feedProjection.entries.length === 0
+                ? draftHeroLines(state.activeDraft, transcriptColumns, transcriptRect.rows, styles)
+                : null;
+            const baseTranscript = draftHero
+              ? { lines: draftHero, toolRows: [] as readonly ToolRowMetadata[] }
+              : feedLines
+                ? { lines: feedLines.lines, toolRows: [] as readonly ToolRowMetadata[] }
+                : buildTranscriptLines(
+                    frame,
+                    state,
+                    transcriptColumns,
+                    styles,
+                    options,
+                    toolCards.api.current(),
+                    toolCards.focusWithin,
+                  );
+            // The history banner is the first row of the scrollable transcript, so it only shows at offset 0.
+            const banner = draftHero ? null : historyBannerFor(state, transcriptColumns, styles);
+            const transcript = banner
+              ? {
+                  lines: linesWithBanner(baseTranscript.lines, banner),
+                  toolRows: baseTranscript.toolRows.map((row) => ({ ...row, start: row.start + 1 })),
+                }
+              : baseTranscript;
+            const feedActionRows = banner
+              ? (feedLines?.actionRows ?? []).map((row) => ({ ...row, start: row.start + 1 }))
+              : (feedLines?.actionRows ?? []);
+            const feedOverlays = banner
+              ? (feedLines?.imageOverlays ?? []).map((overlay) => ({ ...overlay, line: overlay.line + 1 }))
+              : (feedLines?.imageOverlays ?? []);
             if (find.state.open) {
               find.api.setMatches(findThreadMatches(transcript.lines, find.state.query));
             }
@@ -1648,60 +1794,6 @@ export function renderThreadView(
                 : transcript.lines;
 
             renderThreadFindBar(frame, findRect, find, styles);
-
-            if (historyRect.rows > 0) {
-              if (state.historyLoading === true) {
-                text(
-                  frame,
-                  historyRect.x,
-                  historyRect.y,
-                  truncate("⟳ Loading previous turns…", historyRect.columns),
-                  styles.approval,
-                  historyRect,
-                );
-              } else if (state.historyError) {
-                const retryLabel = "[Retry]";
-                const retryWidth = widthOf(retryLabel);
-                const prefixWidth = Math.max(0, historyRect.columns - retryWidth - 2);
-                text(
-                  frame,
-                  historyRect.x,
-                  historyRect.y,
-                  truncate(`⚠ Failed to load previous turns: ${state.historyError}`, prefixWidth),
-                  styles.approval,
-                  historyRect,
-                );
-                const retryRect = {
-                  x: historyRect.x + historyRect.columns - retryWidth,
-                  y: historyRect.y,
-                  columns: retryWidth,
-                  rows: 1,
-                };
-                ActionButton.Root(
-                  frame,
-                  {
-                    id: "t3-load-earlier-retry",
-                    label: "Retry loading previous turns",
-                    labelText: retryLabel,
-                    styles,
-                    onPress: () => actions.loadEarlierHistory?.(),
-                  },
-                  (button) => ActionButton.Button(button, retryRect, null, { value: "retry", label: "retry previous turns" }),
-                );
-              } else {
-                ActionButton.Root(
-                  frame,
-                  {
-                    id: "t3-load-earlier",
-                    label: "Load previous turns",
-                    labelText: "↑ Load previous turns",
-                    styles,
-                    onPress: () => actions.loadEarlierHistory?.(),
-                  },
-                  (button) => ActionButton.Button(button, historyRect, null, { value: "load", label: "load previous turns" }),
-                );
-              }
-            }
 
             if (runtimeErrorRect.rows > 0 && feedProjection.runtime?.lastError) {
               const usage = feedProjection.runtime.lastErrorClass === "usage_limit";
@@ -1822,6 +1914,53 @@ export function renderThreadView(
                       paintTranscriptSelection(displayLines, selection, offset, viewport.rect.rows, styles.popoverSelected),
                       offset,
                     );
+                    drawOverlays(
+                      frame,
+                      viewport.rect,
+                      collectVisibleOverlays(transcript.lines, feedOverlays, offset, viewport.rect.rows),
+                      offset,
+                      styles,
+                    );
+                  }
+                  if (banner && offset === 0 && viewport.rect.rows > 0 && banner.kind !== "loading") {
+                    const bannerRect = { x: viewport.rect.x, y: viewport.rect.y, columns: viewport.rect.columns, rows: 1 };
+                    if (banner.kind === "error") {
+                      const retryRect = {
+                        x: bannerRect.x + bannerRect.columns - banner.retryWidth,
+                        y: bannerRect.y,
+                        columns: banner.retryWidth,
+                        rows: 1,
+                      };
+                      ActionButton.Root(
+                        frame,
+                        {
+                          id: "t3-load-earlier-retry",
+                          label: "Retry loading previous turns",
+                          labelText: RETRY_LABEL,
+                          styles,
+                          onPress: () => actions.loadEarlierHistory?.(),
+                        },
+                        (button) => ActionButton.Button(button, retryRect, null, { value: "retry", label: "retry previous turns" }),
+                      );
+                    } else {
+                      ActionButton.Root(
+                        frame,
+                        {
+                          id: "t3-load-earlier",
+                          label: "Load previous turns",
+                          labelText: LOAD_PREVIOUS_LABEL,
+                          styles,
+                          onPress: () => actions.loadEarlierHistory?.(),
+                        },
+                        (button) =>
+                          ActionButton.Button(
+                            button,
+                            { ...bannerRect, columns: Math.min(bannerRect.columns, widthOf(LOAD_PREVIOUS_LABEL)) },
+                            null,
+                            { value: "load", label: "load previous turns" },
+                          ),
+                      );
+                    }
                   }
                   if (allTools.length > 0) {
                     ToolCards.Content(
@@ -1868,7 +2007,7 @@ export function renderThreadView(
                       );
                     }
                   }
-                  for (const [index, row] of (feedLines?.actionRows ?? []).entries()) {
+                  for (const [index, row] of feedActionRows.entries()) {
                     const first = Math.max(row.start, offset);
                     const last = Math.min(row.start + row.rows, offset + viewport.rect.rows);
                     if (first >= last) continue;
@@ -2023,7 +2162,7 @@ export function renderThreadView(
 
       },
     );
-    renderThreadDetailsPanel(frame, inner, state, actions, styles, detailsOpen);
+    renderThreadDetailsPanel(frame, inner, state, actions, styles);
     const dragSelection = transcriptSelectionFor(frame, transcriptThreadKey(state));
     if (dragSelection.dragging) {
       // While a drag is held, take drag/release anywhere on screen so leaving the viewport still

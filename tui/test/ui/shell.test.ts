@@ -10,10 +10,10 @@ describe("T3 shell responsive layout", () => {
 
     const screen = screenText(app);
     expect(screen).toContain("Projects & Threads");
-    expect(screen).toContain("Thread");
+    expect(screen).toContain("Ask");
     expect(screen).toContain("Diff");
     const sidebar = app.find("Projects & Threads");
-    const thread = app.find("Thread");
+    const thread = app.find("Ask");
     const diff = app.find("Diff");
     expect(sidebar).not.toBeNull();
     expect(thread).not.toBeNull();
@@ -28,7 +28,6 @@ describe("T3 shell responsive layout", () => {
 
     app.resize(55, 20);
     expect(screenText(app)).toContain("Projects & Threads");
-    expect(screenText(app)).toContain("Thread");
 
     app.resize(140, 35);
     expect(screenText(app)).toContain("Projects & Threads");
@@ -39,10 +38,10 @@ describe("T3 shell responsive layout", () => {
     const harness = createHarness({ diffDrawerVisible: false });
     const app = createUiTestApp(harness, { columns: 100, rows: 30 });
     expect(screenText(app)).toContain("Projects & Threads");
-    expect(screenText(app)).toContain("Thread");
+    expect(screenText(app)).toContain("Ask");
     expect(screenText(app)).not.toContain("╭ Diff");
     const sidebar = app.find("Projects & Threads");
-    const thread = app.find("Thread");
+    const thread = app.find("Ask");
     expect(sidebar).not.toBeNull();
     expect(thread).not.toBeNull();
     expect(sidebar!.x).toBeLessThan(thread!.x);
@@ -52,7 +51,19 @@ describe("T3 shell responsive layout", () => {
     const harness = createHarness({ sidebarVisible: false });
     const app = createUiTestApp(harness, { columns: 55, rows: 20 });
     expect(screenText(app)).not.toContain("Projects & Threads");
-    expect(screenText(app)).toContain("Thread");
+    expect(screenText(app)).toContain("Ask");
+  });
+
+  test("the main thread view is an untitled borderless canvas with no header row", () => {
+    const harness = createHarness({ sidebarVisible: false });
+    const app = createUiTestApp(harness, { columns: 100, rows: 30 });
+    const screen = screenText(app);
+    expect(screen).not.toMatch(/[╭┌] Thread/);
+    expect(screen).not.toContain("settled");
+    const rows = app.screen();
+    // Row 0 is the top bar; the first thread row is already transcript content, not a header.
+    expect(rows[1] ?? "").toContain("user");
+    expect(rows[2] ?? "").not.toContain("─────");
   });
 });
 

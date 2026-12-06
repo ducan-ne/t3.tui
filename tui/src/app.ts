@@ -20,6 +20,7 @@ import {
   ComposerStashStore,
   T3Composer,
   detectComposerTrigger,
+  normalizeComposerRuntimeMode,
   renderComposerControlsBar,
   renderPendingComposerPopover,
   renderT3ComposerCard,
@@ -74,6 +75,7 @@ import {
   resolveComposerSubmission,
   createDraftThreadStore,
   createRightPanelStore,
+  resolveNewDraftDefaults,
   type DraftThreadSession,
   type DraftThreadStore,
 } from "./state/index.ts";
@@ -97,6 +99,9 @@ import {
   renderWorkspaceView,
   threadSearchOverlayRect,
   type NewThreadDialogController,
+  type NewThreadProjectDefaults,
+  type NewThreadProjectOption,
+  type ActiveDraftViewState,
   type ConnectionPhase,
   type RenderMarkdownLineOptions,
   type SyntaxHighlighter,
@@ -115,15 +120,6 @@ export interface TuiCliFlags extends CliConnectionArgs {
   readonly rawArgv: readonly string[];
 }
 
-export interface ActiveDraftControls {
-  readonly draftId: string;
-  readonly projectId: string;
-  readonly environmentId: string;
-  readonly modelSelection?: DraftThreadSession["modelSelection"];
-  readonly runtimeMode: DraftThreadSession["runtimeMode"];
-  readonly interactionMode: DraftThreadSession["interactionMode"];
-}
-
 export interface IntegratedRenderOptionsConfig {
   readonly registry?: AtomRegistry.AtomRegistry;
   readonly draftThreadStore?: DraftThreadStore;
@@ -140,8 +136,6 @@ export interface IntegratedRenderOptionsConfig {
   readonly terminalController?: LiveTerminalController;
   readonly olderSettledShelf?: OlderSettledShelfSnapshot;
   readonly onOpenExternalUrl?: (url: string) => void;
-  /** Notifies the live store when a draft thread becomes (or stops being) the composer's active scope. */
-  readonly onActiveDraftChange?: (draft: ActiveDraftControls | null) => void;
   readonly tuiThemePolarity?: "system" | "light" | "dark";
   readonly highlightBackend?: HighlightBackend | null;
   readonly highlighter?: CachedHighlighter;
@@ -502,23 +496,103 @@ export function createIntegratedRenderOptions(
   let latestState: TuiAppState | null = null;
   let latestActions: TuiAppActions | null = null;
   let activeDraftSession: DraftThreadSession | null = null;
+  /** The session is known to the store (`state.activeDraft` carried it at least once), so its absence means the draft was left. */
+  let draftSeenInState = false;
   let draftArmedThreadKey: string | null = null;
-  const setActiveDraftSession = (session: DraftThreadSession | null) => {
+  let lastDraftViewId: string | null = null;
+  let pendingFocusComposer = false;
+  const draftViewOf = (session: DraftThreadSession, state: TuiAppState | null): ActiveDraftViewState => {
+    const projectTitle = state?.projects.find(
+      (project) => project.id === String(session.projectId) && project.environmentId === String(session.environmentId),
+    )?.title;
+    return {
+      draftId: String(session.draftId),
+      projectId: String(session.projectId),
+      environmentId: String(session.environmentId),
+      projectTitle: projectTitle ?? String(session.projectId),
+      envMode: session.envMode,
+      branch: session.branch,
+      worktreePath: session.worktreePath,
+      startFromOrigin: session.startFromOrigin,
+      runtimeMode: session.runtimeMode,
+      interactionMode: session.interactionMode === "plan" ? "plan" : "default",
+      modelLabel:
+        session.modelSelection === undefined
+          ? null
+          : `${session.modelSelection.instanceId} · ${session.modelSelection.model}`,
+    };
+  };
+  /** A draft the user just confirmed in the new-thread dialog becomes the active draft view. */
+  const activateDraftSession = (session: DraftThreadSession) => {
+    if (activeDraftSession !== null && String(activeDraftSession.draftId) !== String(session.draftId)) {
+      discardIfEmptyDraft(activeDraftSession);
+    }
     activeDraftSession = session;
-    draftArmedThreadKey = session === null ? null : latestState?.activeThreadId ?? "__default__";
-    config.onActiveDraftChange?.(
-      session === null
-        ? null
-        : {
-            draftId: String(session.draftId),
-            projectId: String(session.projectId),
-            environmentId: String(session.environmentId),
-            ...(session.modelSelection === undefined ? {} : { modelSelection: session.modelSelection }),
-            runtimeMode: session.runtimeMode,
-            interactionMode: session.interactionMode,
-          },
+    draftSeenInState = false;
+    draftArmedThreadKey = latestState?.activeThreadId ?? "__default__";
+    lastDraftViewId = String(session.draftId);
+    pendingFocusComposer = true;
+    latestActions?.setActiveDraft?.(draftViewOf(session, latestState));
+  };
+  const discardIfEmptyDraft = (session: DraftThreadSession) => {
+    const key = `draft:${session.draftId}`;
+    const text = draftStore.peek(key)?.text ?? "";
+    if (text.trim().length === 0 && session.initialPrompt.trim().length === 0) {
+      Effect.runSync(draftThreadStore.discardDraft(session.draftId).pipe(Effect.orElseSucceed(() => false)));
+      draftStore.clear(key);
+    }
+  };
+  const clearActiveDraftSession = (discardEmpty = true) => {
+    if (discardEmpty && activeDraftSession !== null) {
+      discardIfEmptyDraft(activeDraftSession);
+    }
+    activeDraftSession = null;
+    draftSeenInState = false;
+    draftArmedThreadKey = null;
+  };
+  /** Keeps the store-side draft session and the composer's scope in step with `state.activeDraft`. */
+  const syncActiveDraftSession = (state: TuiAppState) => {
+    const view = state.activeDraft ?? null;
+    if (view === null) {
+      if (activeDraftSession === null) return;
+      const threadKey = state.activeThreadId ?? "__default__";
+      if (draftSeenInState || (draftArmedThreadKey !== null && threadKey !== draftArmedThreadKey)) {
+        clearActiveDraftSession();
+      }
+      return;
+    }
+    draftSeenInState = true;
+    if (lastDraftViewId !== view.draftId) {
+      lastDraftViewId = view.draftId;
+      pendingFocusComposer = true;
+    }
+    if (activeDraftSession !== null && String(activeDraftSession.draftId) === view.draftId) return;
+    if (activeDraftSession !== null) {
+      discardIfEmptyDraft(activeDraftSession);
+    }
+    const modelSelection = (
+      view.modelLabel == null
+        ? undefined
+        : newThreadModelsFor(state).find((model) => model.label === view.modelLabel)?.modelSelection
+    ) as DraftThreadSession["modelSelection"];
+    activeDraftSession = Effect.runSync(
+      draftThreadStore.openDraft({
+        draftId: view.draftId as never,
+        projectId: view.projectId,
+        environmentId: view.environmentId,
+        branch: view.branch,
+        worktreePath: view.worktreePath,
+        envMode: view.envMode,
+        ...(view.startFromOrigin === undefined ? {} : { startFromOrigin: view.startFromOrigin }),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
+        ...(view.runtimeMode === undefined ? {} : { runtimeMode: normalizeComposerRuntimeMode(view.runtimeMode) }),
+        ...(view.interactionMode === undefined ? {} : { interactionMode: view.interactionMode }),
+      }).pipe(Effect.orElseSucceed(() => null)),
     );
   };
+  /** Composer text, history and cursor are keyed per draft so a draft never shows another thread's text. */
+  const composerKeyOf = (state: TuiAppState): string =>
+    state.activeDraft?.draftId != null ? `draft:${state.activeDraft.draftId}` : (state.activeThreadId ?? "__default__");
   let newThreadController: NewThreadDialogController | null = null;
   let newThreadSignature = "";
   let snoozeApiWasOpen = false;
@@ -555,6 +629,58 @@ export function createIntegratedRenderOptions(
       ...(option.driver === undefined ? {} : { driver: option.driver }),
       ...(option.accentColor === undefined ? {} : { accentColor: option.accentColor }),
     }));
+  /** The upstream `useHandleNewThread` defaults for one dialog project: model, modes and env mode. */
+  const newThreadDefaultsFor = (project: NewThreadProjectOption): NewThreadProjectDefaults => {
+    const state = latestState;
+    if (state === null) return {};
+    const models = newThreadModelsFor(state);
+    const hasContext = state.activeThreadId !== null || state.activeDraft != null;
+    const controls = state.composerControls;
+    const carryModelSelection =
+      hasContext && controls?.provider !== undefined && controls.model !== undefined
+        ? ({ instanceId: controls.provider, model: controls.model } as never)
+        : null;
+    const envConfig =
+      state.environments?.find((env) => env.environmentId === String(project.environmentId))?.serverConfig ??
+      state.serverConfig;
+    const projectHasThreads =
+      (state.rawThreadShells ?? []).some(
+        (thread) => thread.projectId === String(project.projectId) && thread.environmentId === String(project.environmentId),
+      ) ||
+      state.threads.some(
+        (thread) => thread.projectId === String(project.projectId) && thread.environmentId === String(project.environmentId),
+      );
+    const defaults = resolveNewDraftDefaults({
+      serverSettings: envConfig?.settings ?? null,
+      project:
+        state.rawProjects?.find(
+          (candidate) =>
+            candidate.id === String(project.projectId) && candidate.environmentId === String(project.environmentId),
+        ) ?? null,
+      workspaceRoot: project.workspaceRoot ?? null,
+      newProjectsRoot: envConfig?.newProjectsRoot ?? null,
+      projectHasThreads,
+      carryModelSelection,
+      carryInteractionMode: hasContext ? (controls?.interactionMode ?? null) : null,
+      providerDefaultModelSelection: models[0]?.modelSelection ?? null,
+    });
+    const selection = defaults.modelSelection;
+    const modelIndex =
+      selection === undefined
+        ? -1
+        : models.findIndex(
+            (model) =>
+              String((model.modelSelection as { instanceId: unknown }).instanceId) === String(selection.instanceId) &&
+              (model.modelSelection as { model: string }).model === selection.model,
+          );
+    return {
+      ...(modelIndex < 0 ? {} : { modelIndex }),
+      envMode: defaults.envMode,
+      runtimeMode: defaults.runtimeMode,
+      interactionMode: defaults.interactionMode,
+      newWorktreesStartFromOrigin: defaults.newWorktreesStartFromOrigin,
+    };
+  };
   const newThreadControllerFor = (state: TuiAppState): NewThreadDialogController => {
     const projects = newThreadProjectsFor(state);
     const models = newThreadModelsFor(state);
@@ -567,8 +693,11 @@ export function createIntegratedRenderOptions(
         projects,
         models,
         initialProjectId: state.activeProjectId ?? undefined,
+        resolveDefaults: newThreadDefaultsFor,
+        keepDraft: (draftId) => activeDraftSession !== null && String(activeDraftSession.draftId) === draftId,
+        onAddProject: () => latestActions?.openAddProjectModal?.(),
         onConfirmDraft: (draft) => {
-          setActiveDraftSession(draft);
+          activateDraftSession(draft);
           latestActions?.setModal({ kind: "none" });
         },
         onClose: () => {
@@ -640,7 +769,7 @@ export function createIntegratedRenderOptions(
         lines(source: string, columns: number, options?: RenderMarkdownLineOptions): Line[];
       }).lines(source, columns, markdownOptions),
     composerRows: (state) => {
-      const threadKey = state.activeThreadId ?? "__default__";
+      const threadKey = composerKeyOf(state);
       const textValue =
         lastThreadKey === threadKey
           ? state.composerDraft
@@ -650,14 +779,8 @@ export function createIntegratedRenderOptions(
     },
     renderComposer: (frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions) => {
       const styles = createT3Styles(frame);
-      const threadKey = state.activeThreadId ?? "__default__";
-      if (
-        activeDraftSession !== null &&
-        draftArmedThreadKey !== null &&
-        threadKey !== draftArmedThreadKey
-      ) {
-        setActiveDraftSession(null);
-      }
+      syncActiveDraftSession(state);
+      const threadKey = composerKeyOf(state);
       if (lastThreadKey !== null && lastThreadKey !== threadKey) {
         const saved = draftStore.peek(threadKey)?.text ?? "";
         if (saved !== state.composerDraft) {
@@ -685,34 +808,8 @@ export function createIntegratedRenderOptions(
         ) {
           return;
         }
+        if (value.trim().length === 0) return;
         if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
-        draftStore.clear(threadKey);
-        if (activeDraftSession !== null) {
-          const session = activeDraftSession;
-          Effect.runSync(
-            draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
-              Effect.sync(() => {
-                // The store resolves model/effort/modes from the draft's own controls while the draft is
-                // still active, so the first turn keeps effort; these are only explicit fallbacks.
-                const controls = latestState?.composerControls;
-                actions.createThreadWithOptions?.({
-                  projectId: String(input.projectId),
-                  environmentId: String(input.environmentId),
-                  title: input.title,
-                  ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-                  runtimeMode: controls?.runtimeMode ?? composerRuntimeModeOf(input.runtimeMode),
-                  interactionMode: controls?.interactionMode ?? (input.interactionMode === "plan" ? "plan" : "default"),
-                  branch: input.branch,
-                  worktreePath: input.worktreePath,
-                  initialPrompt: input.initialPrompt,
-                });
-                return true;
-              }),
-            ),
-          );
-          setActiveDraftSession(null);
-          return;
-        }
         const resolution = resolveComposerSubmission({
           prompt: value,
           sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
@@ -727,6 +824,41 @@ export function createIntegratedRenderOptions(
           attachments: state.composerAttachments,
           resolution,
         });
+        if (activeDraftSession !== null) {
+          const session = activeDraftSession;
+          const exit = Effect.runSyncExit(
+            draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
+              Effect.sync(() => {
+                // The store resolves model/effort/modes from the draft's own controls while the draft is
+                // still active, so the first turn keeps effort; these are only explicit fallbacks.
+                const controls = latestState?.composerControls;
+                actions.createThreadWithOptions?.({
+                  projectId: String(input.projectId),
+                  environmentId: String(input.environmentId),
+                  title: input.title,
+                  ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+                  runtimeMode: controls?.runtimeMode ?? input.runtimeMode,
+                  interactionMode: controls?.interactionMode ?? (input.interactionMode === "plan" ? "plan" : "default"),
+                  branch: input.branch,
+                  worktreePath: input.worktreePath,
+                  envMode: input.envMode,
+                  startFromOrigin: input.startFromOrigin,
+                  initialPrompt: input.initialPrompt,
+                  ...(payload.providerText === undefined ? {} : { providerText: payload.providerText }),
+                  ...(payload.attachments === undefined ? {} : { attachments: payload.attachments }),
+                  ...(payload.context === undefined ? {} : { context: payload.context }),
+                });
+                return true;
+              }),
+            ),
+          );
+          if (exit._tag === "Success") {
+            draftStore.clear(threadKey);
+            clearActiveDraftSession(false);
+          }
+          return;
+        }
+        draftStore.clear(threadKey);
         if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
         else actions.submitComposer(payload.text);
       };
@@ -1024,6 +1156,12 @@ export function createIntegratedRenderOptions(
         newThreadModelsFor(state),
         styles,
       );
+
+      // Entering a draft thread hands focus to its composer once no modal is in the way.
+      if (pendingFocusComposer && state.modal.kind === "none" && !newThreadWasOpenLastFrame) {
+        pendingFocusComposer = false;
+        frame.focused = "t3-composer/field";
+      }
     },
   };
 }
@@ -1213,10 +1351,6 @@ function openHostFileOrMedia(path: string, workspaceRoot: string | null, line?: 
   try {
     spawn(command, [safePath], { detached: true, stdio: "ignore" }).unref();
   } catch {}
-}
-
-function composerRuntimeModeOf(mode: DraftThreadSession["runtimeMode"]): ComposerRuntimeMode {
-  return mode === "approval-required" || mode === "full-access" ? mode : "sandbox";
 }
 
 function resolveWorkspaceFilePath(state: TuiAppState, path: string): string {
@@ -1409,7 +1543,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     () => activeStore.actions,
   );
 
-  const liveTtyOutput: LiveTtyOutput = createLiveTtyOutput();
+  const liveTtyOutput: LiveTtyOutput = createLiveTtyOutput({ anyEventMouse: true });
   const initialKitty = resolveKittyGraphicsCapabilitySync(process.env);
   // runApp paints Frame 1 synchronously before returning, so graphics must be set inside the view.
   let kittyGraphicsActive = initialKitty.kittyGraphics && liveTtyOutput.isTTY === true;
@@ -1484,7 +1618,6 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         olderSettledShelf,
         onOpenExternalUrl: openExternalUrl,
         registry: liveStore.registry,
-        onActiveDraftChange: (draft) => liveStore.liveServices?.setActiveDraft(draft),
         threadSearch:
           liveStore.liveServices?.orchestration?.threadSearch === undefined
             ? undefined

@@ -62,7 +62,14 @@ import {
 } from "./modelPicker.ts";
 
 export const COMPOSER_EFFORT_LEVELS = ["low", "medium", "high", "max"] as const;
-export const COMPOSER_RUNTIME_MODE_ORDER = ["sandbox", "approval-required", "full-access"] as const;
+/** Upstream 4-way `RuntimeMode` order and default. */
+export const COMPOSER_RUNTIME_MODE_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
+export type UpstreamComposerRuntimeMode = (typeof COMPOSER_RUNTIME_MODE_ORDER)[number];
+export const DEFAULT_COMPOSER_RUNTIME_MODE: UpstreamComposerRuntimeMode = "full-access";
+
+export function normalizeComposerRuntimeMode(mode: ComposerRuntimeMode | undefined): UpstreamComposerRuntimeMode {
+  return mode ?? DEFAULT_COMPOSER_RUNTIME_MODE;
+}
 
 export type ComposerControlPillKind =
   | "model"
@@ -208,30 +215,33 @@ export function cycleComposerRuntimeMode(
   current: ComposerRuntimeMode,
   direction: 1 | -1 = 1,
 ): ComposerRuntimeMode {
-  const index = COMPOSER_RUNTIME_MODE_ORDER.indexOf(current);
-  if (index < 0) return direction === 1 ? "sandbox" : "full-access";
+  const index = COMPOSER_RUNTIME_MODE_ORDER.indexOf(normalizeComposerRuntimeMode(current));
   const next = (index + direction + COMPOSER_RUNTIME_MODE_ORDER.length) % COMPOSER_RUNTIME_MODE_ORDER.length;
-  return COMPOSER_RUNTIME_MODE_ORDER[next] ?? "sandbox";
+  return COMPOSER_RUNTIME_MODE_ORDER[next] ?? DEFAULT_COMPOSER_RUNTIME_MODE;
 }
 
 export function toggleComposerInteractionMode(current: ComposerInteractionMode): ComposerInteractionMode {
   return current === "plan" ? "default" : "plan";
 }
 
+const COMPOSER_RUNTIME_MODE_LABELS: Readonly<Record<UpstreamComposerRuntimeMode, string>> = {
+  "approval-required": "Supervised",
+  "auto-accept-edits": "Auto-accept edits",
+  auto: "Auto",
+  "full-access": "Full access",
+};
+
 export function composerRuntimeModeLabel(mode: ComposerRuntimeMode): string {
-  if (mode === "approval-required") return "Approval required";
-  if (mode === "full-access") return "Full access";
-  return "Sandbox";
+  return COMPOSER_RUNTIME_MODE_LABELS[normalizeComposerRuntimeMode(mode)];
 }
 
 function composerRuntimeModeSegmentLabel(mode: ComposerRuntimeMode): string {
-  if (mode === "approval-required") return "approval-required";
-  if (mode === "full-access") return "full-access";
-  return "sandbox";
+  return composerRuntimeModeLabel(mode);
 }
 
 function composerRuntimeModeLegacyLabel(mode: ComposerRuntimeMode): string {
-  return mode === "approval-required" ? "approval" : mode;
+  const normalized = normalizeComposerRuntimeMode(mode);
+  return normalized === "approval-required" ? "supervised" : normalized;
 }
 
 /** Fuzzy-filters provider/model choices with the same ranking implementation as the web picker. */
@@ -371,7 +381,7 @@ function pillStyle(part: PillPartLike, kind: ComposerControlPillKind): StyleInpu
       case "effort": return { fg: 6 };
       case "interaction-mode": return { fg: 3, bold: true };
       case "runtime-mode": {
-        const mode = part.props.runtimeMode ?? "sandbox";
+        const mode = normalizeComposerRuntimeMode(part.props.runtimeMode);
         if (mode === "full-access") return { fg: 1, bold: true };
         if (mode === "approval-required") return { fg: 3, bold: true };
         return { dim: true };
@@ -391,7 +401,7 @@ function pillStyle(part: PillPartLike, kind: ComposerControlPillKind): StyleInpu
     case "effort": return colored(resolveTerminalPolarity() === "light" ? "#8250df" : "#d2a8ff");
     case "interaction-mode": return colored(resolveTerminalPolarity() === "light" ? "#9a6700" : "#d29922", true);
     case "runtime-mode": {
-      const mode = part.props.runtimeMode ?? "sandbox";
+      const mode = normalizeComposerRuntimeMode(part.props.runtimeMode);
       if (mode === "full-access") return colored(resolveTerminalPolarity() === "light" ? "#cf222e" : "#f85149", true);
       if (mode === "approval-required") return colored(resolveTerminalPolarity() === "light" ? "#9a6700" : "#d29922", true);
       return palette.muted;
@@ -529,7 +539,7 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function defaultRuntimeMode(): ComposerRuntimeMode {
-      return props().defaultRuntimeMode ?? "sandbox";
+      return normalizeComposerRuntimeMode(props().defaultRuntimeMode);
     }
 
     function composerRunning(): boolean {
@@ -541,7 +551,7 @@ export const ComposerControlsBar = definePrimitive({
     }
 
     function pills(): ComposerControlPill[] {
-      const runtimeMode = props().runtimeMode ?? "sandbox";
+      const runtimeMode = normalizeComposerRuntimeMode(props().runtimeMode);
       const interactionMode = props().interactionMode ?? "default";
       const unified = props().unifiedModelPicker === true;
       const web = props().webComposer === true;
@@ -768,7 +778,7 @@ export const ComposerControlsBar = definePrimitive({
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
         case "runtime-mode":
-          setRuntimeMode(cycleComposerRuntimeMode(props().runtimeMode ?? "sandbox"));
+          setRuntimeMode(cycleComposerRuntimeMode(normalizeComposerRuntimeMode(props().runtimeMode)));
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
         case "stash":
@@ -828,7 +838,7 @@ export const ComposerControlsBar = definePrimitive({
         return true;
       }
       if (area === "permissions") {
-        setRuntimeMode(cycleComposerRuntimeMode(props().runtimeMode ?? "sandbox", direction));
+        setRuntimeMode(cycleComposerRuntimeMode(normalizeComposerRuntimeMode(props().runtimeMode), direction));
         return true;
       }
       if (area === "plan") {
@@ -1011,7 +1021,7 @@ export const ComposerControlsBar = definePrimitive({
       provider: root.props.provider ?? "",
       effort: root.props.effort ?? "medium",
       interactionMode: root.props.interactionMode ?? "default",
-      runtimeMode: root.props.runtimeMode ?? "sandbox",
+      runtimeMode: normalizeComposerRuntimeMode(root.props.runtimeMode),
       stashCount: root.props.stashCount ?? 0,
       modelPickerOpen: root.api.isPickerOpen(),
     },
@@ -1411,7 +1421,7 @@ export const ComposerControlsBar = definePrimitive({
             values: COMPOSER_RUNTIME_MODE_ORDER.map((mode) => ({
               value: mode,
               label: composerRuntimeModeSegmentLabel(mode),
-              active: mode === (picker.props.runtimeMode ?? "sandbox"),
+              active: mode === normalizeComposerRuntimeMode(picker.props.runtimeMode),
             })),
           },
           {
@@ -1699,7 +1709,7 @@ export function renderComposerControlsBar(
       ...(provider === undefined ? {} : { provider }),
       ...(model === undefined ? {} : { model }),
       ...(controls?.effort === undefined ? {} : { effort: controls.effort }),
-      runtimeMode: controls?.runtimeMode ?? "sandbox",
+      runtimeMode: normalizeComposerRuntimeMode(controls?.runtimeMode),
       interactionMode: controls?.interactionMode ?? "default",
       providerModels,
       unifiedModelPicker: extra.webComposer === true
@@ -1709,7 +1719,7 @@ export function renderComposerControlsBar(
       stashCount,
       canStopRun: state.canStopRun === true,
       composerRunning: state.composerRunning ?? state.canStopRun === true,
-      canSend: state.composerDraft.trim().length > 0 && state.activeThreadId !== null,
+      canSend: state.composerDraft.trim().length > 0 && (state.activeThreadId !== null || state.activeDraft != null),
       anchorRect: rect,
       ...(extra.popoverAnchorRect === undefined ? {} : { popoverAnchorRect: extra.popoverAnchorRect }),
       ...(extra.deferPopover === undefined ? {} : { deferPopover: extra.deferPopover }),

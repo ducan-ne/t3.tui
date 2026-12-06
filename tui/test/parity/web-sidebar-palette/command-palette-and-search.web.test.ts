@@ -57,7 +57,7 @@ function paletteHarness(initial: Partial<TuiAppState> = {}): UiHarness {
   const value = createHarness({
     activeView: "threads",
     terminalDrawerVisible: false,
-    composerControls: { runtimeMode: "sandbox", interactionMode: "default" },
+    composerControls: { runtimeMode: "auto", interactionMode: "default" },
     ...initial,
   });
   installPaletteActions(value);
@@ -147,7 +147,7 @@ describe("web command palette action construction", () => {
       harness.calls.push(["setInteractionMode", mode]);
       harness.state = {
         ...harness.state,
-        composerControls: { runtimeMode: "sandbox", interactionMode: mode },
+        composerControls: { runtimeMode: "auto", interactionMode: mode },
       };
     };
     const actions = buildCommandPaletteActions(harness.state, harness.actions);

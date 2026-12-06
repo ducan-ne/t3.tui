@@ -27,7 +27,7 @@ function harness(initial: Partial<TuiAppState> = {}): UiHarness {
   const value = createHarness({
     activeView: "threads",
     terminalDrawerVisible: false,
-    composerControls: { runtimeMode: "sandbox", interactionMode: "default" },
+    composerControls: { runtimeMode: "auto", interactionMode: "default" },
     ...initial,
   });
   installActions(value);

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve as resolvePath } from "node:path";
 
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -15,6 +16,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
+  DEFAULT_RUNTIME_MODE,
   T3Connection,
   T3Features,
   T3State,
@@ -27,6 +29,7 @@ import {
   type ThreadId,
 } from "../t3-bridge/index.ts";
 import type {
+  ActiveDraftViewState,
   ActiveModal,
   ComposerInteractionMode,
   ComposerRuntimeMode,
@@ -57,6 +60,7 @@ import {
   createInitialAppState,
   type TuiStore,
 } from "./index.ts";
+import { resolveNewDraftDefaults } from "./draftThreads.ts";
 import { createOlderSettledShelfUpstream } from "./olderSettledShelf.ts";
 import { whenAstToExpression } from "../platform/keybindings.ts";
 import { assertSafeServerSettingsPatch } from "./serverSettingsSafety.ts";
@@ -401,6 +405,7 @@ export interface TuiLiveServices {
   readonly shell: ReturnType<typeof T3State.ShellState.createEnvironmentShellAtoms>;
   readonly server: ReturnType<typeof T3State.ServerState.createServerEnvironmentAtoms>;
   readonly projects: ReturnType<typeof T3State.ProjectsState.createEnvironmentProjectAtoms>;
+  readonly projectCommands: ReturnType<typeof T3State.ProjectsState.createProjectEnvironmentAtoms>;
   readonly threads: ReturnType<typeof T3State.ThreadsState.createEnvironmentThreadShellAtoms>;
   readonly threadStates: ReturnType<typeof T3State.ThreadsState.createEnvironmentThreadStateAtoms>;
   readonly threadDetails: ReturnType<typeof T3State.ThreadsState.createEnvironmentThreadDetailAtoms>;
@@ -489,12 +494,11 @@ function runtimeModeToUpstream(mode: ComposerRuntimeMode | RuntimeMode | null | 
   if (mode === "approval-required" || mode === "auto" || mode === "auto-accept-edits" || mode === "full-access") {
     return mode;
   }
-  return "auto";
+  return DEFAULT_RUNTIME_MODE;
 }
 
 function runtimeModeFromUpstream(mode: unknown): ComposerRuntimeMode {
-  if (mode === "approval-required" || mode === "full-access") return mode;
-  return "sandbox";
+  return asUpstreamRuntimeMode(mode) ?? DEFAULT_RUNTIME_MODE;
 }
 
 function asUpstreamRuntimeMode(mode: unknown): RuntimeMode | undefined {
@@ -518,7 +522,7 @@ function resolveUpstreamRuntimeMode(
   threadMode: unknown,
   serverDefaultMode: unknown,
 ): RuntimeMode {
-  return override ?? asUpstreamRuntimeMode(threadMode) ?? asUpstreamRuntimeMode(serverDefaultMode) ?? "auto";
+  return override ?? asUpstreamRuntimeMode(threadMode) ?? asUpstreamRuntimeMode(serverDefaultMode) ?? DEFAULT_RUNTIME_MODE;
 }
 
 const EFFORT_OPTION_ID = /effort|reasoning/i;
@@ -749,6 +753,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     snapshotAtom,
     serverConfigValueAtom: server.configValueAtom,
   });
+  const projectCommands = T3State.ProjectsState.createProjectEnvironmentAtoms(runtime, {
+    projectAtom: projects.projectAtom,
+  });
   const threads = T3State.ThreadsState.createEnvironmentThreadShellAtoms({
     catalogValueAtom: catalog.catalogValueAtom,
     connectionPhaseAtom: (environmentId) =>
@@ -800,6 +807,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     activeThreadTitleHint: undefined as string | undefined,
     activeView: "threads" as WorkspaceViewKind,
     activeDraftThreadId: null as string | null,
+    activeDraft: null as ActiveDraftViewState | null,
+    lastUsedProjectKey: null as string | null,
     controlsScope: null as string | null,
     sidebarVisible: initial.sidebarVisible,
     sidebarWidth: initialLayoutPrefs.sidebarWidth as number | undefined,
@@ -808,6 +817,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     terminalDrawerVisible: false,
     terminalHeightRows: undefined as number | undefined,
     threadDetailsOpen: false,
+    threadDetailsInlineOpen: true,
     modal: initial.modal as ActiveModal,
     diffLayout: toTuiDiffLayout(initialClientSettings.diffLayout),
     selectedProvider: undefined as string | undefined,
@@ -961,9 +971,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
                 unreadCount: 0,
               };
             })();
-    const activeThreadSummary = ui.activeThreadId === null
-      ? threadsInProject[0] ?? threadSummaries[0]
-      : selectedSummary ?? unlistedThreadSummary;
+    // A draft thread is its own view: it never falls back to (or shows) a real thread behind it.
+    const activeThreadSummary = ui.activeDraft !== null
+      ? undefined
+      : ui.activeThreadId === null
+        ? threadsInProject[0] ?? threadSummaries[0]
+        : selectedSummary ?? unlistedThreadSummary;
     const visibleThreadSummaries = unlistedThreadSummary === undefined
       ? threadSummaries
       : [...threadSummaries, unlistedThreadSummary];
@@ -1031,7 +1044,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       checkpoints = get(threadDetails.checkpointSummariesAtom(ref));
       const latestTurnCount = checkpoints.at(-1)?.checkpointTurnCount ?? 0;
       let fullDiffText: string | null = null;
-      const diffNeeded = ui.diffDrawerVisible || ui.modal.kind === "diff" || ui.threadDetailsOpen;
+      const detailsActive = ui.threadDetailsOpen || ui.threadDetailsInlineOpen;
+      const diffNeeded = ui.diffDrawerVisible || ui.modal.kind === "diff" || detailsActive;
       if (diffNeeded && latestTurnCount > 0) {
         const diffResult = AsyncResult.getOrElse(
           get(
@@ -1089,8 +1103,17 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       });
     }
 
-    const activeProject = projectsWithThreads.find((project) => project.id === activeProjectId);
-    const activeWorkspaceCwd = activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
+    const draftProject =
+      ui.activeDraft == null
+        ? undefined
+        : projectsWithThreads.find(
+            (project) => project.id === ui.activeDraft?.projectId && project.environmentId === ui.activeDraft?.environmentId,
+          );
+    const activeProject = draftProject ?? projectsWithThreads.find((project) => project.id === activeProjectId);
+    const activeWorkspaceCwd =
+      ui.activeDraft != null
+        ? ui.activeDraft.workspaceRoot ?? draftProject?.workspaceRoot ?? activeProject?.workspaceRoot ?? undefined
+        : activeThreadSummary?.worktreePath ?? activeProject?.workspaceRoot;
     let workspaceFiles: readonly string[] = [];
     if (firstEnvironmentId !== undefined && activeProject !== undefined && activeWorkspaceCwd) {
       const browseResult = AsyncResult.getOrElse(
@@ -1123,9 +1146,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     }));
 
     let activeVcsStatus: unknown = null;
-    const derivedEnvironmentId = (activeThreadSummary?.environmentId ?? activeProject?.environmentId ?? firstEnvironmentId) as
-      | EnvironmentId
-      | undefined;
+    const derivedEnvironmentId = (
+      activeThreadSummary?.environmentId ??
+      ui.activeDraft?.environmentId ??
+      activeProject?.environmentId ??
+      firstEnvironmentId
+    ) as EnvironmentId | undefined;
     const activeEnvironmentId = ((ui.activeEnvironmentId !== undefined && environmentIds.some((id) => String(id) === ui.activeEnvironmentId)
       ? ui.activeEnvironmentId
       : derivedEnvironmentId) ?? derivedEnvironmentId) as EnvironmentId | undefined;
@@ -1135,17 +1161,25 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         () => null,
       );
     }
+    if (
+      activeProject !== undefined &&
+      activeProject.workspaceRoot != null &&
+      activeProject.workspaceRoot !== activeWorkspaceCwd
+    ) {
+      get(vcs.status({ environmentId: activeProject.environmentId as EnvironmentId, input: { cwd: activeProject.workspaceRoot } }));
+    }
+    const detailsActiveForLists = ui.threadDetailsOpen || ui.threadDetailsInlineOpen;
     let pullRequestEntries: readonly unknown[] = [];
     let issueEntries: readonly unknown[] = [];
     let usageSummary: unknown = null;
-    if (activeEnvironmentId !== undefined && (ui.activeView === "threads" || ui.activeView === "pull-requests" || ui.threadDetailsOpen || ui.diffDrawerVisible)) {
+    if (activeEnvironmentId !== undefined && (ui.activeView === "threads" || ui.activeView === "pull-requests" || detailsActiveForLists || ui.diffDrawerVisible)) {
       const pullRequestList = AsyncResult.getOrElse(
         get(pullRequests.list({ environmentId: activeEnvironmentId, input: { state: "open", limit: 100 } })),
         () => null,
       );
       pullRequestEntries = pullRequestList?.entries ?? [];
     }
-    if (activeEnvironmentId !== undefined && (ui.activeView === "issues" || ui.threadDetailsOpen || ui.diffDrawerVisible)) {
+    if (activeEnvironmentId !== undefined && (ui.activeView === "threads" || ui.activeView === "issues" || detailsActiveForLists || ui.diffDrawerVisible)) {
       const issueList = AsyncResult.getOrElse(
         get(issues.list({ environmentId: activeEnvironmentId, input: { state: "open", limit: 100 } })),
         () => null,
@@ -1248,6 +1282,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       historyLoading,
       historyError,
       threadDetailsOpen: ui.threadDetailsOpen,
+      threadDetailsInlineOpen: ui.threadDetailsInlineOpen,
       workspaceFiles,
       workspaceEntries,
       pendingApproval,
@@ -1319,6 +1354,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       modal: ui.modal,
       activeProjectScope: get(activeProjectScopeAtom),
       activeDraftThreadId: ui.activeDraftThreadId,
+      activeDraft: ui.activeDraft,
       statusHint: initial.statusHint,
       ...(ui.statusMessage === undefined ? {} : { statusMessage: ui.statusMessage }),
     };
@@ -1456,6 +1492,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly activeThreadTitleHint: string | undefined;
     readonly activeView: WorkspaceViewKind;
     readonly activeDraftThreadId: string | null;
+    readonly activeDraft: ActiveDraftViewState | null;
+    readonly lastUsedProjectKey: string | null;
     readonly controlsScope: string | null;
     readonly sidebarVisible: boolean;
     readonly sidebarWidth: number | undefined;
@@ -1464,6 +1502,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly terminalDrawerVisible: boolean;
     readonly terminalHeightRows: number | undefined;
     readonly threadDetailsOpen: boolean;
+    readonly threadDetailsInlineOpen: boolean;
     readonly modal: ActiveModal;
     readonly diffLayout: "unified" | "split";
     readonly selectedProvider: string | undefined;
@@ -1611,6 +1650,174 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   };
   const activeDraftPending = () => registry.get(uiAtom).activeDraftThreadId !== null;
 
+  const providerDefaultModelSelectionFor = (environmentId: string): ModelSelection | undefined => {
+    const provider = registry.get(server.configValueAtom(environmentId as EnvironmentId))?.providers?.[0];
+    const model = provider?.models?.[0];
+    const instanceId = (provider as { readonly instanceId?: string; readonly provider?: string } | undefined)?.instanceId ??
+      (provider as { readonly provider?: string } | undefined)?.provider;
+    return instanceId !== undefined && model !== undefined
+      ? ({ instanceId, model: model.slug } as ModelSelection)
+      : undefined;
+  };
+  const modelLabelOf = (selection: ModelSelection | undefined): string | null =>
+    selection === undefined ? null : `${selection.instanceId} · ${selection.model}`;
+  const modelSelectionFromLabel = (label: string | null | undefined): ModelSelection | undefined => {
+    if (label == null) return undefined;
+    const entry = state.settings.providerModels?.find(
+      (candidate) => `${candidate.provider} · ${candidate.model}` === label || candidate.model === label,
+    );
+    return entry === undefined ? undefined : modelSelectionFor(entry.provider, entry.model, undefined);
+  };
+
+  /**
+   * Enters (or leaves, with `null`) the draft thread view: no real thread is selected behind it, the project
+   * becomes the active scope, and the draft's own controls are seeded so they never inherit another thread's.
+   */
+  const applyActiveDraft = (draft: ActiveDraftViewState | null, modelSelection?: ModelSelection) => {
+    if (draft === null) {
+      updateUi((ui) => ({ ...ui, activeDraft: null, activeDraftThreadId: null }));
+      return;
+    }
+    const selection = modelSelection ??
+      modelSelectionFromLabel(draft.modelLabel) ??
+      defaultModelSelectionFor(draft.environmentId, draft.projectId);
+    const effort = effortFromModelSelectionOptions((selection as { readonly options?: unknown }).options);
+    updateUi((ui) => ({
+      ...ui,
+      activeDraft: draft,
+      activeDraftThreadId: draft.draftId,
+      activeThreadId: null,
+      activeThreadEnvironmentId: undefined,
+      activeThreadTitleHint: undefined,
+      activeProjectId: draft.projectId,
+      activeEnvironmentId: draft.environmentId,
+      activeView: "threads",
+      lastUsedProjectKey: `${draft.environmentId}:${draft.projectId}`,
+      controlsScope: composerControlsScope(draft.draftId, null),
+      selectedProvider: String(selection.instanceId),
+      selectedModel: String(selection.model),
+      selectedEffort: effort,
+      runtimeMode: draft.runtimeMode === undefined ? undefined : runtimeModeToUpstream(draft.runtimeMode),
+      interactionMode: draft.interactionMode,
+    }));
+  };
+
+  /** Opens a fresh draft for a project with the upstream `useHandleNewThread` defaults. */
+  const openDraftForProject = (target: {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly title?: string;
+    readonly workspaceRoot?: string;
+  }) => {
+    const summary = state.projects.find(
+      (project) => project.id === target.id && project.environmentId === target.environmentId,
+    );
+    const rawProject = state.rawProjects?.find(
+      (project) => project.id === target.id && project.environmentId === target.environmentId,
+    );
+    const environmentId = target.environmentId as EnvironmentId;
+    const hasContext = state.activeThreadId !== null || state.activeDraft != null;
+    const carryModelSelection = hasContext ? currentComposerModelSelection() : undefined;
+    const projectHasThreads = (state.rawThreadShells ?? []).some(
+      (thread) => thread.projectId === target.id && thread.environmentId === target.environmentId,
+    ) || state.threads.some(
+      (thread) => thread.projectId === target.id && thread.environmentId === target.environmentId,
+    );
+    const defaults = resolveNewDraftDefaults({
+      serverSettings: registry.get(server.settingsValueAtom(environmentId)),
+      project: rawProject ?? null,
+      workspaceRoot: rawProject?.workspaceRoot ?? summary?.workspaceRoot ?? target.workspaceRoot ?? null,
+      newProjectsRoot: registry.get(server.configValueAtom(environmentId))?.newProjectsRoot,
+      projectHasThreads,
+      carryModelSelection: carryModelSelection ?? null,
+      carryInteractionMode: hasContext ? state.composerControls?.interactionMode ?? null : null,
+      providerDefaultModelSelection: providerDefaultModelSelectionFor(target.environmentId) ?? null,
+    });
+    applyActiveDraft(
+      {
+        draftId: `draft-${randomUUID()}`,
+        projectId: target.id,
+        environmentId: target.environmentId,
+        projectTitle: summary?.title ?? target.title ?? rawProject?.title ?? target.id,
+        workspaceRoot: rawProject?.workspaceRoot ?? summary?.workspaceRoot ?? target.workspaceRoot ?? null,
+        envMode: defaults.envMode,
+        branch: null,
+        worktreePath: null,
+        startFromOrigin: defaults.startFromOrigin,
+        runtimeMode: defaults.runtimeMode,
+        interactionMode: defaults.interactionMode,
+        modelLabel: modelLabelOf(defaults.modelSelection),
+      },
+      defaults.modelSelection,
+    );
+  };
+
+  /** Where a new thread starts without asking: the single scoped/only project, else the current context's project. */
+  const contextualDraftProject = () => {
+    const scope = registry.get(activeProjectScopeAtom);
+    const scoped = scope == null ? [] : state.projects.filter((project) => scope.has(`${project.environmentId}:${project.id}`));
+    if (scoped.length === 1) return scoped[0];
+    if (scope == null || scope.size === 0) {
+      if (state.projects.length === 1) return state.projects[0];
+      if (state.activeThreadId !== null || state.activeDraft != null) {
+        return state.projects.find((project) => project.id === state.activeProjectId);
+      }
+    }
+    return undefined;
+  };
+  const projectKeyOf = (project: { readonly id: string; readonly environmentId: string }) =>
+    `${project.environmentId}:${project.id}`;
+  const connectedEnvironmentPhase = (environmentId: string) =>
+    T3Connection.presentConnectionState(registry.get(catalog.stateValueAtom(environmentId as EnvironmentId))).phase;
+  const environmentPlatform = (environmentId: string): string =>
+    registry.get(server.configValueAtom(environmentId as EnvironmentId))?.environment?.platform?.os ?? "";
+
+  /** Directory listing for the add-project path field; offline/local falls back to the process filesystem. */
+  const browseLocalDirectory = (partialPath: string, cwd: string | undefined) => {
+    try {
+      const expanded = partialPath === "~" || partialPath.startsWith("~/")
+        ? join(homedir(), partialPath.slice(1))
+        : partialPath;
+      const directory = resolvePath(cwd ?? process.cwd(), expanded);
+      const entries = readdirSync(directory, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => ({ name: entry.name, fullPath: join(directory, entry.name) }))
+        .sort((left, right) => left.name.localeCompare(right.name));
+      return { parentPath: directory, entries };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  };
+
+  const runProjectCommand = async <A>(effect: Effect.Effect<A, unknown>): Promise<
+    { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: string }
+  > => {
+    try {
+      return { ok: true, value: await Effect.runPromise(effect) };
+    } catch (error) {
+      return { ok: false, error: errorText(error) ?? "An error occurred." };
+    }
+  };
+  /** The thread a draft just became: selected immediately (it joins the shell list a moment later), draft view closed. */
+  const showCreatedThread = (threadId: string, environmentId: string, title: string | undefined) => {
+    actions.selectThread(threadId);
+    updateUi((ui) => ({
+      ...ui,
+      activeEnvironmentId: environmentId,
+      activeThreadEnvironmentId: environmentId,
+      activeThreadTitleHint: title ?? "New thread",
+    }));
+  };
+  const openAddedProject = (target: {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly title?: string;
+    readonly workspaceRoot?: string;
+  }) => {
+    updateUi((ui) => ({ ...ui, modal: { kind: "none" } }));
+    openDraftForProject(target);
+  };
+
   const actions: TuiAppActions = {
     selectProject(projectId) {
       const project = state.projects.find((candidate) => candidate.id === projectId);
@@ -1618,6 +1825,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         ...ui,
         activeProjectId: projectId,
         activeThreadId: null,
+        activeDraft: null,
+        activeDraftThreadId: null,
         activeThreadEnvironmentId: undefined,
         activeThreadTitleHint: undefined,
         activeEnvironmentId: project?.environmentId ?? ui.activeEnvironmentId,
@@ -1644,11 +1853,15 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         state.environments?.[0]?.environmentId;
       updateUi((ui) => ({
         ...ui,
+        activeDraft: null,
+        activeDraftThreadId: null,
         activeThreadId: threadId,
         activeThreadEnvironmentId: envId,
         activeThreadTitleHint: subagent?.title ?? undefined,
         activeEnvironmentId: envId ?? ui.activeEnvironmentId,
-        ...(targetThread?.projectId === undefined ? {} : { activeProjectId: targetThread.projectId }),
+        ...(targetThread?.projectId === undefined
+          ? {}
+          : { activeProjectId: targetThread.projectId, lastUsedProjectKey: `${targetThread.environmentId}:${targetThread.projectId}` }),
       }));
       if (envId !== undefined) {
         visitDispatcher.selectThread({
@@ -1658,11 +1871,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       }
     },
     selectEnvironment(environmentId) {
-      updateUi((ui) => ({ ...ui, activeEnvironmentId: environmentId }));
       const project = state.projects.find((candidate) => candidate.environmentId === environmentId);
-      if (project !== undefined) {
-        updateUi((ui) => ({ ...ui, activeProjectId: project.id }));
-      }
+      updateUi((ui) => ({
+        ...ui,
+        activeEnvironmentId: environmentId,
+        activeDraft: null,
+        activeDraftThreadId: null,
+        ...(project === undefined ? {} : { activeProjectId: project.id }),
+      }));
     },
     setUsageRange(range) {
       updateUi((ui) => ({ ...ui, usageRange: range }));
@@ -1672,8 +1888,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       clearLocalUsageModelFilter(actions);
     },
     createThread(projectId) {
-      if (!state.projects.some((value) => value.id === projectId)) return;
-      updateUi((ui) => ({ ...ui, activeProjectId: projectId, modal: { kind: "new-thread" } }));
+      const project = state.projects.find((value) => value.id === projectId);
+      if (project === undefined) return;
+      openDraftForProject(project);
     },
     submitComposer(text) {
       const trimmed = text.trim();
@@ -1885,19 +2102,29 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       voidCommand(commands.reorderActive as never, threadTargetById(threadId, { orderKey }));
     },
     createThreadWithOptions(input: CreateThreadOptionsInput) {
-      const project = input.environmentId === undefined
+      const foundProject = input.environmentId === undefined
         ? state.projects.find((value) => value.id === input.projectId)
         : state.projects.find(
             (value) => value.id === input.projectId && value.environmentId === input.environmentId,
           );
-      if (project === undefined) return;
+      const draftFallback =
+        foundProject === undefined && state.activeDraft?.projectId === input.projectId
+          ? state.activeDraft
+          : null;
+      const projectId = foundProject?.id ?? draftFallback?.projectId ?? (input.environmentId ? input.projectId : undefined);
+      const projectEnvironmentId = foundProject?.environmentId ?? draftFallback?.environmentId ?? input.environmentId;
+      if (projectId === undefined || projectEnvironmentId === undefined) return;
+      const rawProject = state.rawProjects?.find(
+        (candidate) => candidate.id === projectId && candidate.environmentId === projectEnvironmentId,
+      );
+      const workspaceRoot = foundProject?.workspaceRoot ?? rawProject?.workspaceRoot ?? draftFallback?.workspaceRoot ?? undefined;
       const threadId = randomUUID() as ThreadId;
       // A draft promotion carries the draft's own controls (including effort); otherwise explicit input wins.
       const promotingDraft = activeDraftPending();
       const composerSelection = currentComposerModelSelection();
       const modelSelection = promotingDraft
-        ? composerSelection ?? input.modelSelection ?? defaultModelSelectionFor(project.environmentId, project.id)
-        : input.modelSelection ?? composerSelection ?? defaultModelSelectionFor(project.environmentId, project.id);
+        ? composerSelection ?? input.modelSelection ?? defaultModelSelectionFor(projectEnvironmentId, projectId)
+        : input.modelSelection ?? composerSelection ?? defaultModelSelectionFor(projectEnvironmentId, projectId);
       const runtimeMode = promotingDraft || input.runtimeMode === undefined
         ? effectiveUpstreamRuntimeMode()
         : runtimeModeToUpstream(input.runtimeMode);
@@ -1906,22 +2133,43 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         : input.interactionMode ?? state.composerControls?.interactionMode ?? "default";
       const branch = input.branch ?? null;
       const worktreePath = input.worktreePath ?? null;
+      const vcsStatus =
+        workspaceRoot != null && workspaceRoot.length > 0
+          ? (AsyncResult.getOrElse(
+              registry.get(vcs.status({ environmentId: projectEnvironmentId as EnvironmentId, input: { cwd: workspaceRoot } })),
+              () => null,
+            ) as { readonly isRepo?: boolean; readonly refName?: string | null } | null)
+          : null;
+      // Upstream ChatView.logic.ts:1515-1520: always send prepareWorktree + runSetupScript when envMode === "worktree"
+      // (a plain workspace folder can still hold nested git repos, where `HEAD` leaves each repo on its default branch).
+      const isGitRepo = vcsStatus?.isRepo !== false;
+      const resolvedBaseBranch = isGitRepo ? (branch ?? (vcsStatus?.refName?.trim() || null) ?? "HEAD") : "HEAD";
+      const prepareWorktree =
+        input.envMode === "worktree" && worktreePath === null && workspaceRoot != null && workspaceRoot.length > 0
+          ? {
+              projectCwd: workspaceRoot,
+              baseBranch: resolvedBaseBranch,
+              ...(input.startFromOrigin === undefined ? {} : { startFromOrigin: input.startFromOrigin }),
+            }
+          : undefined;
       if (input.initialPrompt !== undefined && input.initialPrompt.trim().length > 0) {
+        registry.set(composerDraftAtom, "");
         voidCommand(commands.startTurn as never, {
-          environmentId: project.environmentId as EnvironmentId,
+          environmentId: projectEnvironmentId as EnvironmentId,
           input: {
             threadId,
             message: {
               messageId: randomUUID(),
               role: "user",
-              text: input.initialPrompt,
-              attachments: [],
+              text: input.providerText ?? input.initialPrompt,
+              attachments: [...(input.attachments ?? [])],
+              ...(input.context === undefined ? {} : { context: input.context }),
             },
             runtimeMode,
             interactionMode,
             bootstrap: {
               createThread: {
-                projectId: project.id as ProjectId,
+                projectId: projectId as ProjectId,
                 title: input.title ?? "New thread",
                 modelSelection,
                 runtimeMode,
@@ -1930,16 +2178,18 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
                 worktreePath,
                 createdAt: new Date().toISOString(),
               },
+              ...(prepareWorktree === undefined ? {} : { prepareWorktree, runSetupScript: true }),
             },
           },
         });
+        showCreatedThread(threadId, projectEnvironmentId, input.title);
         return;
       }
       voidCommand(commands.create as never, {
-        environmentId: project.environmentId as EnvironmentId,
+        environmentId: projectEnvironmentId as EnvironmentId,
         input: {
           threadId,
-          projectId: project.id as ProjectId,
+          projectId: projectId as ProjectId,
           title: input.title ?? "New thread",
           modelSelection,
           runtimeMode,
@@ -1948,6 +2198,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           worktreePath,
         },
       });
+      showCreatedThread(threadId, projectEnvironmentId, input.title);
     },
     promoteQueuedRun(runId) {
       const { thread } = activeRefs();
@@ -2104,7 +2355,155 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       updateUi((ui) => ({ ...ui, modal: { kind: "thread-search" } }));
     },
     openNewThreadDialog() {
-      updateUi((ui) => ({ ...ui, modal: { kind: "new-thread" } }));
+      const target = contextualDraftProject();
+      if (target === undefined) {
+        updateUi((ui) => ({ ...ui, modal: { kind: "new-thread" } }));
+        return;
+      }
+      openDraftForProject(target);
+    },
+    openDraftThread(projectId, openOptions) {
+      if (openOptions?.openPicker === true) {
+        updateUi((ui) => ({ ...ui, modal: { kind: "new-thread" } }));
+        return;
+      }
+      const ui = registry.get(uiAtom);
+      const live = state.projects.filter((project) => project.archived !== true);
+      const pool = live.length > 0 ? live : state.projects;
+      const target = (projectId === undefined ? undefined : pool.find((project) => project.id === projectId)) ??
+        (projectId !== undefined ? undefined : pool.find((project) => project.id === state.activeProjectId)) ??
+        pool.find((project) => projectKeyOf(project) === ui.lastUsedProjectKey) ??
+        pool[0];
+      if (target === undefined) {
+        updateUi((current) => ({ ...current, modal: { kind: "new-thread" } }));
+        return;
+      }
+      openDraftForProject(target);
+    },
+    setActiveDraft(draft) {
+      applyActiveDraft(draft);
+    },
+    openAddProjectModal(modalOptions) {
+      updateUi((ui) => ({
+        ...ui,
+        modal: {
+          kind: "add-project",
+          ...(modalOptions?.environmentId === undefined ? {} : { environmentId: modalOptions.environmentId }),
+          ...(modalOptions?.draftId === undefined ? {} : { draftId: modalOptions.draftId }),
+        },
+      }));
+    },
+    async browseFilesystem(input) {
+      if (connectedEnvironmentPhase(input.environmentId) !== "connected") {
+        return browseLocalDirectory(input.partialPath, input.cwd);
+      }
+      const query = filesystem.browse({
+        environmentId: input.environmentId as EnvironmentId,
+        input: { partialPath: input.partialPath, ...(input.cwd === undefined ? {} : { cwd: input.cwd }) } as never,
+      });
+      const result = await runProjectCommand(
+        Effect.scoped(
+          AtomRegistry.mount(registry, query).pipe(
+            Effect.andThen(AtomRegistry.getResult(registry, query, { suspendOnWaiting: true })),
+            Effect.timeout("10 seconds"),
+          ),
+        ),
+      );
+      if (!result.ok) return { error: result.error };
+      return { parentPath: result.value.parentPath, entries: result.value.entries };
+    },
+    async addProject(input) {
+      const environmentId = input.environmentId as EnvironmentId;
+      if (connectedEnvironmentPhase(input.environmentId) !== "connected") {
+        return { ok: false, error: "This environment is not connected." };
+      }
+      const activeProject = state.rawProjects?.find(
+        (project) => project.id === state.activeProjectId && project.environmentId === input.environmentId,
+      );
+      const resolved = T3State.ProjectsOperations.resolveAddProjectPath({
+        rawPath: input.rawPath,
+        currentProjectCwd: activeProject?.workspaceRoot ?? null,
+        platform: environmentPlatform(input.environmentId),
+      });
+      if (!resolved.ok) return { ok: false, error: resolved.error };
+      const existing = T3State.ProjectsOperations.findExistingAddProject({
+        projects: state.rawProjects ?? [],
+        environmentId,
+        path: resolved.path,
+      });
+      if (existing !== null) {
+        // Adding an archived project's folder again brings the project back.
+        if (existing.archivedAt != null) {
+          const unarchived = await runProjectCommand(
+            projectCommands.update.run(registry, {
+              environmentId,
+              input: { projectId: existing.id, archived: false },
+            }),
+          );
+          if (!unarchived.ok) return { ok: false, error: unarchived.error };
+        }
+        const latestThread = (state.rawThreadShells ?? [])
+          .filter((thread) => thread.projectId === existing.id && thread.environmentId === existing.environmentId && thread.archivedAt == null)
+          .sort((left, right) => Date.parse(String(right.updatedAt)) - Date.parse(String(left.updatedAt)))[0];
+        updateUi((ui) => ({ ...ui, modal: { kind: "none" }, activeProjectId: existing.id, activeEnvironmentId: input.environmentId }));
+        if (latestThread !== undefined && state.threads.find((thread) => thread.id === latestThread.id)?.status !== "settled") {
+          actions.selectThread(latestThread.id);
+        } else {
+          openDraftForProject(existing);
+        }
+        return { ok: true, projectId: existing.id };
+      }
+      const projectId = randomUUID() as ProjectId;
+      const title = T3State.ProjectsState.inferProjectTitleFromPath(resolved.path);
+      const created = await runProjectCommand(
+        projectCommands.create.run(registry, {
+          environmentId,
+          input: {
+            projectId,
+            title,
+            workspaceRoot: resolved.path,
+            createWorkspaceRootIfMissing: true,
+            defaultModelSelection: null,
+          },
+        }),
+      );
+      if (!created.ok) return { ok: false, error: created.error };
+      openAddedProject({ id: projectId, environmentId: input.environmentId, title, workspaceRoot: resolved.path });
+      return { ok: true, projectId };
+    },
+    async createNewProject(input) {
+      const environmentId = input.environmentId as EnvironmentId;
+      if (connectedEnvironmentPhase(input.environmentId) !== "connected") {
+        return { ok: false, error: "This environment is not connected." };
+      }
+      if (registry.get(server.configValueAtom(environmentId))?.newProjectsRoot == null) {
+        return { ok: false, error: "This environment has no folder for new projects." };
+      }
+      const name = input.name.trim();
+      if (name.length === 0) return { ok: false, error: "Enter a project name." };
+      const created = await runProjectCommand(
+        projectCommands.createNew.run(registry, { environmentId, input: { name } as never }),
+      );
+      if (!created.ok) return { ok: false, error: created.error };
+      const { projectId, workspaceRoot, commitError } = created.value as {
+        readonly projectId: string;
+        readonly workspaceRoot: string;
+        readonly commitError?: string | null;
+      };
+      openAddedProject({ id: projectId, environmentId: input.environmentId, title: name, workspaceRoot });
+      if (typeof commitError === "string" && commitError.trim().length > 0) {
+        updateUi((ui) => ({
+          ...ui,
+          statusMessage: `Created ${name} without a first commit: ${commitError.trim()}`,
+        }));
+      }
+      return { ok: true, projectId };
+    },
+    setThreadDetailsInlineOpen(open) {
+      updateUi((ui) => ({ ...ui, threadDetailsInlineOpen: open }));
+    },
+    updateThreadDetailsOrder(order) {
+      actions.updateClientSettings?.({ threadDetailsOrder: [...order] });
     },
     openSnoozeMenu(threadId) {
       updateUi((ui) => ({ ...ui, modal: { kind: "snooze", threadId } }));
@@ -2163,7 +2562,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
    */
   const setActiveDraft: TuiLiveServices["setActiveDraft"] = (draft) => {
     if (draft === null) {
-      updateUi((ui) => ({ ...ui, activeDraftThreadId: null }));
+      applyActiveDraft(null);
       return;
     }
     const modelSelection = draft.modelSelection ?? defaultModelSelectionFor(draft.environmentId, draft.projectId);
@@ -2187,6 +2586,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     shell,
     server,
     projects,
+    projectCommands,
     threads,
     threadStates,
     threadDetails,

@@ -53,7 +53,7 @@ function controlsHarness(): UiHarness {
       provider: "claude",
       model: "claude-sonnet-4",
       effort: "medium",
-      runtimeMode: "sandbox",
+      runtimeMode: "auto",
       interactionMode: "default",
     },
   };

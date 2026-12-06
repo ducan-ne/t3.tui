@@ -23,6 +23,7 @@ export * as PaletteSearch from "@t3tools/shared/paletteSearch";
 export * as PathShared from "@t3tools/shared/path";
 export * as GitShared from "@t3tools/shared/git";
 export * as ProjectScripts from "@t3tools/shared/projectScripts";
+export * as ProjectSettings from "@t3tools/shared/projectSettings";
 export * as PullRequestComposerTrigger from "@t3tools/shared/pullRequestComposerTrigger";
 export * as SearchRanking from "@t3tools/shared/searchRanking";
 export * as TerminalLabels from "@t3tools/shared/terminalLabels";

@@ -59,7 +59,7 @@ describe("upstream thread feed parity", () => {
       "Plan ready",
       "[Implement Plan]",
       "Research worker",
-      "[Open child thread]",
+      "Finished",
       "Run tests",
       "Usage limit reached",
       "Context compacted",
@@ -98,28 +98,21 @@ describe("upstream thread feed parity", () => {
       activeContextWindow: { usedTokens: 42_000, maxTokens: 200_000, usedPercentage: 21, updatedAt: at } as never,
     });
     const defaultApp = createUiTestApp(defaultHarness, { columns: 150, rows: 34 });
-    const defaultDetails = defaultApp.find("[Details ▾]");
-    expect(defaultDetails).not.toBeNull();
-    defaultApp.click(defaultDetails!.x, defaultDetails!.y);
-    expect(screenText(defaultApp)).not.toContain("Context & Usage");
+    // Inline details is open by default on 150 cols, and context is hidden by default until enabled.
+    expect(screenText(defaultApp)).not.toContain("42k/200k");
 
     const harness = createHarness({
       sidebarVisible: false,
       activeContextWindow: { usedTokens: 42_000, maxTokens: 200_000, usedPercentage: 21, updatedAt: at } as never,
-      clientSettings: { threadDetailsItems: { usage: true } } as never,
+      clientSettings: { threadDetailsItems: { context: true } } as never,
     });
     const app = createUiTestApp(harness, { columns: 150, rows: 34 });
-    expect(app.screen()[2] ?? "").not.toContain("42k/200k");
-
-    const details = app.find("[Details ▾]");
-    expect(details).not.toBeNull();
-    app.click(details!.x, details!.y);
+    expect(app.screen()[0] ?? "").not.toContain("42k/200k");
 
     const screen = screenText(app);
     expect(screen).not.toContain("[ctx 42k/200k 21%]");
-    expect(screen).toContain("Context & Usage");
+    expect(screen).toContain("Context");
     expect(screen).toContain("42k/200k");
-    expect(screen).toContain("21%");
   });
 
   test("queued run bar invokes promoteQueuedRun and cancelQueuedRun", () => {

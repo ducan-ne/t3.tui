@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
+  DEFAULT_RUNTIME_MODE,
   EnvironmentId,
   ProjectId,
   type ModelSelection,
@@ -43,6 +44,16 @@ export interface NewThreadModelOption {
   readonly modelSelection: ModelSelection;
   readonly driver?: string;
   readonly accentColor?: string;
+}
+
+/** Upstream per-project draft defaults (`useHandleNewThread`): resolved by the host for each project. */
+export interface NewThreadProjectDefaults {
+  readonly modelIndex?: number;
+  readonly envMode?: "local" | "worktree";
+  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode;
+  /** `newWorktreesStartFromOrigin`: a worktree draft starts from origin only when this is on. */
+  readonly newWorktreesStartFromOrigin?: boolean;
 }
 
 export type NewThreadDialogField = "project" | "workspace" | "branch" | "model" | "runtime" | "interaction";
@@ -84,6 +95,7 @@ export interface NewThreadDialogController {
     readonly models: readonly NewThreadModelOption[];
     readonly initialProjectId?: ProjectId | string;
   }): void;
+  addProject(frame?: Frame): void;
   confirm(frame?: Frame): DraftThreadSession | null;
 }
 
@@ -106,7 +118,7 @@ function initialState(): NewThreadDialogState {
     envMode: "local",
     branch: "",
     modelIndex: 0,
-    runtimeMode: "approval-required",
+    runtimeMode: DEFAULT_RUNTIME_MODE,
     interactionMode: "default",
     highlightedField: "project",
     query: "",
@@ -144,11 +156,24 @@ export interface CreateNewThreadDialogControllerOptions {
   readonly runtimeModes?: readonly RuntimeMode[];
   readonly interactionModes?: readonly ProviderInteractionMode[];
   readonly initialProjectId?: ProjectId | string;
+  /** Per-project defaults for model, workspace, runtime and interaction mode; applied when a project is picked. */
+  readonly resolveDefaults?: (project: NewThreadProjectOption) => NewThreadProjectDefaults;
+  /** Drafts the host keeps (the active draft view) are never discarded when the dialog is dismissed. */
+  readonly keepDraft?: (draftId: string) => boolean;
+  /** The empty state's `[+ Add project]` button. */
+  readonly onAddProject?: () => void;
   readonly onOpenDraft?: (draft: DraftThreadSession) => void;
   readonly onConfirmDraft?: (draft: DraftThreadSession) => void;
   /** Called whenever the dialog is dismissed (`[×]`, `[Cancel]`, backdrop click, Escape). */
   readonly onClose?: () => void;
   readonly onError?: (message: string) => void;
+}
+
+let pickerDraftSeq = 0;
+
+function pointInsideRect(frame: Frame, rect: Rect): boolean {
+  const { x, y } = frame.pointer;
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
 }
 
 export function createNewThreadDialogController(
@@ -159,6 +184,9 @@ export function createNewThreadDialogController(
   let models = options.models;
   let initialProjectId = options.initialProjectId;
   let branchBeforeEdit: string | null = null;
+  let newWorktreesStartFromOrigin = true;
+  /** The runtime mode is only sent to the draft once a default resolved or the user picked one; the store's default seeds it before. */
+  let runtimeModeExplicit = false;
   const stateAtom = Atom.make<NewThreadDialogState>({
     ...initialState(),
     projectIndex: Math.max(
@@ -187,18 +215,38 @@ export function createNewThreadDialogController(
       branch: branch.length === 0 ? null : branch,
       worktreePath: state().envMode === "worktree" ? worktreePathFor(branch) : null,
       envMode: state().envMode,
-      startFromOrigin: state().envMode === "worktree",
+      startFromOrigin: state().envMode === "worktree" && newWorktreesStartFromOrigin,
       ...(selectedModel === undefined ? {} : { modelSelection: selectedModel.modelSelection }),
-      runtimeMode: state().runtimeMode,
+      ...(runtimeModeExplicit ? { runtimeMode: state().runtimeMode } : {}),
       interactionMode: state().interactionMode,
     } as const;
   };
+  /** Project-dependent defaults (model, workspace, runtime mode); the carried-over interaction mode is kept. */
+  const applyProjectDefaults = (target: NewThreadProjectOption | undefined, keepInteractionMode: boolean) => {
+    if (target === undefined || options.resolveDefaults === undefined) return;
+    const defaults = options.resolveDefaults(target);
+    newWorktreesStartFromOrigin = defaults.newWorktreesStartFromOrigin ?? true;
+    if (defaults.runtimeMode !== undefined) runtimeModeExplicit = true;
+    patch({
+      ...(defaults.modelIndex === undefined ? {} : { modelIndex: defaults.modelIndex }),
+      ...(defaults.envMode === undefined ? {} : { envMode: defaults.envMode }),
+      ...(defaults.runtimeMode === undefined ? {} : { runtimeMode: defaults.runtimeMode }),
+      ...(defaults.interactionMode === undefined || keepInteractionMode ? {} : { interactionMode: defaults.interactionMode }),
+    });
+  };
   const syncDraft = (): DraftThreadSession | null => {
     const current = state();
+    // Without a project there is nothing to draft; the dialog offers `[+ Add project]` instead.
+    if (project() === undefined) return null;
     try {
       if (current.draftId === null) {
-        const draft = Effect.runSync(options.store.openDraft(draftInput()));
-        patch({ draftId: draft.draftId, error: null });
+        const draft = Effect.runSync(
+          options.store.openDraft({
+            ...draftInput(),
+            draftId: `draft-picker-${++pickerDraftSeq}`,
+          }),
+        );
+        patch({ draftId: draft.draftId, runtimeMode: draft.runtimeMode, error: null });
         options.onOpenDraft?.(draft);
         return draft;
       }
@@ -218,6 +266,7 @@ export function createNewThreadDialogController(
     if (matches.length === 0) return false;
     const at = Math.max(0, matches.indexOf(state().projectIndex));
     patch({ projectIndex: matches[(at + delta + matches.length) % matches.length] ?? state().projectIndex });
+    applyProjectDefaults(project(), true);
     syncDraft();
     return true;
   };
@@ -226,19 +275,31 @@ export function createNewThreadDialogController(
     stateAtom,
     open(frame) {
       branchBeforeEdit = null;
-      const defaultIndex = projects.findIndex((candidate) => String(candidate.projectId) === String(initialProjectId ?? ""));
-      const preservedIndex = state().projectIndex;
-      const projectIndex = preservedIndex >= 0 && preservedIndex < projects.length
-        ? preservedIndex
-        : Math.max(0, defaultIndex);
+      // Always start on the active/last-used project, never on whichever row the last session ended on.
+      const projectIndex = Math.max(
+        0,
+        projects.findIndex((candidate) => String(candidate.projectId) === String(initialProjectId ?? "")),
+      );
+      runtimeModeExplicit = false;
+      newWorktreesStartFromOrigin = true;
       patch({ ...initialState(), open: true, projectIndex });
+      applyProjectDefaults(projects[projectIndex], false);
       const draft = syncDraft();
       if (frame) frame.focused = "t3-new-thread-dialog/content";
       return draft;
     },
     close(frame) {
       branchBeforeEdit = null;
+      const draftId = state().draftId;
       patch({ open: false, editingBranch: false });
+      // A dismissed dialog leaves no orphan draft behind, unless it is the draft the host is showing.
+      if (draftId !== null && options.keepDraft?.(draftId) !== true) {
+        const draft = registry.get(options.store.draftAtom(draftId));
+        if (draft === null || draft.initialPrompt.trim().length === 0) {
+          Effect.runSync(options.store.discardDraft(draftId));
+          patch({ draftId: null });
+        }
+      }
       if (frame) frame.focused = "t3-composer/field";
       options.onClose?.();
     },
@@ -263,6 +324,7 @@ export function createNewThreadDialogController(
       } else if (current.highlightedField === "model" && models.length > 0) {
         patch({ modelIndex: (current.modelIndex + delta + models.length) % models.length });
       } else if (current.highlightedField === "runtime") {
+        runtimeModeExplicit = true;
         patch({ runtimeMode: cycle(runtimeModes, current.runtimeMode, delta) });
       } else if (current.highlightedField === "interaction") {
         patch({ interactionMode: cycle(interactionModes, current.interactionMode, delta) });
@@ -278,6 +340,7 @@ export function createNewThreadDialogController(
       const first = matches[0];
       if (first !== undefined && !matches.includes(state().projectIndex)) {
         patch({ projectIndex: first });
+        applyProjectDefaults(projects[first], true);
         syncDraft();
       }
     },
@@ -285,7 +348,12 @@ export function createNewThreadDialogController(
     selectProject(index) {
       if (index < 0 || index >= projects.length) return;
       patch({ projectIndex: index, highlightedField: "project" });
+      applyProjectDefaults(projects[index], true);
       syncDraft();
+    },
+    addProject(frame) {
+      this.close(frame);
+      options.onAddProject?.();
     },
     editBranch(frame) {
       branchBeforeEdit = state().branch;
@@ -413,6 +481,10 @@ const NewThreadKeys = definePrimitive({
           return controller.adjust(key.name === "right" ? 1 : -1);
         }
         if (key.name === "enter" && key.alone) {
+          if (part.props.projects.length === 0) {
+            controller.addProject(part.frame);
+            return true;
+          }
           if (current().highlightedField === "branch") {
             controller.editBranch(part.frame);
             return true;
@@ -476,7 +548,14 @@ export function renderNewThreadDialog(
     titleStyle: styles.surfaces.modal.bold,
   });
   if (body.rows <= 0) return;
-  renderOverlayBackdrop(frame, "t3-new-thread-backdrop", () => controller.close(frame), { label: "Dismiss new thread dialog" });
+  renderOverlayBackdrop(
+    frame,
+    "t3-new-thread-backdrop",
+    () => {
+      if (!pointInsideRect(frame, rect)) controller.close(frame);
+    },
+    { label: "Dismiss new thread dialog" },
+  );
   NewThreadKeys.Root(frame, { id: "t3-new-thread-dialog", controller, registry, projects }, (root) =>
     NewThreadKeys.Content(root, rect, () => {
       const right = body.x + body.columns - 1;
@@ -502,7 +581,13 @@ export function renderNewThreadDialog(
       const matches = filterNewThreadProjects(projects, state.query);
       const selectedAt = Math.max(0, matches.indexOf(state.projectIndex));
       const first = Math.max(0, Math.min(selectedAt - Math.floor(listRows / 2), matches.length - listRows));
-      if (matches.length === 0) {
+      if (projects.length === 0) {
+        text(frame, body.x + 1, body.y + 1, truncate("No projects yet", body.columns - 2), styles.surfaces.modal.muted, body);
+        const addLabel = "[+ Add project]";
+        const addRect = { x: body.x + 1, y: body.y + 2, columns: Math.min(widthOf(addLabel), body.columns - 2), rows: 1 };
+        hit("t3-new-thread-add-project", addRect, "Add project", () => controller.addProject(frame));
+        text(frame, addRect.x, addRect.y, truncate(addLabel, addRect.columns), styles.surfaces.modal.accent, body);
+      } else if (matches.length === 0) {
         text(frame, body.x + 1, body.y + 1, truncate("No projects match", body.columns - 2), styles.surfaces.modal.muted, body);
       }
       matches.slice(first, first + listRows).forEach((projectIndex, offset) => {

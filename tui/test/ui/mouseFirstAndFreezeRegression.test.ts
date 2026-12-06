@@ -596,9 +596,10 @@ describe("right panel mouse UX regressions", () => {
     app.type("example");
     expect(screenText(app)).toContain("src/example.ts");
     expect(screenText(app)).not.toContain("lib/other.py");
-    const clear = app.find("[×]");
-    expect(clear).not.toBeNull();
-    app.click(clear!.x, clear!.y);
+    const filterRow = app.screen()[filter!.y] ?? "";
+    const clearCol = filterRow.indexOf("[×]");
+    expect(clearCol).toBeGreaterThanOrEqual(0);
+    app.click(clearCol, filter!.y);
     expect(screenText(app)).toContain("lib/other.py");
   });
 

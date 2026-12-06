@@ -469,7 +469,7 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
       });
       store.actions.selectProviderModel?.("claude-main", "sonnet");
       store.actions.setEffort?.("high");
-      store.actions.setRuntimeMode?.("sandbox");
+      store.actions.setRuntimeMode?.("auto");
       store.actions.updateComposerDraft("ship it");
       store.actions.submitComposer("ship it");
       const target = startTurnCalls[0] as { readonly input?: Record<string, unknown> } | undefined;
@@ -516,14 +516,14 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
       patchLiveAtoms(store.liveServices!, { ...shellFixture(), runtimeMode: "auto-accept-edits" } as never);
       refreshProjection(store);
       const calls = recordCommand(store, "startTurn");
-      expect(store.getState().composerControls?.runtimeMode).toBe("sandbox");
+      expect(store.getState().composerControls?.runtimeMode).toBe("auto-accept-edits");
       store.actions.submitComposer("first");
       expect(calls[0]?.input?.runtimeMode).toBe("auto-accept-edits");
       store.actions.setRuntimeMode?.("full-access");
       expect(store.getState().composerControls?.runtimeMode).toBe("full-access");
       store.actions.submitComposer("second");
       expect(calls[1]?.input?.runtimeMode).toBe("full-access");
-      store.actions.setRuntimeMode?.("sandbox");
+      store.actions.setRuntimeMode?.("auto");
       store.actions.submitComposer("third");
       expect(calls[2]?.input?.runtimeMode).toBe("auto");
     } finally {
@@ -619,8 +619,10 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
       expect(bootstrap.interactionMode).toBe("plan");
       expect(startTurnCalls[0]?.input?.runtimeMode).toBe("auto-accept-edits");
 
-      // Back on the real thread, draft overrides no longer shadow the thread's own controls.
+      // Promoting a draft navigates to the newly created thread; returning to thread-a restores its controls.
       expect(store.getState().activeDraftThreadId).toBeNull();
+      expect(store.getState().activeThreadId).not.toBe("thread-a");
+      store.actions.selectThread("thread-a");
       expect(store.getState().composerControls).toMatchObject({ provider: "claude-main", runtimeMode: "approval-required" });
     } finally {
       store.dispose();

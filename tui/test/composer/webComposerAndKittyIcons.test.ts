@@ -67,7 +67,7 @@ function updateControls(
   harness.state = {
     ...harness.state,
     composerControls: {
-      runtimeMode: "sandbox",
+      runtimeMode: "auto",
       interactionMode: "default",
       ...harness.state.composerControls,
       ...patch,
@@ -112,7 +112,7 @@ function webHarness(patch: Partial<UiHarness["state"]> = {}): UiHarness {
       provider: "claude",
       model: "claude-sonnet-4",
       effort: "medium",
-      runtimeMode: "sandbox",
+      runtimeMode: "auto",
       interactionMode: "default",
       ...patch.composerControls,
     },
@@ -410,13 +410,18 @@ describe("web composer card and Kitty provider icons", () => {
     const app = webCardApp(harness);
     const footer = app.screen()[22] ?? "";
     expect(footer).toContain("[Plan]");
-    expect(footer).toContain("[Approval required]");
+    expect(footer).toContain("[Supervised]");
     expect(footer).not.toContain("[default]");
     expect(footer).not.toContain("[sandbox]");
 
+    updateControls(harness, { runtimeMode: "auto-accept-edits" });
+    redraw(app);
+    expect(app.screen()[22] ?? "").toContain("[Auto-accept edits]");
+
+    // Full access is the upstream default, so it earns no compact indicator.
     updateControls(harness, { runtimeMode: "full-access" });
     redraw(app);
-    expect(app.screen()[22] ?? "").toContain("[Full access]");
+    expect(app.screen()[22] ?? "").not.toContain("[Full access]");
   });
 
   test("uses disabled Stopping instead of Send while a run is stopping", () => {
@@ -511,14 +516,14 @@ describe("web composer card and Kitty provider icons", () => {
     expect(harness.calls).toContainEqual(["setEffort", "high"]);
     app.press("down");
     app.press("right");
-    expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
+    expect(harness.calls).toContainEqual(["setRuntimeMode", "full-access"]);
     app.press("down");
     app.press("enter");
     expect(harness.calls).toContainEqual(["setInteractionMode", "plan"]);
     app.press("escape");
     const footer = app.screen()[22] ?? "";
     expect(footer).toContain("Sonnet 4 · high ▾");
-    expect(footer).toContain("[Approval required]");
+    expect(footer).not.toContain("[Full access]");
     expect(footer).toContain("[Plan]");
   });
 
@@ -536,7 +541,7 @@ describe("web composer card and Kitty provider icons", () => {
     app.click(maxEffort!.x, maxEffort!.y);
     expect(harness.calls).toContainEqual(["setEffort", "max"]);
 
-    const permission = app.find("approval-required");
+    const permission = app.find("Supervised");
     expect(permission).not.toBeNull();
     app.click(permission!.x, permission!.y);
     expect(harness.calls).toContainEqual(["setRuntimeMode", "approval-required"]);
@@ -709,7 +714,7 @@ describe("wave 6 mouse-first composer regressions", () => {
     railHarness.state = {
       ...railHarness.state,
       settings: { ...railHarness.state.settings, providerModels: manyProviders },
-      composerControls: { provider: "provider-00", model: "m-0", effort: "medium", runtimeMode: "sandbox", interactionMode: "default" },
+      composerControls: { provider: "provider-00", model: "m-0", effort: "medium", runtimeMode: "auto", interactionMode: "default" },
     };
     const railApp = webCardApp(railHarness);
     openPicker(railApp, "m-0");
@@ -735,7 +740,7 @@ describe("wave 6 mouse-first composer regressions", () => {
     listHarness.state = {
       ...listHarness.state,
       settings: { ...listHarness.state.settings, providerModels: manyModels },
-      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "sandbox", interactionMode: "default" },
+      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "auto", interactionMode: "default" },
     };
     const listApp = webCardApp(listHarness);
     openPicker(listApp, "model-00");
@@ -1001,7 +1006,10 @@ describe("wave 6B composer card and picker surfaces", () => {
 
     app.press("down");
     const permissions = app.screen().find((line) => line.includes("Permissions")) ?? "";
-    expect(permissions).toContain("[sandbox]");
+    expect(permissions).toContain("[Auto]");
+    expect(permissions).toContain("Supervised");
+    expect(permissions).toContain("Auto-accept edits");
+    expect(permissions).toContain("Full access");
   });
 
   test("scroll arrows use their own column and never cover stars or toggle favorites", () => {
@@ -1018,7 +1026,7 @@ describe("wave 6B composer card and picker surfaces", () => {
     harness.state = {
       ...harness.state,
       settings: { ...harness.state.settings, providerModels: manyModels },
-      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "sandbox", interactionMode: "default" },
+      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "auto", interactionMode: "default" },
     };
     const app = webCardApp(harness);
     openPicker(app, "model-00");
@@ -1050,7 +1058,7 @@ describe("wave 6B composer card and picker surfaces", () => {
     harness.state = {
       ...harness.state,
       settings: { ...harness.state.settings, providerModels: manyModels },
-      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "sandbox", interactionMode: "default" },
+      composerControls: { provider: "claude", model: "model-00", effort: "medium", runtimeMode: "auto", interactionMode: "default" },
     };
     const app = webCardApp(harness);
     openPicker(app, "model-00");
