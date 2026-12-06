@@ -28,14 +28,32 @@ CSI_FINALS = set("@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|
 NAMED_KEYS = {
     "ctrl+k": "\x0b",
     "ctrl+j": "\x1b[106;5u",
+    "ctrl+i": "\x1b[105;5u",
+    "ctrl+,": "\x1b[44;5u",
+    "ctrl+.": "\x1b[46;5u",
     "ctrl+b": "\x02",
     "ctrl+d": "\x04",
     "ctrl+n": "\x0e",
     "ctrl+p": "\x10",
     "ctrl+f": "\x06",
     "ctrl+c": "\x03",
+    "ctrl+q": "\x11",
+    "ctrl+r": "\x12",
     "ctrl+u": "\x15",
+    "ctrl+w": "\x17",
     "ctrl+shift+t": "\x1b[116;6u",
+    "ctrl+alt+e": "\x1b[101;7u",
+    "alt+1": "\x1b[49;3u",
+    "alt+2": "\x1b[50;3u",
+    "alt+3": "\x1b[51;3u",
+    "alt+4": "\x1b[52;3u",
+    "alt+5": "\x1b[53;3u",
+    "alt+6": "\x1b[54;3u",
+    "alt+7": "\x1b[55;3u",
+    "alt+8": "\x1b[56;3u",
+    "alt+9": "\x1b[57;3u",
+    "alt+left": "\x1b[1;3D",
+    "alt+right": "\x1b[1;3C",
     "down": "\x1b[B",
     "up": "\x1b[A",
     "right": "\x1b[C",
@@ -415,6 +433,19 @@ def strip_ansi(data: bytes) -> str:
     return text
 
 
+def analyze_ansi_telemetry(data: bytes) -> dict[str, int]:
+    text = data.decode("latin-1")
+    return {
+        "total_output_bytes": len(data),
+        "kitty_apc_count": text.count("\x1b_G"),
+        "mouse_1003h": text.count("\x1b[?1003h"),
+        "mouse_1002h": text.count("\x1b[?1002h"),
+        "truecolor_sgr_count": len(re.findall(r"\x1b\[[0-9;:]*?(?:38|48)[;:]2[;:]", text)),
+        "inverse_7m_count": len(re.findall(r"\x1b\[(?:[0-9;]*;)?7(?:;[0-9;]*)?m", text)),
+        "osc8_link_count": text.count("\x1b]8;;"),
+    }
+
+
 class PtyDrive:
     def __init__(self, args: argparse.Namespace, command: list[str]) -> None:
         self.args = args
@@ -641,6 +672,38 @@ class PtyDrive:
                 self.pump(0.03)
                 self.write_input(f"\x1b[<{button};{col};{row}m".encode("ascii"))
                 detail.update({"col": col, "row": row, "button": button})
+            elif kind in {"hover", "move"}:
+                col = int(step["col"])
+                row = int(step["row"])
+                self.write_input(f"\x1b[<35;{col};{row}M".encode("ascii"))
+                self.pump(0.03)
+                detail.update({"col": col, "row": row})
+            elif kind == "drag":
+                from_col = int(step["from_col"])
+                from_row = int(step["from_row"])
+                to_col = int(step["to_col"])
+                to_row = int(step["to_row"])
+                button = int(step.get("button", 0))
+                segments = max(1, int(step.get("steps", 4)))
+                if button not in {0, 1, 2}:
+                    raise ValueError("drag button must be 0, 1, or 2")
+                self.write_input(f"\x1b[<{button};{from_col};{from_row}M".encode("ascii"))
+                self.pump(0.02)
+                drag_code = 32 | button
+                for segment in range(1, segments + 1):
+                    col = round(from_col + (to_col - from_col) * segment / segments)
+                    row = round(from_row + (to_row - from_row) * segment / segments)
+                    self.write_input(f"\x1b[<{drag_code};{col};{row}M".encode("ascii"))
+                    self.pump(0.015)
+                self.write_input(f"\x1b[<{button};{to_col};{to_row}m".encode("ascii"))
+                detail.update({
+                    "from_col": from_col,
+                    "from_row": from_row,
+                    "to_col": to_col,
+                    "to_row": to_row,
+                    "button": button,
+                    "steps": segments,
+                })
             elif kind == "wheel":
                 col = int(step["col"])
                 row = int(step["row"])
@@ -730,6 +793,7 @@ class PtyDrive:
             "stderr_bytes": len(self.stderr),
             "stderr_log": str(stderr_path),
             "session_raw_ansi": str(session_raw_path),
+            "ansi_telemetry": analyze_ansi_telemetry(bytes(self.raw)),
             "snapshots": self.snapshots,
             "actions": self.actions,
             "errors": self.errors,
