@@ -327,12 +327,40 @@ function convertFile(
   };
 }
 
+function stripTruncatedPatchMarkers(patch: string): string {
+  if (!patch.includes("[truncated]")) return patch;
+  return patch
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "[truncated]")
+    .join("\n");
+}
+
+function withSilencedConsole<T>(run: () => T): T {
+  const prevLog = console.log;
+  const prevWarn = console.warn;
+  const prevError = console.error;
+  const noop = () => {};
+  console.log = noop;
+  console.warn = noop;
+  console.error = noop;
+  try {
+    return run();
+  } finally {
+    console.log = prevLog;
+    console.warn = prevWarn;
+    console.error = prevError;
+  }
+}
+
 export function parsePatch(patch: string, options: ParseDiffTextOptions = {}): ParsedDiffFile[] {
-  const parsed = parsePatchFiles(patch, {
-    disableLineMatching: options.disableLineMatching,
-    cacheKeyPrefix: options.cacheKeyPrefix,
-    throwOnError: options.throwOnError,
-  });
+  const cleaned = stripTruncatedPatchMarkers(patch);
+  const parsed = withSilencedConsole(() =>
+    parsePatchFiles(cleaned, {
+      disableLineMatching: options.disableLineMatching,
+      cacheKeyPrefix: options.cacheKeyPrefix,
+      throwOnError: options.throwOnError,
+    }),
+  );
   return parsed.flatMap((commit) =>
     commit.files.map((file) => convertFile(file, options.lineDiffMaxLength ?? 2000, patch)),
   );

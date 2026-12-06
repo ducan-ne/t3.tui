@@ -655,7 +655,10 @@ function tokenizeInlinePieces(pieces: readonly InlinePiece[], context: RenderCon
     if (piece.text.length === 0) continue;
     let rest = piece.text;
     if (piece.glue !== undefined && piece.glue > 0) {
-      pushSegmentAsWord({ text: rest.slice(0, piece.glue), style, piece, ...(piece.overlay === undefined ? {} : { overlay: piece.overlay }) });
+      const prefixStyle = piece.overlay !== undefined || piece.input.underline === true
+        ? context.styles.style({ ...piece.input, underline: false })
+        : style;
+      pushSegmentAsWord({ text: rest.slice(0, piece.glue), style: prefixStyle, piece, ...(piece.overlay === undefined ? {} : { overlay: piece.overlay }) });
       rest = rest.slice(piece.glue);
     }
     for (const match of rest.matchAll(inlineTokenPattern)) {

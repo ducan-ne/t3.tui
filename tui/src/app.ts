@@ -1688,6 +1688,28 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   );
 
   const liveTtyOutput: LiveTtyOutput = createLiveTtyOutput({ anyEventMouse: true });
+  // Silence third-party console output while the alternate-screen TUI owns the terminal so libraries
+  // (e.g. @pierre/diffs on truncated patches) can never write raw text over the rendered UI.
+  const savedConsole = {
+    log: console.log,
+    info: console.info,
+    warn: console.warn,
+    error: console.error,
+    debug: console.debug,
+  };
+  const noopConsole = () => {};
+  console.log = noopConsole;
+  console.info = noopConsole;
+  console.warn = noopConsole;
+  console.error = noopConsole;
+  console.debug = noopConsole;
+  const restoreConsole = () => {
+    console.log = savedConsole.log;
+    console.info = savedConsole.info;
+    console.warn = savedConsole.warn;
+    console.error = savedConsole.error;
+    console.debug = savedConsole.debug;
+  };
   const initialKitty = resolveKittyGraphicsCapabilitySync(process.env);
   // runApp paints Frame 1 synchronously before returning, so graphics must be set inside the view.
   let kittyGraphicsActive = initialKitty.kittyGraphics && liveTtyOutput.isTTY === true;
@@ -1787,6 +1809,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
 
   void handle;
   process.once("exit", () => {
+    restoreConsole();
     if (disposed) return;
     disposed = true;
     unsubscribeActive();
