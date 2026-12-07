@@ -2210,14 +2210,17 @@ export function renderThreadView(
                 id: "transcript",
                 label: "Transcript",
                 total: displayLines.length,
+                anchor: "end",
                 stickToEnd: true,
+                wheelRows: 3,
                 onOffsetChange: (next: number) => {
                   const key = transcriptThreadKey(state);
-                  const binding = transcriptScrollBindings.get(key);
+                  const total = displayLines.length;
+                  const maxOffset = Math.max(0, total - Math.max(0, transcriptRect.rows));
                   transcriptScrollPositions.set(key, {
                     offset: next,
-                    atEnd: binding?.isAtEnd() ?? false,
-                    total: binding?.total() ?? 0,
+                    atEnd: next >= maxOffset,
+                    total,
                   });
                 },
               },

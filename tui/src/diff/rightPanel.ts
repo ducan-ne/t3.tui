@@ -7,6 +7,7 @@ import {
   scrollIntoView,
   text,
   truncate,
+  wheelOffset,
   widthOf,
   type ChangeDetails,
   type Controllable,
@@ -3436,6 +3437,68 @@ export const RightPanel = definePrimitive({
     const Body = slot("body", {
       focusable: true,
       keys: (key, part) => part.api.handleBodyKey(key, part),
+      wheel: (key, part) => {
+        const action = key.mouse?.action;
+        if (action !== "scroll-up" && action !== "scroll-down") return false;
+        const ticks = action === "scroll-down" ? 1 : -1;
+        const surface = part.api.activeSurface();
+        const kind = surface?.kind ?? "diff";
+        const { state } = part;
+        if (kind === "diff") {
+          const next = wheelOffset(state.diffOffset, ticks, state.diffRowsVisible, state.diffMaxOffset + state.diffRowsVisible, 3);
+          if (next === state.diffOffset) return false;
+          state.diffOffset = next;
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "files") {
+          const total = part.api.fileRows().length;
+          const next = wheelOffset(state.fileOffset, ticks, state.fileRowsVisible, total, 3);
+          if (next === state.fileOffset) return false;
+          state.fileOffset = next;
+          state.fileCursor = Math.max(next, Math.min(state.fileCursor, next + Math.max(0, state.fileRowsVisible - 1)));
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "checkpoints") {
+          const total = part.api.checkpointRows().length;
+          const next = wheelOffset(state.checkpointOffset, ticks, state.checkpointRowsVisible, total, 3);
+          if (next === state.checkpointOffset) return false;
+          state.checkpointOffset = next;
+          state.checkpointCursor = Math.max(next, Math.min(state.checkpointCursor, next + Math.max(0, state.checkpointRowsVisible - 1)));
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "file") {
+          const next = Math.max(0, state.fileViewerState.offset + ticks * 3);
+          if (next === state.fileViewerState.offset) return false;
+          state.fileViewerState.offset = next;
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "pull-request") {
+          const next = Math.max(0, state.prScrollOffset + ticks * 3);
+          if (next === state.prScrollOffset) return false;
+          state.prScrollOffset = next;
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "issue") {
+          const next = Math.max(0, state.issueScrollOffset + ticks * 3);
+          if (next === state.issueScrollOffset) return false;
+          state.issueScrollOffset = next;
+          part.frame.redraw();
+          return true;
+        }
+        if (kind === "thread") {
+          const next = Math.max(0, state.threadScrollOffset + ticks * 3);
+          if (next === state.threadScrollOffset) return false;
+          state.threadScrollOffset = next;
+          part.frame.redraw();
+          return true;
+        }
+        return false;
+      },
       draw: (part) => {
         observeTabFocusTransition(part);
         const mode = rightPanelColorMode(part.props);

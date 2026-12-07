@@ -1719,6 +1719,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   const handle = runApp({
     output: liveTtyOutput,
     mouse: true,
+    wheelRows: 3,
     // A late APC reply can enable Kitty graphics after Frame 1, which needs a truecolor renderer.
     colors: colorTty ? "truecolor" : undefined,
     view: (frame) => {
