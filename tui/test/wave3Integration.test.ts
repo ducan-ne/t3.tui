@@ -193,7 +193,7 @@ describe("Wave 3 integrated app shell", () => {
           return { ...shell, pinnedAt: RAW_BASE, pinOrderKey: "aa" } as never;
         }
         if (shell.id === "thread-input") {
-          return { ...shell, snoozedUntil: "2026-12-06T12:00:00.000Z", snoozedAt: RAW_BASE } as never;
+          return { ...shell, snoozedUntil: new Date(Date.now() + 86_400_000).toISOString(), snoozedAt: RAW_BASE } as never;
         }
         return shell;
       }) as never,

@@ -3696,10 +3696,13 @@ export const RightPanel = definePrimitive({
     });
 
     const MenuItem = slot("menu-item", {
-      trap: true,
       press: (part, key) => {
         part.api.activateAddMenuItem(String(part.value), key, part);
       },
+    });
+
+    const SheetTrap = slot("sheet-trap", {
+      trap: true,
     });
 
     const MouseGuard = slot("mouse-guard", {
@@ -3712,7 +3715,7 @@ export const RightPanel = definePrimitive({
       },
     });
 
-    return { Root, Tab, TabBar, Body, FileRow, CheckpointRow, Button, CloseButton, MenuItem, MouseGuard };
+    return { Root, Tab, TabBar, Body, FileRow, CheckpointRow, Button, CloseButton, MenuItem, SheetTrap, MouseGuard };
   },
 });
 
@@ -3846,20 +3849,27 @@ export function renderRightPanel(
       } else {
         paint(frame, panelRect, styles.background);
       }
-      if (contentRect.columns <= 0 || contentRect.rows <= 0) return;
-      RightPanel.TabBar(root, { x: contentRect.x, y: contentRect.y, columns: contentRect.columns, rows: 1 });
-      if (contentRect.rows === 1) return;
-      drawGitHeader(frame, { x: contentRect.x, y: contentRect.y + 1, columns: contentRect.columns, rows: 1 }, root, styles);
-      if (contentRect.rows === 2) return;
-      const separatorY = contentRect.y + 2;
-      text(frame, contentRect.x, separatorY, "─".repeat(contentRect.columns), styles.border, contentRect);
-      const body: Rect = {
-        x: contentRect.x,
-        y: contentRect.y + 3,
-        columns: contentRect.columns,
-        rows: Math.max(0, contentRect.rows - 3),
+      const renderContent = (parent: RightPanelPart) => {
+        if (contentRect.columns <= 0 || contentRect.rows <= 0) return;
+        RightPanel.TabBar(parent, { x: contentRect.x, y: contentRect.y, columns: contentRect.columns, rows: 1 });
+        if (contentRect.rows === 1) return;
+        drawGitHeader(frame, { x: contentRect.x, y: contentRect.y + 1, columns: contentRect.columns, rows: 1 }, parent, styles);
+        if (contentRect.rows === 2) return;
+        const separatorY = contentRect.y + 2;
+        text(frame, contentRect.x, separatorY, "─".repeat(contentRect.columns), styles.border, contentRect);
+        const body: Rect = {
+          x: contentRect.x,
+          y: contentRect.y + 3,
+          columns: contentRect.columns,
+          rows: Math.max(0, contentRect.rows - 3),
+        };
+        if (body.rows > 0) RightPanel.Body(parent, body);
       };
-      if (body.rows > 0) RightPanel.Body(root, body);
+      if (isSheetOverlay || root.state.addMenuOpen || root.state.tabContextMenuSurfaceId !== null) {
+        RightPanel.SheetTrap(root, panelRect, (trap) => renderContent(trap));
+      } else {
+        renderContent(root);
+      }
       if (!frame.focused || ((dockMode === "sheet" || dockMode === "maximized") && !frame.focused.startsWith(`${root.core.id}/`))) {
         frame.focused = `${root.core.id}/body`;
         root.state.lastFocusId = frame.focused;

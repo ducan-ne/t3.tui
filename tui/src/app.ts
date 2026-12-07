@@ -1727,6 +1727,10 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       renderT3App(frame, activeStore.getState(), activeStore.actions, renderOptions);
     },
     keys: handleKey,
+    onSignal: () => {
+      restoreConsole();
+      shutdown();
+    },
   });
   void probeKittyGraphicsApc({
     output: liveTtyOutput,

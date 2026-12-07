@@ -47,6 +47,8 @@ interface AddProjectView {
   error: string | null;
   pending: boolean;
   focusPending: boolean;
+  tabHeld: boolean;
+  tabGeneration: number;
 }
 
 const views = new WeakMap<Frame, AddProjectView>();
@@ -138,6 +140,8 @@ function viewFor(frame: Frame, state: TuiAppState): AddProjectView {
       error: null,
       pending: false,
       focusPending: true,
+      tabHeld: false,
+      tabGeneration: -1,
     };
     views.set(frame, view);
   }
@@ -169,6 +173,7 @@ const AddProjectKeys = definePrimitive({
   api: () => ({}),
   slots: (slot, Root) => {
     const Trap = slot("trap", {
+      focusable: true,
       trap: true,
       // Ctrl+C is never captured by a modal: it falls through so the app can quit.
       keys: (key, part) => (key.ctrl && key.name === "char" && key.text.toLowerCase() === "c" ? false : part.props.onKey(key)),
@@ -366,38 +371,56 @@ export function renderAddProjectDialog(
   };
   const right = body.x + body.columns - 1;
 
-  // Row 1: the path (or new project name) input.
-  const inputY = body.y + 1;
-  const dividerY = body.y + 2;
-  text(frame, body.x + 1, inputY, "❯", styles.surfaces.modal.accent, body);
-  const inputRect: Rect = { x: body.x + 3, y: inputY, columns: Math.max(1, body.columns - 4), rows: 1 };
-  Input.Root(
-    frame,
-    {
-      id: "t3-add-project-input",
-      label: view.mode === "local" ? "Project path" : "New project name",
-      placeholder: view.mode === "local" ? "~/path/to/project" : "Project name",
-      value: view.mode === "local" ? view.query : view.name,
-      onValueChange: (value) => {
-        if (view.mode === "local") setQuery(value);
-        else view.name = value;
-        view.error = null;
-        frame.redraw();
-      },
-      onSubmit: () => undefined,
-    },
-    (input) => {
-      inputSetValue = (value) => input.api.setValue(value);
-      inputEdit = (key) => input.api.edit(key);
-      Input.Field(input, inputRect);
-    },
-  );
-  frame.focused = "t3-add-project-input/field";
-  view.focusPending = false;
-
   // Everything interactive lives inside the trap, so only the dialog (never the app behind it) takes keys.
   AddProjectKeys.Root(frame, { id: "t3-add-project-keys", onKey: handleKey }, (keys) =>
     AddProjectKeys.Trap(keys, rect, () => {
+    // Row 1: the path (or new project name) input.
+    const inputY = body.y + 1;
+    const dividerY = body.y + 2;
+    text(frame, body.x + 1, inputY, "❯", styles.surfaces.modal.accent, body);
+    const inputRect: Rect = { x: body.x + 3, y: inputY, columns: Math.max(1, body.columns - 4), rows: 1 };
+    Input.Root(
+      frame,
+      {
+        id: "t3-add-project-input",
+        label: view.mode === "local" ? "Project path" : "New project name",
+        placeholder: view.mode === "local" ? "~/path/to/project" : "Project name",
+        value: view.mode === "local" ? view.query : view.name,
+        onValueChange: (value) => {
+          if (view.mode === "local") setQuery(value);
+          else view.name = value;
+          view.error = null;
+          frame.redraw();
+        },
+        onSubmit: () => undefined,
+      },
+      (input) => {
+        inputSetValue = (value) => input.api.setValue(value);
+        inputEdit = (key) => input.api.edit(key);
+        Input.Field(input, inputRect);
+      },
+    );
+    frame.focused = "t3-add-project-keys/trap";
+    view.focusPending = false;
+    // tui@0.3.0 handles Tab as focus traversal before focused.keys when a focusable lives inside a trap;
+    // detect a fresh Tab press on this frame and forward it to the dialog's path-completion / env-cycle handler.
+    if (view.tabGeneration !== frame.generation) {
+      view.tabGeneration = frame.generation;
+      const wasHeld = view.tabHeld;
+      view.tabHeld = frame.held("tab");
+      if (!wasHeld && view.tabHeld) {
+        handleKey({
+          name: "tab",
+          base: "tab",
+          text: "",
+          shift: false,
+          ctrl: false,
+          alt: false,
+          alone: true,
+          event: "press",
+        } as Key);
+      }
+    }
     // Row 0: mode tabs (when new projects can be created) and the environment pill.
     let x = body.x + 1;
     if (newProjectsRoot !== null) {

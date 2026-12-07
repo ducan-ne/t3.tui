@@ -673,7 +673,7 @@ describe("add project modal", () => {
     expect(text).toContain("Creates folder if missing");
     expect(text).toContain("[Add project]");
     expect(text).toContain("[×]");
-    expect(app.focused()).toBe("t3-add-project-input/field");
+    expect(app.focused()).toBe("t3-add-project-keys/trap");
 
     clickText(app, "[×]");
     expect(harness.state.modal.kind).toBe("none");

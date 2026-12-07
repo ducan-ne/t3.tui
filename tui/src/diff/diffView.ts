@@ -911,6 +911,10 @@ export const DiffView = definePrimitive({
     const Viewport = slot("viewport", {
       focusable: true,
       keys: (key, viewport) => viewport.api.handleKey(key, viewport.frame),
+      wheel: (key, viewport) => {
+        const delta = key.mouse?.action === "scroll-down" ? 1 : key.mouse?.action === "scroll-up" ? -1 : 0;
+        return delta !== 0 && viewport.api.scrollTo(viewport.api.offset() + delta, key);
+      },
       draw: (viewport) => {
         const { frame, rect } = viewport;
         const files = viewport.api.files();

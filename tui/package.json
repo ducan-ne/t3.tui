@@ -25,7 +25,7 @@
     "@t3tools/shared": "workspace:*",
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",
-    "tui": "^0.2.0"
+    "tui": "^0.3.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.67.1",

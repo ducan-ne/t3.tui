@@ -765,7 +765,10 @@ export function handleSettingsEscape(actions: TuiAppActions): boolean {
 
 export function handleSettingsPaneKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
-  if (captureKey(ui, actions, key)) return true;
+  if (captureKey(ui, actions, key)) {
+    if (!ui.capture) frame.focused = ui.rowsFocusId;
+    return true;
+  }
   if (editKey(ui, key)) return true;
   if (key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === "f") {
     ui.searchMode = true;
