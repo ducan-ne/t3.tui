@@ -1,12 +1,22 @@
 #!/usr/bin/env bun
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, symlinkSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { NATIVE_FFI_SYMBOLS } from "./native-ffi.ts";
 
 const rootDir = resolve(import.meta.dir, "..");
 const tuiDir = join(rootDir, "tui");
 const bundlePath = join(tuiDir, "dist", "main.mjs");
 const outputPath = join(tuiDir, "dist", "t3-tui");
+
+// From `bun run build:highlights` and `bun run build:vt`. The ghostty-vt wrapper precedes libghostty-vt, which
+// resolves its references.
+const nativeArchives = [
+  join(rootDir, "native", "rune-highlights-ffi", "dist", "librune_highlights_ffi.a"),
+  join(rootDir, "native", "ghostty-vt-ffi", "lib", "libt3-ghostty-vt.a"),
+  join(rootDir, "native", "ghostty-vt-ffi", "lib", "libghostty-vt.a"),
+];
 
 const args = process.argv.slice(2);
 const isDev = args.includes("--dev");
@@ -39,6 +49,37 @@ function run(command: string, commandArgs: string[], cwd: string): void {
   console.log(`✓ finished in ${elapsed}s`);
 }
 
+/**
+ * Writes the `t3-tui-native` pkg-config package that `Porffor.link` adds to the link (tui/src/platform/nodeFfi.porf.ts):
+ * the native archives, plus flags that keep and export every FFI symbol so the binary resolves them from itself.
+ * Both platforms' flags fail the link when a symbol is missing.
+ */
+function writeNativePkgConfig(directory: string): void {
+  const symbolFlags = NATIVE_FFI_SYMBOLS.flatMap((symbol) =>
+    process.platform === "darwin"
+      ? [`-Wl,-exported_symbol,_${symbol}`]
+      : [`-Wl,--require-defined=${symbol}`, `-Wl,--export-dynamic-symbol=${symbol}`],
+  );
+  writeFileSync(
+    join(directory, "t3-tui-native.pc"),
+    [
+      "Name: t3-tui-native",
+      "Description: rune-highlights and libghostty-vt, linked into t3-tui",
+      "Version: 0",
+      `Libs: ${[...symbolFlags, ...nativeArchives].join(" ")}`,
+      "",
+    ].join("\n"),
+  );
+}
+
+const missingArchives = nativeArchives.filter((path) => !existsSync(path));
+if (missingArchives.length > 0) {
+  console.error(
+    `Missing native archives; run \`bun run build:highlights && bun run build:vt\` first:\n  ${missingArchives.join("\n  ")}`,
+  );
+  process.exit(1);
+}
+
 console.log(`Building t3.tui native binary with Porffor (${isDev ? "dev -O0" : "release -O2"})...`);
 process.env.T3_TUI_TARGET = "porf";
 run("bun", ["run", "build"], tuiDir);
@@ -48,6 +89,10 @@ if (!existsSync(bundlePath)) {
   process.exit(1);
 }
 
+const pkgConfigDir = mkdtempSync(join(tmpdir(), "t3-tui-pkgconfig-"));
+writeNativePkgConfig(pkgConfigDir);
+process.env.PKG_CONFIG_PATH = [pkgConfigDir, process.env.PKG_CONFIG_PATH].filter(Boolean).join(delimiter);
+
 const porf = resolvePorfBinary();
 try {
   run(porf, ["native", optFlag, "--no-flto", "-s", bundlePath, "-o", outputPath], rootDir);
@@ -56,47 +101,9 @@ try {
     `Porffor build failed (binary: ${porf}). Install Porffor or set PORF_BIN=/path/to/porf.`,
   );
   throw error;
-}
-
-
-function copyNativeLibraryTree(sourceDir: string, destinationDir: string, prefixes: readonly string[]): void {
-  if (!existsSync(sourceDir)) return;
-  mkdirSync(destinationDir, { recursive: true });
-  for (const name of readdirSync(sourceDir)) {
-    if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
-    const source = join(sourceDir, name);
-    const destination = join(destinationDir, name);
-    try {
-      unlinkSync(destination);
-    } catch {}
-    if (lstatSync(source).isSymbolicLink()) {
-      symlinkSync(readlinkSync(source), destination);
-    } else {
-      copyFileSync(source, destination);
-    }
-    console.log(`✓ Co-located native terminal library: ${destination}`);
-  }
+} finally {
+  rmSync(pkgConfigDir, { recursive: true, force: true });
 }
 
 const sizeMb = (statSync(outputPath).size / (1024 * 1024)).toFixed(2);
 console.log(`✓ Native binary ready: ${outputPath} (${sizeMb} MB)`);
-
-const highlightDistDir = join(rootDir, "native", "rune-highlights-ffi", "dist");
-for (const libName of [
-  "librune_highlights_ffi.dylib",
-  "librune_highlights_ffi.so",
-  "rune_highlights_ffi.dll",
-]) {
-  const source = join(highlightDistDir, libName);
-  if (existsSync(source)) {
-    const dest = join(dirname(outputPath), libName);
-    copyFileSync(source, dest);
-    console.log(`✓ Co-located native highlighter: ${dest}`);
-  }
-}
-
-copyNativeLibraryTree(
-  join(rootDir, "native", "ghostty-vt-ffi", "lib"),
-  dirname(outputPath),
-  ["libt3-ghostty-vt.", "libghostty-vt.", "t3-ghostty-vt.", "ghostty-vt."],
-);

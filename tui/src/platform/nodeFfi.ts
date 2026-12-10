@@ -97,38 +97,17 @@ function addRoot(roots: Set<string>, root: string | null | undefined): void {
   roots.add(resolve(root));
 }
 
-function addDirectCandidates(candidates: string[], directory: string | null, libraryNames: readonly string[]): void {
-  if (!directory) return;
-  for (const name of libraryNames) candidates.push(join(directory, name));
-}
-
 function parentChain(root: string, depth: number): string {
   let current = root;
   for (let index = 0; index < depth; index += 1) current = dirname(current);
   return current;
 }
 
+/** Build outputs under `nativeRelativeDir`, searched from the working directory and the module's ancestors. */
 function defaultCandidates(search: SharedLibraryPathSearch): string[] {
   const candidates: string[] = [];
-  const directDirectories: string[] = [];
   const roots = new Set<string>();
   const moduleDir = moduleDirectory(search.moduleUrl);
-
-  let execDir: string | null = null;
-  try {
-    if (typeof process.execPath === "string" && process.execPath.length > 0) {
-      execDir = dirname(resolve(process.execPath));
-    }
-  } catch {}
-
-  if (execDir) directDirectories.push(execDir);
-  if (moduleDir) {
-    directDirectories.push(moduleDir);
-    const sourceLayoutDist = resolve(moduleDir, "..", "..", "dist");
-    directDirectories.push(sourceLayoutDist);
-  }
-
-  for (const directory of directDirectories) addDirectCandidates(candidates, directory, search.libraryNames);
 
   try {
     const cwd = process.cwd();
@@ -137,11 +116,6 @@ function defaultCandidates(search: SharedLibraryPathSearch): string[] {
   } catch {}
   if (moduleDir) {
     for (let depth = 0; depth <= 5; depth += 1) addRoot(roots, parentChain(moduleDir, depth));
-  }
-  if (execDir) {
-    addRoot(roots, execDir);
-    addRoot(roots, resolve(execDir, ".."));
-    addRoot(roots, resolve(execDir, "..", ".."));
   }
 
   const artifactDirs = search.artifactDirs ?? ["dist", "lib", join("target", "release")];

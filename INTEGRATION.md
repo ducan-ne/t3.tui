@@ -172,7 +172,7 @@ bun test
 | `@pierre/diffs` | Patch parsing (`@pierre/diffs/utils/parsePatchFiles`, `getFiletypeFromFileName`) | Uses `t3/patches/@pierre__diffs@1.7.0-beta.4.patch`; zero WASM |
 | `rolldown` | Bundles `tui/src/main.ts` → single ESM `tui/dist/main.mjs` | Single-file output (`codeSplitting: false`), the input to the Porffor native compile |
 | `porf` (`porffor`) | Ahead-of-time JS→C→native compiler (`bun run build:porf`) | Emits single ~11 MB native binary (`tui/dist/t3-tui`), ~70 ms full startup; uses pure-TS `NodeNetWebSocket` polyfill over `node:net`/`node:tls`/`node:crypto` |
-| `rune-highlights` (native Rust C-ABI) | 80-language syntax highlighting (`native/rune-highlights-ffi/` + `tui/src/diff/runeBackend.ts`) | Built via `bun run build:highlights` (`librune_highlights_ffi.dylib`, 819 KB); loaded over `bun:ffi` (Bun) and `node:ffi` (Porffor native); zero WASM, zero regex fallback |
+| `rune-highlights` (native Rust C-ABI) | 80-language syntax highlighting (`native/rune-highlights-ffi/` + `tui/src/diff/runeBackend.ts`) | Built via `bun run build:highlights`; loaded from `librune_highlights_ffi.dylib` over `bun:ffi` (Bun), statically linked from `librune_highlights_ffi.a` and resolved over `node:ffi` (Porffor native); zero WASM, zero regex fallback |
 
 ---
 
@@ -208,5 +208,5 @@ bun test
 | 7. Ghostty VT terminal drawer | `Ctrl+J`, multi-tab terminal, resize/input forwarding | Integrated with fallback |
 | 8. Workspace views | Threads/PRs/Issues/Usage/Workflows | Integrated |
 
-Build the terminal FFI artifacts with `bun run build:vt`. `scripts/build-porf.ts` co-locates `libt3-ghostty-vt.*` and versioned/unversioned `libghostty-vt.*` beside `tui/dist/t3-tui` when they exist so the compiled binary can dynamically load them.
+Build the terminal FFI artifacts with `bun run build:vt`: shared libraries for Bun (`libt3-ghostty-vt` + `libghostty-vt`) and their static archives, which `scripts/build-porf.ts` links into `tui/dist/t3-tui` together with `librune_highlights_ffi.a`. The binary exports the C ABI symbols listed in `scripts/native-ffi.ts` and resolves them from itself, so it is a single file with no native libraries beside it.
 

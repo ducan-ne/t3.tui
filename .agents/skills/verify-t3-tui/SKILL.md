@@ -17,16 +17,7 @@ The primary launch command is embedded in the driver and defaults to:
 ./tui/dist/t3-tui
 ```
 
-The binary must remain beside its native libraries in `tui/dist/`:
-
-```text
-tui/dist/t3-tui
-tui/dist/librune_highlights_ffi.dylib
-tui/dist/libt3-ghostty-vt.dylib
-tui/dist/libghostty-vt.1.0.2.dylib
-```
-
-Do not move the binary away from those libraries. On this checkout they are loaded dynamically at runtime. `scripts/build-porf.ts` is the rebuild path, but do not run it as part of routine verification unless the task explicitly asks for a rebuilt Porffor binary (or `doctor-tui.ts` flags `binary_freshness` as stale).
+The binary is a single file: rune-highlights and libghostty-vt are statically linked into it, and it resolves their FFI symbols from itself. `scripts/build-porf.ts` is the rebuild path, but do not run it as part of routine verification unless the task explicitly asks for a rebuilt Porffor binary (or `doctor-tui.ts` flags `binary_freshness` as stale).
 
 Minimal offline launch:
 
@@ -87,13 +78,14 @@ T3_HOME=/tmp/verify-t3-home bun scripts/doctor-tui.ts --offline
 
 The doctor is read-only with respect to the repository and `~/.t3/userdata/`. It checks:
 
-1. `binary_and_colocated_native_libraries`: `tui/dist/t3-tui` and its 5 co-located native library paths.
+1. `binary`: `tui/dist/t3-tui` is present.
 2. `binary_freshness`: `tui/dist/t3-tui` mtime is at least as new as every `.ts`/`.tsx` file under `tui/src/`.
-3. `dynamic_linkage`: `otool -L` on macOS or `ldd` on Linux, including the ghostty-vt wrapper's `@rpath/libghostty-vt.1.dylib` reference.
-4. `server_runtime_file`: `${T3_HOME:-~/.t3}/userdata/server-runtime.json` and whether its pid is alive (`SKIP` under `--offline`).
-5. `probe_connect`: `./tui/dist/t3-tui --probe-connect --no-auto-issue-token` (read-only using existing `local-session.json` or `T3_AUTH_TOKEN`, `SKIP` under `--offline`) and checks the JSON payload's connected phase, counts, and native backend flags.
-6. `userdata_isolation`: confirms no TUI-owned storage root exists under `${T3_HOME:-~/.t3}/userdata/`.
-7. `test_parity`: runs `scripts/check-test-parity.ts` when present and verifies `tui/test/oracles/`.
+3. `dynamic_linkage`: `otool -L` on macOS or `ldd` on Linux for the binary.
+4. `embedded_native_symbols`: `nm` shows the binary exports every FFI symbol in `scripts/native-ffi.ts`.
+5. `server_runtime_file`: `${T3_HOME:-~/.t3}/userdata/server-runtime.json` and whether its pid is alive (`SKIP` under `--offline`).
+6. `probe_connect`: `./tui/dist/t3-tui --probe-connect --no-auto-issue-token` (read-only using existing `local-session.json` or `T3_AUTH_TOKEN`, `SKIP` under `--offline`) and checks the JSON payload's connected phase, counts, and native backend flags.
+7. `userdata_isolation`: confirms no TUI-owned storage root exists under `${T3_HOME:-~/.t3}/userdata/`.
+8. `test_parity`: runs `scripts/check-test-parity.ts` when present and verifies `tui/test/oracles/`.
 
 The verdict is both human-readable and machine-readable. The final lines are:
 
@@ -221,7 +213,7 @@ Useful focused commands:
 ./tui/dist/t3-tui --help
 ./tui/dist/t3-tui --probe-connect --no-auto-issue-token
 otool -L tui/dist/t3-tui
-otool -L tui/dist/libt3-ghostty-vt.dylib
+nm -gU tui/dist/t3-tui | grep t3_
 ```
 
 Feature-specific verification recipes live in `features/README.md`. Extend those files when a user-visible surface changes. Keep `/maintain-verification-skill` in mind for the maintenance loop.
