@@ -4,12 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --cwd tui dev",
-    "dev:node": "bun run --cwd tui dev:node",
     "build": "bun run --cwd tui build",
     "build:highlights": "bun scripts/build-rune-highlights.ts",
     "build:porf": "bun scripts/build-porf.ts",
     "build:porf:dev": "bun scripts/build-porf.ts --dev",
-    "start": "bun run --cwd tui start",
     "typecheck": "bun run --cwd tui typecheck",
     "test": "bun test tui/src tui/test",
     "perf:test": "T3_PERF_REPORT=1 bun test tui/test/perf",

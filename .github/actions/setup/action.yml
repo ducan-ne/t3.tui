@@ -1,0 +1,21 @@
+name: Setup
+description: Install dependencies and build the native libraries (rune-highlights, libghostty-vt)
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+    # Non-recursive: t3code contains nested gitlinks we don't need.
+    - run: git submodule update --init --depth 1 t3
+      shell: bash
+    - run: bun install --frozen-lockfile
+      shell: bash
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native/rune-highlights-ffi
+    - run: bun run build:highlights
+      shell: bash
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: 0.17.0
+    - run: bun run build:vt
+      shell: bash

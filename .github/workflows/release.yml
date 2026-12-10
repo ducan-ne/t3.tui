@@ -3,41 +3,85 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Dry run: builds and uploads the native binaries as workflow artifacts without publishing.
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  PORFFOR_VERSION: alpha-27
+
 jobs:
   ci:
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/ci.yml
 
-  release:
-    needs: ci
-    runs-on: ubuntu-latest
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, runner: macos-latest }
+          - { platform: darwin-x64, runner: macos-15-intel }
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      # Non-recursive: t3code contains nested gitlinks we don't need.
-      - run: git submodule update --init --depth 1 t3
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: bun install --frozen-lockfile
-      - run: bun run build
+      - uses: ./.github/actions/setup
+
+      # Porffor compiles the bundle to C and statically links these.
+      - name: Install Porffor native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install openssl libuv brotli zstd
+      - name: Install Porffor native build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libuv1-dev libbrotli-dev libzstd-dev
+      - name: Install Porffor
+        run: |
+          curl -fsSL "https://github.com/CanadaHonk/porffor/releases/download/${PORFFOR_VERSION}/porffor-${{ matrix.platform }}.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "PORF_BIN=$RUNNER_TEMP/porf" >> "$GITHUB_ENV"
+
+      - run: bun run build:porf
+      - name: Smoke test native binary
+        run: |
+          ./tui/dist/t3-tui --version
+          ./tui/dist/t3-tui --help
       - name: Verify tag matches package version
-        run: test "v$(node tui/dist/main.mjs --version)" = "${GITHUB_REF_NAME}"
-      - name: Stage artifacts
+        if: github.ref_type == 'tag'
+        run: test "v$(./tui/dist/t3-tui --version)" = "${GITHUB_REF_NAME}"
+      - name: Package
         run: |
           mkdir release
-          cp tui/dist/main.mjs release/t3-tui.mjs
-          cp tui/dist/main.mjs.map release/t3-tui.mjs.map
-          (cd release && sha256sum t3-tui.mjs t3-tui.mjs.map > SHA256SUMS)
+          (cd tui/dist && tar -czf "../../release/t3-tui-${{ matrix.platform }}.tar.gz" t3-tui lib*)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t3-tui-${{ matrix.platform }}
+          path: release/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [ci, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          pattern: t3-tui-*
+          merge-multiple: true
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          (cd release && sha256sum *.tar.gz > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" release/* \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \

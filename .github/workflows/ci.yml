@@ -22,26 +22,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      # Non-recursive: t3code contains nested gitlinks we don't need.
-      - run: git submodule update --init --depth 1 t3
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup
       - run: bun run typecheck
-
-      # Native libraries (the test suite exercises them).
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/rune-highlights-ffi
-      - run: bun run build:highlights
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.0
-      - run: bun run build:vt
-
       - run: bun run test
+      # Rolldown bundle: the input to the Porffor native compile done in release.yml.
       - run: bun run build
-      - name: Smoke test bundle
-        run: node tui/dist/main.mjs --version

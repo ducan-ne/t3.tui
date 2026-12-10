@@ -19,18 +19,23 @@ Built on [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and the same `@
 ## Requirements
 
 - A running T3 Code server (desktop app or `t3` server) on the same machine, or a reachable remote one.
-- [Node.js](https://nodejs.org) ≥ 24 to run the release bundle, or [Bun](https://bun.sh) to run from source.
+- macOS or Linux, x64 or arm64.
 - A terminal with truecolor and mouse support. Kitty-graphics-capable terminals (Ghostty, Kitty, WezTerm) additionally get inline images and provider icons.
 
 ## Install
 
-Download `t3-tui.mjs` from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
+t3.tui ships as a native binary (compiled with [Porffor](https://github.com/CanadaHonk/porffor)) plus two small native libraries that must stay next to it. It does not need Node or Bun at runtime.
+
+Download the archive for your platform from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest) (`darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`):
 
 ```bash
-curl -fsSL https://github.com/ducan-ne/t3.tui/releases/latest/download/t3-tui.mjs -o t3-tui
-chmod +x t3-tui
-./t3-tui
+mkdir -p ~/.local/share/t3-tui && cd ~/.local/share/t3-tui
+curl -fsSL https://github.com/ducan-ne/t3.tui/releases/latest/download/t3-tui-darwin-arm64.tar.gz | tar xz
+export PATH="$PWD:$PATH"   # add to your shell profile; don't move t3-tui away from its libraries
+t3-tui
 ```
+
+Verify downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
 
 ## Usage
 
@@ -68,30 +73,24 @@ Keybindings follow your T3 Code keybinding configuration where applicable.
 
 ## Development
 
+Bun is used as the development toolchain (install, tests, bundling, dev runs). It is not a supported way to run t3.tui: the product is the native binary.
+
 ```bash
 git clone --recurse-submodules https://github.com/ducan-ne/t3.tui
 cd t3.tui
 bun install
-bun run dev            # run from source with Bun
-bun run dev:node       # run from source with Node >= 24
+bun run build:highlights && bun run build:vt   # native libs (needs Rust and zig 0.17); required by the test suite
 bun run typecheck
-bun run build:highlights && bun run build:vt   # native libs, needed by the test suite
 bun test
-bun run build          # bundle to tui/dist/main.mjs
+bun run dev            # quick iteration: runs from source under Bun
+bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porffor, see below)
 ```
-
-Tests exercise the optional native libraries, so build them first (see below) — CI does.
 
 `t3/` is a git submodule of [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code), pinned to a specific commit. See [`INTEGRATION.md`](./INTEGRATION.md) for the import boundary, submodule workflow, and how to bump it.
 
-### Optional native acceleration
+### Native build
 
-Two native libraries are used when present and have pure-TypeScript fallbacks otherwise:
-
-```bash
-bun run build:vt          # libghostty-vt terminal emulation (requires zig; set ZIG=/path/to/zig)
-bun run build:highlights  # rune-highlights syntax highlighter (requires a Rust toolchain)
-```
+`bun run build:porf` bundles the app with Rolldown, compiles it to a native binary with `porf native` and co-locates the native libraries from `bun run build:highlights` (Rust) and `bun run build:vt` (zig) beside it in `tui/dist/`. Release builds use Porffor `alpha-27` (set `PORF_BIN` to point at a specific `porf`). Porffor statically links OpenSSL, libuv, brotli and zstd, so their development packages must be installed on the build machine (`brew install openssl libuv brotli zstd` or the `-dev` packages on Linux). A release build takes 10+ minutes.
 
 ### Layout
 
@@ -111,7 +110,7 @@ Bump `version` in `tui/package.json`, commit, then push a matching tag:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The release workflow verifies the tag against the package version, runs checks, and publishes `t3-tui.mjs` with checksums.
+The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
 
 ## License
 

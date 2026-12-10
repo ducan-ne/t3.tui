@@ -3,18 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": {
-    "t3-tui": "./dist/main.mjs"
-  },
   "exports": {
     ".": "./src/main.ts",
     "./t3-bridge": "./src/t3-bridge/index.ts"
   },
   "scripts": {
     "dev": "bun run src/main.ts",
-    "dev:node": "node --experimental-strip-types src/main.ts",
     "build": "rolldown -c rolldown.config.ts",
-    "start": "node dist/main.mjs",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "bun test src test"
   },
