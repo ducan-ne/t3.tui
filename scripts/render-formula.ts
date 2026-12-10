@@ -56,14 +56,14 @@ process.stdout.write(`class T3Tui < Formula
   end
 
   def install
-    # The binary loads its native libraries from its own directory, so keep everything together
-    # in libexec and expose a wrapper rather than a symlink.
-    libexec.install Dir["*"]
-    env = {}
     if OS.linux?
-      env[:LD_LIBRARY_PATH] = %w[brotli libuv openssl@3 zstd].map { |name| Formula[name].opt_lib }.join(":")
+      # Resolve the dynamically linked libraries from Homebrew.
+      libexec.install "t3-tui"
+      (bin/"t3-tui").write_env_script libexec/"t3-tui",
+        LD_LIBRARY_PATH: %w[brotli libuv openssl@3 zstd].map { |name| Formula[name].opt_lib }.join(":")
+    else
+      bin.install "t3-tui"
     end
-    (bin/"t3-tui").write_env_script libexec/"t3-tui", env
   end
 
   test do

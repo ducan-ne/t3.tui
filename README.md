@@ -25,7 +25,7 @@ Built on [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and the same `@
 
 ## Install
 
-t3.tui ships as a native binary (compiled with [Porffor](https://github.com/CanadaHonk/porffor)) plus two small native libraries that live next to it. It does not need Node or Bun at runtime.
+t3.tui ships as a single native binary (compiled with [Porffor](https://github.com/CanadaHonk/porffor)) with its native libraries linked in. It does not need Node or Bun at runtime.
 
 **Homebrew** (macOS, Linux)
 
@@ -36,17 +36,16 @@ brew install ducan-ne/tap/t3-tui
 **Manual** — download the archive for your platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`) from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
 
 ```bash
-mkdir -p ~/.local/share/t3-tui && cd ~/.local/share/t3-tui
-curl -fsSL https://github.com/ducan-ne/t3.tui/releases/latest/download/t3-tui-darwin-arm64.tar.gz | tar xz
-export PATH="$PWD:$PATH"   # add to your shell profile; don't move t3-tui away from its libraries
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/ducan-ne/t3.tui/releases/latest/download/t3-tui-darwin-arm64.tar.gz | tar xz -C ~/.local/bin
 ```
 
-Then run `t3-tui`. Verify manual downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
+Then run `t3-tui` (with `~/.local/bin` on your `PATH`; any directory works). Verify manual downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
 
 ### Upgrading
 
 - Homebrew: `brew upgrade t3-tui`
-- Manual installs: `t3-tui upgrade` downloads the latest release, verifies its checksum and replaces the binary and libraries in place (`t3-tui upgrade --check` only reports). It needs write access to the install directory.
+- Manual installs: `t3-tui upgrade` downloads the latest release, verifies its checksum and replaces the binary in place (`t3-tui upgrade --check` only reports). It needs write access to the binary's directory.
 
 ## Usage
 
@@ -90,7 +89,7 @@ Bun is used as the development toolchain (install, tests, bundling, dev runs). I
 git clone --recurse-submodules https://github.com/ducan-ne/t3.tui
 cd t3.tui
 bun install
-bun run build:highlights && bun run build:vt   # native libs (needs Rust and zig 0.17); required by the test suite
+bun run build:highlights && bun run build:vt   # native libs (needs Rust and zig 0.17); required by the test suite and build:porf
 bun run typecheck
 bun test
 bun run dev            # quick iteration: runs from source under Bun
@@ -101,7 +100,7 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 
 ### Native build
 
-`bun run build:porf` bundles the app with Rolldown, compiles it to a native binary with `porf native` and co-locates the native libraries from `bun run build:highlights` (Rust) and `bun run build:vt` (zig) beside it in `tui/dist/`. Release builds use Porffor `alpha-27` (set `PORF_BIN` to point at a specific `porf`). Porffor statically links OpenSSL, libuv, brotli and zstd, so their development packages must be installed on the build machine (`brew install openssl libuv brotli zstd` or the `-dev` packages on Linux). A release build takes 10+ minutes.
+`bun run build:porf` bundles the app with Rolldown and compiles it to a native binary with `porf native`, statically linking the native libraries from `bun run build:highlights` (Rust) and `bun run build:vt` (zig) into the single file `tui/dist/t3-tui`. Release builds use Porffor `alpha-27` (set `PORF_BIN` to point at a specific `porf`). Porffor statically links OpenSSL, libuv, brotli and zstd, so their development packages must be installed on the build machine (`brew install openssl libuv brotli zstd` or the `-dev` packages on Linux). A release build takes 10+ minutes.
 
 ### Layout
 

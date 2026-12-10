@@ -33,14 +33,12 @@ describe("runUpgrade", () => {
     installDir = join(root, "install");
     mkdirSync(installDir);
     writeFileSync(join(installDir, "t3-tui"), "old-binary");
-    writeFileSync(join(installDir, "libt3-ghostty-vt.dylib"), "old-lib");
 
     const staging = join(root, "staging");
     mkdirSync(staging);
     writeFileSync(join(staging, "t3-tui"), "new-binary");
-    writeFileSync(join(staging, "libt3-ghostty-vt.dylib"), "new-lib");
     archivePath = join(root, "t3-tui-darwin-arm64.tar.gz");
-    execFileSync("tar", ["-czf", archivePath, "-C", staging, "t3-tui", "libt3-ghostty-vt.dylib"]);
+    execFileSync("tar", ["-czf", archivePath, "-C", staging, "t3-tui"]);
     logs = [];
   });
 
@@ -69,18 +67,26 @@ describe("runUpgrade", () => {
       ...overrides,
     });
 
-  test("replaces the binary and libraries from the release archive", () => {
+  test("replaces the binary from the release archive", () => {
     expect(run({ io: io() })).toBe(0);
     expect(readFileSync(join(installDir, "t3-tui"), "utf8")).toBe("new-binary");
-    expect(readFileSync(join(installDir, "libt3-ghostty-vt.dylib"), "utf8")).toBe("new-lib");
-    expect(readdirSync(installDir).sort()).toEqual(["libt3-ghostty-vt.dylib", "t3-tui"]);
+    expect(readdirSync(installDir)).toEqual(["t3-tui"]);
     expect(logs.at(-1)).toContain("0.1.1 → 0.2.0");
+  });
+
+  test("replaces a renamed binary in place", () => {
+    const execPath = join(installDir, "t3");
+    writeFileSync(execPath, "old-binary");
+    rmSync(join(installDir, "t3-tui"));
+    expect(run({ execPath, io: io() })).toBe(0);
+    expect(readFileSync(execPath, "utf8")).toBe("new-binary");
+    expect(readdirSync(installDir)).toEqual(["t3"]);
   });
 
   test("refuses a checksum mismatch and leaves the install untouched", () => {
     expect(run({ io: io({ checksum: "0".repeat(64) }) })).toBe(1);
     expect(readFileSync(join(installDir, "t3-tui"), "utf8")).toBe("old-binary");
-    expect(readdirSync(installDir).sort()).toEqual(["libt3-ghostty-vt.dylib", "t3-tui"]);
+    expect(readdirSync(installDir)).toEqual(["t3-tui"]);
     expect(logs.join("\n")).toContain("checksum mismatch");
   });
 

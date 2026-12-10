@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, platform, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { NATIVE_FFI_SYMBOLS } from "./native-ffi.ts";
 
 const cliArgs = process.argv.slice(2);
 if (cliArgs.includes("--help") || cliArgs.includes("-h")) {
@@ -73,54 +74,13 @@ function fileDescription(path: string): string | null {
   }
 }
 
-function checkBinaryAndLibraries(): void {
-  const missing: string[] = [];
-  const present: string[] = [];
-  const binaryKind = fileDescription(binaryPath);
-  if (binaryKind === null) missing.push(binaryPath);
-  else present.push(`${binaryPath} (${binaryKind})`);
-
-  const libraryNames = isMac
-    ? [
-        "librune_highlights_ffi.dylib",
-        "libt3-ghostty-vt.dylib",
-        "libghostty-vt.1.0.2.dylib",
-        "libghostty-vt.1.dylib",
-        "libghostty-vt.dylib",
-      ]
-    : [
-        "librune_highlights_ffi.so",
-        "libt3-ghostty-vt.so",
-        "libghostty-vt.so.1.0.2",
-        "libghostty-vt.so.1",
-        "libghostty-vt.so",
-      ];
-  const libraryPaths: string[] = [];
-  for (const name of libraryNames) {
-    const path = join(distDir, name);
-    const kind = fileDescription(path);
-    if (kind === null) missing.push(path);
-    else {
-      present.push(`${path} (${kind})`);
-      libraryPaths.push(path);
-    }
-  }
-
-  if (missing.length > 0) {
-    add(
-      "binary_and_colocated_native_libraries",
-      "FAIL",
-      `missing ${missing.length} required path(s)`,
-      [...present.map((path) => `present: ${path}`), ...missing.map((path) => `missing: ${path}`)],
-    );
+function checkBinary(): void {
+  const kind = fileDescription(binaryPath);
+  if (kind === null) {
+    add("binary", "FAIL", "binary is missing; build it with bun run build:porf", [`missing: ${binaryPath}`]);
     return;
   }
-  add(
-    "binary_and_colocated_native_libraries",
-    "PASS",
-    `binary and ${libraryNames.length} native-library paths are present`,
-    present,
-  );
+  add("binary", "PASS", "binary is present", [`present: ${binaryPath} (${kind})`]);
 }
 
 function checkLinkage(): void {
@@ -130,48 +90,50 @@ function checkLinkage(): void {
   }
   const tool = isMac ? "otool" : "ldd";
   const args = isMac ? ["-L", binaryPath] : [binaryPath];
-  const binaryInspection = run(tool, args);
-  const details = [`$ ${tool} ${args.join(" ")}`, binaryInspection.stdout.trim() || "(no stdout)"];
-  if (!binaryInspection.ok) {
+  const inspection = run(tool, args);
+  const details = [`$ ${tool} ${args.join(" ")}`, inspection.stdout.trim() || "(no stdout)"];
+  if (!inspection.ok) {
     add(
       "dynamic_linkage",
       "FAIL",
-      `${tool} failed for the main binary`,
-      [...details, binaryInspection.stderr.trim(), binaryInspection.error ?? ""].filter(Boolean),
+      `${tool} failed for the binary`,
+      [...details, inspection.stderr.trim(), inspection.error ?? ""].filter(Boolean),
     );
     return;
   }
+  add("dynamic_linkage", "PASS", `${tool} inspection succeeded for the binary`, details);
+}
 
-  const wrapper = join(distDir, isMac ? "libt3-ghostty-vt.dylib" : "libt3-ghostty-vt.so");
-  if (existsSync(wrapper)) {
-    const wrapperInspection = run(tool, isMac ? ["-L", wrapper] : [wrapper]);
-    details.push(`$ ${tool} ${isMac ? "-L " : ""}${wrapper}`, wrapperInspection.stdout.trim() || "(no stdout)");
-    if (!wrapperInspection.ok) {
-      add(
-        "dynamic_linkage",
-        "FAIL",
-        `${tool} failed for the ghostty-vt wrapper`,
-        [...details, wrapperInspection.stderr.trim(), wrapperInspection.error ?? ""].filter(Boolean),
-      );
-      return;
-    }
-    if (isMac && !wrapperInspection.stdout.includes("@rpath/libghostty-vt.1.dylib")) {
-      add(
-        "dynamic_linkage",
-        "FAIL",
-        "ghostty-vt wrapper does not reference @rpath/libghostty-vt.1.dylib",
-        details,
-      );
-      return;
-    }
+/** The native libraries are linked in, so the binary must export every FFI symbol the app resolves from it. */
+function checkEmbeddedNativeSymbols(): void {
+  if (!existsSync(binaryPath)) {
+    add("embedded_native_symbols", "SKIP", "binary is missing, so its symbols cannot be inspected");
+    return;
   }
-
-  add(
-    "dynamic_linkage",
-    "PASS",
-    `${tool} inspection succeeded for the binary and available native wrapper`,
-    details,
-  );
+  const args = isMac ? ["-gU", binaryPath] : ["-D", "--defined-only", binaryPath];
+  const inspection = run("nm", args);
+  const details = [`$ nm ${args.join(" ")}`];
+  if (!inspection.ok) {
+    add(
+      "embedded_native_symbols",
+      "FAIL",
+      "nm failed for the binary",
+      [...details, inspection.stderr.trim(), inspection.error ?? ""].filter(Boolean),
+    );
+    return;
+  }
+  const exported = new Set(inspection.stdout.split("\n").map((line) => line.trim().split(/\s+/).at(-1)?.replace(/^_/, "")));
+  const missing = NATIVE_FFI_SYMBOLS.filter((symbol) => !exported.has(symbol));
+  if (missing.length > 0) {
+    add(
+      "embedded_native_symbols",
+      "FAIL",
+      `binary does not export ${missing.length} FFI symbol(s)`,
+      [...details, ...missing.map((symbol) => `missing: ${symbol}`)],
+    );
+    return;
+  }
+  add("embedded_native_symbols", "PASS", `binary exports all ${NATIVE_FFI_SYMBOLS.length} FFI symbols`, details);
 }
 
 function newestSourceMtime(dir: string): { mtimeMs: number; file: string | null } {
@@ -417,9 +379,10 @@ function checkParity(): void {
   add("test_parity", "PASS", `parity script passed with ${oracleCount} oracle entries`, details);
 }
 
-checkBinaryAndLibraries();
+checkBinary();
 checkBinaryFreshness();
 checkLinkage();
+checkEmbeddedNativeSymbols();
 checkServerRuntime();
 checkProbeConnectivity();
 checkUserdataIsolation();

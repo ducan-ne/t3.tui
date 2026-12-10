@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dir, "..");
@@ -90,5 +90,14 @@ const args = [
 run(zig, ["cc", ...args], ffiDir);
 copyLibraryTree();
 
-console.log(`✓ built ${wrapperOutput}`);
-console.log(`✓ bundled ${join(outputDir, upstreamShared)}`);
+// Static archives, linked into the native t3-tui binary (scripts/build-porf.ts). The wrapper object comes from the
+// system C compiler that also does that link, so both target the same OS version.
+const wrapperObject = join(buildDir, "t3_ghostty_vt.o");
+const wrapperArchive = join(outputDir, "libt3-ghostty-vt.a");
+run("cc", ["-c", "-O2", "-fPIC", `-I${includeDir}`, wrapperSource, "-o", wrapperObject], ffiDir);
+rmSync(wrapperArchive, { force: true });
+run("ar", ["rcs", wrapperArchive, wrapperObject], ffiDir);
+copyFileSync(join(installLib, "libghostty-vt.a"), join(outputDir, "libghostty-vt.a"));
+
+console.log(`✓ built ${wrapperOutput} and ${wrapperArchive}`);
+console.log(`✓ bundled ${join(outputDir, upstreamShared)} and libghostty-vt.a`);

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Self-update from GitHub releases (`t3-tui upgrade`). Shells out to curl/tar, which every supported platform ships. */
@@ -19,7 +19,7 @@ export interface UpgradeIO {
 export interface UpgradeOptions {
   /** Version of the running binary. */
   readonly version: string;
-  /** Absolute path of the running binary; its directory is the install directory. */
+  /** Absolute path of the running binary, which the upgrade replaces. */
   readonly execPath: string;
   readonly platform: string;
   readonly arch: string;
@@ -140,14 +140,10 @@ export function runUpgrade(options: UpgradeOptions): number {
     mkdirSync(extractDir);
     io.extract(archivePath, extractDir);
 
-    // Libraries first, binary last, so a failure never leaves a new binary without its libraries.
-    const names = readdirSync(extractDir).sort((a, b) => Number(a === "t3-tui") - Number(b === "t3-tui"));
-    if (!names.includes("t3-tui")) throw new Error("archive does not contain t3-tui");
-    for (const name of names) {
-      const source = join(extractDir, name);
-      chmodSync(source, 0o755);
-      renameSync(source, join(installDir, name));
-    }
+    const binary = join(extractDir, "t3-tui");
+    if (!existsSync(binary)) throw new Error("archive does not contain t3-tui");
+    chmodSync(binary, 0o755);
+    renameSync(binary, options.execPath);
   } catch (error) {
     const code = (error as { code?: string }).code;
     io.log(

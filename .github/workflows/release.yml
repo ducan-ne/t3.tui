@@ -55,13 +55,17 @@ jobs:
           ./tui/dist/t3-tui --version
           ./tui/dist/t3-tui --help
           ./tui/dist/t3-tui upgrade --check
+          # The native libraries are linked in, so a lone copy reports them (the probe fails: there is no server).
+          mkdir "$RUNNER_TEMP/lone" && cp tui/dist/t3-tui "$RUNNER_TEMP/lone/"
+          T3_HOME="$RUNNER_TEMP/lone/t3" "$RUNNER_TEMP/lone/t3-tui" --probe-connect --no-auto-issue-token --probe-timeout-ms 1000 > probe.json || true
+          jq -e '.nativeHighlighter and .nativeMarkdownAst and .nativeTerminal and .nativeWinsize' probe.json
       - name: Verify tag matches package version
         if: github.ref_type == 'tag'
         run: test "v$(./tui/dist/t3-tui --version)" = "${GITHUB_REF_NAME}"
       - name: Package
         run: |
           mkdir release
-          (cd tui/dist && tar -czf "../../release/t3-tui-${{ matrix.platform }}.tar.gz" t3-tui lib*)
+          (cd tui/dist && tar -czf "../../release/t3-tui-${{ matrix.platform }}.tar.gz" t3-tui)
       - uses: actions/upload-artifact@v4
         with:
           name: t3-tui-${{ matrix.platform }}
