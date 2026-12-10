@@ -49,7 +49,7 @@ describe("runUpgrade", () => {
   function io(options: { latestTag?: string; checksum?: string } = {}): UpgradeIO {
     const checksum = options.checksum ?? createHash("sha256").update(readFileSync(archivePath)).digest("hex");
     return {
-      fetchText: () => JSON.stringify({ tag_name: options.latestTag ?? "v0.2.0" }),
+      resolveFinalUrl: () => `https://github.com/ducan-ne/t3.tui/releases/tag/${options.latestTag ?? "v0.2.0"}`,
       download: (url, destination) => {
         if (url.endsWith("SHA256SUMS")) writeFileSync(destination, `${checksum}  t3-tui-darwin-arm64.tar.gz\n`);
         else copyFileSync(archivePath, destination);
@@ -97,7 +97,7 @@ describe("runUpgrade", () => {
   });
 
   test("defers to brew for Homebrew installs without touching the network", () => {
-    const failing: UpgradeIO = { ...io(), fetchText: () => { throw new Error("network"); } };
+    const failing: UpgradeIO = { ...io(), resolveFinalUrl: () => { throw new Error("network"); } };
     const execPath = join(root, "Cellar", "t3-tui", "0.1.1", "libexec", "t3-tui");
     expect(run({ execPath, io: failing })).toBe(0);
     expect(logs.join("\n")).toContain("brew upgrade t3-tui");

@@ -9,7 +9,8 @@ const REPOSITORY = "ducan-ne/t3.tui";
 const SUPPORTED_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] as const;
 
 export interface UpgradeIO {
-  fetchText(url: string): string;
+  /** Follows redirects and returns the final URL. */
+  resolveFinalUrl(url: string): string;
   download(url: string, destination: string): void;
   extract(archive: string, destination: string): void;
   log(message: string): void;
@@ -28,8 +29,8 @@ export interface UpgradeOptions {
 
 export function defaultUpgradeIO(): UpgradeIO {
   return {
-    fetchText: (url) =>
-      execFileSync("curl", ["-fsSL", "-H", "Accept: application/vnd.github+json", url], { encoding: "utf8" }),
+    resolveFinalUrl: (url) =>
+      execFileSync("curl", ["-fsSL", "-o", "/dev/null", "-w", "%{url_effective}", url], { encoding: "utf8" }).trim(),
     download: (url, destination) => {
       execFileSync("curl", ["-fsSL", "-o", destination, url], { stdio: "inherit" });
     },
@@ -91,11 +92,13 @@ export function runUpgrade(options: UpgradeOptions): number {
     return 1;
   }
 
+  // `/releases/latest` redirects to `/releases/tag/<tag>`; unlike the REST API it isn't rate limited per IP.
   let tag: string;
   try {
-    const release = JSON.parse(io.fetchText(`https://api.github.com/repos/${REPOSITORY}/releases/latest`)) as { tag_name?: unknown };
-    if (typeof release.tag_name !== "string") throw new Error("response has no tag_name");
-    tag = release.tag_name;
+    const finalUrl = io.resolveFinalUrl(`https://github.com/${REPOSITORY}/releases/latest`);
+    const found = /\/releases\/tag\/([^/?#]+)$/.exec(finalUrl);
+    if (!found?.[1]) throw new Error(`unexpected redirect target ${finalUrl}`);
+    tag = found[1];
   } catch (error) {
     io.log(`Could not determine the latest release: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
