@@ -54,6 +54,7 @@ jobs:
         run: |
           ./tui/dist/t3-tui --version
           ./tui/dist/t3-tui --help
+          ./tui/dist/t3-tui upgrade --check
       - name: Verify tag matches package version
         if: github.ref_type == 'tag'
         run: test "v$(./tui/dist/t3-tui --version)" = "${GITHUB_REF_NAME}"
@@ -87,48 +88,6 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
             --verify-tag
-
-  # Needs the NPM_TOKEN repo secret; skipped (with a notice) when it is not set.
-  npm:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # npm provenance
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
-        with:
-          path: archives
-          pattern: t3-tui-*
-          merge-multiple: true
-      - name: Build npm packages
-        run: bun scripts/package-npm.ts "${GITHUB_REF_NAME#v}" archives npm-dist
-      - name: Publish to npm
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN is not set; skipping npm publish"
-            exit 0
-          fi
-          version="${GITHUB_REF_NAME#v}"
-          # Platform packages first so the launcher's optionalDependencies resolve.
-          for dir in npm-dist/t3-tui-* npm-dist/t3-tui; do
-            name=$(node -p "require('./$dir/package.json').name")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "$name@$version already published"
-              continue
-            fi
-            (cd "$dir" && npm publish --access public --provenance)
-          done
 
   # Needs the HOMEBREW_TAP_TOKEN repo secret (contents:write on ducan-ne/homebrew-tap); skipped when not set.
   homebrew:

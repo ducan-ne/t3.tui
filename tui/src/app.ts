@@ -60,6 +60,7 @@ import {
 } from "./platform/kittyGraphics.ts";
 import { getNodeFfi } from "./platform/nodeFfi.ts";
 import { loadPersistedTuiIconStyle, probeTerminalBackgroundOsc11 } from "./platform/terminalTheme.ts";
+import { defaultUpgradeIO, runUpgrade } from "./platform/selfUpdate.ts";
 import { resolveUiIconStyle, setActiveUiIconStyle } from "./ui/icons.ts";
 import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
 import { createOlderSettledShelfController, type OlderSettledShelfSnapshot } from "./state/olderSettledShelf.ts";
@@ -251,6 +252,7 @@ export function formatCliHelp(): string {
     "t3.tui — Native terminal frontend for T3 Code",
     "",
     "Usage: t3-tui [options]",
+    "       t3-tui upgrade [--check]   Update to the latest GitHub release (use `brew upgrade` for Homebrew installs)",
     "",
     "Options:",
     "  --url <origin>            Explicit T3 server HTTP origin (e.g. http://127.0.0.1:3773)",
@@ -1616,6 +1618,18 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   if (flags.version) {
     console.log(packageJson.version);
     process.exit(0);
+  }
+  if (flags.rawArgv[0] === "upgrade") {
+    process.exit(
+      runUpgrade({
+        version: packageJson.version,
+        execPath: process.execPath,
+        platform: process.platform,
+        arch: process.arch,
+        checkOnly: flags.rawArgv.includes("--check"),
+        io: defaultUpgradeIO(),
+      }),
+    );
   }
 
   if (flags.probeConnect) {

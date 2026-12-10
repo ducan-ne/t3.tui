@@ -33,12 +33,6 @@ t3.tui ships as a native binary (compiled with [Porffor](https://github.com/Cana
 brew install ducan-ne/tap/t3-tui
 ```
 
-**npm / Bun** — the package is a thin launcher that pulls in the prebuilt binary for your platform:
-
-```bash
-bun add -g t3-tui    # or: npm install -g t3-tui
-```
-
 **Manual** — download the archive for your platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`) from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
 
 ```bash
@@ -48,6 +42,11 @@ export PATH="$PWD:$PATH"   # add to your shell profile; don't move t3-tui away f
 ```
 
 Then run `t3-tui`. Verify manual downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
+
+### Upgrading
+
+- Homebrew: `brew upgrade t3-tui`
+- Manual installs: `t3-tui upgrade` downloads the latest release, verifies its checksum and replaces the binary and libraries in place (`t3-tui upgrade --check` only reports). It needs write access to the install directory.
 
 ## Usage
 
@@ -119,10 +118,10 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 Bump `version` in `tui/package.json`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.1 && git push origin v0.1.1
+git tag v0.1.2 && git push origin v0.1.2
 ```
 
-The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then publishes the npm packages (`t3-tui` plus one `t3-tui-<platform>` package per binary, needs the `NPM_TOKEN` secret) and updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
+The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
 
 ## License
 
