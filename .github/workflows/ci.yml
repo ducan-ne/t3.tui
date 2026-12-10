@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +29,24 @@ jobs:
           node-version: 24
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+
+      # Native libraries (the test suite exercises them).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/rune-highlights-ffi
+      - run: bun run build:highlights
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Cache libghostty-vt
+        id: ghostty-cache
+        uses: actions/cache@v4
+        with:
+          path: native/ghostty-vt-ffi/lib
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ghostty-vt.ts', 'native/ghostty-vt-ffi/src/**') }}
+      - if: steps.ghostty-cache.outputs.cache-hit != 'true'
+        run: bun run build:vt
+
       - run: bun run test
       - run: bun run build
       - name: Smoke test bundle

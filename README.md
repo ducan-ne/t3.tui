@@ -75,9 +75,12 @@ bun install
 bun run dev            # run from source with Bun
 bun run dev:node       # run from source with Node >= 24
 bun run typecheck
+bun run build:highlights && bun run build:vt   # native libs, needed by the test suite
 bun test
 bun run build          # bundle to tui/dist/main.mjs
 ```
+
+Tests exercise the optional native libraries, so build them first (see below) — CI does.
 
 `t3/` is a git submodule of [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code), pinned to a specific commit. See [`INTEGRATION.md`](./INTEGRATION.md) for the import boundary, submodule workflow, and how to bump it.
 

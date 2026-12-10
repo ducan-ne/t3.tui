@@ -14,7 +14,7 @@ const outputDir = join(ffiDir, "lib");
 const version = "1.0.2";
 const sourceArchive = join(downloadsDir, `libghostty-vt-${version}.tar.gz`);
 const depsArchive = join(downloadsDir, `libghostty-vt-${version}-deps.tar.gz`);
-const zig = process.env.ZIG ?? "/opt/homebrew/bin/zig";
+const zig = process.env.ZIG ?? "zig";
 const isMac = process.platform === "darwin";
 const upstreamShared = isMac ? "libghostty-vt.dylib" : "libghostty-vt.so";
 const wrapperShared = isMac ? "libt3-ghostty-vt.dylib" : "libt3-ghostty-vt.so";
