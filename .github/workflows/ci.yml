@@ -21,8 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
           fetch-depth: 1
+      # Non-recursive: t3code contains nested gitlinks we don't need.
+      - run: git submodule update --init --depth 1 t3
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
