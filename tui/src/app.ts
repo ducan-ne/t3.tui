@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import packageJson from "../package.json" with { type: "json" };
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -125,6 +126,7 @@ export interface TuiCliFlags extends CliConnectionArgs {
   readonly noAutoIssueToken: boolean;
   readonly probeTimeoutMs: number;
   readonly help: boolean;
+  readonly version: boolean;
   readonly rawArgv: readonly string[];
 }
 
@@ -211,6 +213,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
   let noAutoIssueToken = false;
   let probeTimeoutMs = 8_000;
   let help = false;
+  let version = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -218,6 +221,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     else if (arg === "--probe-connect") probeConnect = true;
     else if (arg === "--no-auto-issue-token") noAutoIssueToken = true;
     else if (arg === "-h" || arg === "--help") help = true;
+    else if (arg === "-v" || arg === "--version") version = true;
     else if (arg?.startsWith("--probe-timeout-ms=")) {
       const parsed = Number.parseInt(arg.slice("--probe-timeout-ms=".length), 10);
       if (Number.isFinite(parsed) && parsed > 0) probeTimeoutMs = parsed;
@@ -237,6 +241,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     noAutoIssueToken,
     probeTimeoutMs,
     help,
+    version,
     rawArgv: argv,
   };
 }
@@ -255,6 +260,7 @@ export function formatCliHelp(): string {
     "  --probe-connect           Connect headlessly, print JSON status snapshot, and exit",
     "  --no-auto-issue-token     Never mint a local session token (read-only verification)",
     "  --probe-timeout-ms <ms>   Timeout for --probe-connect (default: 8000)",
+    "  -v, --version             Print the t3-tui version",
     "  -h, --help                Show this help message",
   ].join("\n");
 }
@@ -1605,6 +1611,10 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   const flags = parseTuiCliFlags(argv);
   if (flags.help) {
     console.log(formatCliHelp());
+    process.exit(0);
+  }
+  if (flags.version) {
+    console.log(packageJson.version);
     process.exit(0);
   }
 

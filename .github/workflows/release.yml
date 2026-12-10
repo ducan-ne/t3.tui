@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 1
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+      - name: Verify tag matches package version
+        run: test "v$(node tui/dist/main.mjs --version)" = "${GITHUB_REF_NAME}"
+      - name: Stage artifacts
+        run: |
+          mkdir release
+          cp tui/dist/main.mjs release/t3-tui.mjs
+          cp tui/dist/main.mjs.map release/t3-tui.mjs.map
+          (cd release && sha256sum t3-tui.mjs t3-tui.mjs.map > SHA256SUMS)
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

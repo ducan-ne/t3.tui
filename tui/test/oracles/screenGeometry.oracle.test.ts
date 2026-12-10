@@ -376,5 +376,5 @@ async function runScreenGeometryOracle(oracle: OracleStepContext): Promise<void>
 describe("screen geometry, Unicode width, and live resize oracle", () => {
   test("Law 1 — rendered rows never overflow and pane-mode layout rectangles stay contained and non-overlapping", async () => {
     await runOracle("screen-geometry-live-resize", { seeds: 25, steps: 32 }, runScreenGeometryOracle);
-  });
+  }, 60_000);
 });

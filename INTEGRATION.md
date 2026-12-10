@@ -17,8 +17,13 @@ This document is the authoritative inventory of every dependency between `tui/` 
 
 ## Submodule Workflow
 
-### Local development (zero object duplication)
-By default, `t3/` is cloned with `--reference /Users/anduc/projects/github/t3code` and `.gitmodules` points to the local checkout to avoid duplicating the ~1.6 GB `.git/objects` store.
+`t3/` is a git submodule of [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code), pinned to an exact commit. Clone with `git clone --recurse-submodules`, or run `git submodule update --init` afterwards.
+
+To avoid re-downloading the large t3code object store while developing, point your local clone at an existing checkout (this only edits `.git/config`, not the tracked `.gitmodules`):
+
+```bash
+git config submodule.t3.url /path/to/your/t3code
+```
 
 ### Updating `t3/` and syncing Bun workspace
 Whenever `t3/` advances to a new commit:
@@ -34,15 +39,6 @@ bun test
 - Computes the transitive `workspace:*` package closure of `@t3tools/client-runtime`, `@t3tools/contracts`, and `@t3tools/shared` from `t3/packages/*`.
 - Syncs matching `catalog:` versions from `t3/pnpm-workspace.yaml` into root `package.json`.
 - Syncs matching `patchedDependencies` (notably `t3/patches/@pierre__diffs@1.7.0-beta.4.patch` and `t3/patches/effect@4.2.0.patch`).
-
-### Switching `.gitmodules` before pushing
-```bash
-bun run t3:remote origin   # https://github.com/pingdotgg/t3code.git
-# or:
-bun run t3:remote fork     # https://github.com/ducan-ne/t3code.git
-# switch back to local:
-bun run t3:remote local
-```
 
 ---
 
