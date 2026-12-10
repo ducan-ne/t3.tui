@@ -39,14 +39,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
-      - name: Cache libghostty-vt
-        id: ghostty-cache
-        uses: actions/cache@v4
-        with:
-          path: native/ghostty-vt-ffi/lib
-          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ghostty-vt.ts', 'native/ghostty-vt-ffi/src/**') }}
-      - if: steps.ghostty-cache.outputs.cache-hit != 'true'
-        run: bun run build:vt
+      - run: bun run build:vt
 
       - run: bun run test
       - run: bun run build
