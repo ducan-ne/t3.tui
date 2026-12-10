@@ -25,18 +25,29 @@ Built on [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and the same `@
 
 ## Install
 
-t3.tui ships as a native binary (compiled with [Porffor](https://github.com/CanadaHonk/porffor)) plus two small native libraries that must stay next to it. It does not need Node or Bun at runtime.
+t3.tui ships as a native binary (compiled with [Porffor](https://github.com/CanadaHonk/porffor)) plus two small native libraries that live next to it. It does not need Node or Bun at runtime.
 
-Download the archive for your platform from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest) (`darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`):
+**Homebrew** (macOS, Linux)
+
+```bash
+brew install ducan-ne/tap/t3-tui
+```
+
+**npm / Bun** — the package is a thin launcher that pulls in the prebuilt binary for your platform:
+
+```bash
+bun add -g t3-tui    # or: npm install -g t3-tui
+```
+
+**Manual** — download the archive for your platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`) from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
 
 ```bash
 mkdir -p ~/.local/share/t3-tui && cd ~/.local/share/t3-tui
 curl -fsSL https://github.com/ducan-ne/t3.tui/releases/latest/download/t3-tui-darwin-arm64.tar.gz | tar xz
 export PATH="$PWD:$PATH"   # add to your shell profile; don't move t3-tui away from its libraries
-t3-tui
 ```
 
-Verify downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
+Then run `t3-tui`. Verify manual downloads with `SHA256SUMS` from the release. Binaries are unsigned; if macOS Gatekeeper blocks a browser-downloaded file, run `xattr -d com.apple.quarantine t3-tui`.
 
 ## Usage
 
@@ -108,10 +119,10 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 Bump `version` in `tui/package.json`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.1.1 && git push origin v0.1.1
 ```
 
-The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
+The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then publishes the npm packages (`t3-tui` plus one `t3-tui-<platform>` package per binary, needs the `NPM_TOKEN` secret) and updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
 
 ## License
 
