@@ -20,6 +20,7 @@ Built on [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and the same `@
 
 - A running T3 Code server (desktop app or `t3` server) on the same machine, or a reachable remote one.
 - macOS or Linux, x64 or arm64.
+- Linux: glibc ≥ 2.38 and shared `libssl`/`libcrypto` ≥ 3.1, `libuv` ≥ 1.49, `libbrotli` and `libzstd` (e.g. Ubuntu 26.04, Debian 13, Fedora, Arch). On macOS they are linked in statically.
 - A terminal with truecolor and mouse support. Kitty-graphics-capable terminals (Ghostty, Kitty, WezTerm) additionally get inline images and provider icons.
 
 ## Install
