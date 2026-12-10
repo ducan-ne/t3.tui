@@ -63,8 +63,11 @@ download(`https://release.files.ghostty.org/libghostty-vt/${version}/libghostty-
 extract(sourceArchive, sourceDir);
 extract(depsArchive, depsDir);
 
+// The upstream build derives its version from `git describe`. Stop git's repo discovery at `ffiDir`
+// so it never finds this repository, whose own `v*` release tags would otherwise trip an upstream check.
 run(zig, ["build", "--system", depsDir, "-Doptimize=ReleaseFast", "--prefix", installDir], sourceDir, {
   ZIG_GLOBAL_CACHE_DIR: join(buildDir, "zig-global-cache"),
+  GIT_CEILING_DIRECTORIES: ffiDir,
 });
 copyLibraryTree();
 
