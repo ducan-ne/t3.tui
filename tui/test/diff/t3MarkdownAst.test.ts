@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { dlopen, toArrayBuffer } from "bun:ffi";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { resolveRuneHighlightsLibPath } from "../../src/diff/runeBackend.ts";
 import {
   parseT3MarkdownAstDocument,
   parseT3MarkdownAstJson,
@@ -12,7 +12,9 @@ import {
   type T3MarkdownSpan,
 } from "../../src/diff/t3MarkdownLinks.ts";
 
-const libraryPath = resolve(import.meta.dir, "../../../native/rune-highlights-ffi/dist/librune_highlights_ffi.dylib");
+const resolvedLibraryPath = resolveRuneHighlightsLibPath();
+if (resolvedLibraryPath === null) throw new Error("rune-highlights native library not found; run `bun run build:highlights`");
+const libraryPath: string = resolvedLibraryPath;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 

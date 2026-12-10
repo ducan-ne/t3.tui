@@ -31,6 +31,7 @@ function promptKey(overrides: Partial<Parameters<typeof composerSubmissionIntent
     event: { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, type: "keydown" },
     keybindings,
     context: {},
+    platform: "MacIntel",
     isSoftwareKeyboardOpen: false,
     isDraftThread: true,
     ...overrides,
