@@ -38,7 +38,9 @@ jobs:
       # recent distro (OpenSSL >= 3.1, libuv >= 1.49).
       - name: Install Porffor native build dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install openssl libuv brotli zstd
+        # Intel macOS has no bottles (Homebrew Tier 3): dependencies build from source and their links can
+        # collide with the runner's preinstalled files.
+        run: brew install --overwrite openssl libuv brotli zstd
       - name: Install Porffor native build dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
