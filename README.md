@@ -114,7 +114,7 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 Bump `version` in `tui/package.json`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.2 && git push origin v0.1.2
+git tag v0.1.3 && git push origin v0.1.3
 ```
 
 The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
