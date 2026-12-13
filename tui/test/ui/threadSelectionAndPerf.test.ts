@@ -232,6 +232,51 @@ describe("thread feed memoization", () => {
     expect(screenText(app)).toContain("fresh answer");
   });
 
+  test("another thread's update or a composer keystroke reuses the cached feed lines", () => {
+    const { harness, app } = mount();
+    app.frame.redraw();
+    app.settle();
+    const start = { ...threadFeedCacheStats };
+
+    harness.state = { ...harness.state, threads: harness.state.threads.map((thread) => ({ ...thread })) };
+    app.frame.redraw();
+    app.settle();
+    harness.state = { ...harness.state, composerDraft: "typing" };
+    app.frame.redraw();
+    app.settle();
+
+    expect(threadFeedCacheStats.misses).toBe(start.misses);
+  });
+
+  test("a new message renders only that message; earlier entries keep their rows", () => {
+    const rendered: string[] = [];
+    const harness = createHarness({ sidebarVisible: false, messages: [], feedEntries: feedEntries() });
+    const app = createUiTestApp(harness, {
+      columns: 100,
+      rows: 30,
+      renderOptions: {
+        renderMarkdownLines: (source) => {
+          rendered.push(source);
+          return [[{ text: source, style: 0 }]];
+        },
+      },
+    });
+    app.frame.redraw();
+    app.settle();
+    expect(rendered).toContain(ASSISTANT_TEXT);
+
+    rendered.length = 0;
+    harness.state = {
+      ...harness.state,
+      feedEntries: [...harness.state.feedEntries!, message("assistant-2", "assistant", "fresh answer")] as never[],
+    };
+    app.frame.redraw();
+    app.settle();
+
+    expect(rendered).toEqual(["fresh answer"]);
+    expect(screenText(app)).toContain("fresh answer");
+  });
+
   test("the 8-entry feed cache uses LRU recency rather than FIFO eviction", () => {
     const entriesById = Array.from({ length: 9 }, (_, i) => [
       message(`u-${i}`, "user", `thread ${i} prompt`),

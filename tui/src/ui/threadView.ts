@@ -57,6 +57,9 @@ import {
   emptyThreadNoticeLines,
   threadFeedCommandOutputSignature,
   threadFeedHasLiveSpinner,
+  threadLinkVersionOf,
+  createThreadFeedEntryCache,
+  type ThreadFeedEntryCache,
 } from "./threadFeed/render.ts";
 import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
 import {
@@ -1293,10 +1296,8 @@ let expansionVersion = 0;
 
 export const threadFeedCacheStats = { hits: 0, misses: 0 };
 
-interface FeedLinesCacheKey {
-  readonly entries: ThreadFeedProjection["entries"];
-  readonly latestRun: ThreadFeedProjection["latestRun"];
-  readonly activeWorkStartedAt: ThreadFeedProjection["activeWorkStartedAt"];
+/** Inputs every feed entry's rows share; while they hold, each entry keeps the rows it last rendered. */
+interface FeedContextKey {
   readonly columns: number;
   readonly polarity: T3Styles["polarity"];
   readonly graphics: boolean;
@@ -1313,32 +1314,62 @@ interface FeedLinesCacheKey {
   readonly copyVersion: number;
   readonly expansionVersion: number;
   readonly copyFlash: string;
+  readonly threadLinkVersion: string;
+  readonly subagents: unknown;
+  readonly messageActions: string;
+  readonly shellRunner: boolean;
+  readonly timestampFormat: string;
+  /** Message timestamps read `yesterday at` relative to today. */
+  readonly day: number;
+  readonly requestCards: TuiAppState["requestCards"];
+}
+
+interface FeedLinesCacheKey {
+  readonly context: FeedContextKey;
+  readonly entries: ThreadFeedProjection["entries"];
+  /** The latest run by value: the projection derives a fresh object every frame. */
+  readonly latestRun: string;
+  readonly activeWorkStartedAt: ThreadFeedProjection["activeWorkStartedAt"];
   readonly checkpoints: TuiAppState["checkpoints"];
   readonly projectionCheckpoints: unknown;
   readonly hasEarlierHistory: boolean;
   readonly activeRunActive: boolean;
-  readonly threads: TuiAppState["threads"];
-  readonly rawThreadShells: TuiAppState["rawThreadShells"];
-  readonly subagents: unknown;
-  readonly messageActions: string;
   readonly commandOutput: string;
-  readonly shellRunner: boolean;
-  readonly timestampFormat: string;
   readonly spinnerTick: number;
   readonly worktreeSetup: TuiAppState["worktreeSetup"];
   readonly worktreeSetupTick: number;
-  readonly requestCards: TuiAppState["requestCards"];
 }
 
-const feedLinesCache = new Map<string, { readonly key: FeedLinesCacheKey; readonly value: ThreadFeedLines }>();
+interface FeedLinesCacheEntry {
+  readonly key: FeedLinesCacheKey;
+  readonly value: ThreadFeedLines;
+  readonly entryCache: ThreadFeedEntryCache;
+}
+
+const feedLinesCache = new Map<string, FeedLinesCacheEntry>();
+
+function sameFields<T extends object>(a: T, b: T): boolean {
+  return (Object.keys(a) as (keyof T)[]).every((name) => Object.is(a[name], b[name]));
+}
 
 function feedLinesKeyEquals(a: FeedLinesCacheKey, b: FeedLinesCacheKey): boolean {
   if (a.entries.length !== b.entries.length || a.entries.some((entry, index) => entry !== b.entries[index])) {
     return false;
   }
-  return (Object.keys(a) as (keyof FeedLinesCacheKey)[]).every(
-    (name) => name === "entries" || Object.is(a[name], b[name]),
+  return (
+    sameFields(a.context, b.context) &&
+    (Object.keys(a) as (keyof FeedLinesCacheKey)[]).every(
+      (name) => name === "entries" || name === "context" || Object.is(a[name], b[name]),
+    )
   );
+}
+
+function latestRunSignature(run: ThreadFeedProjection["latestRun"]): string {
+  return run === null ? "" : `${run.runId}\0${run.status}\0${run.startedAt ?? ""}\0${run.completedAt ?? ""}`;
+}
+
+function localDayIndex(nowMs: number): number {
+  return Math.floor((nowMs - new Date(nowMs).getTimezoneOffset() * 60_000) / 86_400_000);
 }
 
 function memoizedThreadFeedLines(
@@ -1346,10 +1377,8 @@ function memoizedThreadFeedLines(
   input: Parameters<typeof buildThreadFeedLines>[0],
 ): ThreadFeedLines {
   const { state, projection, frame, options, styles } = input;
-  const key: FeedLinesCacheKey = {
-    entries: projection.entries,
-    latestRun: projection.latestRun,
-    activeWorkStartedAt: projection.activeWorkStartedAt,
+  const nowMs = Date.now();
+  const context: FeedContextKey = {
     columns: input.columns,
     polarity: styles.polarity,
     graphics: frame.graphics === true,
@@ -1366,25 +1395,31 @@ function memoizedThreadFeedLines(
     copyVersion,
     expansionVersion,
     copyFlash: `${activeMarkdownCodeCopyKeys()}\0${messageCopyFlashSignature(frame)}`,
-    checkpoints: state.checkpoints,
-    projectionCheckpoints: state.activeThreadProjection?.checkpoints,
-    hasEarlierHistory: state.hasEarlierHistory === true,
-    activeRunActive: state.activeRunActive === true,
-    threads: state.threads,
-    rawThreadShells: state.rawThreadShells,
+    threadLinkVersion: threadLinkVersionOf(state),
     subagents: state.activeTurnSubagents ?? state.activeThreadProjection?.subagents ?? null,
     messageActions: [
       input.actions?.forkFromRun !== undefined,
       input.actions?.replyToResponse !== undefined,
       input.actions?.insertComposerText !== undefined,
     ].join(","),
-    commandOutput: threadFeedCommandOutputSignature(state, projection),
     shellRunner: markdownShellRunnerRegistered(),
     timestampFormat: state.clientSettings?.timestampFormat ?? "locale",
-    spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(Date.now() / SPINNER_TICK_MS) : 0,
-    worktreeSetup: state.worktreeSetup,
-    worktreeSetupTick: state.worktreeSetup?.snapshot.phase === "running" ? Math.floor(Date.now() / 1000) : 0,
+    day: localDayIndex(nowMs),
     requestCards: state.requestCards,
+  };
+  const key: FeedLinesCacheKey = {
+    context,
+    entries: projection.entries,
+    latestRun: latestRunSignature(projection.latestRun),
+    activeWorkStartedAt: projection.activeWorkStartedAt,
+    checkpoints: state.checkpoints,
+    projectionCheckpoints: state.activeThreadProjection?.checkpoints,
+    hasEarlierHistory: state.hasEarlierHistory === true,
+    activeRunActive: state.activeRunActive === true,
+    commandOutput: threadFeedCommandOutputSignature(state, projection),
+    spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(nowMs / SPINNER_TICK_MS) : 0,
+    worktreeSetup: state.worktreeSetup,
+    worktreeSetupTick: state.worktreeSetup?.snapshot.phase === "running" ? Math.floor(nowMs / 1000) : 0,
   };
   const cached = feedLinesCache.get(threadKey);
   if (cached && feedLinesKeyEquals(cached.key, key)) {
@@ -1395,9 +1430,12 @@ function memoizedThreadFeedLines(
     return cached.value;
   }
   threadFeedCacheStats.misses += 1;
-  const value = buildThreadFeedLines(input);
+  // Entries keep their rows while the shared inputs hold, so a new message or a spinner tick redraws only what changed.
+  const entryCache =
+    cached !== undefined && sameFields(cached.key.context, context) ? cached.entryCache : createThreadFeedEntryCache();
+  const value = buildThreadFeedLines({ ...input, entryCache });
   feedLinesCache.delete(threadKey);
-  feedLinesCache.set(threadKey, { key, value });
+  feedLinesCache.set(threadKey, { key, value, entryCache });
   if (feedLinesCache.size > FEED_CACHE_CAPACITY) {
     const oldest = feedLinesCache.keys().next();
     if (!oldest.done) feedLinesCache.delete(oldest.value);

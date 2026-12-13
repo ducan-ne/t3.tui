@@ -355,6 +355,24 @@ function splitRawUnifiedDiffByFile(rawDiff: string): readonly DiffFileEntry[] {
   }));
 }
 
+/**
+ * The store projection recomputes on every state change, and parsing a long thread's full diff takes seconds, so the
+ * last answer is kept until the diff text or the checkpoints change.
+ */
+function createCheckpointDiffFilesMemo(): typeof extractCheckpointDiffFiles {
+  let last: {
+    readonly fullDiffText: string | null;
+    readonly checkpoints: readonly T3State.ThreadCheckpointsState.ThreadCheckpointSummary[];
+    readonly files: readonly DiffFileEntry[];
+  } | null = null;
+  return (fullDiffText, checkpoints) => {
+    if (last !== null && last.fullDiffText === fullDiffText && last.checkpoints === checkpoints) return last.files;
+    const files = extractCheckpointDiffFiles(fullDiffText, checkpoints);
+    last = { fullDiffText, checkpoints, files };
+    return files;
+  };
+}
+
 function extractCheckpointDiffFiles(
   fullDiffText: string | null,
   checkpoints: readonly T3State.ThreadCheckpointsState.ThreadCheckpointSummary[],
@@ -1162,6 +1180,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     label: "tui:pending-thread-order",
   });
 
+  const checkpointDiffFiles = createCheckpointDiffFilesMemo();
   const heavyProjectionAtom = Atom.make((get): Omit<TuiAppState, "composerDraft"> => {
     const ui = get(uiAtom);
     const catalogValue = get(catalog.catalogValueAtom);
@@ -1437,7 +1456,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           fullDiffText = combined.length > 0 ? combined : null;
         }
       }
-      diffFiles = extractCheckpointDiffFiles(fullDiffText, checkpoints);
+      diffFiles = checkpointDiffFiles(fullDiffText, checkpoints);
 
       const queueWorkflow = get(threadDetails.queueWorkflowAtom(ref));
       const runStop = get(threadDetails.runStopAtom(ref));

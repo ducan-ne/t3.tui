@@ -59,6 +59,24 @@ export interface BuildThreadFeedLinesInput {
   readonly renderMarkdown: RenderMarkdown;
   /** Wired app actions; decides which message actions (`[Fork]`, `[Reply]`) are offered. */
   readonly actions?: Pick<TuiAppActions, "forkFromRun" | "replyToResponse" | "insertComposerText"> | undefined;
+  /**
+   * Rows already rendered per entry. Valid only while every input the entries share stays the same (width, theme,
+   * expansion, copy flashes, thread links, ...): the caller replaces it when one of those changes.
+   */
+  readonly entryCache?: ThreadFeedEntryCache | undefined;
+}
+
+/** One entry's rows; action rows and image overlays count lines from the entry's first row. */
+interface EntryLines {
+  readonly lines: readonly Line[];
+  readonly actions: readonly ThreadFeedActionRow[];
+  readonly overlays: readonly FeedImageOverlay[];
+}
+
+export type ThreadFeedEntryCache = WeakMap<FeedEntry, { readonly signature: string; readonly value: EntryLines }>;
+
+export function createThreadFeedEntryCache(): ThreadFeedEntryCache {
+  return new WeakMap();
 }
 
 function line(value: string, style: number): Line {
@@ -97,22 +115,43 @@ export function formatDayAwareTimestamp(
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return "";
   const date = new Date(parsed);
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-    ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
-  }).format(date);
+  const time = timeFormatter(timestampFormat).format(date);
   const now = new Date(nowMs);
   const dayDiff = calendarDayIndex(now) - calendarDayIndex(date);
   if (dayDiff <= 0) return time;
   if (dayDiff === 1) return `yesterday at ${time}`;
-  const sameYear = now.getFullYear() === date.getFullYear();
-  const day = new Intl.DateTimeFormat(undefined, {
-    month: "numeric",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  }).format(date);
+  const day = dayFormatter(now.getFullYear() === date.getFullYear()).format(date);
   return `${day} ${time}`;
+}
+
+// Building an `Intl.DateTimeFormat` costs far more than formatting with one, and a feed formats one per message.
+const timeFormatters = new Map<TimestampFormat, Intl.DateTimeFormat>();
+const dayFormatters = new Map<boolean, Intl.DateTimeFormat>();
+
+function timeFormatter(timestampFormat: TimestampFormat): Intl.DateTimeFormat {
+  let formatter = timeFormatters.get(timestampFormat);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+    });
+    timeFormatters.set(timestampFormat, formatter);
+  }
+  return formatter;
+}
+
+function dayFormatter(sameYear: boolean): Intl.DateTimeFormat {
+  let formatter = dayFormatters.get(sameYear);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      month: "numeric",
+      day: "numeric",
+      ...(sameYear ? {} : { year: "numeric" }),
+    });
+    dayFormatters.set(sameYear, formatter);
+  }
+  return formatter;
 }
 
 function plain(source: string, columns: number, style: number): Line[] {
@@ -260,7 +299,7 @@ function createThreadLinkResolver(state: TuiAppState): AssistantMarkdownContext[
   };
 }
 
-function threadLinkVersionOf(state: TuiAppState): string {
+export function threadLinkVersionOf(state: TuiAppState): string {
   const parts = [
     ...state.threads.map((thread) => `${thread.id}:${thread.title}:${thread.status}:${thread.provider ?? ""}`),
     ...(state.rawThreadShells ?? []).map((shell) => `${String(shell.id)}:${shell.title}:${String(shell.providerInstanceId)}`),
@@ -713,11 +752,19 @@ function commandOutputOf(
 export function threadFeedCommandOutputSignature(state: TuiAppState, projection: ThreadFeedProjection): string {
   const parts: string[] = [];
   for (const entry of projection.entries) {
-    if (entry.type !== "activity-group") continue;
-    for (const activity of entry.activities) {
-      const output = commandOutputOf(state, activity);
-      if (output) parts.push(`${activity.id}:${output.output.text.length}:${output.output.truncated ? 1 : 0}:${output.running ? 1 : 0}`);
-    }
+    if (entry.type === "activity-group") parts.push(activityGroupCommandOutputSignature(state, entry));
+  }
+  return parts.join("|");
+}
+
+function activityGroupCommandOutputSignature(
+  state: TuiAppState,
+  entry: Extract<FeedEntry, { type: "activity-group" }>,
+): string {
+  const parts: string[] = [];
+  for (const activity of entry.activities) {
+    const output = commandOutputOf(state, activity);
+    if (output) parts.push(`${activity.id}:${output.output.text.length}:${output.output.truncated ? 1 : 0}:${output.running ? 1 : 0}`);
   }
   return parts.join("|");
 }
@@ -725,20 +772,24 @@ export function threadFeedCommandOutputSignature(state: TuiAppState, projection:
 /** Whether any rendered row animates a spinner glyph, so cached lines must refresh with the spinner tick. */
 export function threadFeedHasLiveSpinner(projection: ThreadFeedProjection): boolean {
   if (projection.activeWorkStartedAt !== null) return true;
-  return projection.entries.some((entry) => {
-    if (entry.type === "work-toggle") return entry.live;
-    if (entry.type !== "activity-group") return false;
-    return entry.activities.some((activity) => {
-      const status = itemOf(activity).status;
-      return (
-        activity.live === true ||
-        activity.lifecycleStatus === "inProgress" ||
-        status === "running" ||
-        status === "waiting" ||
-        status === "pending"
-      );
-    });
-  });
+  return projection.entries.some(entryHasLiveSpinner);
+}
+
+function activityIsLive(activity: FeedActivity): boolean {
+  const status = itemOf(activity).status;
+  return (
+    activity.live === true ||
+    activity.lifecycleStatus === "inProgress" ||
+    status === "running" ||
+    status === "waiting" ||
+    status === "pending"
+  );
+}
+
+function entryHasLiveSpinner(entry: FeedEntry): boolean {
+  if (entry.type === "work-toggle") return entry.live;
+  if (entry.type !== "activity-group") return false;
+  return entry.activities.some(activityIsLive);
 }
 
 function commandOutputLines(input: BuildThreadFeedLinesInput, activity: FeedActivity): readonly Line[] {
@@ -1410,46 +1461,109 @@ function appendWorktreeSetup(out: Line[], actions: ThreadFeedActionRow[], input:
   appendWorktreeSetupCard(out, actions, snapshot, options);
 }
 
+/**
+ * What an entry's rows depend on beyond the entry itself and the inputs every entry shares, or null when the rows
+ * change with time (a spinner, an elapsed timer) and must be drawn every time.
+ */
+function entrySignature(
+  input: BuildThreadFeedLinesInput,
+  markdownContext: AssistantMarkdownContext,
+  entry: FeedEntry,
+  lastPrompt: () => string | undefined,
+): string | null {
+  switch (entry.type) {
+    case "message": {
+      const { revertTargets, canEdit } = markdownContext.messageActions;
+      const revert = revertTargets.get(String(entry.message.id));
+      return revert === undefined ? `${canEdit}` : `${canEdit}:${revert.turnCount}:${revert.checkpointId ?? ""}:${revert.scopeId ?? ""}`;
+    }
+    case "thinking":
+      return entry.runId !== null && input.projection.latestRun?.runId === entry.runId && input.projection.activeWorkStartedAt !== null
+        ? null
+        : "";
+    case "activity-group": {
+      if (entryHasLiveSpinner(entry)) return null;
+      // Compaction labels come from the whole feed; the row is two lines, so it is cheaper to draw than to key.
+      if (threadFeedUpstream.isContextCompactionActivityGroup(entry) || threadFeedUpstream.isContextHandoffActivityGroup(entry)) {
+        return null;
+      }
+      const retries = entry.activities.some((activity) => activityKind(activity) === "run_interrupt_result");
+      return `${activityGroupCommandOutputSignature(input.state, entry)}\0${retries ? (lastPrompt() ?? "") : ""}`;
+    }
+    case "work-toggle":
+      return entry.live ? null : "";
+    default:
+      return "";
+  }
+}
+
+function renderEntry(
+  input: BuildThreadFeedLinesInput,
+  markdownContext: AssistantMarkdownContext,
+  entry: FeedEntry,
+): EntryLines {
+  const out: Line[] = [];
+  const actions: ThreadFeedActionRow[] = [];
+  const overlays: FeedImageOverlay[] = [];
+  switch (entry.type) {
+    case "message":
+      appendMessage(out, actions, input, markdownContext, entry);
+      break;
+    case "sent-message":
+      appendSentMessage(out, actions, input, entry);
+      break;
+    case "thinking":
+      appendThinking(out, input, entry);
+      break;
+    case "work-toggle":
+      appendWorkToggle(out, actions, input, entry);
+      break;
+    case "run-fold":
+      appendRunFold(out, actions, input, entry);
+      break;
+    case "activity-group":
+      appendActivityGroup(out, actions, overlays, input, entry);
+      break;
+    case "html-render":
+      appendHtmlRender(out, actions, input, entry);
+      break;
+    case "mcp-app":
+      appendMcpApp(out, actions, input, entry);
+      break;
+    case "viewed-images":
+      appendViewedImages(out, overlays, input, entry);
+      break;
+    default:
+      // An entry kind this client does not know yet: skipped rather than printed as a raw type name.
+      break;
+  }
+  return { lines: out, actions, overlays };
+}
+
 export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFeedLines {
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
   const overlays: FeedImageOverlay[] = [];
   const markdownContext = assistantMarkdownContext(input);
+  const cache = input.entryCache;
+  let lastPrompt: { readonly value: string | undefined } | null = null;
+  const lastPromptOnce = () => (lastPrompt ??= { value: lastUserPrompt(input) }).value;
   const setupAt = input.state.worktreeSetup == null ? -1 : worktreeSetupInsertIndex(input.projection.entries);
   for (const [entryIndex, entry] of input.projection.entries.entries()) {
     if (entryIndex === setupAt) appendWorktreeSetup(out, actions, input);
-    switch (entry.type) {
-      case "message":
-        appendMessage(out, actions, input, markdownContext, entry);
-        break;
-      case "sent-message":
-        appendSentMessage(out, actions, input, entry);
-        break;
-      case "thinking":
-        appendThinking(out, input, entry);
-        break;
-      case "work-toggle":
-        appendWorkToggle(out, actions, input, entry);
-        break;
-      case "run-fold":
-        appendRunFold(out, actions, input, entry);
-        break;
-      case "activity-group":
-        appendActivityGroup(out, actions, overlays, input, entry);
-        break;
-      case "html-render":
-        appendHtmlRender(out, actions, input, entry);
-        break;
-      case "mcp-app":
-        appendMcpApp(out, actions, input, entry);
-        break;
-      case "viewed-images":
-        appendViewedImages(out, overlays, input, entry);
-        break;
-      default:
-        // An entry kind this client does not know yet: skipped rather than printed as a raw type name.
-        break;
+    const signature = cache === undefined ? null : entrySignature(input, markdownContext, entry, lastPromptOnce);
+    const cached = signature === null ? undefined : cache?.get(entry);
+    let rendered: EntryLines;
+    if (cached !== undefined && cached.signature === signature) {
+      rendered = cached.value;
+    } else {
+      rendered = renderEntry(input, markdownContext, entry);
+      if (signature !== null) cache?.set(entry, { signature, value: rendered });
     }
+    const base = out.length;
+    for (const row of rendered.lines) out.push(row);
+    for (const action of rendered.actions) actions.push(base === 0 ? action : { ...action, start: action.start + base });
+    for (const overlay of rendered.overlays) overlays.push(base === 0 ? overlay : { ...overlay, line: overlay.line + base });
   }
   if (setupAt === input.projection.entries.length) appendWorktreeSetup(out, actions, input);
   while (out.length && (out[out.length - 1]?.length ?? 0) === 0) out.pop();

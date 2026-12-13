@@ -74,6 +74,8 @@ export interface MutableThreadFeedExpansionState {
 }
 
 const expansionStates = new Map<string, MutableThreadFeedExpansionState>();
+/** Counts expansion toggles, which mutate the sets in place, so a memoized projection can tell it is stale. */
+let expansionVersion = 0;
 let commandOutputResolver: CommandOutputResolver | null = null;
 
 function stateKey(state: Pick<TuiAppState, "activeThreadId">): string {
@@ -89,7 +91,7 @@ export function threadFeedCacheForThread(threadKey: string): T3WorkLog.ThreadFee
   return cache;
 }
 
-export function threadFeedExpansionForThread(threadKey: string): MutableThreadFeedExpansionState {
+function threadFeedExpansionForThread(threadKey: string): MutableThreadFeedExpansionState {
   let state = expansionStates.get(threadKey);
   if (!state) {
     state = {
@@ -106,18 +108,21 @@ export function threadFeedExpansionForThread(threadKey: string): MutableThreadFe
 }
 
 export function toggleThreadFeedRunFold(threadKey: string, runId: RunId): void {
+  expansionVersion += 1;
   const state = threadFeedExpansionForThread(threadKey);
   if (state.expandedRunIds.has(runId)) state.expandedRunIds.delete(runId);
   else state.expandedRunIds.add(runId);
 }
 
 export function toggleThreadFeedWorkGroup(threadKey: string, groupId: string): void {
+  expansionVersion += 1;
   const state = threadFeedExpansionForThread(threadKey);
   if (state.expandedWorkGroupIds.has(groupId)) state.expandedWorkGroupIds.delete(groupId);
   else state.expandedWorkGroupIds.add(groupId);
 }
 
 function toggleMember(set: Set<string>, id: string): void {
+  expansionVersion += 1;
   if (set.has(id)) set.delete(id);
   else set.add(id);
 }
@@ -264,7 +269,48 @@ function deriveBuildInput(
   return { rows, notice };
 }
 
+interface ProjectionInputs {
+  readonly threadKey: string;
+  readonly expansionVersion: number;
+  readonly activeThreadProjection: TuiAppState["activeThreadProjection"];
+  readonly feedEntries: TuiAppState["feedEntries"];
+  readonly toolCallVisibility: ToolCallVisibility;
+  readonly activeTurnSubagents: TuiAppState["activeTurnSubagents"];
+  readonly activeContextWindow: TuiAppState["activeContextWindow"];
+  readonly activeQueueWorkflow: TuiAppState["activeQueueWorkflow"];
+  readonly activeRunStop: TuiAppState["activeRunStop"];
+}
+
+let lastProjection: { readonly inputs: ProjectionInputs; readonly projection: ThreadFeedProjection } | null = null;
+
+/**
+ * Every frame asks for the projection, and deriving it walks the whole feed, so the last one is reused until something
+ * it reads changes.
+ */
 export function deriveThreadFeedProjection(state: TuiAppState): ThreadFeedProjection {
+  const inputs: ProjectionInputs = {
+    threadKey: stateKey(state),
+    expansionVersion,
+    activeThreadProjection: state.activeThreadProjection,
+    feedEntries: state.feedEntries,
+    toolCallVisibility: visibilityFromSettings(state.clientSettings),
+    activeTurnSubagents: state.activeTurnSubagents,
+    activeContextWindow: state.activeContextWindow,
+    activeQueueWorkflow: state.activeQueueWorkflow,
+    activeRunStop: state.activeRunStop,
+  };
+  if (
+    lastProjection !== null &&
+    (Object.keys(inputs) as (keyof ProjectionInputs)[]).every((name) => Object.is(inputs[name], lastProjection!.inputs[name]))
+  ) {
+    return lastProjection.projection;
+  }
+  const projection = deriveUncachedThreadFeedProjection(state);
+  lastProjection = { inputs, projection };
+  return projection;
+}
+
+function deriveUncachedThreadFeedProjection(state: TuiAppState): ThreadFeedProjection {
   const key = stateKey(state);
   const cache = threadFeedCacheForThread(key);
   const expansion = threadFeedExpansionForThread(key);
