@@ -1,4 +1,5 @@
 import {
+  capturePointer,
   definePrimitive,
   type Frame,
   paint,
@@ -54,6 +55,12 @@ interface PaneSplitterState {
   hovered: SplitterKind | null;
   sidebarRect: Rect | null;
   diffRect: Rect | null;
+  /** The props of the latest draw, so a pointer capture outliving its press frame reads live layout. */
+  current: {
+    readonly bodyRect: Rect;
+    readonly onResizeSidebar?: (columns: number) => void;
+    readonly onResizeDiff?: (columns: number) => void;
+  } | null;
 }
 
 /** Rows of the centered hover/drag indicator pill. */
@@ -75,6 +82,7 @@ const PaneSplitter = definePrimitive({
     hovered: null,
     sidebarRect: null,
     diffRect: null,
+    current: null,
   }),
   api: (_context, state) => ({
     dragging: () => state.dragging,
@@ -91,11 +99,34 @@ const PaneSplitter = definePrimitive({
           return true;
         }
         if (mouse.action === "press" && mouse.button === "left") {
-          part.state.dragging = kind;
-          return true;
-        }
-        if (mouse.action === "release" && part.state.dragging === kind) {
-          part.state.dragging = null;
+          const state = part.state;
+          state.dragging = kind;
+          // The capture follows the pointer wherever it goes until release: a fast drag off the
+          // handle keeps resizing, the release always lands, and losing terminal focus ends it.
+          capturePointer(part.frame, (captured) => {
+            const cm = captured.mouse;
+            if (!cm) return false;
+            if (cm.action === "drag") {
+              const current = state.current;
+              if (!current) return false;
+              const body = current.bodyRect;
+              if (kind === "sidebar") {
+                current.onResizeSidebar?.(cm.x - body.x);
+              } else {
+                current.onResizeDiff?.(body.x + body.columns - cm.x - 1);
+              }
+              return true;
+            }
+            if (cm.action === "release") {
+              state.dragging = null;
+              return true;
+            }
+            return true;
+          }, {
+            onCancel: () => {
+              state.dragging = null;
+            },
+          });
           return true;
         }
         return false;
@@ -119,7 +150,6 @@ const PaneSplitter = definePrimitive({
     const DragCapture = slot("drag-capture", {
       mouse: (key, part) => {
         const mouse = key.mouse;
-        const dragging = part.state.dragging;
         if (!mouse) return false;
         if (mouse.action === "move") {
           const hovered = part.state.hovered;
@@ -129,21 +159,14 @@ const PaneSplitter = definePrimitive({
           part.state.hovered = null;
           return true;
         }
-        if (dragging === null) return false;
-        if (mouse.action === "drag") {
-          const body = part.props.bodyRect;
-          if (dragging === "sidebar") {
-            part.props.onResizeSidebar?.(mouse.x - body.x);
-          } else {
-            part.props.onResizeDiff?.(body.x + body.columns - mouse.x - 1);
-          }
-          return true;
-        }
-        if (mouse.action === "release") {
-          part.state.dragging = null;
-          return true;
-        }
         return false;
+      },
+      draw: (part) => {
+        part.state.current = {
+          bodyRect: part.props.bodyRect,
+          ...(part.props.onResizeSidebar === undefined ? {} : { onResizeSidebar: part.props.onResizeSidebar }),
+          ...(part.props.onResizeDiff === undefined ? {} : { onResizeDiff: part.props.onResizeDiff }),
+        };
       },
     });
 

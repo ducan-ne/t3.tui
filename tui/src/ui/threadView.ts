@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  capturePointer,
   clusterAt,
   clusterEnd,
   clusterWidth,
@@ -1020,6 +1021,22 @@ function beginTranscriptSelectionPress(
   selection.dragging = true;
   selection.copiedNotice = null;
   selection.pending = pending ?? null;
+  // The capture follows the drag wherever the pointer goes: leaving the viewport still extends
+  // the selection (and auto-scrolls), the release always lands, and losing terminal focus ends it.
+  capturePointer(frame, (captured) => {
+    const cm = captured.mouse;
+    if (!cm) return false;
+    const currentViewport = selection.viewport;
+    if (!currentViewport) return false;
+    if (cm.action === "drag") return dragTranscriptSelection(selection, currentViewport, threadKey, cm);
+    if (cm.action === "release") return releaseTranscriptSelection(frame, selection);
+    return true;
+  }, {
+    onCancel: () => {
+      selection.dragging = false;
+      selection.pending = null;
+    },
+  });
   return true;
 }
 
@@ -2587,27 +2604,6 @@ export function renderThreadView(
       },
     );
     renderThreadDetailsPanel(frame, inner, state, actions, styles, undefined, findRows);
-    const dragSelection = transcriptSelectionFor(frame, transcriptThreadKey(state));
-    if (dragSelection.dragging) {
-      // While a drag is held, take drag/release anywhere on screen so leaving the viewport still
-      // extends the selection (and auto-scrolls) and the release always ends it.
-      ThreadFeedHitArea.Root(
-        frame,
-        {
-          id: "t3-transcript-selection-capture",
-          label: "Transcript selection drag",
-          onMouse: (key) => {
-            if (key.mouse?.action === "press") {
-              dragSelection.dragging = false;
-              dragSelection.pending = null;
-              return false;
-            }
-            return handleTranscriptSelectionMouse(frame, transcriptThreadKey(state), key);
-          },
-        },
-        (hit) => ThreadFeedHitArea.Area(hit, frame.rect),
-      );
-    }
     installThreadFindKeys(frame, find, state.resolvedKeybindings);
     installTranscriptScrollKeys(frame);
     installThreadViewKeys(frame, state, actions);
