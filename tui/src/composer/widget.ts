@@ -6,8 +6,11 @@ import {
   paint,
   scrollIntoView,
   text as drawText,
+  textIndexAt,
+  textRowOf,
   truncate,
   widthOf,
+  wrapTextRows,
   controllable,
   type ChangeDetails,
   type Color,
@@ -146,11 +149,6 @@ export interface T3ComposerProps extends RootProps {
   deferPopover?: boolean;
 }
 
-interface Row {
-  start: number;
-  end: number;
-}
-
 interface HighlightRange {
   start: number;
   end: number;
@@ -177,63 +175,6 @@ export const DEFAULT_MAX_AUTOCOMPLETE_ROWS = 9;
 const DEFAULT_AUTOCOMPLETE_STYLE: StyleInput = { fg: "default" };
 const DEFAULT_AUTOCOMPLETE_HIGHLIGHT_STYLE: StyleInput = { bold: true };
 
-/**
- * The rows `value` takes `columns` wide: a row for each line, and lines longer than that wrapped
- * after their last space that fits, or anywhere in a word longer than a row.
- */
-function layout(value: string, columns: number): Row[] {
-  const room = Math.max(1, columns);
-  const rows: Row[] = [];
-  let start = 0;
-  while (true) {
-    const newline = value.indexOf("\n", start);
-    const stop = newline < 0 ? value.length : newline;
-    let rowStart = start;
-    let used = 0;
-    let breakAt = -1;
-    let at = start;
-    while (at < stop) {
-      const packed = clusterAt(value, at);
-      const end = clusterEnd(packed);
-      const width = clusterWidth(packed);
-      const space = value.charCodeAt(at) === 0x20;
-      if (used + width > room && !space && at > rowStart) {
-        const cut = breakAt > rowStart ? breakAt : at;
-        rows.push({ start: rowStart, end: cut });
-        used = widthOf(value.slice(cut, at));
-        rowStart = cut;
-        breakAt = -1;
-      }
-      used += width;
-      at = end;
-      if (space) breakAt = at;
-    }
-    rows.push({ start: rowStart, end: stop });
-    if (newline < 0) return rows;
-    start = newline + 1;
-  }
-}
-
-function rowOf(rows: Row[], cursor: number): number {
-  let found = 0;
-  for (let index = 0; index < rows.length; index++) {
-    if ((rows[index]?.start ?? 0) <= cursor) found = index;
-  }
-  return found;
-}
-
-function indexAt(value: string, row: Row, column: number): number {
-  let used = 0;
-  let at = row.start;
-  while (at < row.end) {
-    const packed = clusterAt(value, at);
-    const width = clusterWidth(packed);
-    if (used + width > column) break;
-    used += width;
-    at = clusterEnd(packed);
-  }
-  return at;
-}
 
 function after(text: string, index: number): number {
   return index >= text.length ? text.length : clusterEnd(clusterAt(text, index));
@@ -613,12 +554,12 @@ const T3Composer = definePrimitive({
     function vertical(key: Key): boolean {
       const value = currentValue();
       const cursor = clampIndex(value, state.cursor);
-      const rows = layout(value, state.columns);
-      const at = rowOf(rows, cursor);
+      const rows = wrapTextRows(value, state.columns);
+      const at = textRowOf(rows, cursor);
       const target = key.name === "up" ? at - 1 : at + 1;
       if (target < 0 || target >= rows.length) return navigateHistory(key);
       if (state.goal < 0) state.goal = widthOf(value.slice(rows[at]?.start ?? 0, cursor));
-      const next = indexAt(value, rows[target] ?? { start: 0, end: 0 }, state.goal);
+      const next = textIndexAt(value, rows[target] ?? { start: 0, end: 0 }, state.goal);
       const extend = key.shift;
       const anchor = extend ? (state.selectionAnchor ?? cursor) : null;
       const changed = commit(value, next, anchor, "cursor", key);
@@ -889,7 +830,7 @@ const T3Composer = definePrimitive({
       edit,
       undo,
       redo,
-      rows: (columns: number) => layout(currentValue(), columns).length,
+      rows: (columns: number) => wrapTextRows(currentValue(), columns).length,
       selection: () => selectedRange(),
       cursor: () => clampIndex(currentValue(), state.cursor),
       autocomplete: autocompleteState,
@@ -1101,10 +1042,10 @@ const T3Composer = definePrimitive({
         const mouse = key.mouse;
         if (mouse?.action !== "press" || mouse.button !== "left") return false;
         const value = field.state.value.get();
-        const rows = layout(value, Math.max(1, field.rect.columns));
+        const rows = wrapTextRows(value, Math.max(1, field.rect.columns));
         const row = rows[Math.min(rows.length - 1, field.state.offset + mouse.y - field.rect.y)];
         if (!row) return false;
-        field.state.cursor = indexAt(value, row, mouse.x - field.rect.x);
+        field.state.cursor = textIndexAt(value, row, mouse.x - field.rect.x);
         field.state.selectionAnchor = null;
         field.state.goal = -1;
         field.props.onCursorChange?.(field.state.cursor);
@@ -1155,8 +1096,8 @@ const T3Composer = definePrimitive({
           drawText(field.frame, x, y, placeholder, surface?.muted ?? field.frame.theme.muted, field.rect);
         }
 
-        const rows = layout(value, columns);
-        const at = rowOf(rows, cursor);
+        const rows = wrapTextRows(value, columns);
+        const at = textRowOf(rows, cursor);
         const offset = scrollIntoView(field.state.offset, at, field.rect.rows, rows.length);
         field.state.offset = offset;
         const selection = selectionBounds(value, cursor, field.state.selectionAnchor);
