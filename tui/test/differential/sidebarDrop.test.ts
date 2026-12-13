@@ -20,8 +20,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "../../src/state/sidebarDrop.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type WebFn = (...args: any[]) => any;
 registerWebUiStubs();

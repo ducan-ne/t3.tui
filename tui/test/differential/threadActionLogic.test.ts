@@ -16,8 +16,7 @@ import {
   shouldNavigateAfterThreadPark,
   threadActionRequiresOperate,
 } from "../../src/state/threadActionLogic.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 /** The web functions under test, typed loosely: tsc must not pull the web app's sources into this workspace. */
 type WebFn = (...args: any[]) => any;

@@ -5,8 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { findForMessageMatch } from "../../src/state/threadFindStart.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type Web = { findForMessageMatch: (match: { snippet: string; messageId?: string; quality?: number }, query: string) => unknown };
 registerWebUiStubs();

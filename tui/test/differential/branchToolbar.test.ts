@@ -2,24 +2,20 @@
  * `state/branchToolbar.ts` against web's own modules: `components/BranchToolbar.logic.ts`,
  * `state/paginatedBranches.ts` and `hooks/useOrderWhileOpen.ts`. Each case feeds both the same input.
  */
-import { plugin } from "bun";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { AsyncResult } from "effect/reactivity";
 
 // `session-logic.ts` (imported by the web module) pulls zustand's `shallow`, and `useOrderWhileOpen.ts` react: neither is installed.
-plugin({
-  name: "zustand-shallow-stub",
-  setup(build) {
-    build.onResolve({ filter: /^zustand\/vanilla\/shallow$/ }, () => ({ path: path.join(import.meta.dir, "stubs/zustandShallow.ts") }));
-    build.onResolve({ filter: /^react$/ }, (args) =>
-      args.importer.includes("/t3/apps/web/") ? { path: path.join(import.meta.dir, "stubs/reactStub.ts") } : undefined,
-    );
-  },
-});
+redirectWebImports((specifier) =>
+  specifier === "zustand/vanilla/shallow" ? path.join(import.meta.dir, "stubs/zustandShallow.ts") : undefined,
+);
+redirectWebImports((specifier, importer) =>
+  specifier === "react" && importer.includes("/t3/apps/web/") ? path.join(import.meta.dir, "stubs/reactStub.ts") : undefined,
+);
 
 import * as tui from "../../src/state/branchToolbar.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, redirectWebImports } from "./webLogic.ts";
 
 const web = await importWebLogic<any>("components/BranchToolbar.logic.ts");
 const webPaginated = await importWebLogic<any>("state/paginatedBranches.ts");

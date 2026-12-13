@@ -5,8 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { resolveAdjacentRowKey } from "../../src/state/sidebarOrder.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type Web = {
   resolveAdjacentThreadId: (input: {

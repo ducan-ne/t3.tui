@@ -4,12 +4,11 @@
  * fed the same inputs.
  */
 import { describe, expect, test } from "bun:test";
-import { plugin } from "bun";
 import path from "node:path";
 
 import type { ProviderAuthState, ProviderInstallState } from "../../src/t3-bridge/index.ts";
 import * as Tui from "../../src/state/providerAuthFlow.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, redirectWebImports } from "./webLogic.ts";
 
 type WebUrl = Pick<typeof Tui, "isWebUrl">;
 type WebCodexLogic = Pick<typeof Tui, "readCodexSetupMode" | "settleAuthorizationPage" | "settleProviderInstall">;
@@ -18,22 +17,18 @@ type WebRedacted = Pick<typeof Tui, "redactedPlaceholder">;
 
 const routingStub = path.join(import.meta.dir, "stubs/providerRoutingDeps.ts");
 const redactedStub = path.join(import.meta.dir, "stubs/redactedTextDeps.ts");
-plugin({
-  name: "t3-redacted-text-stubs",
-  setup(build) {
-    build.onResolve({ filter: /^(react|react-dom|react\/jsx-dev-runtime|react\/jsx-runtime|\.\.\/\.\.\/lib\/utils|\.\.\/ui\/shared-tooltip)$/ }, (args) =>
-      args.importer.endsWith("components/settings/RedactedSensitiveText.tsx") ? { path: redactedStub } : undefined,
-    );
-  },
-});
-plugin({
-  name: "t3-provider-routing-stubs",
-  setup(build) {
-    build.onResolve({ filter: /^\.\.\/\.\.\/(rpc\/atomRegistry|state\/(presentation|primaryEnvironment|session))$/ }, (args) =>
-      args.importer.endsWith("components/settings/providerSignInRouting.ts") ? { path: routingStub } : undefined,
-    );
-  },
-});
+redirectWebImports((specifier, importer) =>
+  /^(react|react-dom|react\/jsx-dev-runtime|react\/jsx-runtime|\.\.\/\.\.\/lib\/utils|\.\.\/ui\/shared-tooltip)$/.test(specifier) &&
+  importer.endsWith("components/settings/RedactedSensitiveText.tsx")
+    ? redactedStub
+    : undefined,
+);
+redirectWebImports((specifier, importer) =>
+  /^\.\.\/\.\.\/(rpc\/atomRegistry|state\/(presentation|primaryEnvironment|session))$/.test(specifier) &&
+  importer.endsWith("components/settings/providerSignInRouting.ts")
+    ? routingStub
+    : undefined,
+);
 
 const webUrl = await importWebLogic<WebUrl>("browser/webUrl.ts");
 const webCodex = await importWebLogic<WebCodexLogic>("components/settings/CodexSetupSection.logic.ts");

@@ -6,8 +6,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { mostRecentProject } from "../../src/state/startupLaunch.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type WebFn = (...args: any[]) => any;
 registerWebUiStubs();

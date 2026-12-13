@@ -1,6 +1,5 @@
 /** The TUI's text generator helpers (tui/src/state/textGenerators.ts) against web's apps/web/src/textGenerators.ts, fed the same inputs. */
 import { describe, expect, test } from "bun:test";
-import { plugin } from "bun";
 import path from "node:path";
 
 import {
@@ -10,18 +9,15 @@ import {
   textGeneratorDisplayName,
 } from "../../src/state/textGenerators.ts";
 import { deriveTextGeneratorWizard, openTextGeneratorWizard } from "../../src/state/textGeneratorWizard.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, redirectWebImports } from "./webLogic.ts";
 
 const depsStub = path.join(import.meta.dir, "stubs/textGeneratorsDeps.ts");
-plugin({
-  name: "t3-text-generators-stubs",
-  setup(build) {
-    build.onResolve(
-      { filter: /^(gt-react|@effect\/atom-react|\.\/rpc\/atomRegistry|\.\/state\/query|\.\/state\/server|\.\/providerInstances)$/ },
-      (args) => (args.importer.endsWith("apps/web/src/textGenerators.ts") ? { path: depsStub } : undefined),
-    );
-  },
-});
+redirectWebImports((specifier, importer) =>
+  /^(gt-react|@effect\/atom-react|\.\/rpc\/atomRegistry|\.\/state\/query|\.\/state\/server|\.\/providerInstances)$/.test(specifier) &&
+  importer.endsWith("apps/web/src/textGenerators.ts")
+    ? depsStub
+    : undefined,
+);
 
 const web = await importWebLogic<{
   TEXT_GENERATOR_PRESETS: typeof TEXT_GENERATOR_PRESETS;

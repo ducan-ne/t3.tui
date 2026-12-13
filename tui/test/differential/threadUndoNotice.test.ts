@@ -19,8 +19,7 @@ import {
   type ThreadUndoAction,
   type ThreadUndoNoticeView,
 } from "../../src/state/threadUndoNotice.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 /** The web module under test, typed loosely: tsc must not pull the web app's sources into this workspace. */
 type Web = {

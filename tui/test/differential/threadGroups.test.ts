@@ -8,8 +8,7 @@ import * as Cause from "effect/Cause";
 
 import { deleteSelectedThreadEntries } from "../../src/state/threadGroupActions.ts";
 import { groupMenuItemSpecs, threadGroupDestinations } from "../../src/state/threadGroups.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type WebFn = (...args: any[]) => any;
 const menu = await importWebLogic<Record<"buildGroupMenuItems", WebFn>>("components/threadActionMenu.logic.ts");

@@ -313,7 +313,6 @@ describe("secret requests (SecretRequestCard)", () => {
     const { store } = mounted({ secrets: [secretItem()] });
     expect(store.getState().pendingSecretRequest).toMatchObject({ id: "item-1", environmentId: "env-a", submitting: false, error: null, sources: [] });
     live?.cleanup();
-    live = isolatedLiveStore("t3-thread-requests-runtime");
     const answered = mounted({ secrets: [secretItem({ secretStatus: "saved" })] });
     expect(answered.store.getState().pendingSecretRequest).toBeNull();
   });

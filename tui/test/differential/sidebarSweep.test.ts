@@ -6,8 +6,7 @@ import { describe, expect, test } from "bun:test";
 
 import { sweepThreadIds } from "../../src/ui/sidebarDrag.ts";
 import type { SidebarEntry } from "../../src/ui/sidebar.ts";
-import { importWebLogic } from "./webLogic.ts";
-import { registerWebUiStubs } from "./webUiStubs.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type WebFn = (...args: any[]) => any;
 

@@ -2,20 +2,10 @@
  * `state/threadSelection.ts` against web's `threadSelectionStore.ts` (the zustand store behind Cmd/Ctrl+click and
  * Shift+click in `components/Sidebar.tsx` `handleThreadClick`): the same operations leave the same selection and anchor.
  */
-import { plugin } from "bun";
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
 
 import { createThreadSelection, getThreadKeysToDeselectAfterDelete } from "../../src/state/threadSelection.ts";
 import { importWebLogic } from "./webLogic.ts";
-
-// zustand is not installed for the web app, which is not a workspace member; a minimal `create` stands in.
-plugin({
-  name: "zustand-stub",
-  setup(build) {
-    build.onResolve({ filter: /^zustand$/ }, () => ({ path: path.join(import.meta.dir, "stubs/zustand.ts") }));
-  },
-});
 
 type WebStore = {
   getState(): {

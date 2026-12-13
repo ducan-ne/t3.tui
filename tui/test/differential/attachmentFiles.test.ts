@@ -2,9 +2,7 @@
  * What may become an attachment, compared with the web module it is ported from
  * (`components/chat/composerAttachmentFiles.ts`) over every name and MIME type combination.
  */
-import { plugin } from "bun";
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
 
 import { mFallback } from "gt-i18n";
 
@@ -20,15 +18,6 @@ import {
   normalizedImageMimeType,
 } from "../../src/state/attachmentFiles.ts";
 import { importWebLogic } from "./webLogic.ts";
-
-plugin({
-  name: "t3-web-heic-decoder-stub-attachments",
-  setup(build) {
-    build.onResolve({ filter: /\/heicDecoder$/ }, (args) =>
-      args.importer.includes("/t3/apps/web/") ? { path: path.join(import.meta.dir, "stubs/attachmentHeicDecoder.ts") } : undefined,
-    );
-  },
-});
 
 const web = await importWebLogic<any>("components/chat/composerAttachmentFiles.ts");
 const webCompression = await importWebLogic<any>("lib/imageCompression.ts");
