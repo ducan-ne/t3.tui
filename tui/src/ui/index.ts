@@ -125,7 +125,7 @@ const PaneSplitter = definePrimitive({
           const hovered = part.state.hovered;
           if (hovered === null) return false;
           const handle = hovered === "sidebar" ? part.state.sidebarRect : part.state.diffRect;
-          if (pointInRect(handle, mouse.x, mouse.y) && part.frame.traps.length === 0) return false;
+          if (pointInRect(handle, mouse.x, mouse.y) && !part.frame.layers.some((layer) => layer.modal)) return false;
           part.state.hovered = null;
           return true;
         }

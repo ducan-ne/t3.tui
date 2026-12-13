@@ -69,7 +69,7 @@ export function renderOverlayBackdrop(
 
 export interface OverlayCloseButtonProps extends RootProps {
   readonly text?: string;
-  readonly style?: number | StyleInput;
+  readonly textStyle?: number | StyleInput;
   readonly onClose?: () => void;
 }
 
@@ -96,7 +96,7 @@ const OverlayCloseButtonPrimitive = definePrimitive({
       },
       draw(part) {
         const glyph = part.props.text ?? "[×]";
-        text(part.frame, part.rect.x, part.rect.y, glyph, part.props.style ?? part.frame.theme.muted, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, glyph, part.props.textStyle ?? part.frame.theme.muted, part.rect);
       },
     });
     return { Root, Button };
@@ -108,7 +108,7 @@ export function renderOverlayCloseButton(
   rect: Rect,
   id: string,
   onClose: () => void,
-  options: { readonly text?: string; readonly style?: number | StyleInput; readonly label?: string } = {},
+  options: { readonly text?: string; readonly textStyle?: number | StyleInput; readonly label?: string } = {},
 ): void {
   if (rect.columns <= 0 || rect.rows <= 0) return;
   OverlayCloseButtonPrimitive.Root(
@@ -117,7 +117,7 @@ export function renderOverlayCloseButton(
       id,
       onClose,
       ...(options.text === undefined ? {} : { text: options.text }),
-      ...(options.style === undefined ? {} : { style: options.style }),
+      ...(options.textStyle === undefined ? {} : { textStyle: options.textStyle }),
       ...(options.label === undefined ? {} : { label: options.label }),
     },
     (root) => {

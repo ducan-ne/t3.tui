@@ -9,7 +9,7 @@ const coveredFrames = new WeakSet<Frame>();
  * it covers. A dialog draws after what it covers, so this also reads the trap the last draw ended with.
  */
 export function trapCovers(frame: Frame): boolean {
-  return frame.traps.length > 0 || coveredFrames.has(frame);
+  return frame.layers.some((layer) => layer.modal) || coveredFrames.has(frame);
 }
 
 /**
@@ -18,7 +18,7 @@ export function trapCovers(frame: Frame): boolean {
  * The app's view calls it last.
  */
 export function settleTrapCover(frame: Frame): void {
-  const open = frame.traps.length > 0;
+  const open = frame.layers.some((layer) => layer.modal);
   if (open === coveredFrames.has(frame)) return;
   if (open) coveredFrames.add(frame);
   else coveredFrames.delete(frame);

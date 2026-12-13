@@ -53,7 +53,7 @@ export function paintOpaqueDialogSurface(
 
 interface ModalPressButtonProps extends RootProps {
   readonly text: string;
-  readonly style?: number;
+  readonly textStyle?: number;
   readonly onPress: () => void;
 }
 
@@ -65,7 +65,7 @@ const ModalPressButton = definePrimitive({
     const Button = slot("button", {
       press: (part) => part.props.onPress(),
       draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.textStyle ?? part.frame.theme.primary, part.rect);
       },
     });
     return { Root, Button };
@@ -87,7 +87,7 @@ export function renderModalPressButton(
       id,
       text: label,
       onPress,
-      ...(style === undefined ? {} : { style }),
+      ...(style === undefined ? {} : { textStyle: style }),
     },
     (root) => ModalPressButton.Button(root, rect, null, { value: "press", label }),
   );
@@ -117,6 +117,6 @@ export function renderDialogCloseButton(frame: Frame, rect: Rect, id: string, on
     { x: rect.x + Math.max(0, rect.columns - 4), y: rect.y, columns: Math.min(3, rect.columns), rows: 1 },
     id,
     onClose,
-    { style: styles.surfaces.modal.muted, label: "Close" },
+    { textStyle: styles.surfaces.modal.muted, label: "Close" },
   );
 }

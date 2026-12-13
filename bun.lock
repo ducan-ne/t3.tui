@@ -508,7 +508,7 @@
         "@t3tools/shared": "workspace:*",
         "effect": "catalog:",
         "gt-i18n": "2.0.0-samsara.15",
-        "tui": "^0.3.0",
+        "tui": "^0.5.0",
       },
       "devDependencies": {
         "@effect/tsgo": "0.67.1",
@@ -1407,7 +1407,7 @@
 
     "tsrs": ["tsrs@7.1.0-beta.tsrs7", "", { "optionalDependencies": { "@tsrs/darwin-arm64": "7.1.0-beta.tsrs7", "@tsrs/darwin-x64": "7.1.0-beta.tsrs7", "@tsrs/linux-arm64-gnu": "7.1.0-beta.tsrs7", "@tsrs/linux-arm64-musl": "7.1.0-beta.tsrs7", "@tsrs/linux-x64-gnu": "7.1.0-beta.tsrs7", "@tsrs/linux-x64-musl": "7.1.0-beta.tsrs7", "@tsrs/win32-arm64": "7.1.0-beta.tsrs7", "@tsrs/win32-x64": "7.1.0-beta.tsrs7" }, "bin": { "tsrs": "./bin/tsrs", "tsrs-lint": "./bin/tsrs-lint" } }, "sha512-4icnd4E6UlDHfvKo/TgbdrIHl9ey3n0HlcIGKpy0WGLiud2/erKJs+QCJjZrEwNkeEPWPeR3Pu8oBo9yP71qoQ=="],
 
-    "tui": ["tui@0.3.0", "", { "bin": { "tui": "bin/tui.js" } }, "sha512-FOJXyJvkjDFgKmO/daNAp5b10CKjtYCLFXDMNbtuOfRe6MaSbNRsE6Jo6mMY0XqKFmoNFFa77vf63AISVSYIcQ=="],
+    "tui": ["tui@0.5.0", "", { "peerDependencies": { "scriptc": ">=0.5.1 <0.6.0" }, "optionalPeers": ["scriptc"], "bin": { "tui": "bin/tui.js" } }, "sha512-3A/jxUEk+r4qx7UKhgHSYWXLvDACJ0f2jcYzNLKBwgjiF7wPoWPK/hc3x77nGobVxrG9iOIfjNHg9wdzQsJMsQ=="],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 

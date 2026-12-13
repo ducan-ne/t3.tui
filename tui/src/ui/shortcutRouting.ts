@@ -38,9 +38,10 @@ export function routeShortcuts(frame: Frame, state: TuiAppState): void {
     const original = focusable.keys;
     focusable.keys = (key: Key) => capture(key) || original(key);
   }
-  const innermost = frame.traps.length - 1;
+  const innermost = frame.layers.length - 1;
   if (innermost < 0) return;
-  const trap = frame.traps[innermost]!;
-  frame.traps[innermost] = (key: Key) =>
+  const layer = frame.layers[innermost]!;
+  const trap = layer.keys ?? (() => false);
+  layer.keys = (key: Key) =>
     capture(key) || trap(key) || (!isCtrlC(key) && shortcuts.dispatch(key, frame, { confirmation }));
 }

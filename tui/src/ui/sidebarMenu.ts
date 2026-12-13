@@ -614,7 +614,7 @@ export const SidebarThreadMenu = definePrimitive({
             closeRect,
             "t3-sidebar-thread-menu-close",
             () => content.api.close(content.frame),
-            { style: styles.surfaces.popover.muted, label: "Close menu" },
+            { textStyle: styles.surfaces.popover.muted, label: "Close menu" },
           );
         const items = content.api.items();
         // Rows scroll with the highlight when the terminal is shorter than the menu.

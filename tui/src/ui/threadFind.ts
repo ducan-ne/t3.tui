@@ -473,7 +473,7 @@ export function installThreadFindKeys(frame: Frame, find: ThreadFindController, 
     {
       capture: true,
       keybindings: () => effectiveTuiKeybindings(keybindings),
-      when: () => threadFindScope(frame.focused) && frame.traps.length === 0,
+      when: () => threadFindScope(frame.focused) && !frame.layers.some((layer) => layer.modal),
     },
   );
   for (const focusable of frame.focusables) {

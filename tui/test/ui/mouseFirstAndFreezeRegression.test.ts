@@ -1155,7 +1155,7 @@ describe("wave 7A: modal click-through immunity", () => {
       },
     });
     const ctrlC: Key = { name: "char", text: "c", base: "c", event: "press", ctrl: true, alt: false, shift: false, alone: true };
-    const trap = (captured as Frame | null)?.traps.at(-1);
+    const trap = (captured as Frame | null)?.layers.at(-1)?.keys;
     expect(trap).toBeDefined();
     expect(trap!(ctrlC)).toBe(false);
   });

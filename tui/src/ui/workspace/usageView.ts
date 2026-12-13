@@ -207,7 +207,7 @@ function filterUsageSummary(summary: unknown, filter: unknown): unknown {
 
 interface UsagePillButtonProps extends RootProps {
   readonly text: string;
-  readonly style: number;
+  readonly textStyle: number;
   readonly onPress: () => void;
 }
 
@@ -219,7 +219,7 @@ const UsagePillButton = definePrimitive({
     const Button = slot("button", {
       press: (part) => part.props.onPress(),
       draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.textStyle, part.rect);
       },
     });
     return { Root, Button };
@@ -237,7 +237,7 @@ function renderPillButton(
   if (rect.columns <= 0 || rect.rows <= 0) return;
   UsagePillButton.Root(
     frame,
-    { id, text: label, style, onPress: run },
+    { id, text: label, textStyle: style, onPress: run },
     (root) => UsagePillButton.Button(root, rect, null, { value: "press", label }),
   );
 }

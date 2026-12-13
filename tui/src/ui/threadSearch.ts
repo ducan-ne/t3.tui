@@ -544,7 +544,7 @@ export function renderThreadSearch(
         { x: rect.x + Math.max(0, rect.columns - 4), y: rect.y, columns: Math.min(3, rect.columns), rows: 1 },
         "t3-thread-search-close",
         close,
-        { style: styles.surfaces.modal.muted, label: "Close thread search" },
+        { textStyle: styles.surfaces.modal.muted, label: "Close thread search" },
       );
     }),
   );

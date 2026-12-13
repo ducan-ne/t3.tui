@@ -63,7 +63,7 @@ function snoozeTimeFormatter(timestampFormat: SnoozeTimestampFormat | undefined)
 
 interface SnoozePressButtonProps extends RootProps {
   readonly text: string;
-  readonly style?: number;
+  readonly textStyle?: number;
   readonly onPress: () => void;
 }
 
@@ -83,7 +83,7 @@ const SnoozePressButton = definePrimitive({
       },
       press: (part) => part.props.onPress(),
       draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.textStyle ?? part.frame.theme.primary, part.rect);
       },
     });
     return { Root, Button };
@@ -101,7 +101,7 @@ function renderSnoozePressButton(
   if (rect.columns <= 0 || rect.rows <= 0) return;
   SnoozePressButton.Root(
     frame,
-    { id, text: label, onPress, ...(style === undefined ? {} : { style }) },
+    { id, text: label, onPress, ...(style === undefined ? {} : { textStyle: style }) },
     (root) => SnoozePressButton.Button(root, rect, null, { value: "press", label }),
   );
 }
@@ -407,7 +407,7 @@ export const SnoozeMenu = definePrimitive({
           { x: content.rect.x + Math.max(0, content.rect.columns - 4), y: content.rect.y, columns: Math.min(3, content.rect.columns), rows: 1 },
           "t3-snooze-menu-close",
           () => content.api.close(content.frame),
-          { style: styles.surfaces.popover.muted, label: "Close snooze menu" },
+          { textStyle: styles.surfaces.popover.muted, label: "Close snooze menu" },
         );
       },
     });

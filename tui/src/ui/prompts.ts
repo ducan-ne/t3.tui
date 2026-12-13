@@ -52,7 +52,7 @@ function drawPromptFrame(
 
 interface PromptPressButtonProps extends RootProps {
   readonly text: string;
-  readonly style?: number;
+  readonly textStyle?: number;
   readonly onPress: () => void;
 }
 
@@ -64,7 +64,7 @@ const PromptPressButton = definePrimitive({
     const Button = slot("button", {
       press: (part) => part.props.onPress(),
       draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.textStyle ?? part.frame.theme.primary, part.rect);
       },
     });
     return { Root, Button };
@@ -82,7 +82,7 @@ function renderPromptPressButton(
   if (rect.columns <= 0 || rect.rows <= 0) return;
   PromptPressButton.Root(
     frame,
-    { id, text: label, onPress, ...(style === undefined ? {} : { style }) },
+    { id, text: label, onPress, ...(style === undefined ? {} : { textStyle: style }) },
     (root) => PromptPressButton.Button(root, rect, null, { value: "press", label }),
   );
 }

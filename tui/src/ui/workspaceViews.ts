@@ -559,7 +559,7 @@ function renderBackControl(
 
 interface ChipProps extends RootProps {
   readonly text: string;
-  readonly style: number;
+  readonly textStyle: number;
   readonly onPress: () => void;
 }
 
@@ -571,7 +571,7 @@ const WorkspaceChip = definePrimitive({
     const Button = slot("button", {
       press: (part) => part.props.onPress(),
       draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style, part.rect);
+        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.textStyle, part.rect);
       },
     });
     return { Root, Button };
@@ -593,7 +593,7 @@ function drawChip(
   if (x + width > bounds.x + bounds.columns) return bounds.x + bounds.columns;
   WorkspaceChip.Root(
     frame,
-    { id, label, text: label, style, onPress },
+    { id, label, text: label, textStyle: style, onPress },
     (root) => WorkspaceChip.Button(root, { x, y, columns: width, rows: 1 }, null, { value: "press", label }),
   );
   return x + width + 1;

@@ -26,6 +26,6 @@ export function renderThreadUndoNotice(
     { x: rect.x + rect.columns - buttonWidth, y: rect.y, columns: buttonWidth, rows: 1 },
     "t3-sidebar-thread-undo",
     onUndo,
-    { text: THREAD_UNDO_BUTTON, style: styles.surfaces.popover.accent, label: "Undo thread action" },
+    { text: THREAD_UNDO_BUTTON, textStyle: styles.surfaces.popover.accent, label: "Undo thread action" },
   );
 }
