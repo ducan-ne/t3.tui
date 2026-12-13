@@ -1,0 +1,224 @@
+{"id":"D7b:route:/_chat/pull-requests","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:setting:client.pullRequestMergeMethodOverrides","verdict":"disagree","field":"status","proposed":"n/a","evidence":"t3/apps/web/src/components/pullRequest/usePullRequestActions.ts:65","note":"Only a read-only legacy fallback (legacyOverrides) in the default-merge-method resolver; nothing in web writes it, and the live setting is server pullRequestMergeMethod (tui/src/ui/settings/catalog.ts:1167)."}
+{"id":"D7b:setting:client.pullRequestMergeMethodOverrides","verdict":"disagree","field":"writePath","proposed":null,"evidence":"t3/apps/web/src/components/pullRequest/usePullRequestActions.ts:65","note":"No web write path exists; value is only read."}
+{"id":"D7b:command:pullRequest.copyNumber","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:3661","evidence":"tui/src/diff/rightPanel.ts:3661","note":"3671 is the pr-start-thread handler; copy-ref handler is at 3661. No pullRequest.copyNumber command or chord exists in tui/src/platform/keybindings.ts."}
+{"id":"D7b:action:pr-list-open-detail","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-keyboard-nav","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-search","verdict":"disagree","field":"keymap.terminalChord","proposed":"type in the auto-focused filter field (no / binding)","evidence":"tui/src/ui/workspaceViews.ts:870","note":"\"/\" is only a drawn glyph; frame.focused defaults to the filter field, there is no / key handler."}
+{"id":"D7b:action:pr-list-filters","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Role/State chips filter client-side over an open-only list (runtime.ts:1322)."}
+{"id":"D7b:action:pr-list-sort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-load-more-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-row-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-open-url","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:3657","evidence":"tui/src/diff/rightPanel.ts:3657","note":"3655 is the end of the pr-tab branch."}
+{"id":"D7b:action:pr-copy-link-number","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:3661","evidence":"tui/src/diff/rightPanel.ts:3661","note":"3660 is the closing brace of the open-url branch."}
+{"id":"D7b:action:pr-start-thread-from-pr","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Partial is right: TUI only opens a draft seeded with 'Review PR #N' (runtime.ts:3067) and sends no git.resolvePullRequest or git.preparePullRequestThread."}
+{"id":"D7b:action:pr-checkout-local-worktree","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-title-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-body-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-maintainer-edits-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-merge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-auto-merge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-draft-ready","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-close-reopen-revert","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-delete-branch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-update-branch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-approve-workflows","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-menu-refresh-ask-explain","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-checks-view-rerun","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"TUI checks tab is read-only over list-entry data (rightPanel.ts:1445-1620); there is no pullRequests.checks call and no rerun."}
+{"id":"D7b:action:pr-detail-tabs","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-detail-back-close","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:2529","evidence":"tui/src/diff/rightPanel.ts:2529","note":"3671 is the pr-start-thread handler. PR is a panel tab: close goes through closeSurface (2529) / button:panel-close (3548); no PR back/Esc handler."}
+{"id":"D7b:action:pr-reviewers-request","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-labels-set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-comment-post","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-comment-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-reaction-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-timeline-view","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-view","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-review-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-review-inline-comments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-reply","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-resolve","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-code-tab-diff","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:3689","evidence":"tui/src/diff/rightPanel.ts:3689","note":"[View Diff] is at 3689 and file rows (pr-file) at 3692; 3697 is the closing brace. It only switches to the local workspace diff tab, not pullRequests.diffFileContents."}
+{"id":"D7b:action:pr-files-viewed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-popover-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-review-guide","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-link-to-thread-dialog","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3892","note":"Link command carries ThreadPullRequestKey (host,repository,number) and source."}
+{"id":"D7b:action:thread-prs-panel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-quick-action","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"tui/src/ui/threadDetails/panel.ts:528 is a stand-in 'Commit / Push / PR' row that only toggles the diff drawer (actions.toggleDiffDrawer); no git.runStackedAction is sent."}
+{"id":"D7b:action:git-menu-items","verdict":"disagree","field":"writePath.payloadShape","proposed":"runStackedAction: see D7b:action:git-quick-action; vcs.init: {cwd, kind?}","evidence":"t3/packages/contracts/src/git.ts:212","note":"VcsInitInput has optional kind."}
+{"id":"D7b:action:git-commit-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-default-branch-prompt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-pull","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-publish-repository","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-open-changes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:git-action-progress-toast","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:git.preparePullRequestThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:git.resolvePullRequest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:git.runStackedAction","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:preview.open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.activity","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.changeBreakdown","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.checks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.comment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.detail","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.diffFileContents","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.filesViewed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.filterOptions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.generateReviewGuide","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.invalidate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.labelCandidates","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.linkedThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"TUI sends only {state:'open', limit:100} (runtime.ts:1322,3018, workspaceProjection.ts:704); no cursor, filters or sort sent."}
+{"id":"D7b:rpc:pullRequests.listStats","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.replyToThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.reportState","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.requestReviewers","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.reviewGuide","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.reviewerCandidates","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.routing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.routingIdentity","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.runAction","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.setFilesViewed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.setLabels","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.setReaction","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.setThreadResolution","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.stack","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.submitReview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.subscribeLinkedThreadRefreshes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.subscribeRefreshes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.summary","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.threadComments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:pullRequests.updateComment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:review.getDiffPreview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:sourceControl.appAccess","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:sourceControl.publishRepository","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:subscribeVcsStatus","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:vcs.init","verdict":"disagree","field":"writePath.payloadShape","proposed":"{cwd, kind?}","evidence":"t3/packages/contracts/src/git.ts:212","note":"VcsInitInput has optional kind."}
+{"id":"D7b:rpc:vcs.pull","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:vcs.refreshBranch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:rpc:cmd.thread.pull-request.link","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3892","note":"Link command carries ThreadPullRequestKey (host,repository,number) and source."}
+{"id":"D7b:rpc:cmd.thread.pull-request.unlink","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3901","note":"Unlink has no url field; keyed by host/repository/number."}
+{"id":"D7b:layout:pr-detail-split-and-stack-sidebar","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:link-pr-dialog-input-enter","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3892","note":"Link command carries ThreadPullRequestKey (host,repository,number) and source."}
+{"id":"D7b:action:link-pr-dialog-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:link-pr-dialog-error-feedback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-candidate-picker-search-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-candidate-picker-open-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-checks-popover-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-checks-popover-details-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-checks-popover-show-all","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-comment-expand-collapse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-compact-filter-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-composer-open-mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-composer-mode-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-composer-discard-pending","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-composer-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-copyable-code-copy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-diff-unavailable-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-diff-unavailable-open-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-ghost-back","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:2529","evidence":"tui/src/diff/rightPanel.ts:2529","note":"3671 is not a back handler; only tab close exists, and the unloaded-PR state (rightPanel.ts:1433) has no buttons."}
+{"id":"D7b:action:pr-ghost-open-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-ghost-close-panel","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:3548","evidence":"tui/src/diff/rightPanel.ts:3548","note":"3671 is the pr-start-thread handler; panel close is button:panel-close at 3548."}
+{"id":"D7b:action:pr-list-empty-add-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-empty-clear-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-empty-check-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-empty-load-more","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-search-clear-escape","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-state","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Runtime only fetches state:'open' (runtime.ts:1322,3018); closed/merged chips filter that open-only list client-side, so they cannot show closed/merged PRs."}
+{"id":"D7b:action:pr-filter-involvement","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-author","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-labels","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-draft","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-review","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-checks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-server","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-filter-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-list-group-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-more-replies-view-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-editor-save-shortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-editor-write-preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-editor-draft-change","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-editor-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-editor-save-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-completion-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-completion-click","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-markdown-textarea-ime-keys","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-inline-thread-resolved-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-pending-comment-discard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-expand-collapse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-fix-in-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-add-to-chat","verdict":"disagree","field":"tui","proposed":null,"evidence":"tui/src/diff/rightPanel.ts:3689","note":"3689 is button:pr-view-diff. No add-thread-to-chat exists; insertComposerText is only used for files (3645) and issues."}
+{"id":"D7b:action:pr-thread-resolve-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-comment-edit","verdict":"disagree","field":"writePath.payloadShape","proposed":"{...PullRequestRef, commentId, kind:\"review-comment\", body}","evidence":"t3/packages/contracts/src/pullRequest.ts:884","note":"kind literals are issue-comment|review-comment, not review."}
+{"id":"D7b:action:pr-thread-load-more-comments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-reply-keys","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-reply-open-cancel-send","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-reply-dictation","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-speed-quick-action","verdict":"disagree","field":"writePath.payloadShape","proposed":"{...PullRequestRef, action:\"merge\"|\"close\"|\"reopen\"|\"ready\", mergeMethod?, expectedHeadSha?}","evidence":"t3/packages/contracts/src/pullRequest.ts:848","note":"Field is expectedHeadSha, not headSha."}
+{"id":"D7b:action:pr-speed-close-sweep","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-layer-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-popover-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-popover-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-popover-layer-jump","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-merge-stack","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-auto-merge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-cancel-auto-merge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-rebase","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-confirm-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-stack-menu-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-open-comment-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-comment-edit","verdict":"disagree","field":"writePath.payloadShape","proposed":"{...PullRequestRef, commentId, kind:\"issue-comment\", body}","evidence":"t3/packages/contracts/src/pullRequest.ts:884","note":"kind literal is issue-comment, not issue."}
+{"id":"D7b:action:pr-summary-add-to-chat","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-conversation-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-section-collapse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-show-older-conversations","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-fix-finding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-description-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-task-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-refresh-checks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-open-check","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-comment-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-comment-order","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-summary-activity-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-thread-link-menu-toggle","verdict":"disagree","field":"writePath.payloadShape","proposed":"link: {type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}; unlink: {type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3892","note":"See link/unlink command shapes."}
+{"id":"D7b:action:pr-thread-link-picker-select","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3892","note":"Link command carries ThreadPullRequestKey (host,repository,number) and source."}
+{"id":"D7b:action:pr-linked-threads-count","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-title-edit-save-keys","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-title-edit-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-title-edit-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-column-search-focus","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-column-expandable-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-column-refresh","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/modalsAndViewsV2.test.ts::pull requests: filter header, glyph, review decision, checks, diff size, labels, and Refresh","evidence":"tui/test/ui/modalsAndViewsV2.test.ts:854","note":"Cited workspaceLiveParity test (line 206) exercises Usage refresh (refreshUsageRates), not PR refresh."}
+{"id":"D7b:action:pr-unavailable-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-unavailable-open-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-actor-profile-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-inline-confirm-arm","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-menu-copy-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-open-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-watch-toggle","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.watch\", commandId, threadId, host, repository, number, watching:boolean, until?, checksPending?, expectedEndedWatch?, link?}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3934","note":"One command type with a watching boolean; there is no thread.pull-request.unwatch."}
+{"id":"D7b:action:thread-pr-row-unlink","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3901","note":"Unlink has no url field; keyed by host/repository/number."}
+{"id":"D7b:action:thread-pr-row-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-drag","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-link-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:thread-pr-row-quick-actions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-rail-select-stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-step-buttons","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-jk-step","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-rail-collapsible","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"n/a is defensible only because the control is a narrow-width responsive toggle (@min-[56rem]:hidden, GuideStop.tsx:96); revisit once a guide tour exists."}
+{"id":"D7b:action:guide-ask-question","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-finish-review","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-excerpt-open-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:guide-run-complete-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:open-pr-link-routing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:open-pr-link-commit-fallback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7b:action:pr-code-tab-commit-filter","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-code-tab-commit-filter\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:1546\",\"behavior\":\"Select a single commit (or All) to scope the PR diff; Show more commits.\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.code.commit\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.browser.test.tsx\"],\"priority\":\"P2\",\"note\":\"No PR code/diff review UI in tui/src; PR files tab is a read-only list of list-entry files (rightPanel.ts:1590).\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:1546","note":null}
+{"id":"D7b:action:pr-code-tab-diff-options","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-code-tab-diff-options\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:1747\",\"behavior\":\"Diff options: ignore whitespace, word wrap, diff style, expand/collapse all, hide test files, file tree toggle.\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.code.options\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.browser.test.tsx\"],\"priority\":\"P2\",\"note\":\"No PR code/diff review UI in tui/src; PR files tab is a read-only list of list-entry files (rightPanel.ts:1590).\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:1747","note":null}
+{"id":"D7b:action:pr-code-tab-load-retry","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-code-tab-load-retry\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:2179\",\"behavior\":\"Retry / load next slice of PR diff and per-file load (pullRequests.diffFileContents).\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.code.load\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.browser.test.tsx\"],\"priority\":\"P1\",\"note\":\"No PR code/diff review UI in tui/src; PR files tab is a read-only list of list-entry files (rightPanel.ts:1590).\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx:2179","note":null}
+{"id":"D7b:action:pr-review-verdict-select","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-review-verdict-select\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestReviewForm.tsx:207\",\"behavior\":\"Pick review verdict comment/approve/request-changes and edit review summary before submit.\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.review.verdict\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":{\"rpc\":\"pullRequests.submitReview\",\"payloadShape\":\"{...PullRequestRef, expectedHeadSha?, verdict, body, comments}\"},\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestCodeTab.browser.test.tsx\"],\"priority\":\"P0\",\"note\":\"No review form in tui/src.\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestReviewForm.tsx:207","note":null}
+{"id":"D7b:action:pr-acting-environment-select","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-acting-environment-select\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestDetailActions.tsx:56\",\"behavior\":\"Choose the environment the PR actions act through (onActingEnvironmentChange).\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.actingEnvironment\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx\"],\"priority\":\"P2\",\"note\":\"No PR action UI in tui/src.\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestDetailActions.tsx:56","note":null}
+{"id":"D7b:action:pr-link-preview-hover","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:pr-link-preview-hover\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/pullRequest/PullRequestLinkPreview.tsx:134\",\"behavior\":\"Hover/preview card for a PR link (pullRequests.preview).\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.pr.link.preview\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/pullRequest/PullRequestLinkPreview.browser.test.tsx\"],\"priority\":\"P2\",\"note\":\"No link preview in tui/src.\"}","evidence":"t3/apps/web/src/components/pullRequest/PullRequestLinkPreview.tsx:134","note":null}
+{"id":"D7b:action:git-commit-file-selection","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D7b:action:git-commit-file-selection\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/GitActionsControl.tsx:1882\",\"behavior\":\"Commit dialog: choose files to include, edit commit message (filePaths/commitMessage on git.runStackedAction).\",\"tui\":null,\"tuiTest\":null,\"status\":\"missing\",\"keymap\":{\"command\":\"tui.git.commitFiles\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":{\"rpc\":\"git.runStackedAction\",\"payloadShape\":\"{actionId, cwd, action, commitMessage?, filePaths?:[..min1]}\"},\"upstreamTests\":[\"t3/apps/web/src/components/GitActionsControl.logic.test.ts\"],\"priority\":\"P0\",\"note\":\"No commit dialog in tui/src; the only git row is a diff-drawer toggle (threadDetails/panel.ts:528).\"}","evidence":"t3/apps/web/src/components/GitActionsControl.tsx:1882","note":null}

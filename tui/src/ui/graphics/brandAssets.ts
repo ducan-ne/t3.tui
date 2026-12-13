@@ -1,3 +1,5 @@
+import { resolveTerminalBackgroundHex } from "../../platform/terminalTheme.ts";
+
 export const BRAND_ICON_SIZE = 32;
 const SAMPLES = 4;
 const TAU = Math.PI * 2;
@@ -34,10 +36,16 @@ export function isHexColor6(value: unknown): value is `#${string}` {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
-/** Resolves an opaque `#rrggbb` surface background, falling back to polarity defaults for non-hex surfaces (e.g. `"default"`). */
-export function resolveSurfaceBgHex(surfaceBg: string | number | undefined, polarity?: IconPolarity): `#${string}` {
-  if (isHexColor6(surfaceBg)) return surfaceBg;
+/** Resolves an opaque `#rrggbb` surface background. `"default"` follows the terminal background probed through OSC 11 before the polarity fallback. */
+export function resolveSurfaceBgHex(surfaceBg: string | number | undefined, polarity: IconPolarity = "dark"): `#${string}` {
+  if (isHexColor6(surfaceBg)) return surfaceBg.toLowerCase() as `#${string}`;
+  if (surfaceBg === undefined || surfaceBg === "default") return resolveTerminalBackgroundHex(polarity);
   return polarity === "light" ? "#ffffff" : "#18181b";
+}
+
+/** Cache keys must use the resolved opaque color: `undefined` changes with polarity and the OSC 11 probe. */
+export function surfaceBgCacheKey(surfaceBg: string | number | undefined, polarity: IconPolarity = "dark"): `#${string}` {
+  return resolveSurfaceBgHex(surfaceBg, polarity);
 }
 
 /** Flattens RGBA pixels onto an opaque `#rrggbb` surface so Kitty images never show terminal-default cutouts. */

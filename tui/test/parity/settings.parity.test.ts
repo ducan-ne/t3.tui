@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SERVER_SETTINGS, type ServerConfig } from "../../src/t3-bridge/index.ts";
 import { setActiveUiIconStyle } from "../../src/ui/icons.ts";
+import type { TuiEnvironmentSummary } from "../../src/ui/index.ts";
 import {
   createParityHarness,
   mountParityApp,
@@ -24,8 +26,49 @@ const SETTINGS_CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
+
+/** A connected environment whose Codex instance is on and whose Claude instance is off. */
+function providersEnvironment(): TuiEnvironmentSummary {
+  const provider = (instanceId: string, enabled: boolean, models: readonly { slug: string; name: string }[]) => ({
+    instanceId,
+    driver: instanceId,
+    displayName: instanceId,
+    status: "ready",
+    availability: "available",
+    enabled,
+    installed: true,
+    checkedAt: "2026-12-11T10:00:00.000Z",
+    auth: { status: "authenticated" },
+    models: models.map((model) => ({ ...model, isCustom: false, capabilities: null })),
+  });
+  return {
+    environmentId: "env-local",
+    label: "Local T3",
+    phase: "connected",
+    serverConfig: {
+      environment: { label: "Local T3", serverVersion: "3.0.0", capabilities: {}, platform: { os: "darwin", arch: "arm64" } },
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { claudeAgent: { driver: "claudeAgent", enabled: false } },
+      },
+      keybindings: [],
+      issues: [],
+      providers: [
+        provider("codex", true, [
+          { slug: "gpt-5.3", name: "GPT-5.3" },
+          { slug: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
+        ]),
+        provider("claudeAgent", false, [{ slug: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }]),
+      ],
+    } as unknown as ServerConfig,
+    settingsWriteAllowed: true,
+    providerOperateAccess: "granted",
+    orchestrationReadAllowed: true,
+  };
+}
 
 function navigateSettingsCategories(
   app: ReturnType<typeof mountParityApp>,
@@ -86,57 +129,49 @@ describe("settings two-pane parity", () => {
     expect(harness.state.modal.kind).toBe("none");
   });
 
-  test("settings search jumps across categories and the highlighted model never fakes a default", () => {
-    const harness = createParityHarness({ modal: { kind: "settings" } });
+  test("settings search jumps to a provider's model, and a model row never sets the default model", () => {
+    const harness = createParityHarness({ modal: { kind: "settings" }, environments: [providersEnvironment()] });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
     app.press("/");
     expect(screenText(app)).not.toContain("/ /▏");
-    app.type("claude-sonnet");
-    expect(screenText(app)).toContain("claude-sonnet-4.5");
+    app.type("gpt-5.3-codex");
+    expect(screenText(app)).toContain("GPT-5.3 Codex");
     expect(screenText(app)).toContain("[Providers]");
     app.press("enter");
 
     expect(screenText(app)).toContain("Settings / Providers");
     expect(app.focused()).toBe("t3-settings-model-list/content");
-    // Web Providers model rows have no default action: only Threads → Default model persists one.
+    expect(app.screen().find((line) => line.includes("GPT-5.3 Codex"))).toContain("[Hide]");
+    // Web's model rows show, hide, favourite and order models; only Threads → Default model persists a default.
     app.press("enter");
-    expect(harness.calls.some(([name]) => name === "selectModel" || name === "updateServerSettings")).toBe(false);
+    expect(harness.calls.some(([name]) => name === "selectModel" || name === "updateScopedSettings")).toBe(false);
     expect(harness.state.settings.defaultModel).toBe("gpt-5.3");
     expect(screenText(app)).not.toContain("[Set default]");
-    expect(screenText(app)).not.toContain("Default model");
-    expect(screenText(app)).toContain("claude-sonnet-4.5");
   });
 
-  test("Providers opens with the filter bar, a provider accordion, and model action pills", () => {
-    const harness = createParityHarness({ modal: { kind: "settings" } });
+  test("Providers opens on the environment's instances, with the selected one's editor below", () => {
+    const harness = createParityHarness({ modal: { kind: "settings" }, environments: [providersEnvironment()] });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     navigateSettingsCategories(app, "providers");
 
     const screen = screenText(app);
     expect(screen).toContain("Settings / Providers");
-    expect(screen).toContain("/ Filter models…");
-    expect(screen).toMatch(/[▸▾]/);
-    expect(screen).toMatch(/\[(Hide|☆|★)\]|✓ Default/);
+    expect(screen).toContain("Refresh provider status");
+    expect(screen).toMatch(/▸ .*Codex .*\[● On\]/);
+    expect(screen).toMatch(/Claude .*\[○ Off\]/);
+    expect(screen).toContain("Add provider");
     expect(screen).not.toContain("[Set default]");
   });
 
-  test("offline Providers quick filter narrows the flat model list and never writes settings", () => {
+  test("without a connected environment Providers says how to connect one and lists no offline models", () => {
     const harness = createParityHarness({ modal: { kind: "settings" } });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
     navigateSettingsCategories(app, "providers");
-    const modelRowCount = () => app.screen().filter((line) => /· offline/.test(line)).length;
-    expect(modelRowCount()).toBeGreaterThan(1);
-
-    const filter = app.find("Filter models");
-    expect(filter).not.toBeNull();
-    app.click(filter!.x, filter!.y);
-    app.type("sonnet");
-    expect(screenText(app)).toContain("claude-sonnet-4.5");
-    expect(modelRowCount()).toBe(1);
-    app.press("escape");
-    expect(modelRowCount()).toBeGreaterThan(1);
-    expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "updateClientSettings")).toBe(false);
+    expect(screenText(app)).toContain("Connect an environment to set up its providers.");
+    expect(screenText(app)).not.toContain("offline");
+    expect(screenText(app)).not.toContain("Filter models");
+    expect(harness.calls.some(([name]) => name === "updateScopedSettings" || name === "updateClientSettings")).toBe(false);
   });
 
   test("Icon Style switches Nerd Font and Unicode live without touching server or client settings", () => {
@@ -160,7 +195,7 @@ describe("settings two-pane parity", () => {
       expect(screenText(app)).toContain("‹ Unicode ›");
       expect(screenText(app)).toContain("⚙ General");
 
-      expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "updateClientSettings")).toBe(false);
+      expect(harness.calls.some(([name]) => name === "updateScopedSettings" || name === "updateClientSettings")).toBe(false);
     } finally {
       setActiveUiIconStyle("unicode");
       if (previous === undefined) delete process.env.T3_TUI_CONFIG_DIR;

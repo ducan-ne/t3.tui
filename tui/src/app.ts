@@ -34,6 +34,10 @@ import {
   type T3ComposerProps,
 } from "./composer/index.ts";
 import { readBoundedTextFile } from "./diff/fileViewer.ts";
+import type { ComposerSubmissionIntent } from "./composer/logic.ts";
+import { composerSendTitle } from "./state/composerSend.ts";
+import { gateWorktreeSend } from "./state/worktreeLayoutApproval.ts";
+import { runStartupLaunch } from "./state/startupLaunch.ts";
 import {
   DiffView,
   createCachedHighlighter,
@@ -51,6 +55,7 @@ import {
   loadClientSettings,
   parseCliConnectionArgs,
   type CliConnectionArgs,
+  resolveT3BaseDir,
   resolveTuiConfigDir,
 } from "./platform/index.ts";
 import { createLiveTtyOutput, resolveTtyWinsizeLibPath, type LiveTtyOutput } from "./platform/liveTtyOutput.ts";
@@ -60,9 +65,18 @@ import {
 } from "./platform/kittyGraphics.ts";
 import { getNodeFfi } from "./platform/nodeFfi.ts";
 import { loadPersistedTuiIconStyle, probeTerminalBackgroundOsc11 } from "./platform/terminalTheme.ts";
+import {
+  loadServerLaunchAutoStart,
+  saveServerLaunchAutoStart,
+  startT3ServerDetached,
+} from "./platform/serverLaunch.ts";
 import { defaultUpgradeIO, runUpgrade } from "./platform/selfUpdate.ts";
 import { resolveUiIconStyle, setActiveUiIconStyle } from "./ui/icons.ts";
 import { createKeybindingAwareGlobalHandler } from "./platform/keybindings.ts";
+import { liveKeyFocus } from "./platform/keyFocus.ts";
+import { answerFieldText, answerShortcutOption, createAnswerComposer } from "./state/composerRequests.ts";
+import { createQueuedRunEditComposer } from "./state/queuedRuns.ts";
+import { shortcuts, type DrawnFrame } from "./platform/shortcutDispatcher.ts";
 import { createOlderSettledShelfController, type OlderSettledShelfSnapshot } from "./state/olderSettledShelf.ts";
 import { projectComposerState } from "./state/composerProjection.ts";
 import {
@@ -92,11 +106,18 @@ import {
 import {
   TerminalDrawer,
 } from "./terminal/index.ts";
-import type {
-  EnvironmentId,
-  OrchestrationV2SearchThreadsInput,
-  OrchestrationV2SearchThreadsResult,
+import {
+  T3Shared,
+  type EnvironmentId,
+  type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
 } from "./t3-bridge/index.ts";
+
+const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT = T3Shared.ComposerContextReferences.ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+import { createFileSearchQueryHistory, type SearchQueryHistory } from "./platform/searchQueryHistory.ts";
+import { createFileCollapsedGroups, type CollapsedGroups } from "./platform/collapsedGroups.ts";
+import type { SidebarDraftsHost } from "./state/sidebarDrafts.ts";
+import type { SidebarSearchAtom } from "./ui/sidebarSearch.ts";
 import { createT3ElevatedSurfaceInputs } from "./ui/theme.ts";
 import {
   createT3Styles,
@@ -126,6 +147,8 @@ export interface TuiCliFlags extends CliConnectionArgs {
   readonly probeConnect: boolean;
   readonly noAutoIssueToken: boolean;
   readonly probeTimeoutMs: number;
+  /** `t3-tui <dir>`: the folder to open as a project (web's `t3 <dir>` activation). */
+  readonly openDirectory: string | null;
   readonly help: boolean;
   readonly version: boolean;
   readonly rawArgv: readonly string[];
@@ -138,6 +161,10 @@ export interface IntegratedRenderOptionsConfig {
     environmentId: EnvironmentId,
     input: OrchestrationV2SearchThreadsInput,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>;
+  /** Where the sidebar search's remembered queries live; kept in memory when omitted (the running app passes its config directory's). */
+  readonly searchHistory?: SearchQueryHistory;
+  /** Where the sidebar's folded thread groups live; kept in memory when omitted. */
+  readonly collapsedGroups?: CollapsedGroups;
   readonly rightPanelStore?: ReturnType<typeof createRightPanelStore>;
   readonly readFile?: (relativePath: string, state: TuiAppState) => string | null;
   readonly renderTerminal?: (frame: Frame, rect: Rect, terminalId: string, state: TuiAppState) => void;
@@ -213,11 +240,14 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
   let probeConnect = false;
   let noAutoIssueToken = false;
   let probeTimeoutMs = 8_000;
+  let openDirectory: string | null = null;
   let help = false;
   let version = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "--url" || arg === "--token" || arg === "--base-dir") index += 1;
+    else if (arg !== undefined && !arg.startsWith("-") && openDirectory === null) openDirectory = arg;
     if (arg === "--offline") offline = true;
     else if (arg === "--probe-connect") probeConnect = true;
     else if (arg === "--no-auto-issue-token") noAutoIssueToken = true;
@@ -241,6 +271,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     probeConnect,
     noAutoIssueToken,
     probeTimeoutMs,
+    openDirectory,
     help,
     version,
     rawArgv: argv,
@@ -259,9 +290,6 @@ export function formatCliHelp(): string {
     "  --token <token>           Bearer or one-time pairing token",
     "  --base-dir <path>         Override T3 home directory (default: ~/.t3)",
     "  --offline                 Run in local offline UI mode without connecting",
-    "  --probe-connect           Connect headlessly, print JSON status snapshot, and exit",
-    "  --no-auto-issue-token     Never mint a local session token (read-only verification)",
-    "  --probe-timeout-ms <ms>   Timeout for --probe-connect (default: 8000)",
     "  -v, --version             Print the t3-tui version",
     "  -h, --help                Show this help message",
   ].join("\n");
@@ -303,15 +331,17 @@ function buildComposerSuggestions(
       activeThread,
       settings: state.settings,
       serverConfig: state.serverConfig ?? null,
+      activeProjectId: state.activeProjectId,
     });
     const providerProjection = createProviderSkillsProjectionValue({
       serverConfig: state.serverConfig ?? null,
       workspaceCwd: cwd,
+      activeProjectId: state.activeProjectId,
       activeProjectRoot: activeProject?.workspaceRoot ?? null,
       activeThreadWorktreePath: activeThread?.worktreePath ?? null,
       selectedProvider,
       showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
-      includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig ?? null, cwd),
+      includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig ?? null, cwd, state.activeProjectId),
       scanning: state.providerSkillsScanning === true,
     });
     const suggestions = buildProviderAutocompleteSuggestions({
@@ -427,7 +457,8 @@ function tryHandleLocalSlashCommand(
       if (state.activeProjectId) actions.createThread(state.activeProjectId);
       return clearComposer();
     case "/clear":
-      actions.clearSession?.();
+      // Web arms a fresh session only for the whole draft `/clear`; otherwise it goes out as a message.
+      if (argument.length > 0 || actions.clearSession?.() !== true) return false;
       return clearComposer();
     case "/quit":
     case "/exit":
@@ -556,6 +587,7 @@ export function createIntegratedRenderOptions(
   let draftArmedThreadKey: string | null = null;
   let lastDraftViewId: string | null = null;
   let pendingFocusComposer = false;
+  let composerHadFocus = false;
   const popovers = config.composerPopovers ?? { modelPickerOpen: false, permissionsMenuOpen: false };
   const draftViewOf = (session: DraftThreadSession, state: TuiAppState | null): ActiveDraftViewState => {
     const projectTitle = state?.projects.find(
@@ -576,6 +608,7 @@ export function createIntegratedRenderOptions(
         session.modelSelection === undefined
           ? null
           : `${session.modelSelection.instanceId} · ${session.modelSelection.model}`,
+      ...(session.group === undefined ? {} : { group: session.group }),
     };
   };
   /** A draft the user just confirmed in the new-thread dialog becomes the active draft view. */
@@ -655,6 +688,7 @@ export function createIntegratedRenderOptions(
     activeDraftSession = Effect.runSync(
       draftThreadStore.openDraft({
         draftId: view.draftId as never,
+        ...(view.group === undefined ? {} : { group: view.group }),
         projectId: view.projectId,
         environmentId: view.environmentId,
         branch: view.branch,
@@ -668,8 +702,19 @@ export function createIntegratedRenderOptions(
     );
   };
   /** Composer text, history and cursor are keyed per draft so a draft never shows another thread's text. */
-  const composerKeyOf = (state: TuiAppState): string =>
-    state.activeDraft?.draftId != null ? `draft:${state.activeDraft.draftId}` : (state.activeThreadId ?? "__default__");
+  const queuedEditComposer = createQueuedRunEditComposer(draftStore);
+  const answerComposer = createAnswerComposer(draftStore);
+  const composerKeyOf = (state: TuiAppState): string => {
+    if (queuedEditComposer.seed(state)) pendingFocusComposer = true;
+    // A question open in the composer wins over everything else, as in web.
+    return answerComposer.key(
+      state,
+      queuedEditComposer.key(
+        state,
+        state.activeDraft?.draftId != null ? `draft:${state.activeDraft.draftId}` : (state.activeThreadId ?? "__default__"),
+      ),
+    );
+  };
   let newThreadController: NewThreadDialogController | null = null;
   let newThreadSignature = "";
   let snoozeApiWasOpen = false;
@@ -677,17 +722,54 @@ export function createIntegratedRenderOptions(
 
   const emptyThreadSearchAtom = Atom.make(AsyncResult.success({ matches: [] }));
   const searchEnvironmentIds: EnvironmentId[] = [];
+  const getSearchAtom: SidebarSearchAtom = (environmentId, input) =>
+    config.threadSearch?.(environmentId, input) ??
+    (emptyThreadSearchAtom as Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>);
   const threadSearchController = createThreadSearchController<unknown>({
     registry: integrationRegistry,
     environmentIds: searchEnvironmentIds,
-    getSearchAtom: (environmentId, input) =>
-      config.threadSearch?.(environmentId, input) ??
-      (emptyThreadSearchAtom as Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, unknown>>),
+    getSearchAtom,
     onOpenThread: (target) => {
       latestActions?.selectThread(String(target.threadId));
       latestActions?.setModal({ kind: "none" });
     },
   });
+
+  /** The sidebar's unsent drafts (web's `SidebarDraftBlock`): the store's sessions and what their composers hold. */
+  const sidebarDrafts: SidebarDraftsHost = {
+    source: (state) => {
+      const sessions = integrationRegistry.get(draftThreadStore.sessionsAtom);
+      return {
+        sessions,
+        textOf: (draftId) => {
+          const text = draftStore.peek(`draft:${draftId}`)?.text ?? "";
+          return text.trim().length > 0 ? text : (sessions.find((session) => String(session.draftId) === draftId)?.initialPrompt ?? "");
+        },
+        attachmentCountOf: (draftId) => state.draftAttachmentCounts?.[draftId] ?? 0,
+        viewOf: (session) => draftViewOf(session, state),
+        projects: state.projects,
+      };
+    },
+    // Web's `discardComposerDraft`: the draft and what it holds go, with an Undo until the notice commits.
+    discard: (draftId) => {
+      const key = `draft:${draftId}`;
+      const session = integrationRegistry.get(draftThreadStore.sessionsAtom).find((candidate) => String(candidate.draftId) === draftId);
+      const composer = draftStore.peek(key);
+      Effect.runSync(draftThreadStore.discardDraft(draftId));
+      draftStore.delete(key);
+      latestActions?.forgetDraft?.(
+        draftId,
+        session === undefined
+          ? undefined
+          : () => {
+              if ((draftStore.peek(key)?.text ?? "").trim().length > 0) return { ok: false, message: "The draft has new content." };
+              Effect.runSync(draftThreadStore.restoreDraft(session));
+              if (composer !== null) draftStore.restore(key, composer);
+              return { ok: true };
+            },
+      );
+    },
+  };
 
   const newThreadProjectsFor = (state: TuiAppState) =>
     state.projects
@@ -836,7 +918,23 @@ export function createIntegratedRenderOptions(
 
   return {
     ...(config.olderSettledShelf === undefined ? {} : { olderSettledShelf: config.olderSettledShelf }),
+    sidebarDrafts,
+    sidebarSearch: { registry: integrationRegistry, getSearchAtom },
+    ...(config.searchHistory === undefined ? {} : { searchHistory: config.searchHistory }),
+    ...(config.collapsedGroups === undefined ? {} : { collapsedGroups: config.collapsedGroups }),
     ...(config.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: config.onOpenExternalUrl }),
+    // Web's `storeEnsureTerminal` + `focusTerminal`: the drawer opens on the terminal that runs the worktree setup script.
+    openTerminalTab: (terminalId) => {
+      const columns = Math.max(1, terminalSync?.columns ?? 80);
+      const rows = Math.max(1, (terminalSync?.heightRows ?? 12) - 1);
+      try {
+        if (terminal.state.tabs.some((tab) => tab.id === terminalId)) terminal.selectTab(terminalId);
+        else terminal.createTab(columns, rows, { terminalId });
+      } catch {
+        // No terminal target: nothing to attach the tab to.
+      }
+      if (latestState?.terminalDrawerVisible !== true) latestActions?.toggleTerminalDrawer?.();
+    },
     onOpenFile: (path, line) => {
       const resolved = latestState ? resolveWorkspaceFilePath(latestState, path) : path;
       openHostFileOrMedia(resolved, latestState ? workspaceRootForState(latestState) : null, line);
@@ -868,6 +966,35 @@ export function createIntegratedRenderOptions(
       }
       lastThreadKey = threadKey;
 
+      // Web's typing guard hears the composer's focus.
+      const composerFocused = frame.focused === "t3-composer/field";
+      if (composerFocused !== composerHadFocus) {
+        composerHadFocus = composerFocused;
+        if (composerFocused) actions.composerTypingGuard?.focus();
+        else actions.composerTypingGuard?.blur();
+      }
+
+      // Web's answer-box shortcut: Alt+digit picks an option of the open question while the composer has focus.
+      // A capture scope, so it comes before the composer and before the view chords on the same keys, and only here.
+      const answerOption = (key: Key) =>
+        answerShortcutOption({
+          input: state.pendingUserInput ?? null,
+          answers: state.userInputAnswers ?? {},
+          responding: state.pendingUserInput == null ? false : (state.threadRequests?.responding.includes(state.pendingUserInput.requestId ?? state.pendingUserInput.id) ?? false),
+          composerFocused,
+          key,
+        });
+      shortcuts.registerDrawn(frame, {}, {
+        capture: true,
+        when: (key) => answerOption(key) !== null,
+        onKeyDown: (key) => {
+          const option = answerOption(key);
+          if (option === null) return false;
+          actions.userInputAnswers?.choose(option);
+          return true;
+        },
+      });
+
       const surfaces = createT3ElevatedSurfaceInputs(styles.polarity);
       const restoreStash = (entry: ComposerStashEntry) => {
         draftStore.editCurrent(
@@ -877,7 +1004,17 @@ export function createIntegratedRenderOptions(
         );
         actions.updateComposerDraft(entry.text);
       };
-      const submitComposerValue = (value: string, key: Key | null, intent?: unknown) => {
+      const submitComposerValue = (value: string, key: Key | null, intent?: ComposerSubmissionIntent | null) => {
+        // While a question is open the composer is its answer field: Enter moves on or submits (web's `answeringQuestion`).
+        if (answerFieldText(state) !== null) {
+          actions.userInputAnswers?.advance();
+          return;
+        }
+        // A queued message open in the composer is saved (`queued-run.edit`), not sent.
+        if (state.queuedRunEdit != null) {
+          actions.saveQueuedRunEdit?.(value, { alternate: intent === "alternate" });
+          return;
+        }
         if (
           tryHandleLocalSlashCommand(value, state, actions, {
             threadKey,
@@ -893,26 +1030,46 @@ export function createIntegratedRenderOptions(
         }
         const hasAttachments = (state.composerAttachments?.length ?? 0) > 0;
         if (value.trim().length === 0 && !hasAttachments) return;
+        // Web's held send: a send made while pasted images prepare waits for them, unless the draft is edited or Esc cancels it.
+        const held = actions.composerAttachments?.holdSend();
+        if (held != null) {
+          void held.then((result) => {
+            if (result === "ready" && latestState !== null && composerKeyOf(latestState) === threadKey) {
+              submitComposerValue(latestState.composerDraft, key, intent);
+            }
+          });
+          return;
+        }
         if (!value.trimStart().startsWith("/")) promptHistory.record(threadKey, value);
         const resolution = resolveComposerSubmission({
           prompt: value,
           sendShortcut: state.clientSettings?.sendShortcut ?? "enter",
           key,
-          alternateModifier: intent === "submit-alternate",
+          alternateModifier: intent === "alternate",
           running: state.composerRunning ?? state.activeRunActive,
-          activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
+          // A send over a shown approval declines it to redirect the agent, so it steers the waiting turn (web's
+          // `followUpBehavior`: any approval the typing guard does not hold).
+          activeTurnDefault: state.pendingApprovalShown === true || state.pendingApproval
+            ? "steer"
+            : (state.clientSettings?.followUpBehavior ?? "steer"),
           canSteer: state.composerCanSteer ?? true,
         });
         const payload = buildComposerSubmissionPayload({
           text: value,
           pendingContextReferences: state.pendingContextReferences,
-          attachments: state.composerAttachments,
           resolution,
         });
+        // The draft's attachments are not part of the payload: the runtime takes them from the draft, uploaded, when it sends.
+        const textless = value.trim().length === 0;
+        let sendAttachments: NonNullable<Parameters<NonNullable<TuiAppActions["createThreadWithOptions"]>>[0]["attachments"]> = [];
+        let commitAttachments = () => {};
         if (activeDraftSession !== null) {
           const session = activeDraftSession;
+          // Web `planComposerTurn`: a New worktree send in a Git project needs a picked base branch.
+          if (actions.branchToolbar?.checkDraftSendReady() === false) return;
+          const promote = () => {
           const exit = Effect.runSyncExit(
-            draftThreadStore.promoteDraftToThread(session.draftId, value, (input) =>
+            draftThreadStore.promoteDraftToThread(session.draftId, textless ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : value, (input) =>
               Effect.sync(() => {
                 // The store resolves model/effort/modes from the draft's own controls while the draft is
                 // still active, so the first turn keeps effort; these are only explicit fallbacks.
@@ -921,6 +1078,7 @@ export function createIntegratedRenderOptions(
                   projectId: String(input.projectId),
                   environmentId: String(input.environmentId),
                   title: input.title,
+                  titleSeed: composerSendTitle({ text: value, attachments: sendAttachments }),
                   ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
                   runtimeMode: controls?.runtimeMode ?? input.runtimeMode,
                   interactionMode: controls?.interactionMode ?? (input.interactionMode === "plan" ? "plan" : "default"),
@@ -928,9 +1086,12 @@ export function createIntegratedRenderOptions(
                   worktreePath: input.worktreePath,
                   envMode: input.envMode,
                   startFromOrigin: input.startFromOrigin,
+                  // Web's `worktreeRepositories` and `plainProjectBaseBranch`, which the draft's control holds.
+                  ...(latestState?.worktreeRepositories?.strategyRepositories === undefined ? {} : { repositories: latestState.worktreeRepositories.strategyRepositories }),
+                  ...(latestState?.worktreeRepositories?.offersBaseBranch === true ? { plainProjectBaseBranch: latestState.worktreeRepositories.baseBranch } : {}),
                   initialPrompt: input.initialPrompt,
-                  ...(payload.providerText === undefined ? {} : { providerText: payload.providerText }),
-                  ...(payload.attachments === undefined ? {} : { attachments: payload.attachments }),
+                  ...(payload.providerText === undefined || textless ? {} : { providerText: payload.providerText }),
+                  attachments: sendAttachments,
                   ...(payload.context === undefined ? {} : { context: payload.context }),
                 });
                 return true;
@@ -938,16 +1099,55 @@ export function createIntegratedRenderOptions(
             ),
           );
           if (exit._tag === "Success") {
+            commitAttachments();
             draftStore.clear(threadKey);
             clearActiveDraftSession(false);
           }
+          };
+          const start = () => {
+          // Web's gate before a send that creates a worktree: the project's layout commands are approved first.
+          if (session.envMode === "worktree" && session.worktreePath === null && actions.ensureWorktreeLayoutApproved !== undefined) {
+            void gateWorktreeSend(
+              () =>
+                actions.ensureWorktreeLayoutApproved!({
+                  environmentId: String(session.environmentId),
+                  projectId: String(session.projectId),
+                  projectTitle: state.projects.find((project) => project.id === String(session.projectId))?.title ?? "This project",
+                  draftUnchanged: () => latestState?.composerDraft === value,
+                }),
+              promote,
+            );
+            return;
+          }
+          promote();
+          };
+          // A new thread's first message waits for the draft's uploads before the thread is created (web: prepareTurnAttachments).
+          const preparing = actions.composerAttachments?.prepareDraftSend(value);
+          if (preparing == null) {
+            start();
+            return;
+          }
+          void preparing.then((prepared) => {
+            if (!prepared.ok) return;
+            sendAttachments = prepared.attachments;
+            commitAttachments = prepared.commit;
+            start();
+          });
           return;
         }
         draftStore.clear(threadKey);
-        if (actions.submitComposerPayload) actions.submitComposerPayload(payload);
-        else actions.submitComposer(payload.text);
+        if (actions.submitComposerPayload) {
+          void Promise.resolve(actions.submitComposerPayload(payload, { intent: intent ?? "foreground" })).then((sent) => {
+            // A send that stopped (an approval not declined, a failed upload) leaves the draft in the composer: keep its history in step.
+            const live = latestState;
+            if (sent === false && live !== null && composerKeyOf(live) === threadKey && live.composerDraft.length > 0 && (draftStore.peek(threadKey)?.text ?? "") === "") {
+              draftStore.setText(threadKey, live.composerDraft);
+            }
+          });
+        } else actions.submitComposer(payload.text);
       };
       const activeCursor = composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length;
+      liveKeyFocus.composerCaretAtStart = activeCursor === 0;
       const composerAutocomplete = buildComposerSuggestions(state, activeCursor);
       const fallbackShortcut = config.submitShortcut === "mod+enter" ? "mod-enter" : config.submitShortcut;
       const composerProps: T3ComposerProps = {
@@ -973,6 +1173,7 @@ export function createIntegratedRenderOptions(
                 : details.reason === "autocomplete"
                   ? "autocomplete"
                   : "typing";
+          actions.composerTypingGuard?.type();
           const previousText = state.composerDraft;
           let prefix = 0;
           while (prefix < Math.min(previousText.length, value.length) && previousText[prefix] === value[prefix]) prefix += 1;
@@ -993,13 +1194,17 @@ export function createIntegratedRenderOptions(
           actions.updateComposerDraft(value);
         },
         onSubmit: submitComposerValue,
+        // A terminal's drag-and-drop arrives as a pasted path: a paste of nothing but paths attaches them.
+        onPasteIntercept: (pasted) => actions.composerAttachments?.pasteText(pasted) ?? false,
       };
+      liveKeyFocus.modelPickerOpen = popovers.modelPickerOpen;
       const controlOptions = {
         webComposer: true,
         deferPopover: true,
         modelPickerOpen: popovers.modelPickerOpen,
         onModelPickerOpenChange: (open: boolean) => {
           popovers.modelPickerOpen = open;
+          liveKeyFocus.modelPickerOpen = open;
           if (open) popovers.permissionsMenuOpen = false;
         },
         permissionsMenuOpen: popovers.permissionsMenuOpen,
@@ -1010,10 +1215,11 @@ export function createIntegratedRenderOptions(
         stashStore,
         stashThreadId: threadKey,
         onRestoreStash: restoreStash,
-        onSend: () => {
+        onSend: (sendOptions?: { readonly alternate?: boolean }) => {
           const hasAttachments = (state.composerAttachments?.length ?? 0) > 0;
-          if (state.composerDraft.trim().length > 0 || hasAttachments) {
-            submitComposerValue(state.composerDraft, null);
+          // An open question's pill advances or submits even when its answer is a selected option, not text.
+          if (answerFieldText(state) !== null || state.composerDraft.trim().length > 0 || hasAttachments) {
+            submitComposerValue(state.composerDraft, null, sendOptions?.alternate === true ? "alternate" : undefined);
           }
         },
       };
@@ -1227,7 +1433,13 @@ export function createIntegratedRenderOptions(
             : { timestampFormat: state.clientSettings.timestampFormat }),
           styles,
           onSnooze: (threadId, untilIso) => {
-            actions.snoozeThread?.(threadId, untilIso);
+            const together = state.modal.kind === "snooze" ? state.modal : null;
+            if (together?.threadIds !== undefined) {
+              together.onSnoozed?.();
+              void actions.snoozeThreads?.(together.threadIds, untilIso);
+            } else {
+              actions.snoozeThread?.(threadId, untilIso);
+            }
             actions.setModal({ kind: "none" });
           },
           onEditSnoozeOptions: () => {
@@ -1312,15 +1524,8 @@ export function createIntegratedRenderOptions(
 export function createGlobalKeyHandler(
   getState: () => TuiAppState,
   getActions: () => TuiAppActions,
-): (key: Key) => boolean {
-  const delegate = createKeybindingAwareGlobalHandler(getState, getActions);
-  return (key) => {
-    if (key.event !== "release" && key.ctrl && !key.alt && !key.shift && key.name === "char" && key.text.toLowerCase() === "i") {
-      getActions().toggleThreadDetails?.();
-      return true;
-    }
-    return delegate(key);
-  };
+): (key: Key, frame?: DrawnFrame) => boolean {
+  return createKeybindingAwareGlobalHandler(getState, getActions, {}, () => liveKeyFocus);
 }
 
 function createFastBootStore(flags: TuiCliFlags, onQuit: () => void): TuiStore {
@@ -1609,6 +1814,17 @@ export async function runProbeConnect(
   });
 }
 
+/** Local server onboarding applies only to ordinary local discovery, never offline mode or an explicit remote target. */
+export function shouldOfferLocalServerOnboarding(input: {
+  readonly offline: boolean;
+  readonly url?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}): boolean {
+  if (input.offline || input.url !== undefined) return false;
+  const env = input.env ?? process.env;
+  return (env.T3_SERVER_URL?.trim() ?? "").length === 0 && (env.T3_ORIGIN?.trim() ?? "").length === 0;
+}
+
 export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void {
   const flags = parseTuiCliFlags(argv);
   if (flags.help) {
@@ -1678,12 +1894,91 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   let terminalController: LiveTerminalController = createOfflineTerminalController();
   let olderSettledShelf: OlderSettledShelfSnapshot | null = null;
   const composerPopovers = { modelPickerOpen: false, permissionsMenuOpen: false };
+  const searchHistory = createFileSearchQueryHistory();
+  const collapsedGroups = createFileCollapsedGroups();
   let renderOptions = createIntegratedRenderOptions({
     terminalController,
+    searchHistory,
+    collapsedGroups,
     onOpenExternalUrl: openExternalUrl,
     tuiThemePolarity: readPersistedTuiThemePolarity(),
     composerPopovers,
   });
+
+  const serverLaunchBaseDir = flags.baseDir ?? resolveT3BaseDir(process.env);
+  let serverLaunchStarting = false;
+  let serverLaunchSilent = false;
+  let serverLaunchTimeout: ReturnType<typeof setTimeout> | null = null;
+  const finishServerLaunchAttempt = () => {
+    serverLaunchStarting = false;
+    if (serverLaunchTimeout !== null) {
+      clearTimeout(serverLaunchTimeout);
+      serverLaunchTimeout = null;
+    }
+  };
+  const installServerLaunchAction = (store: TuiStore) => {
+    store.actions.startLocalServer = (options = {}) => {
+      if (serverLaunchStarting) return;
+      const remember = options.remember === true;
+      if (remember) saveServerLaunchAutoStart(true, process.env);
+      const modalOpen = store.getState().modal.kind === "server-launch";
+      serverLaunchSilent = options.silent === true && !modalOpen;
+      if (!serverLaunchSilent) {
+        store.actions.setModal({ kind: "server-launch", status: "starting" });
+      }
+      serverLaunchStarting = true;
+      const showError = (message: string) => {
+        finishServerLaunchAttempt();
+        if (serverLaunchSilent || store.getState().modal.kind === "server-launch") {
+          store.actions.setModal({ kind: "server-launch", status: "error", errorMessage: message });
+          scheduleRedraw?.();
+        }
+      };
+      const result = startT3ServerDetached({
+        baseDir: serverLaunchBaseDir,
+        onError: showError,
+        onExit: (code, signal) => {
+          if (!serverLaunchStarting) return;
+          const detail = typeof code === "number" ? `exit code ${code}` : `signal ${signal ?? "unknown"}`;
+          showError(`The server launcher stopped before T3 became ready (${detail}).`);
+        },
+      });
+      if (!result.ok) {
+        showError(result.errorMessage);
+      } else {
+        serverLaunchTimeout = setTimeout(() => {
+          if (!serverLaunchStarting) return;
+          showError("The server did not become ready within 60 seconds. Try again, or run `npx t3 serve` yourself to see the error.");
+        }, 60_000);
+      }
+      scheduleRedraw?.();
+    };
+  };
+  const closeServerLaunchWhenConnected = (store: TuiStore) => {
+    const state = store.getState();
+    if (state.connection.phase !== "connected") return;
+    finishServerLaunchAttempt();
+    if (state.modal.kind === "server-launch") {
+      store.actions.setModal({ kind: "none" });
+    }
+  };
+  const scheduleServerLaunchOnboarding = (store: TuiStore) => {
+    if (!shouldOfferLocalServerOnboarding({ offline: flags.offline, ...(flags.url === undefined ? {} : { url: flags.url }) })) return;
+    if (discoverLocalT3Server({ argv: flags.rawArgv }) !== null) return;
+    setTimeout(() => {
+      if (disposed) return;
+      if (discoverLocalT3Server({ argv: flags.rawArgv }) !== null) return;
+      const state = store.getState();
+      if (state.connection.phase === "connected") return;
+      if (loadServerLaunchAutoStart(process.env)) {
+        store.actions.startLocalServer?.({ silent: true });
+        return;
+      }
+      if (state.modal.kind !== "none") return;
+      store.actions.setModal({ kind: "server-launch", status: "idle" });
+      scheduleRedraw?.();
+    }, 900);
+  };
 
   const installThemePolarityAction = (store: TuiStore) => {
     const upstream = store.actions.setTuiThemePolarity;
@@ -1743,6 +2038,8 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   const handle = runApp({
     output: liveTtyOutput,
     mouse: true,
+    // Holding the jump chord's modifier shows the sidebar's jump labels (web's `useThreadJumpHintsVisible`).
+    heldKeys: true,
     wheelRows: 3,
     // A late APC reply can enable Kitty graphics after Frame 1, which needs a truecolor renderer.
     colors: colorTty ? "truecolor" : undefined,
@@ -1751,7 +2048,11 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       scheduleRedraw = frame.redraw;
       renderT3App(frame, activeStore.getState(), activeStore.actions, renderOptions);
     },
-    keys: handleKey,
+    keys: (key, drawn) => {
+      // A modifier on its own is no chord, but its press and release show and hide the jump labels.
+      if (key.name === "ctrl" || key.name === "alt" || key.name === "shift") scheduleRedraw?.();
+      return handleKey(key, drawn);
+    },
     onSignal: () => {
       restoreConsole();
       shutdown();
@@ -1777,8 +2078,10 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       const liveStore = createLiveTuiStore({
         argv: flags.rawArgv,
         onQuit: shutdown,
+        onOpenExternalUrl: openExternalUrl,
       });
       installThemePolarityAction(liveStore);
+      installServerLaunchAction(liveStore);
       if (prevDraft.length > 0) {
         liveStore.actions.updateComposerDraft(prevDraft);
       }
@@ -1802,6 +2105,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         canOperate: () => liveStore.getState().connection.phase === "connected",
         onRedraw: () => scheduleRedraw?.(),
       });
+      liveStore.liveServices!.setTerminalController(terminalController);
       olderSettledShelf = createOlderSettledShelfController({
         registry: liveStore.registry,
         threadsService: liveStore.liveServices!.threads,
@@ -1810,6 +2114,8 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       });
       renderOptions = createIntegratedRenderOptions({
         terminalController,
+        searchHistory,
+        collapsedGroups,
         olderSettledShelf,
         onOpenExternalUrl: openExternalUrl,
         composerPopovers,
@@ -1830,8 +2136,12 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       previous.dispose();
       activeStore = liveStore;
       unsubscribeActive = activeStore.subscribe(() => {
+        closeServerLaunchWhenConnected(liveStore);
         scheduleRedraw?.();
       });
+      // What opening the app does: `t3-tui <dir>` opens that folder, otherwise a draft opens in the most recent project.
+      runStartupLaunch(liveStore, { directory: flags.openDirectory, cwd: process.cwd() });
+      scheduleServerLaunchOnboarding(liveStore);
       scheduleRedraw?.();
     }, 0);
   }

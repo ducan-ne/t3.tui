@@ -13,10 +13,17 @@ import { setActiveTerminalPolarity } from "../../src/platform/terminalTheme.ts";
 import { widthOf } from "tui";
 import { NERD_UI_ICONS, UNICODE_UI_ICONS, setActiveUiIconStyle } from "../../src/ui/icons.ts";
 import { debugSettingsUiState } from "../../src/ui/settings/twoPane.ts";
-import { settingsEnvironmentId } from "../../src/ui/settings/shared.ts";
-import { FORBIDDEN_RAW_SERVER_SETTINGS_PATCH_KEYS } from "../../src/state/serverSettingsSafety.ts";
 import type { TuiAppState } from "../../src/ui/index.ts";
-import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
+import { settingsScopeContextOf } from "../../src/state/settingsScopeContext.ts";
+import { storedCustomModels } from "../../src/state/providerInstanceWrites.ts";
+import {
+  createHarness,
+  createUiTestApp,
+  recordSettingsWrites,
+  scopedSettingsPatches,
+  screenText,
+  type UiHarness,
+} from "./testUtils.ts";
 
 const CATEGORY_INDEX = {
   general: 0,
@@ -33,21 +40,28 @@ const CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
 
 type Category = keyof typeof CATEGORY_INDEX;
 type TestApp = ReturnType<typeof createUiTestApp>;
 
-function serverConfig(settingsPatch: Record<string, unknown> = {}, providers: ServerConfig["providers"] = []): ServerConfig {
+function serverConfig(
+  settingsPatch: Record<string, unknown> = {},
+  providers: ServerConfig["providers"] = [],
+  keybindings: ServerConfig["keybindings"] = [],
+): ServerConfig {
   return {
     environment: {
       label: "test-env",
       serverVersion: "3.0.0",
-      capabilities: {},
+      capabilities: { worktreesDirectory: true },
     },
     settings: { ...DEFAULT_SERVER_SETTINGS, ...settingsPatch },
-    keybindings: [],
+    keybindings,
+    keybindingsConfigPath: "/home/test/.t3/keybindings.json",
+    availableEditors: [],
     issues: [],
     providers,
   } as unknown as ServerConfig;
@@ -101,43 +115,38 @@ function augmentHarness(harness: UiHarness): UiHarness {
       } as ClientSettings,
     };
   };
-  harness.actions.updateServerSettings = (patch, environmentId) => {
-    harness.calls.push([
-      "updateServerSettings",
-      patch,
-      ...(environmentId === undefined ? [] : [environmentId]),
-    ]);
-    if (harness.state.serverConfig) {
-      harness.state = {
-        ...harness.state,
-        serverConfig: {
-          ...harness.state.serverConfig,
-          settings: { ...harness.state.serverConfig.settings, ...patch },
-        } as ServerConfig,
-      };
-    }
+  recordSettingsWrites(harness);
+  const recordProviderWrite = (name: string) => async (...args: unknown[]) => {
+    harness.calls.push([`providerInstances.${name}`, ...args]);
+    return true;
   };
-  harness.actions.upsertProviderInstance = (instanceId, instance, environmentId) => {
-    harness.calls.push([
-      "upsertProviderInstance",
-      instanceId,
-      instance,
-      ...(environmentId === undefined ? [] : [environmentId]),
-    ]);
-  };
-  harness.actions.upsertKeybinding = (rule, environmentId) => {
-    harness.calls.push([
-      "upsertKeybinding",
-      rule,
-      ...(environmentId === undefined ? [] : [environmentId]),
-    ]);
-  };
-  harness.actions.removeKeybinding = (target, environmentId) => {
-    harness.calls.push([
-      "removeKeybinding",
-      target,
-      ...(environmentId === undefined ? [] : [environmentId]),
-    ]);
+  (harness.actions as { providerInstances: unknown }).providerInstances = {
+    create: recordProviderWrite("create"),
+    update: recordProviderWrite("update"),
+    enable: recordProviderWrite("enable"),
+    remove: recordProviderWrite("remove"),
+    resetDefault: recordProviderWrite("resetDefault"),
+    writeProjectOverride: async (...args: unknown[]) => {
+      harness.calls.push(["providerInstances.writeProjectOverride", ...args]);
+    },
+    refresh: async (...args: unknown[]) => {
+      harness.calls.push(["providerInstances.refresh", ...args]);
+    },
+    customModels: (_environmentId: unknown, _instanceId: unknown, instance: Parameters<typeof storedCustomModels>[0]) =>
+      storedCustomModels(instance),
+    saveCustomModels: recordProviderWrite("saveCustomModels"),
+    revision: () => 0,
+  } as never;
+  (harness.actions as { keybindings: unknown }).keybindings = {
+    save: async (input: unknown) => {
+      harness.calls.push(["keybindings.save", input]);
+      return true;
+    },
+    remove: async (row: unknown) => {
+      harness.calls.push(["keybindings.remove", row]);
+    },
+    openFile: async () => undefined,
+    canWrite: () => true,
   };
   return harness;
 }
@@ -173,19 +182,7 @@ function clickTextOnLine(app: TestApp, lineNeedle: string, label: string): void 
   app.click(x, y);
 }
 
-function serverPatches(harness: UiHarness): Record<string, unknown>[] {
-  return harness.calls.flatMap((call) =>
-    call[0] === "updateServerSettings" ? [call[1] as Record<string, unknown>] : [],
-  );
-}
-
-function expectNoForbiddenServerPatchKeys(harness: UiHarness): void {
-  for (const patch of serverPatches(harness)) {
-    for (const key of Object.keys(patch)) {
-      expect(FORBIDDEN_RAW_SERVER_SETTINGS_PATCH_KEYS.has(key)).toBe(false);
-    }
-  }
-}
+const serverPatches = scopedSettingsPatches;
 
 describe("settings two-pane redesigned shell", () => {
   test("renders desktop-aligned grouped navigation, right-pane search, breadcrumb, and mouse close", () => {
@@ -332,15 +329,21 @@ describe("settings two-pane correctness and editing", () => {
     )).toBe(false);
   });
 
-  test("server scalar writes pass the selected multi-environment id", () => {
+  test("the scope picker narrows a page's writes to the chosen environment", () => {
     const harness = createSettingsHarness({ serverConfig: serverConfig({ branchNamePrefix: "t3" }) });
-    harness.state = {
-      ...harness.state,
-      threads: harness.state.threads.map((thread) =>
-        thread.id === harness.state.activeThreadId ? { ...thread, environmentId: "env-remote" } : thread,
-      ),
-    };
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
+    const remote = { ...harness.state.environments![0]!, environmentId: "env-remote", label: "remote" };
+    harness.state = { ...harness.state, environments: [...harness.state.environments!, remote] };
+    const app = openCategory(harness, "worktrees");
+    expect(screenText(app)).toContain("Applying settings for All projects across All environments");
+    expect(settingsScopeContextOf(harness.state, "scoped").targets.map((target) => String(target.environmentId))).toEqual(["env", "env-remote"]);
+
+    clickTextOnLine(app, "Environment", "›");
+    expect(harness.calls).toContainEqual(["selectSettingsScope", { machine: "env" }]);
+    clickTextOnLine(app, "Environment", "›");
+    expect(harness.calls).toContainEqual(["selectSettingsScope", { machine: "env-remote" }]);
+    expect(screenText(app)).toContain("Applying settings for All projects on remote");
+    expect(settingsScopeContextOf(harness.state, "scoped").targets.map((target) => String(target.environmentId))).toEqual(["env-remote"]);
+
     app.press("/");
     app.type("branch prefix");
     app.press("enter");
@@ -348,8 +351,130 @@ describe("settings two-pane correctness and editing", () => {
     app.press("ctrl+u");
     app.type("feature/");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["updateServerSettings", { branchNamePrefix: "feature/" }, "env-remote"]);
-    expectNoForbiddenServerPatchKeys(harness);
+    expect(harness.calls).toContainEqual(["updateScopedSettings", { branchNamePrefix: "feature/" }]);
+  });
+
+  test("the project axis narrows a page to one project's overrides, and its checkouts appear as a third axis", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ branchNamePrefix: "t3" }) });
+    const checkout = (id: string, workspaceRoot: string) => ({
+      environmentId: "env",
+      id,
+      title: "app",
+      workspaceRoot,
+      repositoryIdentity: { canonicalKey: "github.com/acme/app", locator: { source: "git-remote", remoteName: "origin", remoteUrl: "https://github.com/acme/app.git" }, displayName: "app" },
+    });
+    harness.state = { ...harness.state, rawProjects: [checkout("project-a1", "/work/app"), checkout("project-a2", "/work/app-copy")] as never };
+    const app = openCategory(harness, "worktrees");
+    expect(screenText(app)).not.toContain("Checkout");
+
+    clickTextOnLine(app, "Project", "›");
+    const [project] = harness.calls.filter(([name]) => name === "selectSettingsScope").map(([, search]) => search as { project: string });
+    expect(project?.project).toBeString();
+    expect(screenText(app)).toContain("Applying settings for app across All environments in All chec");
+    expect(screenText(app)).toMatch(/Project\s+‹ app ›/);
+    expect(screenText(app)).toMatch(/Checkout\s+‹ All checkouts ›/);
+    // The worktree location is environment-wide, so a project scope hides it, as on web.
+    expect(screenText(app)).not.toContain("Worktree location");
+
+    clickTextOnLine(app, "Checkout", "›");
+    expect(screenText(app)).toContain("Applying settings for app on test-env in app");
+    expect(screenText(app)).toMatch(/Checkout\s+‹ app ›/);
+    expect(settingsScopeContextOf(harness.state, "scoped").scope.kind).toBe("checkout");
+
+    activate(app, "Branch prefix");
+    app.press("ctrl+u");
+    app.type("feature/");
+    app.press("enter");
+    expect(harness.calls).toContainEqual(["updateScopedSettings", { branchNamePrefix: "feature/" }]);
+  });
+
+  test("a picked project stays picked across pages, its override says so, and r there clears the override", () => {
+    const harness = createSettingsHarness({
+      serverConfig: serverConfig({ branchNamePrefix: "t3", projectSettingsOverrides: { "project-a": { branchNamePrefix: "proj/" } } }),
+    });
+    const project = {
+      environmentId: "env",
+      id: "project-a",
+      title: "app",
+      workspaceRoot: "/work/app",
+      repositoryIdentity: { canonicalKey: "github.com/acme/app", locator: { source: "git-remote", remoteName: "origin", remoteUrl: "https://github.com/acme/app.git" }, displayName: "app" },
+    };
+    harness.state = { ...harness.state, rawProjects: [project] as never };
+    const branchPrefix = () => debugSettingsUiState(harness.actions).categoryRows.find((row) => row.id === "server.branchNamePrefix");
+    const app = openCategory(harness, "worktrees");
+    // Outside a project, the row names the projects that override it.
+    expect(branchPrefix()?.valueText).toBe("t3");
+    expect(branchPrefix()?.description).toStartWith("Overridden by app · ");
+
+    clickTextOnLine(app, "Project", "›");
+    expect(screenText(app)).toContain("Applying settings for app across All environments");
+    expect(branchPrefix()?.valueText).toBe("proj/");
+    expect(branchPrefix()?.description).toStartWith("Overridden for this project · ");
+
+    // Web keeps the scope in the URL across settings pages; the TUI keeps it across categories.
+    app.press("tab");
+    for (let count = 0; count < CATEGORY_INDEX.worktrees - CATEGORY_INDEX.threads; count++) app.press("up");
+    expect(screenText(app)).toContain("Applying settings for app across All environments");
+    for (let count = 0; count < CATEGORY_INDEX.worktrees - CATEGORY_INDEX.threads; count++) app.press("down");
+
+    app.press("/");
+    app.type("Branch prefix");
+    app.press("enter");
+    app.press("r");
+    expect(harness.calls).toContainEqual(["clearScopedSettings", ["branchNamePrefix"]]);
+    expect(serverPatches(harness)).toEqual([]);
+  });
+
+  test("the worktree location row hides while an environment in scope cannot move worktrees, as on web", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig() });
+    const local = harness.state.environments![0]!;
+    const older = { ...local, environmentId: "env-older", label: "older", serverConfig: { ...serverConfig(), environment: { ...serverConfig().environment, capabilities: {} } } as ServerConfig };
+    harness.state = { ...harness.state, environments: [local, older] };
+    const app = openCategory(harness, "worktrees");
+    expect(screenText(app)).not.toContain("Worktree location");
+    clickTextOnLine(app, "Environment", "›");
+    expect(screenText(app)).toContain("Worktree location");
+  });
+
+  test("a folder path pasted into a folder setting replaces the draft and loses its shell quoting, as on web", () => {
+    for (const [category, label, key] of [
+      ["worktrees", "Worktree location", "worktreesDirectory"],
+      ["threads", "Add project base directory", "addProjectBaseDirectory"],
+    ] as const) {
+      const harness = createSettingsHarness({ serverConfig: serverConfig({ [key]: "~/old" }) });
+      const app = openCategory(harness, category);
+      activate(app, label);
+      app.input("\x1b[200~'/Users/me/my folder'\x1b[201~");
+      app.press("enter");
+      activate(app, label);
+      app.press("ctrl+u");
+      app.input("\x1b[200~/srv/agent\\ trees\x1b[201~");
+      app.press("enter");
+      expect(serverPatches(harness)).toEqual([{ [key]: "/Users/me/my folder" }, { [key]: "/srv/agent trees" }]);
+    }
+  });
+
+  test("rows whose selected environments disagree show Mixed, and a mixed switch turns every one on", () => {
+    const disagreeing = () => {
+      const harness = createSettingsHarness({ serverConfig: serverConfig({ workflowsEnabled: true, worktreeSubmodules: "recursive" }) });
+      const local = harness.state.environments![0]!;
+      const remote = {
+        ...local,
+        environmentId: "env-remote",
+        label: "remote",
+        serverConfig: serverConfig({ workflowsEnabled: false, worktreeSubmodules: "skip" }),
+      };
+      harness.state = { ...harness.state, environments: [local, remote] };
+      return harness;
+    };
+    const harness = disagreeing();
+    const labs = openCategory(harness, "labs");
+    expect(lineWith(labs, "Workflows")).toContain("◐ Mixed");
+    expect(screenText(labs)).toContain("Mixed across selected environments");
+    activate(labs, "Workflows");
+    expect(serverPatches(harness)).toEqual([{ workflowsEnabled: true }]);
+    expect(harness.state.environments!.map((environment) => environment.serverConfig?.settings.workflowsEnabled)).toEqual([true, true]);
+    expect(lineWith(openCategory(disagreeing(), "worktrees"), "Submodules")).toContain("‹ Mixed ›");
   });
 
   test("numeric editing validates invalid input inline, then saves a valid value", () => {
@@ -372,9 +497,8 @@ describe("settings two-pane correctness and editing", () => {
     app.type("14");
     app.press("enter");
     expect(harness.calls).toContainEqual([
-      "updateServerSettings",
+      "updateScopedSettings",
       { sidebarAutoSettleAfterDays: 14 },
-      "env",
     ]);
     expect(screenText(app)).not.toContain("Enter a whole number.");
   });
@@ -382,15 +506,13 @@ describe("settings two-pane correctness and editing", () => {
   test("inline edit Save and Cancel buttons are mouse-clickable", () => {
     const harness = createSettingsHarness({ serverConfig: serverConfig({ worktreesDirectory: "/tmp/worktrees" }) });
     const app = openCategory(harness, "worktrees");
-    app.press("tab");
-    app.press("enter");
+    activate(app, "Worktree location");
     app.press("ctrl+u");
     app.type("/tmp/agent-worktrees");
     clickText(app, "[Save]");
     expect(harness.calls).toContainEqual([
-      "updateServerSettings",
+      "updateScopedSettings",
       { worktreesDirectory: "/tmp/agent-worktrees" },
-      "env",
     ]);
 
     const patchCount = serverPatches(harness).length;
@@ -399,7 +521,6 @@ describe("settings two-pane correctness and editing", () => {
     clickText(app, "[Cancel]");
     expect(serverPatches(harness)).toHaveLength(patchCount);
     expect(screenText(app)).not.toContain("Editing inline");
-    expectNoForbiddenServerPatchKeys(harness);
   });
 
   test("pasted multiline instruction text is preserved instead of flattened", () => {
@@ -407,181 +528,82 @@ describe("settings two-pane correctness and editing", () => {
       serverConfig: serverConfig({ branchNamingMode: "custom", branchNameInstructions: "" }),
     });
     const app = openCategory(harness, "worktrees");
-    app.press("tab");
-    app.press("down");
-    app.press("down");
-    app.press("down");
-    app.press("down");
-    app.press("enter");
+    activate(app, "Branch naming instructions");
     app.input("\x1b[200~first line\nsecond line\x1b[201~");
     app.press("enter");
     expect(harness.calls).toContainEqual([
-      "updateServerSettings",
+      "updateScopedSettings",
       { branchNameInstructions: "first line\nsecond line" },
-      "env",
     ]);
   });
 
-  test("async server write rejection surfaces inline without throwing", async () => {
-    const harness = createSettingsHarness({ serverConfig: serverConfig() });
-    harness.actions.updateServerSettings = (patch, environmentId) => {
-      harness.calls.push([
-        "updateServerSettings",
-        patch,
-        ...(environmentId === undefined ? [] : [environmentId]),
-      ]);
-      return Promise.reject(new Error("server write exploded"));
-    };
+  test("a save that fails shows its notice in the status line", () => {
+    const harness = createSettingsHarness({
+      serverConfig: serverConfig(),
+      settingsNotice: { level: "error", title: "Setting not saved", description: "Could not save on test-env: server write exploded" },
+    });
     const app = openCategory(harness, "worktrees");
-    app.press("tab");
-    app.press("down");
-    app.press("enter");
-    await Promise.resolve();
-    await Promise.resolve();
-    app.press("down");
-    expect(screenText(app)).toContain("Server settings update failed: server write exploded");
+    expect(screenText(app)).toContain("Setting not saved: Could not save on test-env: server write");
   });
 });
 
 describe("settings providers, models, keybindings, and mouse controls", () => {
-  test("provider status/icon area and enable control emit only upsertProviderInstance", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("● Codex");
-    expect(screenText(app)).toContain("authenticated · 1 model · 0 ★");
 
-    clickText(app, "[● On]");
-    const call = harness.calls.find(([name]) => name === "upsertProviderInstance");
-    expect(call?.[1]).toBe("codex");
-    expect(call?.[2]).toMatchObject({ driver: "codex", enabled: false });
-    expect(call?.[3]).toBe("env");
-    expect(serverPatches(harness)).toEqual([]);
-    expectNoForbiddenServerPatchKeys(harness);
-  });
+  const customPalette = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
+    { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
+  ]);
+  const replaceCustomPalette = { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" };
 
-  test("model rows expose separate clickable favorite and hide hit zones with incremental deltas", () => {
-    const harness = createSettingsHarness({
-      serverConfig: liveProviderConfig({ favorites: [{ provider: "codex", model: "gpt-5.4" }] }),
-    });
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("Favorites");
-    clickText(app, "[★]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelFavorites: [{ provider: "codex", model: "gpt-5.4", favorite: false }] },
-      "env",
-    ]);
-    clickText(app, "[Hide]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelsHidden: [{ provider: "codex", model: "gpt-5.4", hidden: true }] },
-      "env",
-    ]);
-    for (const patch of serverPatches(harness)) {
-      expect(Object.hasOwn(patch, "providerInstances")).toBe(false);
-      expect(Object.hasOwn(patch, "favorites")).toBe(false);
-      expect(Object.hasOwn(patch, "providerModelPreferences")).toBe(false);
-    }
-    expectNoForbiddenServerPatchKeys(harness);
-  });
-
-  test("keybinding reset passes the exact key command when object through a clickable reset button", () => {
-    const custom = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
-      { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-    ]);
-    const harness = createSettingsHarness({ resolvedKeybindings: custom });
+  test("keybinding reset re-upserts the default key and when over the custom rule through a clickable reset button", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({}, [], customPalette) });
     const app = openCategory(harness, "keybindings");
     clickText(app, "[Reset]");
     expect(harness.calls).toContainEqual([
-      "removeKeybinding",
-      { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      "env",
+      "keybindings.save",
+      { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus", replace: replaceCustomPalette },
     ]);
+    expect(harness.calls.some(([name]) => name === "keybindings.remove")).toBe(false);
   });
 
-  test("clickable rebind captures Space and F5 with replacement semantics", () => {
+  test("clickable rebind opens the editor; a recorded Space, F5, Tab and Shift+Tab save with replacement semantics", async () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({}, [], customPalette) });
+    const app = openCategory(harness, "keybindings");
+
+    for (const [pressed, key] of [[" ", "space"], ["f5", "f5"], ["tab", "tab"], ["shift+tab", "shift+tab"]] as const) {
+      clickText(app, "[Rebind]");
+      expect(screenText(app)).toContain("Edit keybinding · Command Palette: Toggle");
+      clickText(app, "[Press shortcut]");
+      app.press(pressed);
+      clickText(app, "[Save]");
+      expect(harness.calls).toContainEqual([
+        "keybindings.save",
+        { key, command: "commandPalette.toggle", when: "!terminalFocus", replace: replaceCustomPalette },
+      ]);
+      // A save that succeeds closes the editor.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      app.settle();
+      expect(screenText(app)).toContain("Settings / Keybindings");
+    }
+  });
+
+  test("a shortcut conflict shows web's inline warning in the editor and does not block Save", () => {
     const custom = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
       { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
+      { key: "mod+alt+j", command: "sidebar.toggle" },
     ]);
-    const harness = createSettingsHarness({ resolvedKeybindings: custom });
+    const harness = createSettingsHarness({ serverConfig: serverConfig({}, [], custom) });
     const app = openCategory(harness, "keybindings");
 
     clickText(app, "[Rebind]");
-    expect(screenText(app)).toContain("Press new shortcut");
-    app.press(" ");
-    expect(harness.calls).toContainEqual([
-      "upsertKeybinding",
-      {
-        key: "space",
-        command: "commandPalette.toggle",
-        when: "!terminalFocus",
-        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      },
-      "env",
-    ]);
-
-    clickText(app, "[Rebind]");
-    app.press("f5");
-    expect(harness.calls).toContainEqual([
-      "upsertKeybinding",
-      {
-        key: "f5",
-        command: "commandPalette.toggle",
-        when: "!terminalFocus",
-        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      },
-      "env",
-    ]);
-
-    clickText(app, "[Rebind]");
-    app.press("tab");
-    expect(harness.calls).toContainEqual([
-      "upsertKeybinding",
-      {
-        key: "tab",
-        command: "commandPalette.toggle",
-        when: "!terminalFocus",
-        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      },
-      "env",
-    ]);
-    clickText(app, "[Rebind]");
-    app.press("shift+tab");
-    expect(harness.calls).toContainEqual([
-      "upsertKeybinding",
-      {
-        key: "shift+tab",
-        command: "commandPalette.toggle",
-        when: "!terminalFocus",
-        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      },
-      "env",
-    ]);
-  });
-
-  test("shortcut conflicts show an explicit overwrite warning before saving", () => {
-    const custom = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
-      { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      { key: "ctrl+alt+j", command: "sidebar.toggle" },
-    ]);
-    const harness = createSettingsHarness({ resolvedKeybindings: custom });
-    const app = openCategory(harness, "keybindings");
-
-    clickText(app, "[Rebind]");
+    clickText(app, "[Press shortcut]");
     app.press("ctrl+alt+j");
-    expect(screenText(app)).toContain("Conflicts with sidebar.toggle");
-    expect(screenText(app)).toContain("[Overwrite]");
-    expect(harness.calls.some(([name]) => name === "upsertKeybinding")).toBe(false);
-    clickText(app, "[Overwrite]");
+    expect(screenText(app)).toContain("Conflicts with Sidebar: Toggle.");
+    expect(screenText(app)).not.toContain("[Overwrite]");
+    expect(harness.calls.some(([name]) => name === "keybindings.save")).toBe(false);
+    clickText(app, "[Save]");
     expect(harness.calls).toContainEqual([
-      "upsertKeybinding",
-      {
-        key: "ctrl+alt+j",
-        command: "commandPalette.toggle",
-        when: "!terminalFocus",
-        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
-      },
-      "env",
+      "keybindings.save",
+      { key: "mod+alt+j", command: "commandPalette.toggle", when: "!terminalFocus", replace: replaceCustomPalette },
     ]);
   });
 
@@ -646,13 +668,13 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
     general.press("tab");
     expectSelectedRowUsesOnePalette(general);
 
-    const providers = openCategory(createSettingsHarness({ serverConfig: liveProviderConfig() }), "providers");
+    const providersHarness = createSettingsHarness({ serverConfig: liveProviderConfig() });
+    const providers = openCategory(providersHarness, "providers");
     providers.press("tab");
-    expectSelectedRowUsesOnePalette(providers);
-    providers.press("down");
     expect(screenText(providers)).toContain("[● On]");
     expectSelectedRowUsesOnePalette(providers);
-    providers.press("down");
+    const ui = debugSettingsUiState(providersHarness.actions);
+    for (let step = 0; step < 60 && ui.categoryRows[ui.rowHighlights.providers ?? -1]?.kind !== "model"; step++) providers.press("down");
     expect(screenText(providers)).toContain("[Hide]");
     expectSelectedRowUsesOnePalette(providers);
 
@@ -745,16 +767,6 @@ describe("settings review fixes", () => {
     }
   });
 
-  test("provider rows show a status dot, a summary, and a right-aligned On/Off switch", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const app = openCategory(harness, "providers");
-    const screen = screenText(app);
-    expect(screen).toContain("● Codex");
-    expect(screen).toContain("authenticated · 1 model · 0 ★");
-    expect(screen).toContain("[● On]");
-    expect(screen).not.toContain("[Disable]");
-  });
-
   test("a provider disabled inside config re-enables config.enabled too", () => {
     const providers = [
       {
@@ -775,33 +787,9 @@ describe("settings review fixes", () => {
     const app = openCategory(harness, "providers");
     expect(screenText(app)).toContain("○ Codex");
     clickText(app, "[○ Off]");
-    const call = harness.calls.find(([name]) => name === "upsertProviderInstance");
-    expect(call?.[2]).toMatchObject({ driver: "codex", enabled: true, config: { enabled: true, home: "/x" } });
-    expectNoForbiddenServerPatchKeys(harness);
-  });
-
-  test("offline and live model rows show a Default marker plus slug metadata", () => {
-    const live = createSettingsHarness({
-      serverConfig: liveProviderConfig(),
-      settings: { ...createSettingsHarness().state.settings, defaultModel: "gpt-5.4", defaultProvider: "codex" },
-    });
-    const liveApp = openCategory(live, "providers");
-    expect(screenText(liveApp)).toContain("[Default]");
-    expect(screenText(liveApp)).toContain("✓ Default");
-    expect(screenText(liveApp)).toContain("gpt-5.4");
-    expect(screenText(liveApp)).not.toContain("claude-opus-4-6");
-    clickText(liveApp, "[Expand all]");
-    expect(screenText(liveApp)).toContain("claude-opus-4-6");
-    // Model rows never fake a default: only Threads → Default model persists defaultModelSelection.
-    expect(screenText(liveApp)).not.toContain("[Set default]");
-    expect(screenText(liveApp)).toContain("[☆]");
-  });
-
-  test("settingsEnvironmentId prefers the active environment id over the display label", () => {
-    const base = createSettingsHarness().state;
-    expect(settingsEnvironmentId({ ...base, activeEnvironmentId: "env-active", settings: { ...base.settings, environmentName: "Pretty Label" } })).toBe("env-active");
-    const noActive = settingsEnvironmentId({ ...base, activeEnvironmentId: null, environments: [], settings: { ...base.settings, environmentName: "Pretty Label" } });
-    expect(noActive).not.toBe("Pretty Label");
+    const call = harness.calls.find(([name]) => name === "providerInstances.update");
+    // As web's switch, only the instance's own flag changes; the config blob is sent as stored.
+    expect(call?.[4]).toEqual({ driver: "codex", enabled: true, config: { enabled: false, home: "/x" } });
   });
 
   test("idle compaction resolves like upstream when unset, and merge copy is honest", () => {
@@ -821,24 +809,8 @@ describe("settings review fixes", () => {
     expect(screenText(threads)).not.toContain("Compact idle threads");
     const source = openCategory(createSettingsHarness({ serverConfig: serverConfig({ pullRequestMergeMethod: "rebase" }) }), "source-control");
     expect(screenText(source)).toContain("Rebase and merge");
-    source.press("tab");
-    source.press("down");
-    source.press("enter");
+    activate(source, "Default merge method");
     expect(screenText(source)).toContain("Fast-forward");
-  });
-
-  test("Esc while editing the live model filter restores the previous filter", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const app = openCategory(harness, "providers");
-    app.press("tab");
-    app.press("up");
-    app.press("enter");
-    app.type("claude");
-    expect(screenText(app)).not.toContain("GPT-5.4");
-    expect(screenText(app)).toContain("Claude Opus 4.6");
-    app.press("escape");
-    expect(screenText(app)).toContain("GPT-5.4");
-    expect(screenText(app)).toContain("/ Filter models…");
   });
 
   test("cold start reads the persisted Theme Polarity", () => {
@@ -879,12 +851,16 @@ describe("settings rows backed by newly allowlisted safe keys", () => {
     const source = createSettingsHarness({ serverConfig: serverConfig() });
     const sourceApp = openCategory(source, "source-control");
     activate(sourceApp, "Commit and pull request writing");
-    expect(serverPatches(source)).toContainEqual({
-      sourceControlWritingStyle: { mode: "conventional_commits", customInstructions: "", followChangeRequestTemplates: true },
-    });
-    for (const call of [harness, source]) expectNoForbiddenServerPatchKeys(call);
+    // Web sends only the changed field; the server merges it into the stored style.
+    expect(serverPatches(source)).toContainEqual({ sourceControlWritingStyle: { mode: "conventional_commits" } });
   });
 });
+
+function lineWith(app: TestApp, needle: string): string {
+  const line = app.screen().find((candidate) => candidate.includes(needle));
+  if (line === undefined) throw new Error(`no line contains ${needle}\n${screenText(app)}`);
+  return line;
+}
 
 function activate(app: TestApp, label: string): void {
   app.press("/");
@@ -893,133 +869,7 @@ function activate(app: TestApp, label: string): void {
   app.press("enter");
 }
 
-function threeProviderConfig(settingsPatch: Record<string, unknown> = {}): ServerConfig {
-  const live = liveProviderConfig(settingsPatch);
-  const providers = [
-    ...live.providers,
-    {
-      instanceId: "cursor",
-      driver: "cursor",
-      displayName: "Cursor",
-      status: "ready",
-      availability: "available",
-      enabled: true,
-      installed: true,
-      auth: { status: "authenticated" },
-      models: [{ slug: "composer-2", name: "Composer 2", isCustom: false }],
-    },
-  ] as unknown as ServerConfig["providers"];
-  return { ...live, providers } as ServerConfig;
-}
 
-describe("settings Providers accordions, filter bar, and action pills", () => {
-  test("only the default provider is expanded by default; Expand all / Collapse all fold every provider", () => {
-    const harness = createSettingsHarness({
-      serverConfig: threeProviderConfig(),
-      settings: { ...createSettingsHarness().state.settings, defaultModel: "claude-opus-4-6", defaultProvider: "claudeAgent" },
-    });
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("Claude Opus 4.6");
-    expect(screenText(app)).not.toContain("GPT-5.4");
-    expect(screenText(app)).not.toContain("Composer 2");
-    clickText(app, "[Expand all]");
-    for (const model of ["Claude Opus 4.6", "GPT-5.4", "Composer 2"]) expect(screenText(app)).toContain(model);
-    clickText(app, "[Collapse all]");
-    for (const model of ["Claude Opus 4.6", "GPT-5.4", "Composer 2"]) expect(screenText(app)).not.toContain(model);
-    expect(serverPatches(harness)).toEqual([]);
-  });
-
-  test("clicking a provider row or pressing Enter / Right folds its models inline; the switch only toggles enabled", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("GPT-5.4");
-    expect(screenText(app)).not.toContain("Claude Opus 4.6");
-
-    clickText(app, "Claude Agent");
-    expect(screenText(app)).toContain("Claude Opus 4.6");
-    expect(harness.calls.some(([name]) => name === "upsertProviderInstance")).toBe(false);
-    clickText(app, "Claude Agent");
-    expect(screenText(app)).not.toContain("Claude Opus 4.6");
-
-    const keyboardHarness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const keyboard = openCategory(keyboardHarness, "providers");
-    keyboard.press("tab");
-    keyboard.press("enter");
-    expect(screenText(keyboard)).not.toContain("GPT-5.4");
-    keyboard.press("right");
-    expect(screenText(keyboard)).toContain("GPT-5.4");
-    keyboard.press("left");
-    expect(screenText(keyboard)).not.toContain("GPT-5.4");
-    expect(keyboardHarness.calls.some(([name]) => name === "upsertProviderInstance")).toBe(false);
-
-    clickText(keyboard, "[● On]");
-    expect(keyboardHarness.calls.filter(([name]) => name === "upsertProviderInstance")).toHaveLength(1);
-    expect(serverPatches(keyboardHarness)).toEqual([]);
-    expectNoForbiddenServerPatchKeys(keyboardHarness);
-  });
-
-  test("the filter bar is always visible, types on click, auto-expands matches across providers, and [×] clears it", () => {
-    const harness = createSettingsHarness({ serverConfig: threeProviderConfig() });
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("/ Filter models…");
-    clickText(app, "/ Filter models…");
-    app.type("composer");
-    expect(screenText(app)).toContain("Composer 2");
-    expect(screenText(app)).not.toContain("GPT-5.4");
-    expect(screenText(app)).toContain("[×]");
-    app.press("enter");
-    expect(debugSettingsUiState(harness.actions).modelFilter).toBe("composer");
-    expect(screenText(app)).toContain("Composer 2");
-    clickTextOnLine(app, "/ composer", "[×]");
-    expect(debugSettingsUiState(harness.actions).modelFilter).toBe("");
-    expect(screenText(app)).toContain("/ Filter models…");
-    expect(screenText(app)).toContain("GPT-5.4");
-    expect(serverPatches(harness)).toEqual([]);
-  });
-
-  test("model rows expose single-click ★ and Hide/Show pills with separate hitboxes and no fake [Set default]", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const selected: Array<readonly [string, string]> = [];
-    harness.actions.selectProviderModel = (provider, model) => {
-      selected.push([provider, model]);
-    };
-    const app = openCategory(harness, "providers");
-    const screen = screenText(app);
-    for (const pill of ["[☆]", "[Hide]"]) expect(screen).toContain(pill);
-    expect(screen).not.toContain("[Set default]");
-    app.press("tab");
-    app.press("down");
-    app.press("enter");
-    expect(selected).toEqual([]);
-    clickText(app, "[☆]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelFavorites: [{ provider: "codex", model: "gpt-5.4", favorite: true }] },
-      "env",
-    ]);
-    clickText(app, "[Hide]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelsHidden: [{ provider: "codex", model: "gpt-5.4", hidden: true }] },
-      "env",
-    ]);
-    expectNoForbiddenServerPatchKeys(harness);
-  });
-
-  test("rows are built once per state/filter/fold/icon change, not once per frame", () => {
-    const harness = createSettingsHarness({ serverConfig: liveProviderConfig() });
-    const app = openCategory(harness, "providers");
-    const ui = debugSettingsUiState(harness.actions);
-    const memo = ui.rowsMemo;
-    expect(memo).toBeDefined();
-    app.press("tab");
-    app.press("down");
-    app.press("up");
-    expect(ui.rowsMemo).toBe(memo);
-    clickText(app, "Claude Agent");
-    expect(ui.rowsMemo).not.toBe(memo);
-  });
-});
 
 describe("settings Icon Style", () => {
   test("TUI category cycles Nerd Font / Unicode live, persists in the TUI config dir, and rail icons come from the active set", () => {
@@ -1074,199 +924,7 @@ describe("settings sources contain no wide glyphs", () => {
 });
 
 /** Four providers, three models each; Codex is the first enabled (auto-expanded) one and Gemini is disabled. */
-function accordionConfig(settingsPatch: Record<string, unknown> = {}): ServerConfig {
-  const definitions = [
-    { id: "codex", name: "Codex" },
-    { id: "claudeAgent", name: "Claude Agent" },
-    { id: "gemini", name: "Gemini" },
-    { id: "cursor", name: "Cursor" },
-  ] as const;
-  const providers = definitions.map(({ id, name }) => ({
-    instanceId: id,
-    driver: id,
-    displayName: name,
-    status: "ready",
-    availability: "available",
-    enabled: id !== "gemini",
-    installed: true,
-    auth: { status: "authenticated" },
-    models: [1, 2, 3].map((index) => ({ slug: `${id}-m${index}`, name: `${id} Model ${index}`, isCustom: false })),
-  })) as unknown as ServerConfig["providers"];
-  return serverConfig(
-    {
-      providerInstances: Object.fromEntries(definitions.map(({ id }) => [id, { driver: id, enabled: id !== "gemini" }])),
-      ...settingsPatch,
-    },
-    providers,
-  );
-}
 
-describe("settings Providers accordion", () => {
-  test("only the first enabled provider starts expanded and clicking a provider body folds its models inline", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-    let screen = screenText(app);
-    expect(screen).toContain("▾ ");
-    expect(screen).toContain("codex Model 1");
-    expect(screen).not.toContain("claudeAgent Model 1");
-    expect(screen).not.toContain("gemini Model 1");
-    expect(screen).toContain("Providers (4)");
-    expect(screen).toContain("authenticated · 3 models · 0 ★");
-
-    clickText(app, "Claude Agent");
-    screen = screenText(app);
-    expect(screen).toContain("claudeAgent Model 1");
-    expect(screen).toContain("codex Model 1");
-    // The models sit directly under their provider row, before the next provider.
-    expect(screen.indexOf("claudeAgent Model 3")).toBeLessThan(screen.indexOf("Gemini"));
-
-    clickText(app, "Codex");
-    expect(screenText(app)).not.toContain("codex Model 1");
-    expect(screenText(app)).toContain("claudeAgent Model 1");
-    // Folding is UI-only: nothing was written anywhere.
-    expect(harness.calls.some(([name]) => name === "upsertProviderInstance" || name === "updateServerSettings")).toBe(false);
-  });
-
-  test("the ●/○ switch and status dot toggle enabled via upsertProviderInstance without folding", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-
-    clickText(app, "[○ Off]");
-    const geminiCall = harness.calls.find(([name, id]) => name === "upsertProviderInstance" && id === "gemini");
-    expect(geminiCall?.[2]).toMatchObject({ driver: "gemini", enabled: true });
-    expect(screenText(app)).not.toContain("gemini Model 1");
-
-    clickText(app, "● Cursor");
-    const cursorCall = harness.calls.find(([name, id]) => name === "upsertProviderInstance" && id === "cursor");
-    expect(cursorCall?.[2]).toMatchObject({ driver: "cursor", enabled: false });
-    expect(screenText(app)).not.toContain("cursor Model 1");
-
-    expect(serverPatches(harness)).toEqual([]);
-    expectNoForbiddenServerPatchKeys(harness);
-  });
-
-  test("keyboard: Enter and arrows fold, Space and t switch On/Off, Left on a model folds its provider", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-    app.press("tab");
-
-    app.press("enter");
-    expect(screenText(app)).not.toContain("codex Model 1");
-    app.press("right");
-    expect(screenText(app)).toContain("codex Model 1");
-    app.press("down");
-    app.press("left");
-    expect(screenText(app)).not.toContain("codex Model 1");
-
-    app.press(" ");
-    const spaceCall = harness.calls.find(([name]) => name === "upsertProviderInstance");
-    expect(spaceCall?.[1]).toBe("codex");
-    expect(spaceCall?.[2]).toMatchObject({ enabled: false });
-    app.press("t");
-    expect(harness.calls.filter(([name]) => name === "upsertProviderInstance")).toHaveLength(2);
-    expect(serverPatches(harness)).toEqual([]);
-  });
-
-  test("Expand all / Collapse all pill in the Providers header", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-    clickText(app, "[Expand all]");
-    for (const id of ["codex", "claudeAgent", "gemini", "cursor"]) expect(screenText(app)).toContain(`${id} Model 1`);
-    expect(screenText(app)).toContain("[Collapse all]");
-    clickText(app, "[Collapse all]");
-    for (const id of ["codex", "claudeAgent", "gemini", "cursor"]) expect(screenText(app)).not.toContain(`${id} Model 1`);
-    expect(screenText(app)).toContain("[Expand all]");
-  });
-
-  test("Favorites stay on top even while their provider is collapsed", () => {
-    const harness = createSettingsHarness({
-      serverConfig: accordionConfig({ favorites: [{ provider: "cursor", model: "cursor-m2" }] }),
-    });
-    const app = openCategory(harness, "providers");
-    const screen = screenText(app);
-    expect(screen).toContain("Favorites (1)");
-    expect(screen).toContain("cursor Model 2");
-    expect(screen.indexOf("Favorites (1)")).toBeLessThan(screen.indexOf("Providers (4)"));
-    expect(screen).toContain("1 ★");
-    clickText(app, "[★]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelFavorites: [{ provider: "cursor", model: "cursor-m2", favorite: false }] },
-      "env",
-    ]);
-  });
-
-  test("model rows have separate favorite and hide pills and never call selectProviderModel", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    harness.actions.selectProviderModel = (provider, model) => {
-      harness.calls.push(["selectProviderModel", provider, model]);
-    };
-    const app = openCategory(harness, "providers");
-    expect(screenText(app)).not.toContain("[Set default]");
-    clickTextOnLine(app, "codex Model 3", "[☆]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelFavorites: [{ provider: "codex", model: "codex-m3", favorite: true }] },
-      "env",
-    ]);
-    clickTextOnLine(app, "codex Model 1", "[Hide]");
-    expect(harness.calls).toContainEqual([
-      "updateServerSettings",
-      { setModelsHidden: [{ provider: "codex", model: "codex-m1", hidden: true }] },
-      "env",
-    ]);
-    expectNoForbiddenServerPatchKeys(harness);
-  });
-
-  test("quick filter shows matching models across every provider, folded or not, and [×] clears it", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-    clickText(app, "Filter models");
-    app.type("model 2");
-    let screen = screenText(app);
-    for (const id of ["codex", "claudeAgent", "gemini", "cursor"]) expect(screen).toContain(`${id} Model 2`);
-    expect(screen).not.toContain("codex Model 1");
-    expect(screen).toContain("Matching models (4)");
-    expect(screen).not.toContain("Providers (4)");
-
-    app.press("enter");
-    expect(screenText(app)).toContain("4 models match");
-    clickTextOnLine(app, "/ model 2", "[×]");
-    screen = screenText(app);
-    expect(screen).toContain("Filter models");
-    expect(screen).toContain("Providers (4)");
-    expect(screen).not.toContain("claudeAgent Model 2");
-    expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "updateClientSettings")).toBe(false);
-  });
-
-  test("settings search into a folded provider expands it and highlights the model", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    app.press("/");
-    app.type("gemini-m3");
-    expect(screenText(app)).toContain("[Providers]");
-    app.press("enter");
-    expect(screenText(app)).toContain("Settings / Providers");
-    expect(screenText(app)).toContain("gemini Model 3");
-    const ui = debugSettingsUiState(harness.actions);
-    const selected = ui.categoryRows[ui.rowHighlights.providers ?? -1];
-    expect(selected?.id).toBe("model.gemini.gemini-m3");
-  });
-
-  test("rows are memoized: redraws, hover and key moves do not rebuild the settings rows", () => {
-    const harness = createSettingsHarness({ serverConfig: accordionConfig() });
-    const app = openCategory(harness, "providers");
-    app.press("tab");
-    const ui = debugSettingsUiState(harness.actions);
-    const memo = ui.allRows;
-    app.press("down");
-    app.press("down");
-    app.wheel(80, 15, "down");
-    expect(ui.allRows).toBe(memo);
-    clickText(app, "Claude Agent");
-    expect(ui.allRows).not.toBe(memo);
-  });
-});
 
 describe("settings Icon Style persistence and live switching", () => {
   test("switches nerd and unicode live, persists only in the TUI config dir, and never writes server settings", () => {
@@ -1294,7 +952,7 @@ describe("settings Icon Style persistence and live switching", () => {
       expect(screenText(app)).toContain("⚙ General");
       expect(JSON.parse(readFileSync(join(dir, "icon-style.json"), "utf8"))).toEqual({ style: "unicode" });
 
-      expect(harness.calls.some(([name]) => name === "updateServerSettings" || name === "upsertProviderInstance")).toBe(false);
+      expect(harness.calls.some(([name]) => name === "updateScopedSettings" || name === "providerInstances.update")).toBe(false);
       expect(harness.calls.some(([name]) => name === "updateClientSettings")).toBe(false);
     } finally {
       setActiveUiIconStyle("unicode", { overrideEnv: false });

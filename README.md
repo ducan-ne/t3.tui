@@ -56,14 +56,11 @@ t3-tui [options]
   --token <token>           Bearer or one-time pairing token
   --base-dir <path>         Override T3 home directory (default: ~/.t3)
   --offline                 Run in local offline UI mode without connecting
-  --probe-connect           Connect headlessly, print JSON status snapshot, and exit
-  --no-auto-issue-token     Never mint a local session token (read-only verification)
-  --probe-timeout-ms <ms>   Timeout for --probe-connect (default: 8000)
   -v, --version             Print the t3-tui version
   -h, --help                Show this help message
 ```
 
-With no flags, t3-tui discovers a local T3 server through `~/.t3/userdata/server-runtime.json` (or `$T3_HOME`) and mints a local session token via `t3 auth session issue`. TUI-owned state lives under `~/.t3/tui/` (override with `T3_TUI_CONFIG_DIR`); t3-tui never writes to the server's `~/.t3/userdata/`.
+With no flags, t3-tui discovers a local T3 server through `~/.t3/userdata/server-runtime.json` (or `$T3_HOME`) and mints a local session token via `t3 auth session issue`. If no local server is running, the first-run dialog can start `npx t3 serve` once or remember auto-start for this machine. TUI-owned state lives under `~/.t3/tui/` (override with `T3_TUI_CONFIG_DIR`); t3-tui never writes to the server's `~/.t3/userdata/`.
 
 ### Key bindings
 
@@ -79,7 +76,7 @@ With no flags, t3-tui discovers a local T3 server through `~/.t3/userdata/server
 | `Ctrl+,` | Settings |
 | `g` (sidebar) | Toggle inbox / project grouping |
 
-Keybindings follow your T3 Code keybinding configuration where applicable.
+Every command is named as in T3 Code (`sidebar.toggle`, `chat.new`, …); the few the web client lacks are `tui.*` (`tui.settings.toggle`, `tui.view.pullRequests`, …). The effective keymap is T3 Code's defaults, overridden by your T3 server's keybindings, plus a terminal layer: chords a terminal can type for commands whose web chord it cannot (Cmd, Ctrl+Shift+letter, Ctrl+Enter, …). Override that layer in `~/.t3/tui/keybindings.json`, a list of `{ "key", "command", "when"? }` rules shaped like T3 Code's. Settings → Keybindings edits both the server chord and the terminal chord of every command, and the command palette lists every command with its chord, so a command with no chord you can type stays reachable.
 
 ## Development
 
@@ -110,7 +107,7 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 - `tui/src/composer/` — multiline composer with triggers, mentions and undo.
 - `tui/src/diff/` — diff, markdown and syntax highlighting.
 - `tui/src/ui/` — immediate-mode UI (sidebar, thread feed, dialogs, panels).
-- [`PARITY.md`](./PARITY.md) — behavior parity with T3 Code Desktop and how it is verified.
+- [`PARITY.md`](./PARITY.md) — parity with the T3 Code web client, generated from [`parity/manifest.json`](./parity/manifest.json) and enforced by `bun run check:parity`.
 
 ## Releasing
 

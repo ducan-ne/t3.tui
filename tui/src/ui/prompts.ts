@@ -1,11 +1,8 @@
 import {
-  createListNavigation,
   definePrimitive,
   drawBox,
   type Frame,
-  Input,
   type Key,
-  Listbox,
   paint,
   type PrimitiveContext,
   type Rect,
@@ -16,8 +13,25 @@ import {
   widthOf,
   wrap,
 } from "tui";
+import { formatMarkedText } from "../platform/i18n.ts";
+import { shortcuts } from "../platform/shortcutDispatcher.ts";
+import type { SecretRequestReply } from "../state/secretRequests.ts";
+import {
+  NO_USER_INPUT_ANSWERS,
+  userInputProgress,
+  type UserInputAnswers,
+} from "../state/composerRequests.ts";
+import type { ThreadRequestsView } from "../state/threadRequests.ts";
+import { T3Features, T3State } from "../t3-bridge/index.ts";
 import type { T3Styles } from "./theme.ts";
-import type { PendingApprovalItem, PendingUserInputChoice, PendingUserInputItem, PendingUserInputQuestion, TuiAppActions, TuiAppState } from "./types.ts";
+import type {
+  ChildThreadApprovalItem,
+  PendingApprovalItem,
+  PendingApprovalOption,
+  PendingUserInputItem,
+  TuiAppActions,
+  TuiAppState,
+} from "./types.ts";
 
 function drawPromptFrame(
   frame: Frame,
@@ -73,22 +87,85 @@ function renderPromptPressButton(
   );
 }
 
-/** Approvals the provider session can no longer answer live (`message`, `not_resumable`) are shown, not answerable here. */
-function approvalReadOnly(approval: PendingApprovalItem): boolean {
-  const capability = approval.responseCapability;
-  return capability !== undefined && capability !== "" && capability !== "live" && capability !== "feedback" && capability !== "always";
+// ── Approvals ───────────────────────────────────────────────────────────────
+
+/** Web's `ComposerPendingApprovalActions`: decline and approve are buttons, every other decision is under More. */
+const PRIMARY_DECISIONS: ReadonlySet<string> = new Set(["decline", "accept"]);
+
+export interface ApprovalOptionRows {
+  readonly primary: readonly PendingApprovalOption[];
+  readonly more: readonly PendingApprovalOption[];
+  /** Digit order: the buttons, then More. */
+  readonly all: readonly PendingApprovalOption[];
 }
 
+export function approvalOptionRows(approval: PendingApprovalItem): ApprovalOptionRows {
+  const decisionOf = (option: PendingApprovalOption) => option.decision ?? option.id;
+  const primary = approval.options.filter((option) => PRIMARY_DECISIONS.has(decisionOf(option)));
+  // Without a decline or approve button there is nothing to put More under.
+  if (primary.length === 0) return { primary: approval.options, more: [], all: approval.options };
+  const more = approval.options.filter((option) => !PRIMARY_DECISIONS.has(decisionOf(option)));
+  return { primary, more, all: [...primary, ...more] };
+}
+
+/** Why the approval cannot be answered here, or null when it can. */
 function approvalReadOnlyNotice(approval: PendingApprovalItem): string | null {
-  if (!approvalReadOnly(approval)) return null;
-  return approval.responseCapability === "message"
+  if (approval.canRespond === false) return "Read-only · this session may not respond to requests";
+  const capability = approval.responseCapability;
+  if (capability === undefined || capability === "" || capability === "live") return null;
+  return capability === "message"
     ? "Read-only · reply in the composer to continue"
     : "Read-only · this request can no longer be answered here";
 }
 
+type BodyTone = "text" | "detail" | "muted" | "warning";
+
+/** The lines above the options. Width-independent counts keep the prompt's height known before it draws. */
+function approvalBodyLines(approval: PendingApprovalItem, columns: number): ReadonlyArray<readonly [string, BodyTone]> {
+  const lines: Array<readonly [string, BodyTone]> = [];
+  const width = Math.max(4, columns - 1);
+  if (approval.pushHooks !== undefined) {
+    lines.push([formatMarkedText(T3State.ThreadRequestsState.PUSH_HOOKS_APPROVAL_QUESTION), "text"]);
+    const rows = T3State.ThreadRequestsState.pushHooksApprovalRows(approval.pushHooks);
+    for (const row of rows.slice(0, 3)) {
+      lines.push([`${row.label}: ${row.name === undefined ? "" : `${row.name} · `}${row.code}`, "detail"]);
+    }
+    if (rows.length > 3) lines.push([`+${rows.length - 3} more`, "muted"]);
+  } else {
+    const description = approval.description ?? "T3 Code needs your approval to continue.";
+    for (const line of wrap(description, width).slice(0, 2)) lines.push([line, "text"]);
+  }
+  if (approval.command) lines.push([`$ ${approval.command}`, "detail"]);
+  if (approval.reason && approval.reason !== approval.description) lines.push([`Reason: ${approval.reason}`, "muted"]);
+  if (approval.appName) lines.push([`App: ${approval.appName}`, "muted"]);
+  if (approval.fullAccessOverride !== undefined) {
+    const explanation = T3State.ThreadRequestsState.fullAccessOverrideExplanation(approval.fullAccessOverride);
+    for (const line of wrap(explanation, width).slice(0, 2)) lines.push([line, "muted"]);
+  }
+  if (approval.warning) lines.push([`⚠ ${approval.warning}`, "warning"]);
+  return lines;
+}
+
+/** Rows for a width of 100 columns: the border, the body, the options (and More), and what can sit under them. */
+export function approvalPromptRows(approval: PendingApprovalItem, error?: string): number {
+  const optionRows = approvalOptionRows(approval);
+  let rows = 2 + approvalBodyLines(approval, 100).length;
+  rows += 1; // options
+  if (optionRows.more.length > 0) rows += 1;
+  if (approval.options.some((option) => option.warning !== undefined)) rows += 1;
+  if (error !== undefined) rows += 1;
+  return Math.min(16, Math.max(4, rows));
+}
+
 interface ApprovalProps extends RootProps {
   approval: PendingApprovalItem;
+  title: string;
   styles: T3Styles;
+  /** An answer to this request is in flight. */
+  responding: boolean;
+  error: string | undefined;
+  /** Replaces the read-only notice for a request the provider can no longer answer. */
+  goneNotice?: string;
   onRespond(approvalId: string, optionId: string): void;
 }
 
@@ -97,34 +174,34 @@ const ApprovalPrompt = definePrimitive({
   state: (_context: PrimitiveContext<ApprovalProps>) => ({ highlighted: 0 }),
   api: (context, state) => {
     function options() {
-      return context.props().approval.options;
+      return approvalOptionRows(context.props().approval).all;
+    }
+    function notice() {
+      const props = context.props();
+      const base = approvalReadOnlyNotice(props.approval);
+      return base !== null && props.goneNotice !== undefined && props.approval.canRespond !== false ? props.goneNotice : base;
     }
     function current() {
       return Math.max(0, Math.min(options().length - 1, state.highlighted));
     }
     function respond(index: number) {
       const option = options()[index];
-      if (!option || approvalReadOnly(context.props().approval)) return;
       const props = context.props();
+      if (!option || notice() !== null || props.responding) return;
       props.onRespond(props.approval.requestId ?? props.approval.id, option.decision ?? option.id);
     }
-    function navigate(key: {
-      name: string;
-      text: string;
-      base: string;
-      ctrl: boolean;
-      alt: boolean;
-      alone: boolean;
-    }) {
-      const count = approvalReadOnly(context.props().approval) ? 0 : options().length;
+    /** A bare digit answers with that option, in the order the options are shown. */
+    function digit(key: Key) {
+      if (key.name !== "char" || key.ctrl || key.alt || !key.alone) return false;
+      const number = Number(key.text);
+      if (!Number.isInteger(number) || number < 1 || number > Math.min(9, options().length) || notice() !== null) return false;
+      respond(number - 1);
+      return true;
+    }
+    function navigate(key: Key) {
+      const count = notice() !== null ? 0 : options().length;
       if (!count) return false;
-      if (key.name === "char" && !key.ctrl && !key.alt && key.alone) {
-        const digit = Number(key.text);
-        if (Number.isInteger(digit) && digit >= 1 && digit <= Math.min(9, count)) {
-          respond(digit - 1);
-          return true;
-        }
-      }
+      if (digit(key)) return true;
       if (key.name === "left" && !key.ctrl && !key.alt) {
         state.highlighted = Math.max(0, current() - 1);
         return true;
@@ -150,20 +227,22 @@ const ApprovalPrompt = definePrimitive({
       }
       return false;
     }
-    return { options, current, respond, navigate };
+    return { options, notice, current, respond, digit, navigate };
   },
   slots: (slot, Root) => {
     const Option = slot("option", {
       press: (option) => option.api.respond(Number(option.value)),
       draw: (option) => {
         const index = Number(option.value);
-        const item = option.props.approval.options[index];
+        const item = option.api.options()[index];
         if (!item) return;
-        const label = ` ${index + 1} ${item.label} `;
+        const label = ` ${index + 1} ${item.warning === undefined ? "" : "⚠ "}${item.label} `;
         const style =
           option.api.current() === index && option.focusWithin
             ? option.props.styles.selected
-            : option.props.styles.approval;
+            : option.props.responding
+              ? option.props.styles.muted
+              : option.props.styles.approval;
         text(option.frame, option.rect.x, option.rect.y, label, style, option.rect);
       },
     });
@@ -174,7 +253,7 @@ const ApprovalPrompt = definePrimitive({
         drawPromptFrame(
           content.frame,
           content.rect,
-          "Approval required",
+          content.props.title,
           content.props.styles.approval,
           content.props.styles.modalTitle,
           content.props.styles.pane,
@@ -182,392 +261,365 @@ const ApprovalPrompt = definePrimitive({
       draw: (content) => {
         const { x, y, columns, rows } = content.rect;
         if (rows <= 0) return;
-        const approval = content.props.approval;
-        const { styles } = content.props;
+        const { approval, styles, error } = content.props;
+        const optionRows = approvalOptionRows(approval);
+        const notice = content.api.notice();
+        // The rows the bottom of the prompt needs, counted from the last one.
+        let bottom = 1;
+        if (optionRows.more.length > 0 && notice === null) bottom += 1;
+        if (error !== undefined) bottom += 1;
+        const warned = approval.options.some((option) => option.warning !== undefined) && notice === null;
+        if (warned) bottom += 1;
+
+        const bodyLimit = y + rows - bottom;
         let row = y;
-        const description = approval.description ?? "T3 Code needs your approval to continue.";
-        const line = (value: string, style: number) => {
-          if (row >= y + rows - 1) return;
-          text(content.frame, x, row, truncate(value, Math.max(0, columns - 1)), style, content.rect);
-          row++;
+        const tones: Record<BodyTone, number> = {
+          text: styles.text,
+          detail: styles.toolDetail,
+          muted: styles.muted,
+          warning: styles.approval,
         };
-        for (const descriptionLine of wrap(description, Math.max(4, columns - 1)).slice(0, 2)) line(descriptionLine, styles.text);
-        if (approval.command) line(`$ ${approval.command}`, styles.toolDetail);
-        if (approval.reason && approval.reason !== description) line(`Reason: ${approval.reason}`, styles.muted);
-        if (approval.appName) line(`App: ${approval.appName}`, styles.muted);
-        if (approval.warning) line(`⚠ ${approval.warning}`, styles.approval);
-        const optionY = y + rows - 1;
-        const notice = approvalReadOnlyNotice(approval);
+        for (const [value, tone] of approvalBodyLines(approval, columns)) {
+          if (row >= bodyLimit) break;
+          text(content.frame, x, row, truncate(value, Math.max(0, columns - 1)), tones[tone], content.rect);
+          row++;
+        }
+        let at = y + rows - bottom;
+        if (warned) {
+          const highlighted = content.api.options()[content.api.current()];
+          if (highlighted?.warning !== undefined) {
+            text(content.frame, x, at, truncate(`⚠ ${highlighted.warning}`, Math.max(0, columns - 1)), styles.approval, content.rect);
+          }
+          at++;
+        }
+        const line = (value: string, style: number) => {
+          text(content.frame, x, at, truncate(value, Math.max(0, columns - 1)), style, content.rect);
+          at++;
+        };
         if (notice !== null) {
-          text(content.frame, x, optionY, truncate(notice, Math.max(0, columns - 1)), styles.muted, content.rect);
+          line(notice, styles.muted);
           return;
         }
-        let optionX = x;
-        approval.options.slice(0, 9).forEach((option, index) => {
-          const width = widthOf(` ${index + 1} ${option.label} `) + 1;
-          if (optionX + width > x + columns) return;
-          Option(
-            content,
-            { x: optionX, y: optionY, columns: width, rows: 1 },
-            null,
-            { value: `${index}`, label: option.label },
-          );
-          optionX += width + 1;
-        });
+        const drawOptions = (group: readonly PendingApprovalOption[], offset: number, lead: string) => {
+          let optionX = x;
+          if (lead) {
+            text(content.frame, x, at, lead, styles.muted, content.rect);
+            optionX += widthOf(lead);
+          }
+          group.slice(0, Math.max(0, 9 - offset)).forEach((option, index) => {
+            const label = ` ${offset + index + 1} ${option.warning === undefined ? "" : "⚠ "}${option.label} `;
+            const width = widthOf(label) + 1;
+            if (optionX + width > x + columns) return;
+            Option(
+              content,
+              { x: optionX, y: at, columns: width, rows: 1 },
+              null,
+              { value: `${offset + index}`, label: option.label },
+            );
+            optionX += width + 1;
+          });
+          at++;
+        };
+        drawOptions(optionRows.primary, 0, "");
+        if (optionRows.more.length > 0) drawOptions(optionRows.more, optionRows.primary.length, "More: ");
+        if (error !== undefined) line(error, styles.approval);
       },
     });
     return { Root, Content, Option };
   },
 });
 
-interface MultiSelectChoicesProps extends RootProps {
-  inputId: string;
-  items: readonly { readonly value: string; readonly label: string }[];
-  styles: T3Styles;
-  onSubmit(values: readonly string[]): void;
+export function renderApprovalPrompt(
+  frame: Frame,
+  rect: Rect,
+  approval: PendingApprovalItem,
+  actions: TuiAppActions,
+  styles: T3Styles,
+  view?: ThreadRequestsView,
+): void {
+  if (rect.rows <= 0) return;
+  const requestId = approval.requestId ?? approval.id;
+  ApprovalPrompt.Root(
+    frame,
+    {
+      id: "t3-approval",
+      label: "Pending approval",
+      approval,
+      title: "Approval required",
+      styles,
+      responding: view?.responding.includes(requestId) === true,
+      error: view?.errors[requestId],
+      onRespond: (approvalId, optionId) => actions.respondApproval(approvalId, optionId),
+    },
+    (prompt) => {
+      // A bare digit answers while no field has the keyboard, as web's does outside the composer.
+      shortcuts.registerDrawn(frame, {}, { onKeyDown: (key) => prompt.api.digit(key) });
+      ApprovalPrompt.Content(prompt, rect);
+    },
+  );
 }
 
-const MultiSelectChoices = definePrimitive({
-  name: "t3-multi-select-choices",
-  state: (_context: PrimitiveContext<MultiSelectChoicesProps>) => ({
-    inputId: "",
-    highlighted: "",
-    selected: [] as readonly string[],
-    offset: 0,
-  }),
-  api: (context, state) => {
-    const navigation = createListNavigation({ loop: true });
-    function syncInput() {
-      const inputId = context.props().inputId;
-      if (state.inputId === inputId) return;
-      state.inputId = inputId;
-      state.highlighted = "";
-      state.selected = [];
-      state.offset = 0;
-    }
-    function items() {
-      syncInput();
-      return context.props().items;
-    }
-    function values() {
-      return items().map((item) => item.value);
-    }
-    function current() {
-      const all = values();
-      return all.includes(state.highlighted) ? state.highlighted : (all[0] ?? "");
-    }
-    function toggle(value: string) {
-      if (!value) return;
-      syncInput();
-      state.selected = state.selected.includes(value)
-        ? state.selected.filter((candidate) => candidate !== value)
-        : items()
-            .map((item) => item.value)
-            .filter((candidate) => candidate === value || state.selected.includes(candidate));
-      context.redraw();
-    }
-    function submit() {
-      syncInput();
-      context.props().onSubmit(state.selected);
-      return true;
-    }
-    function navigate(key: Key) {
-      const all = values();
-      if (!all.length) return false;
-      const at = current();
-      const moved = navigation.move(all, at, key);
-      if (moved !== null) {
-        state.highlighted = moved;
-        context.redraw();
-        return true;
-      }
-      if (key.name === "char" && !key.ctrl && !key.alt && key.alone) {
-        const digit = Number(key.text);
-        if (Number.isInteger(digit) && digit >= 1 && digit <= Math.min(9, all.length)) {
-          state.highlighted = all[digit - 1] ?? at;
-          toggle(state.highlighted);
-          return true;
-        }
-      }
-      const space = (key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt;
-      if (space && key.alone) {
-        toggle(at);
-        return true;
-      }
-      if (key.name === "enter" && !key.ctrl && !key.alt && !key.shift && key.alone) {
-        submit();
-        return true;
-      }
-      return false;
-    }
-    return {
-      items,
-      current,
-      selected: () => state.selected,
-      checked: (value: string) => state.selected.includes(value),
-      toggle,
-      submit,
-      navigate,
-    };
-  },
-  slots: (slot, Root) => {
-    const Content = slot("content", {
-      focusable: true,
-      keys: (key, content) => content.api.navigate(key),
-      mouse: (key, content) => {
-        const mouse = key.mouse;
-        if (mouse?.action !== "press" || mouse.button !== "left") return false;
-        const index = content.state.offset + mouse.y - content.rect.y;
-        const item = content.api.items()[index];
-        if (!item) return false;
-        content.state.highlighted = item.value;
-        content.api.toggle(item.value);
-        return true;
-      },
-      draw: (content) => {
-        const items = content.api.items();
-        const at = content.api.current();
-        const index = Math.max(0, items.findIndex((item) => item.value === at));
-        const { x, y, columns, rows } = content.rect;
-        const offset = scrollIntoView(content.state.offset, index, rows, items.length);
-        content.state.offset = offset;
-        for (let row = 0; row < rows && offset + row < items.length; row++) {
-          const item = items[offset + row];
-          if (!item) continue;
-          const checked = content.api.checked(item.value);
-          const highlighted = item.value === at && content.focused;
-          const rowRect = { x, y: y + row, columns, rows: 1 };
-          if (highlighted) paint(content.frame, rowRect, content.props.styles.selected);
-          const rowStyle = highlighted ? content.props.styles.selected : content.props.styles.text;
-          const markStyle = highlighted
-            ? content.props.styles.selected
-            : checked
-              ? content.props.styles.inputPrompt
-              : content.props.styles.muted;
-          text(content.frame, x, y + row, checked ? "[x]" : "[ ]", markStyle, rowRect);
-          text(content.frame, x + 4, y + row, truncate(item.label, Math.max(0, columns - 4)), rowStyle, rowRect);
-        }
-      },
-    });
-    return { Root, Content };
-  },
-});
+const CHILD_APPROVALS_SHOWN = 3;
 
-/** Submitted answer for an option: explicit value, else the trimmed label, never the positional id. */
-function choiceAnswer(choice: PendingUserInputChoice): string {
-  return choice.value ?? (choice.label.trim() || choice.id);
+function childApprovalsShown(state: TuiAppState): readonly ChildThreadApprovalItem[] {
+  return (state.childThreadApprovals ?? []).slice(0, CHILD_APPROVALS_SHOWN);
 }
 
-type StructuredAnswerMap = Record<string, string | readonly string[]>;
+function childApprovalRows(entry: ChildThreadApprovalItem, view: ThreadRequestsView | undefined): number {
+  return approvalPromptRows(entry.approval, view?.errors[entry.approval.requestId ?? entry.approval.id]);
+}
 
-interface StructuredUserInputProps extends RootProps {
-  readonly inputId: string;
-  readonly questions: readonly PendingUserInputQuestion[];
+/** Web's `ChildApproval`: the approval a child thread is blocked on, answered here. */
+function renderChildApproval(
+  frame: Frame,
+  rect: Rect,
+  entry: ChildThreadApprovalItem,
+  actions: TuiAppActions,
+  styles: T3Styles,
+  view: ThreadRequestsView | undefined,
+): void {
+  if (rect.rows <= 0) return;
+  const requestId = entry.approval.requestId ?? entry.approval.id;
+  ApprovalPrompt.Root(
+    frame,
+    {
+      id: `t3-child-approval-${entry.threadId}-${requestId}`,
+      label: `Approval from ${entry.title}`,
+      approval: entry.approval,
+      title: `Approval needed from ${entry.title}`,
+      styles,
+      responding: view?.responding.includes(requestId) === true,
+      error: view?.errors[requestId],
+      goneNotice: "Provider process is gone. Interrupt or restart the child thread to respond.",
+      onRespond: (approvalId, optionId) => actions.respondChildThreadApproval?.(entry.threadId, approvalId, optionId),
+    },
+    (prompt) => ApprovalPrompt.Content(prompt, rect),
+  );
+}
+
+// ── User input ──────────────────────────────────────────────────────────────
+
+function userInputNotice(input: PendingUserInputItem): string | null {
+  if (input.canRespond === false) return "Read-only · this session may not respond to requests";
+  return input.responseCapability === "not_resumable"
+    ? "Read-only · this request can no longer be answered here"
+    : null;
+}
+
+const QUESTION_ROWS_SHOWN = 6;
+
+/** The prompt shows the options; the answer is typed in the composer, as web's does. */
+export function userInputPromptRows(input: PendingUserInputItem, error?: string): number {
+  const widest = (input.questions ?? []).reduce((most, question) => Math.max(most, question.options?.length ?? 0), 0);
+  // Border (2), the header and question (2), the options, the buttons, and a failure.
+  return 2 + 2 + Math.min(QUESTION_ROWS_SHOWN, widest) + 1 + (error === undefined ? 0 : 1) + (userInputNotice(input) === null ? 0 : 1);
+}
+
+interface QuestionPromptProps extends RootProps {
+  readonly input: PendingUserInputItem;
   readonly styles: T3Styles;
-  readonly submitAnswers: (answers: StructuredAnswerMap) => void;
+  /** The open question's answers, which the runtime keeps. */
+  readonly answers: UserInputAnswers;
+  readonly responding: boolean;
+  readonly error: string | undefined;
+  /** An option of the active question: the typed answer it replaces goes back to the thread draft, and a single choice answers at once. */
+  readonly onChoose: (optionIndex: number) => void;
+  /** The next question, or every answer on the last. */
+  readonly onAdvance: () => void;
+  readonly onPrevious: () => void;
+  readonly onDismiss: () => void;
 }
 
-type StructuredRow =
-  | { readonly kind: "question"; readonly questionIndex: number }
-  | { readonly kind: "option"; readonly questionIndex: number; readonly optionIndex: number }
-  | { readonly kind: "custom"; readonly questionIndex: number };
-
-const StructuredUserInput = definePrimitive({
-  name: "t3-structured-user-input",
-  state: (_context: PrimitiveContext<StructuredUserInputProps>) => ({
-    inputId: "",
-    answers: {} as StructuredAnswerMap,
-    /** Free-text "Other" answers by question id; they sit beside the options. */
-    customs: {} as Record<string, string>,
+/**
+ * One question at a time, as web's `ComposerPendingUserInputPanel`: Previous and Next walk the questions, the
+ * last one's Submit sends every answer, Dismiss closes a dismissible request. The answers are the runtime's:
+ * an option is picked here, a custom answer is typed in the composer.
+ */
+const QuestionPrompt = definePrimitive({
+  name: "t3-user-input",
+  state: (_context: PrimitiveContext<QuestionPromptProps>) => ({
+    /** The question the cursor and scroll belong to. */
+    at: "",
     cursor: 0,
     offset: 0,
   }),
   api: (context, state) => {
-    function syncInput() {
-      const inputId = context.props().inputId;
-      if (state.inputId === inputId) return;
-      state.inputId = inputId;
-      state.answers = {};
-      state.customs = {};
-      state.cursor = 0;
-      state.offset = 0;
+    function view() {
+      const props = context.props();
+      const shown = userInputProgress(props.input, props.answers);
+      const at = `${props.input.id}:${shown.progress.questionIndex}`;
+      if (state.at !== at) {
+        state.at = at;
+        state.cursor = 0;
+        state.offset = 0;
+      }
+      return shown;
     }
     function questions() {
-      syncInput();
-      return context.props().questions;
+      return view().questions;
     }
-    function rows(): readonly StructuredRow[] {
-      return questions().flatMap((question, questionIndex) => {
-        const base: StructuredRow[] = [{ kind: "question", questionIndex }];
-        if (question.options?.length) {
-          return [
-            ...base,
-            ...question.options.map((_, optionIndex): StructuredRow => ({ kind: "option", questionIndex, optionIndex })),
-            ...(question.allowCustomAnswer === false ? [] : [{ kind: "custom", questionIndex } satisfies StructuredRow]),
-          ];
-        }
-        return [...base, { kind: "custom", questionIndex }];
-      });
+    function progress() {
+      return view().progress;
     }
-    function answer(questionIndex: number): string | readonly string[] {
-      const question = questions()[questionIndex];
-      if (!question) return "";
-      return state.answers[question.id] ?? (question.multiSelect === true ? [] : "");
+    function locked() {
+      const props = context.props();
+      return props.responding || userInputNotice(props.input) !== null;
     }
-    function setAnswer(questionIndex: number, value: string | readonly string[]) {
-      const question = questions()[questionIndex];
-      if (!question) return;
-      state.answers = { ...state.answers, [question.id]: value };
-      context.redraw();
+    function dismissible() {
+      return context.props().input.dismissible === true && !context.props().responding;
     }
-    function custom(questionIndex: number): string {
-      const question = questions()[questionIndex];
-      return question === undefined ? "" : (state.customs[question.id] ?? "");
+    /** The active question's options, in the order they are listed. */
+    function rows() {
+      return progress().activeQuestion?.options.map((_, optionIndex) => optionIndex) ?? [];
     }
-    function setCustom(questionIndex: number, value: string) {
-      const question = questions()[questionIndex];
-      if (!question) return;
-      state.customs = { ...state.customs, [question.id]: value };
-      // A single-choice question has one answer: typing your own replaces the selected option.
-      if (value.trim() && question.multiSelect !== true && question.options?.length) {
-        state.answers = { ...state.answers, [question.id]: "" };
-      }
-      context.redraw();
+    function ready() {
+      const current = progress();
+      return !locked() && current.activeQuestion !== null && (current.isLastQuestion ? current.isComplete : current.canAdvance);
     }
-    function toggle(questionIndex: number, optionIndex: number) {
-      const question = questions()[questionIndex];
-      const option = question?.options?.[optionIndex];
-      if (!question || !option) return false;
-      const value = choiceAnswer(option);
-      if (question.multiSelect === true) {
-        const current = answer(questionIndex);
-        const selected = Array.isArray(current) ? current : [];
-        setAnswer(
-          questionIndex,
-          selected.includes(value) ? selected.filter((candidate) => candidate !== value) : [...selected, value],
-        );
-      } else {
-        setAnswer(questionIndex, value);
-        if (custom(questionIndex)) state.customs = { ...state.customs, [question.id]: "" };
-      }
+    function advance() {
+      if (!ready()) return false;
+      context.props().onAdvance();
       return true;
     }
-    function submit() {
-      syncInput();
-      const answers: StructuredAnswerMap = {};
-      questions().forEach((question, index) => {
-        const value = answer(index);
-        const other = custom(index).trim();
-        answers[question.id] = question.multiSelect === true
-          ? [...(Array.isArray(value) ? value : []), ...(other ? [other] : [])]
-          : other
-            ? other
-            : (Array.isArray(value) ? value.join(",") : value);
-      });
-      context.props().submitAnswers(answers);
+    function previous() {
+      if (locked()) return false;
+      context.props().onPrevious();
+      return true;
+    }
+    function selected(optionIndex: number) {
+      const shown = view();
+      const question = shown.progress.activeQuestion;
+      const option = question?.options[optionIndex];
+      return question === null || option === undefined
+        ? false
+        : T3State.PendingUserInputState.isPendingUserInputOptionSelected(question, shown.drafts[question.id], option.value ?? option.label);
+    }
+    /** An option replaces whatever was typed. A single choice answers at once. */
+    function select(optionIndex: number) {
+      if (locked()) return false;
+      const question = progress().activeQuestion;
+      if (question === null || question.options[optionIndex] === undefined) return false;
+      context.props().onChoose(optionIndex);
+      state.cursor = optionIndex;
+      context.redraw();
       return true;
     }
     function navigate(key: Key) {
+      if (key.name === "escape" && key.alone && dismissible()) {
+        context.props().onDismiss();
+        return true;
+      }
+      if (locked()) return false;
       const plan = rows();
-      if (key.name === "enter" && key.alone && !key.ctrl && !key.alt) return submit();
-      if (!plan.length) return false;
-      if (key.name === "up" || key.name === "down") {
-        const delta = key.name === "up" ? -1 : 1;
-        state.cursor = (state.cursor + delta + plan.length) % plan.length;
+      if ((key.name === "up" || key.name === "down") && plan.length > 0) {
+        state.cursor = (state.cursor + (key.name === "up" ? -1 : 1) + plan.length) % plan.length;
         context.redraw();
         return true;
       }
+      if (key.name === "left" && !key.ctrl && !key.alt) return previous();
+      if (key.name === "right" && !key.ctrl && !key.alt) return progress().isLastQuestion ? false : advance();
+      if (key.name === "char" && !key.ctrl && !key.alt && key.alone) {
+        const digit = Number(key.text);
+        if (Number.isInteger(digit) && digit >= 1 && digit <= Math.min(9, plan.length)) return select(digit - 1);
+      }
+      const row = plan[Math.min(state.cursor, plan.length - 1)];
       const space = (key.name === "char" || key.base === "space") && key.text === " " && !key.ctrl && !key.alt;
-      if (space && key.alone) {
-        const row = plan[state.cursor];
-        if (row?.kind === "option") return toggle(row.questionIndex, row.optionIndex);
+      if (space && key.alone && row !== undefined) return select(row);
+      if (key.name === "enter" && key.alone && !key.ctrl && !key.alt) {
+        if (row !== undefined && !selected(row) && progress().activeQuestion?.multiSelect !== true) return select(row);
+        return advance();
       }
       return false;
     }
-    return { questions, rows, answer, setAnswer, custom, setCustom, toggle, submit, navigate };
+    return { questions, progress, rows, selected, select, advance, previous, locked, ready, dismissible, navigate };
   },
   slots: (slot, Root) => {
     const Content = slot("content", {
       focusable: true,
+      // A question with no options is only its answer box, which takes the focus itself.
+      disabled: (content) => content.api.progress().activeQuestion?.options.length === 0,
       keys: (key, content) => content.api.navigate(key),
       mouse: (key, content) => {
         const mouse = key.mouse;
         if (mouse?.action !== "press" || mouse.button !== "left") return false;
-        const index = content.state.offset + mouse.y - content.rect.y;
-        const row = content.api.rows()[index];
-        if (row?.kind !== "option") return false;
-        content.state.cursor = index;
-        return content.api.toggle(row.questionIndex, row.optionIndex);
+        const row = content.api.rows()[content.state.offset + mouse.y - (content.rect.y + 2)];
+        return row === undefined ? false : content.api.select(row);
+      },
+      decorate: (content) => {
+        const progress = content.api.progress();
+        const count = content.api.questions().length;
+        return drawPromptFrame(
+          content.frame,
+          content.rect,
+          count > 1 ? `Input required · ${progress.questionIndex + 1}/${count}` : "Input required",
+          content.props.styles.inputPrompt,
+          content.props.styles.modalTitle,
+          content.props.styles.pane,
+        );
       },
       draw: (content) => {
-        const plan = content.api.rows();
         const { x, y, columns, rows: height } = content.rect;
+        const { styles, input, error } = content.props;
+        const progress = content.api.progress();
+        const question = progress.activeQuestion;
+        if (question === null || height <= 0) return;
+        const notice = userInputNotice(input);
+        const locked = content.api.locked();
+        const line = (row: number, value: string, style: number) => {
+          if (row < y + height) text(content.frame, x, row, truncate(value, Math.max(0, columns - 1)), style, content.rect);
+        };
+        // Bottom up: the buttons, then the failure and the read-only notice.
+        const buttonY = y + height - 1;
+        let tail = buttonY;
+        if (error !== undefined) {
+          tail -= 1;
+          line(tail, error, styles.approval);
+        }
+        if (notice !== null) {
+          tail -= 1;
+          line(tail, notice, styles.muted);
+        }
+        line(y, question.header ?? "", styles.muted);
+        line(y + 1, question.question, styles.text);
+        const plan = content.api.rows();
+        const first = y + 2;
+        const room = Math.max(1, tail - first);
         const cursor = Math.max(0, Math.min(plan.length - 1, content.state.cursor));
         content.state.cursor = cursor;
-        const offset = scrollIntoView(content.state.offset, cursor, height, plan.length);
+        const offset = scrollIntoView(content.state.offset, cursor, room, plan.length);
         content.state.offset = offset;
-        for (let rowIndex = offset; rowIndex < plan.length && y + rowIndex - offset < y + height; rowIndex += 1) {
+        for (let rowIndex = offset; rowIndex < plan.length && rowIndex - offset < room; rowIndex += 1) {
           const row = plan[rowIndex];
-          if (!row) continue;
-          const question = content.api.questions()[row.questionIndex];
-          if (!question) continue;
-          const yy = y + rowIndex - offset;
+          if (row === undefined) continue;
+          const yy = first + rowIndex - offset;
           const lineRect = { x, y: yy, columns, rows: 1 };
-          const highlighted = rowIndex === cursor && content.focused;
-          if (highlighted && row.kind === "option") paint(content.frame, lineRect, content.props.styles.selected);
-          if (row.kind === "question") {
-            const label = question.header ? `${question.header} — ${question.question}` : question.question;
-            text(content.frame, x, yy, truncate(label, columns), content.props.styles.inputPrompt, lineRect);
-            continue;
-          }
-          if (row.kind === "custom") {
-            const hasOptions = (question.options?.length ?? 0) > 0;
-            const lead = hasOptions ? "Other: " : "";
-            if (hasOptions) text(content.frame, x + 1, yy, lead, content.props.styles.muted, lineRect);
-            Input.Root(
-              content.frame,
-              {
-                id: `${content.core.id}-${question.id}`,
-                label: hasOptions ? `${question.question} (other)` : question.question,
-                value: content.api.custom(row.questionIndex),
-                placeholder: hasOptions ? "Type your own answer…" : "Type your answer…",
-                onValueChange: (next) => content.api.setCustom(row.questionIndex, next),
-                onSubmit: () => content.api.submit(),
-              },
-              (input) =>
-                Input.Field(input, {
-                  x: x + 1 + widthOf(lead) + (hasOptions ? 0 : 1),
-                  y: yy,
-                  columns: Math.max(1, columns - 2 - widthOf(lead)),
-                  rows: 1,
-                }),
-            );
-            continue;
-          }
-          const option = question.options?.[row.optionIndex];
-          if (!option) continue;
-          const value = choiceAnswer(option);
-          const answer = content.api.answer(row.questionIndex);
-          const checked = Array.isArray(answer) ? answer.includes(value) : answer === value;
-          const mark = question.multiSelect === true ? (checked ? "[x]" : "[ ]") : (checked ? "(●)" : "( )");
-          const style = highlighted ? content.props.styles.selected : content.props.styles.text;
-          text(content.frame, x + 1, yy, mark, style, lineRect);
-          const labelText = truncate(option.label, Math.max(0, columns - 5));
-          text(content.frame, x + 5, yy, labelText, style, lineRect);
+          const highlighted = rowIndex === cursor && content.focused && !locked;
+          const option = question.options[row];
+          if (option === undefined) continue;
+          if (highlighted) paint(content.frame, lineRect, styles.selected);
+          const checked = content.api.selected(row);
+          const mark = question.multiSelect ? (checked ? "[x]" : "[ ]") : checked ? "(●)" : "( )";
+          const style = highlighted ? styles.selected : styles.text;
+          const number = row < 9 ? `${row + 1}` : " ";
+          text(content.frame, x + 1, yy, `${mark} ${number}`, style, lineRect);
+          const labelText = truncate(option.label, Math.max(0, columns - 8));
+          text(content.frame, x + 7, yy, labelText, style, lineRect);
           const extra = [
-            option.description?.trim() ? `— ${option.description.trim().replace(/\s+/g, " ")}` : "",
+            option.description?.trim() && option.description.trim() !== option.label
+              ? `— ${option.description.trim().replace(/\s+/g, " ")}`
+              : "",
             option.preview?.trim() ? `⟨${(option.preview.trim().split("\n", 1)[0] ?? "").slice(0, 60)}⟩` : "",
           ]
             .filter(Boolean)
             .join("  ");
-          const extraX = x + 5 + widthOf(labelText) + 1;
+          const extraX = x + 7 + widthOf(labelText) + 1;
           if (extra && extraX < x + columns - 3) {
             text(
               content.frame,
               extraX,
               yy,
               truncate(extra, Math.max(0, x + columns - extraX)),
-              highlighted ? content.props.styles.selected : content.props.styles.muted,
+              highlighted ? styles.selected : styles.muted,
               lineRect,
             );
           }
@@ -578,72 +630,259 @@ const StructuredUserInput = definePrimitive({
   },
 });
 
+export function renderUserInputPrompt(
+  frame: Frame,
+  rect: Rect,
+  input: PendingUserInputItem,
+  actions: TuiAppActions,
+  styles: T3Styles,
+  view?: ThreadRequestsView,
+  answers: UserInputAnswers = NO_USER_INPUT_ANSWERS,
+): void {
+  if (rect.rows < 3) return;
+  const requestId = input.requestId ?? input.id;
+  QuestionPrompt.Root(
+    frame,
+    {
+      id: "t3-user-input",
+      label: "User input questions",
+      input,
+      styles,
+      answers,
+      responding: view?.responding.includes(requestId) === true,
+      error: view?.errors[requestId],
+      onChoose: (optionIndex) => actions.userInputAnswers?.choose(optionIndex),
+      onAdvance: () => actions.userInputAnswers?.advance(),
+      onPrevious: () => actions.userInputAnswers?.previous(),
+      onDismiss: () => actions.dismissUserInput?.(requestId),
+    },
+    (prompt) => {
+      // Escape dismisses while no field has the keyboard.
+      shortcuts.registerDrawn(frame, {}, {
+        onKeyDown: (key) => {
+          if (key.name !== "escape" || !key.alone || !prompt.api.dismissible()) return false;
+          actions.dismissUserInput?.(requestId);
+          return true;
+        },
+      });
+      QuestionPrompt.Content(prompt, rect);
+      // Beside the answers, not inside them: a question that is only an answer box leaves its part unfocusable.
+      const progress = prompt.api.progress();
+      const buttonY = rect.y + rect.rows - 2;
+      let buttonX = rect.x + 1;
+      const right = rect.x + rect.columns - 1;
+      const button = (label: string, id: string, onPress: () => void, style: number) => {
+        renderPromptPressButton(
+          frame,
+          { x: buttonX, y: buttonY, columns: Math.min(widthOf(label), Math.max(0, right - buttonX)), rows: 1 },
+          id,
+          label,
+          onPress,
+          style,
+        );
+        buttonX += widthOf(label) + 1;
+      };
+      if (progress.questionIndex > 0) button("[Previous]", "t3-user-input-previous", () => void prompt.api.previous(), styles.muted);
+      button(
+        progress.isLastQuestion ? "[Submit]" : "[Next]",
+        "t3-user-input-submit",
+        () => void prompt.api.advance(),
+        prompt.api.ready() ? styles.inputPrompt : styles.muted,
+      );
+      if (input.dismissible === true) button("[Dismiss]", "t3-user-input-dismiss", () => actions.dismissUserInput?.(requestId), styles.muted);
+    },
+  );
+}
+
 // ── Secret requests ─────────────────────────────────────────────────────────
 
 type PendingSecretRequest = NonNullable<TuiAppState["pendingSecretRequest"]>;
 
 const SECRET_MASK = "•";
 
+function secretInputs(request: PendingSecretRequest) {
+  return T3Features.SecretRequest.secretRequestInputs(request.item);
+}
+
+export function secretRequestPromptRows(request: PendingSecretRequest): number {
+  const link = T3Features.SecretRequest.secretRequestLink(request.item);
+  let rows = 2 + 1; // border, label
+  if (request.item.reason.trim()) rows += 2;
+  if (link !== null) rows += request.item.url === undefined ? 1 : 2;
+  rows += secretInputs(request).length;
+  if (request.sources.length > 0) rows += 1;
+  if (request.error !== null) rows += 1;
+  rows += 2; // privacy note, buttons
+  return Math.min(16, rows);
+}
+
 interface SecretRequestProps extends RootProps {
   readonly request: PendingSecretRequest;
   readonly styles: T3Styles;
-  readonly onRespond: (requestId: string, value: string | null) => void;
+  readonly answer: (reply: SecretRequestReply) => Promise<boolean>;
+  readonly openUrl: ((url: string) => void) | undefined;
 }
 
-/** One masked line: typed characters show as `•`, Enter saves the secret, Esc declines. */
+/**
+ * Web's `PendingSecretRequestForm`. Each value is masked unless revealed, Tab walks the fields, Enter saves
+ * (or moves to the next empty field), and a configured secret provider can answer with a reference instead
+ * of a typed value. The values live only here: they are emptied before the answer is sent and put back when
+ * it fails, so nothing typed outlives a saved answer.
+ */
 const SecretRequestPrompt = definePrimitive({
   name: "t3-secret-request",
-  state: (_context: PrimitiveContext<SecretRequestProps>) => ({ requestId: "", value: "" }),
+  state: (_context: PrimitiveContext<SecretRequestProps>) => ({
+    requestId: "",
+    values: {} as Record<string, string>,
+    reference: "",
+    /** The configured source a reference is read from, or null to type the value. */
+    sourceId: null as string | null,
+    field: 0,
+    revealed: {} as Record<string, boolean>,
+    /** Set while a reference does not match its source's syntax. */
+    invalid: null as string | null,
+  }),
   api: (context, state) => {
     function sync() {
       const requestId = context.props().request.id;
       if (state.requestId === requestId) return;
       state.requestId = requestId;
-      state.value = "";
+      state.values = {};
+      state.reference = "";
+      state.sourceId = null;
+      state.field = 0;
+      state.revealed = {};
+      state.invalid = null;
     }
-    function value() {
+    function request() {
       sync();
-      return state.value;
+      return context.props().request;
+    }
+    function inputs() {
+      return secretInputs(request());
+    }
+    function source() {
+      return request().sources.find((candidate) => candidate.id === state.sourceId) ?? null;
+    }
+    function value(key: string) {
+      sync();
+      return T3Features.SecretRequest.secretRequestValue(state.values, key);
+    }
+    function busy() {
+      return request().submitting;
+    }
+    function complete() {
+      const current = source();
+      return current === null
+        ? T3Features.SecretRequest.secretRequestAnswerInput(request().item, { type: "save", values: state.values }) !== null
+        : state.reference.trim().length > 0;
+    }
+    async function send(reply: SecretRequestReply) {
+      if (busy()) return;
+      const typed = state.values;
+      // A field that leaves the screen with text in it could be read back, so it is emptied first.
+      state.values = {};
+      context.redraw();
+      const ok = await context.props().answer(reply);
+      if (ok) {
+        state.reference = "";
+        return;
+      }
+      state.values = typed;
+      context.redraw();
     }
     function submit() {
       sync();
-      if (state.value.length === 0) return false;
-      const { request, onRespond } = context.props();
-      const secret = state.value;
-      state.value = "";
-      onRespond(request.id, secret);
+      if (busy()) return false;
+      const current = source();
+      if (current === null) {
+        const empty = inputs().findIndex((input) => !value(input.key).trim());
+        if (empty >= 0) {
+          state.field = empty;
+          context.redraw();
+          return true;
+        }
+        void send({ type: "save", values: state.values });
+        return true;
+      }
+      if (T3Features.SecretRequest.secretRequestReference(current, state.reference) === undefined) {
+        state.invalid = current.invalidReferenceMessage;
+        context.redraw();
+        return true;
+      }
+      void send({ type: "reference", source: current, reference: state.reference });
       return true;
     }
-    function cancel() {
+    function decline() {
       sync();
-      const { request, onRespond } = context.props();
-      state.value = "";
-      onRespond(request.id, null);
+      if (busy()) return false;
+      void send({ type: "decline" });
+      return true;
+    }
+    function toggleReveal(index = state.field) {
+      const input = inputs()[index];
+      if (input === undefined || !input.secret) return false;
+      state.revealed = { ...state.revealed, [input.key]: state.revealed[input.key] !== true };
+      context.redraw();
+      return true;
+    }
+    /** Typed value → each configured source → typed value. */
+    function cycleSource() {
+      const sources = request().sources;
+      if (sources.length === 0) return false;
+      const at = sources.findIndex((candidate) => candidate.id === state.sourceId);
+      state.sourceId = at + 1 < sources.length ? (sources[at + 1]?.id ?? null) : null;
+      state.invalid = null;
+      context.redraw();
+      return true;
+    }
+    function openLink() {
+      const link = T3Features.SecretRequest.secretRequestLink(request().item);
+      if (link === null) return false;
+      context.props().openUrl?.(link.href);
+      return true;
+    }
+    function edit(change: (current: string) => string) {
+      if (busy()) return true;
+      if (source() !== null) {
+        state.reference = change(state.reference);
+        state.invalid = null;
+      } else {
+        const input = inputs()[state.field];
+        if (input !== undefined) state.values = { ...state.values, [input.key]: change(value(input.key)) };
+      }
+      context.redraw();
       return true;
     }
     function navigate(key: Key) {
       sync();
-      if (key.ctrl || key.alt) return false;
-      if (key.name === "paste") {
-        state.value += key.text.replace(/[\r\n]+/g, "");
-        context.redraw();
-        return true;
+      if (key.event === "release") return false;
+      if (key.ctrl && !key.alt) {
+        if (key.name !== "char") return false;
+        const letter = key.text.toLowerCase();
+        if (letter === "r") return toggleReveal();
+        if (letter === "t") return cycleSource();
+        if (letter === "o") return openLink();
+        if (letter === "d") return decline();
+        return false;
       }
-      if (key.name === "char" && key.text.length > 0) {
-        state.value += key.text;
-        context.redraw();
-        return true;
+      if (key.alt) return false;
+      if (key.name === "tab") {
+        const count = inputs().length;
+        if (count > 0 && source() === null) {
+          state.field = (state.field + (key.shift ? count - 1 : 1)) % count;
+          context.redraw();
+          return true;
+        }
+        return false;
       }
-      if (key.name === "backspace") {
-        state.value = [...state.value].slice(0, -1).join("");
-        context.redraw();
-        return true;
-      }
+      if (key.name === "paste") return edit((current) => current + key.text.replace(/[\r\n]+/g, ""));
+      if (key.name === "char" && key.text.length > 0) return edit((current) => current + key.text);
+      if (key.name === "backspace") return edit((current) => [...current].slice(0, -1).join(""));
       if (key.name === "enter" && key.alone) return submit();
-      if (key.name === "escape" && key.alone) return cancel();
       return false;
     }
-    return { value, submit, cancel, navigate };
+    return { request, inputs, source, value, complete, busy, submit, decline, toggleReveal, cycleSource, openLink, navigate, state: () => state };
   },
   slots: (slot, Root) => {
     const Content = slot("content", {
@@ -661,26 +900,84 @@ const SecretRequestPrompt = definePrimitive({
       draw: (content) => {
         const { x, y, columns, rows } = content.rect;
         if (rows <= 0) return;
-        const { request, styles } = content.props;
-        const heading = request.description ?? request.title;
-        text(content.frame, x, y, truncate(heading, Math.max(0, columns - 1)), styles.text, content.rect);
-        if (rows < 2) return;
-        const name = request.secretName ? `${request.secretName}: ` : "";
-        const masked = SECRET_MASK.repeat([...content.api.value()].length);
-        const field = truncate(`${name}${masked}`, Math.max(0, columns - 2));
-        text(content.frame, x, y + 1, field, styles.inputPrompt, content.rect);
-        if (content.focused) text(content.frame, x + widthOf(field), y + 1, "▌", styles.inputPrompt, content.rect);
-        if (rows < 3) return;
-        text(content.frame, x + 19, y + 2, truncate("Enter saves · Esc declines", Math.max(0, columns - 20)), styles.muted, content.rect);
+        const { styles } = content.props;
+        const request = content.api.request();
+        const state = content.api.state();
+        const item = request.item;
+        const limit = y + rows;
+        let row = y;
+        const line = (value: string, style: number, at = x) => {
+          if (row < limit) text(content.frame, at, row, truncate(value, Math.max(0, x + columns - at - 1)), style, content.rect);
+          row++;
+        };
+        line(item.label, styles.text);
+        if (item.reason.trim()) for (const part of wrap(item.reason, Math.max(4, columns - 1)).slice(0, 2)) line(part, styles.muted);
+        const link = T3Features.SecretRequest.secretRequestLink(item);
+        if (link !== null) {
+          line(`Open ${link.host}  (ctrl+o)`, styles.inputPrompt);
+          // A link found in the reason is already shown there.
+          if (item.url !== undefined) line(item.url, styles.muted);
+        }
+        const source = content.api.source();
+        if (request.sources.length > 0) {
+          line(`Source: ${source === null ? "Type the value" : source.label}  (ctrl+t)`, styles.muted);
+        }
+        const multiple = item.fields !== undefined;
+        if (source === null) {
+          content.api.inputs().forEach((input, index) => {
+            const typed = content.api.value(input.key);
+            const shown = input.secret && state.revealed[input.key] !== true ? SECRET_MASK.repeat([...typed].length) : typed;
+            const name = multiple ? `${input.label}: ` : "";
+            const focused = content.focused && state.field === index;
+            const placeholder = typed.length === 0 && !focused ? input.placeholder : "";
+            const field = `${name}${shown}${placeholder}`;
+            const lineStyle = typed.length === 0 && !focused ? styles.muted : styles.inputPrompt;
+            const at = row;
+            line(`${focused ? "› " : "  "}${field}`, lineStyle);
+            if (focused) text(content.frame, x + 2 + widthOf(`${name}${shown}`), at, "▌", styles.inputPrompt, content.rect);
+            if (input.secret && at < limit) {
+              const label = state.revealed[input.key] === true ? "[Hide]" : "[Show]";
+              renderPromptPressButton(
+                content.frame,
+                { x: Math.max(x, x + columns - widthOf(label) - 1), y: at, columns: widthOf(label), rows: 1 },
+                `t3-secret-request-reveal-${index}`,
+                label,
+                () => void content.api.toggleReveal(index),
+                styles.muted,
+              );
+            }
+          });
+        } else {
+          const focused = content.focused;
+          line(`${focused ? "› " : "  "}${state.reference}${state.reference ? "" : source.referencePlaceholder}`, state.reference ? styles.inputPrompt : styles.muted);
+        }
+        const failure = state.invalid ?? request.error;
+        if (failure !== null) line(failure, styles.approval);
+        line(T3Features.SecretRequest.secretRequestPrivacyNote(item), styles.muted);
+        if (row < limit) {
+          let buttonX = x;
+          const button = (label: string, id: string, onPress: () => void, style: number) => {
+            renderPromptPressButton(
+              content.frame,
+              { x: buttonX, y: row, columns: Math.min(widthOf(label), Math.max(0, x + columns - buttonX)), rows: 1 },
+              id,
+              label,
+              onPress,
+              style,
+            );
+            buttonX += widthOf(label) + 1;
+          };
+          const ready = content.api.complete() && !content.api.busy();
+          button("[Save securely]", "t3-secret-request-submit", () => void content.api.submit(), ready ? styles.inputPrompt : styles.muted);
+          button("[Decline]", "t3-secret-request-decline", () => void content.api.decline(), styles.muted);
+          if (link !== null) button("[Open link]", "t3-secret-request-open", () => void content.api.openLink(), styles.muted);
+          if (content.api.busy()) text(content.frame, buttonX, row, "Saving…", styles.muted, content.rect);
+        }
       },
     });
     return { Root, Content };
   },
 });
-
-export function secretRequestPromptRows(_request: PendingSecretRequest): number {
-  return 5;
-}
 
 export function renderSecretRequestPrompt(
   frame: Frame,
@@ -688,6 +985,7 @@ export function renderSecretRequestPrompt(
   request: PendingSecretRequest,
   actions: TuiAppActions,
   styles: T3Styles,
+  openUrl?: (url: string) => void,
 ): void {
   if (rect.rows < 3) return;
   SecretRequestPrompt.Root(
@@ -697,225 +995,28 @@ export function renderSecretRequestPrompt(
       label: "Secret request",
       request,
       styles,
-      onRespond: (requestId, value) => actions.respondSecretRequest?.(requestId, value),
+      answer: (reply) => actions.answerSecretRequest?.(reply) ?? Promise.resolve(false),
+      openUrl,
     },
-    (prompt) => {
-      SecretRequestPrompt.Content(prompt, rect);
-      const inner = { x: rect.x + 1, y: rect.y + 1, columns: Math.max(0, rect.columns - 2), rows: Math.max(0, rect.rows - 2) };
-      if (inner.rows >= 3) {
-        renderPromptPressButton(
-          frame,
-          { x: inner.x, y: inner.y + 2, columns: Math.min(8, inner.columns), rows: 1 },
-          "t3-secret-request-submit",
-          "[Submit]",
-          () => prompt.api.submit(),
-          styles.inputPrompt,
-        );
-        renderPromptPressButton(
-          frame,
-          { x: inner.x + 9, y: inner.y + 2, columns: Math.min(8, Math.max(0, inner.columns - 9)), rows: 1 },
-          "t3-secret-request-cancel",
-          "[Cancel]",
-          () => prompt.api.cancel(),
-          styles.muted,
-        );
-      }
-    },
+    (prompt) => SecretRequestPrompt.Content(prompt, rect),
   );
 }
 
-function structuredQuestions(input: PendingUserInputItem): readonly PendingUserInputQuestion[] {
-  return input.questions ?? [];
-}
-
-export function approvalPromptRows(approval: PendingApprovalItem): number {
-  // Border (2), the description, and the options row (or the read-only notice) are always there.
-  let rows = 4;
-  if (approval.command) rows += 1;
-  if (approval.reason && approval.reason !== approval.description) rows += 1;
-  if (approval.appName) rows += 1;
-  if (approval.warning) rows += 1;
-  return Math.min(10, rows);
-}
-
-export function userInputPromptRows(input: PendingUserInputItem): number {
-  if (input.questions?.length) {
-    const questionRows = input.questions.reduce((sum, question) => {
-      const options = question.options?.length ?? 0;
-      const custom = options === 0 || question.allowCustomAnswer !== false ? 1 : 0;
-      return sum + 1 + Math.min(5, Math.max(1, options + custom));
-    }, 0);
-    return Math.min(16, 4 + questionRows);
-  }
-  if (input.choices?.length) {
-    return Math.min(8, 4 + Math.min(4, input.choices.length));
-  }
-  return 5;
-}
+// ── Layout ──────────────────────────────────────────────────────────────────
 
 export function pendingPromptRows(state: TuiAppState): number {
   let rows = 0;
-  if (state.pendingApproval) rows += approvalPromptRows(state.pendingApproval);
-  if (state.pendingUserInput) rows += userInputPromptRows(state.pendingUserInput);
+  const childApprovals = childApprovalsShown(state);
+  for (const entry of childApprovals) rows += childApprovalRows(entry, state.threadRequests);
+  if ((state.childThreadApprovals?.length ?? 0) > childApprovals.length) rows += 1;
+  if (state.pendingApproval) {
+    rows += approvalPromptRows(state.pendingApproval, state.threadRequests?.errors[state.pendingApproval.requestId ?? state.pendingApproval.id]);
+  }
+  if (state.pendingUserInput) {
+    rows += userInputPromptRows(state.pendingUserInput, state.threadRequests?.errors[state.pendingUserInput.requestId ?? state.pendingUserInput.id]);
+  }
   if (state.pendingSecretRequest) rows += secretRequestPromptRows(state.pendingSecretRequest);
   return rows;
-}
-
-export function renderApprovalPrompt(
-  frame: Frame,
-  rect: Rect,
-  approval: PendingApprovalItem,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  if (rect.rows <= 0) return;
-  ApprovalPrompt.Root(
-    frame,
-    {
-      id: "t3-approval",
-      label: "Pending approval",
-      approval,
-      styles,
-      onRespond: (approvalId, optionId) => actions.respondApproval(approvalId, optionId),
-    },
-    (prompt) => ApprovalPrompt.Content(prompt, rect),
-  );
-}
-
-export function renderUserInputPrompt(
-  frame: Frame,
-  rect: Rect,
-  input: PendingUserInputItem,
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  if (rect.rows < 3) return;
-  const inner = drawPromptFrame(frame, rect, "Input required", styles.inputPrompt, styles.modalTitle, styles.pane);
-  if (inner.rows <= 0) return;
-  const promptLines = wrap(input.prompt, Math.max(4, inner.columns - 1));
-  text(frame, inner.x, inner.y, promptLines[0] ?? input.prompt, styles.text, inner);
-  const control = {
-    x: inner.x,
-    y: inner.y + 1,
-    columns: inner.columns,
-    rows: Math.max(0, inner.rows - 1),
-  };
-  if (control.rows <= 0) return;
-
-  const questions = structuredQuestions(input);
-  if (questions.length > 0) {
-    const buttonY = control.y + control.rows - 1;
-    StructuredUserInput.Root(
-      frame,
-      {
-        id: "t3-user-input-questions",
-        label: "User input questions",
-        inputId: input.id,
-        questions,
-        styles,
-        submitAnswers: (answers) => actions.respondUserInput(input.id, answers),
-      },
-      (group) => {
-        StructuredUserInput.Content(group, { ...control, rows: Math.max(1, control.rows - 1) });
-        renderPromptPressButton(
-          frame,
-          { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
-          "t3-user-input-submit",
-          "[Submit]",
-          () => group.api.submit(),
-          styles.inputPrompt,
-        );
-      },
-    );
-    return;
-  }
-
-  if (input.choices?.length) {
-    const items = input.choices.map((choice, index) => ({
-      value: choiceAnswer(choice),
-      label: `${index + 1} ${choice.label}${choice.description ? ` — ${choice.description}` : ""}`,
-    }));
-    const buttonY = control.y + control.rows - 1;
-    const choicesControl = { ...control, rows: Math.max(1, control.rows - 1) };
-    if (input.multiSelect) {
-      MultiSelectChoices.Root(
-        frame,
-        {
-          id: "t3-user-input-choices",
-          label: "User input choices",
-          inputId: input.id,
-          items,
-          styles,
-          onSubmit: (values) => actions.respondUserInput(input.id, values.join(",")),
-        },
-        (group) => {
-          MultiSelectChoices.Content(group, choicesControl);
-          renderPromptPressButton(
-            frame,
-            { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
-            "t3-user-input-submit",
-            "[Submit]",
-            () => group.api.submit(),
-            styles.inputPrompt,
-          );
-        },
-      );
-    } else {
-      Listbox.Root(
-        frame,
-        {
-          id: "t3-user-input-choices",
-          label: "User input choices",
-          items,
-          onHighlight: (value, details) => {
-            const key = details.key;
-            if (key?.name !== "char" || key.ctrl || key.alt || !key.alone) return;
-            const index = Number(key.text) - 1;
-            const choice = input.choices?.[index];
-            if (index >= 0 && index < 9 && choice !== undefined && choiceAnswer(choice) === value) {
-              actions.respondUserInput(input.id, value);
-            }
-          },
-          onValueChange: (value) => actions.respondUserInput(input.id, value),
-        },
-        (list) => {
-          Listbox.Content(list, choicesControl);
-          renderPromptPressButton(
-            frame,
-            { x: control.x, y: buttonY, columns: Math.min(9, control.columns), rows: 1 },
-            "t3-user-input-submit",
-            "[Submit]",
-            () => list.api.select(list.api.current(), null),
-            styles.inputPrompt,
-          );
-        },
-      );
-    }
-    return;
-  }
-
-  Input.Root(
-    frame,
-    {
-      id: "t3-user-input-field",
-      label: "User input",
-      placeholder: "Type your answer…",
-      onSubmit: (value) => actions.respondUserInput(input.id, value),
-    },
-    (field) => {
-      Input.Field(field, { x: control.x, y: control.y, columns: control.columns, rows: 1 });
-      if (control.rows > 1) {
-        renderPromptPressButton(
-          frame,
-          { x: control.x, y: control.y + control.rows - 1, columns: Math.min(9, control.columns), rows: 1 },
-          "t3-user-input-submit",
-          "[Submit]",
-          () => field.api.submit(),
-          styles.inputPrompt,
-        );
-      }
-    },
-  );
 }
 
 export function renderPendingPrompts(
@@ -924,32 +1025,35 @@ export function renderPendingPrompts(
   state: TuiAppState,
   actions: TuiAppActions,
   styles: T3Styles,
+  openUrl?: (url: string) => void,
 ): void {
   let y = rect.y;
-  if (state.pendingApproval) {
-    const rows = Math.min(approvalPromptRows(state.pendingApproval), Math.max(0, rect.y + rect.rows - y));
-    renderApprovalPrompt(
-      frame,
-      { x: rect.x, y, columns: rect.columns, rows },
-      state.pendingApproval,
-      actions,
-      styles,
-    );
+  const view = state.threadRequests;
+  const place = (needed: number) => {
+    const rows = Math.min(needed, Math.max(0, rect.y + rect.rows - y));
+    const at = { x: rect.x, y, columns: rect.columns, rows };
     y += rows;
+    return at;
+  };
+  const childApprovals = childApprovalsShown(state);
+  for (const entry of childApprovals) {
+    if (y >= rect.y + rect.rows) break;
+    renderChildApproval(frame, place(childApprovalRows(entry, view)), entry, actions, styles, view);
+  }
+  const hidden = (state.childThreadApprovals?.length ?? 0) - childApprovals.length;
+  if (hidden > 0 && y < rect.y + rect.rows) {
+    text(frame, rect.x, y, `+${hidden} more approvals from child threads`, styles.muted, rect);
+    y += 1;
+  }
+  if (state.pendingApproval && y < rect.y + rect.rows) {
+    const approval = state.pendingApproval;
+    renderApprovalPrompt(frame, place(approvalPromptRows(approval, view?.errors[approval.requestId ?? approval.id])), approval, actions, styles, view);
   }
   if (state.pendingUserInput && y < rect.y + rect.rows) {
-    const rows = Math.min(userInputPromptRows(state.pendingUserInput), rect.y + rect.rows - y);
-    renderUserInputPrompt(
-      frame,
-      { x: rect.x, y, columns: rect.columns, rows },
-      state.pendingUserInput,
-      actions,
-      styles,
-    );
-    y += rows;
+    const input = state.pendingUserInput;
+    renderUserInputPrompt(frame, place(userInputPromptRows(input, view?.errors[input.requestId ?? input.id])), input, actions, styles, view, state.userInputAnswers);
   }
   if (state.pendingSecretRequest && y < rect.y + rect.rows) {
-    const rows = Math.min(secretRequestPromptRows(state.pendingSecretRequest), rect.y + rect.rows - y);
-    renderSecretRequestPrompt(frame, { x: rect.x, y, columns: rect.columns, rows }, state.pendingSecretRequest, actions, styles);
+    renderSecretRequestPrompt(frame, place(secretRequestPromptRows(state.pendingSecretRequest)), state.pendingSecretRequest, actions, styles, openUrl);
   }
 }

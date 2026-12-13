@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ThreadGroup,
   type ServerSettings,
   type T3State,
 } from "../t3-bridge/index.ts";
@@ -27,6 +28,8 @@ export interface DraftThreadSession {
   readonly projectId: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly logicalProjectKey: string;
+  /** The group this draft joins when sent ("New thread in group"): a group draft is its own draft of the project. */
+  readonly group?: ThreadGroup;
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly envMode: DraftThreadEnvMode;
@@ -54,6 +57,7 @@ export interface DraftThreadContextInput {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   readonly initialPrompt?: string;
+  readonly group?: ThreadGroup;
 }
 
 export interface DraftThreadConfigureInput {
@@ -143,6 +147,11 @@ const EMPTY_DRAFT_STORE_STATE: DraftThreadStoreState = {
 
 function scopeKey(environmentId: string, projectId: string): string {
   return `${environmentId}:${projectId}`;
+}
+
+/** The key a project's draft is mapped under: a group draft has its own, as web's `draftMappingKey`. */
+function draftScopeKey(session: Pick<DraftThreadSession, "logicalProjectKey" | "group">): string {
+  return session.group === undefined ? session.logicalProjectKey : `${session.logicalProjectKey}\ngroup:${session.group.id}`;
 }
 
 function hasOwn(object: object, key: string): boolean {
@@ -245,6 +254,8 @@ export interface DraftThreadStore {
     prompt: string,
   ): Effect.Effect<DraftThreadSession, DraftThreadNotFoundError | InvalidDraftThreadContextError>;
   discardDraft(draftId: DraftId): Effect.Effect<void>;
+  /** Puts a discarded session back as it was, with its project's draft mapping (web's Undo of Discarded). */
+  restoreDraft(session: DraftThreadSession): Effect.Effect<void>;
   promoteDraftToThread<A, E>(
     draftId: DraftId,
     firstPrompt: string,
@@ -296,8 +307,8 @@ export function createDraftThreadStore(
       const sessions = { ...state.sessions };
       delete sessions[draftId];
       const draftIdByProjectScope = { ...state.draftIdByProjectScope };
-      if (draftIdByProjectScope[existing.logicalProjectKey] === draftId) {
-        delete draftIdByProjectScope[existing.logicalProjectKey];
+      if (draftIdByProjectScope[draftScopeKey(existing)] === draftId) {
+        delete draftIdByProjectScope[draftScopeKey(existing)];
       }
       return {
         sessions,
@@ -323,7 +334,7 @@ export function createDraftThreadStore(
         const environmentId = EnvironmentId.make(String(input.environmentId));
         const key = scopeKey(environmentId, projectId);
         const state = registry.get(stateAtom);
-        const existingId = input.draftId ?? state.draftIdByProjectScope[key];
+        const existingId = input.draftId ?? state.draftIdByProjectScope[draftScopeKey({ logicalProjectKey: key, ...(input.group === undefined ? {} : { group: input.group }) })];
         const existing = existingId === undefined ? undefined : state.sessions[existingId];
         if (existing !== undefined && (input.draftId !== undefined || existing.initialPrompt.trim().length === 0)) {
           const reused = patchSession(existing, input, now());
@@ -345,6 +356,7 @@ export function createDraftThreadStore(
           projectId,
           environmentId,
           logicalProjectKey: key,
+          ...(input.group === undefined ? {} : { group: input.group }),
           branch,
           worktreePath,
           envMode,
@@ -360,7 +372,7 @@ export function createDraftThreadStore(
         registry.update(stateAtom, (current) => ({
           ...current,
           sessions: { ...current.sessions, [draftId]: session },
-          draftIdByProjectScope: { ...current.draftIdByProjectScope, [key]: draftId },
+          draftIdByProjectScope: { ...current.draftIdByProjectScope, [draftScopeKey(session)]: draftId },
         }));
         return session;
       });
@@ -380,10 +392,10 @@ export function createDraftThreadStore(
         const next = patchSession(existing, patch, now());
         registry.update(stateAtom, (state) => {
           const draftIdByProjectScope = { ...state.draftIdByProjectScope };
-          if (draftIdByProjectScope[existing.logicalProjectKey] === draftId) {
-            delete draftIdByProjectScope[existing.logicalProjectKey];
+          if (draftIdByProjectScope[draftScopeKey(existing)] === draftId) {
+            delete draftIdByProjectScope[draftScopeKey(existing)];
           }
-          draftIdByProjectScope[next.logicalProjectKey] = draftId;
+          draftIdByProjectScope[draftScopeKey(next)] = draftId;
           return {
             ...state,
             sessions: { ...state.sessions, [draftId]: next },
@@ -400,6 +412,16 @@ export function createDraftThreadStore(
 
     discardDraft(draftId) {
       return Effect.sync(() => removeDraft(draftId));
+    },
+
+    restoreDraft(session) {
+      return Effect.sync(() =>
+        registry.update(stateAtom, (state) => ({
+          ...state,
+          sessions: { ...state.sessions, [session.draftId]: session },
+          draftIdByProjectScope: { ...state.draftIdByProjectScope, [draftScopeKey(session)]: state.draftIdByProjectScope[draftScopeKey(session)] ?? session.draftId },
+        })),
+      );
     },
 
     promoteDraftToThread(draftId, firstPrompt, createThreadWithOptions) {

@@ -1,0 +1,5490 @@
+{
+  "generator": "scripts/parity-domains.ts",
+  "upstreamCommit": "7e2d29507310816adccaf0ce97f5705efc6488d6",
+  "domains": [
+    {
+      "id": "D1",
+      "title": "Settings → Providers (provider instances, ACP registry, Codex/ChatGPT accounts, custom models, text generators, usage sources)",
+      "actionHandlers": 183,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/ProviderUpdatesAction.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AcpRegistrySearchStep.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AcpSessionManagementSection.tsx",
+          "actionHandlers": 13,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 7
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AddCodexAccountDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
+          "actionHandlers": 17,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AddUsageLimitSourceDialog.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ChatGptAccountPicker.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ChatGptUsageButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ChatGptWelcomeCoordinator.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CodexSetupSection.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 10
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CustomModelEditor.tsx",
+          "actionHandlers": 17,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LoadBalancingSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderAccentColorPicker.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderAuthenticationSection.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderInstanceCard.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderModelsSection.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderSettingsForm.tsx",
+          "actionHandlers": 16,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderSetupSection.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProviderWizardAuthenticationStep.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/TextGeneratorsSettings.tsx",
+          "actionHandlers": 20,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/UsageProviderSettings.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/providers",
+          "file": "t3/apps/web/src/routes/_chat.settings.providers.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "favorites",
+        "projectSettingsOverrides",
+        "providerDisplayNamesMigrated",
+        "providerInstances",
+        "providerModelPreferences",
+        "setModelFavorites",
+        "setModelsHidden",
+        "setProviderModelOrder",
+        "sourceControlWriterModelSelection",
+        "speechPostProcessingModelSelection",
+        "textGenerators",
+        "usageLimitSources"
+      ],
+      "clientSettings": [
+        "loadBalancingEnabled",
+        "loadBalancingWeights"
+      ],
+      "rpcMethods": [
+        "provider.auth.cancel",
+        "provider.auth.complete",
+        "provider.auth.logout",
+        "provider.auth.removeMethod",
+        "provider.auth.respond",
+        "provider.auth.start",
+        "provider.auth.subscribe",
+        "provider.chatgpt.handoff.subscribe",
+        "provider.chatgpt.import-profile",
+        "provider.chatgpt.reconnect-profile",
+        "provider.install.cancel",
+        "provider.install.remove",
+        "provider.install.start",
+        "provider.install.subscribe",
+        "server.acceptAcpRegistryUrlAuth",
+        "server.deleteAcpRegistrySession",
+        "server.disableAcpRegistryProvider",
+        "server.importAcpRegistrySession",
+        "server.listAcpRegistryProviders",
+        "server.listAcpRegistrySessions",
+        "server.logoutAcpRegistry",
+        "server.prepareAcpRegistryAgent",
+        "server.searchAcpRegistry",
+        "server.setAcpRegistryProvider",
+        "server.uninstallAcpRegistryManagedBinary",
+        "server.updateProvider"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/ProviderUpdateLaunchNotification.logic.test.ts",
+        "t3/apps/web/src/components/ProviderUpdatesAction.browser.test.tsx",
+        "t3/apps/web/src/components/settings/AcpRegistryIcon.test.ts",
+        "t3/apps/web/src/components/settings/AcpSessionManagementSection.browser.test.tsx",
+        "t3/apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx",
+        "t3/apps/web/src/components/settings/AddProviderInstanceDialog.test.ts",
+        "t3/apps/web/src/components/settings/AddUsageLimitSourceDialog.logic.test.ts",
+        "t3/apps/web/src/components/settings/CodexSetupSection.logic.test.ts",
+        "t3/apps/web/src/components/settings/ProviderInstanceCard.environment.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ProviderInstanceCard.test.ts",
+        "t3/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ProviderSettingsForm.test.ts",
+        "t3/apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ProviderSettingsPanel.logic.test.ts",
+        "t3/apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx",
+        "t3/apps/web/src/components/settings/customModelEditor.logic.test.ts",
+        "t3/apps/web/src/components/settings/customModelSaves.logic.test.ts",
+        "t3/apps/web/src/components/settings/providerStatus.test.ts",
+        "t3/apps/web/src/hooks/useSettings.favorites.browser.test.tsx",
+        "t3/apps/web/src/providerInstances.test.ts",
+        "t3/apps/web/src/providerModels.test.ts",
+        "t3/apps/web/src/state/serverProviders.logic.test.ts",
+        "t3/apps/web/src/textGenerators.test.ts"
+      ]
+    },
+    {
+      "id": "D3",
+      "title": "Keybindings, when-contexts, command palette, navigation back/forward",
+      "actionHandlers": 68,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/CommandPalette.drag.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/CommandPalette.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 6
+        },
+        {
+          "file": "t3/apps/web/src/components/CommandPaletteAddProject.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/CommandPaletteResults.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/CommandPaletteThreadItems.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/KeybindingsConfigWarning.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ReopenClosedViewShortcut.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/SavedViewsMenu.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/search/ProjectContentSearchDialog.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/KeybindingsSettings.tsx",
+          "actionHandlers": 36,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/contextMenuFallback.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/shortcutModifierState.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/shortcuts/chatRouteCommands.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/shortcuts/commandPaletteCommands.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/shortcuts/dispatcher.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/keybindings",
+          "file": "t3/apps/web/src/routes/_chat.settings.keybindings.tsx"
+        }
+      ],
+      "keybindingCommands": [
+        "appearance.cycle",
+        "chat.find",
+        "chat.new",
+        "chat.newLocal",
+        "chat.newWithoutProject",
+        "commandPalette.toggle",
+        "composer.branch",
+        "composer.cycleHost",
+        "composer.decreaseEffort",
+        "composer.dictation",
+        "composer.effort",
+        "composer.host",
+        "composer.increaseEffort",
+        "composer.mode",
+        "composer.previousWorktree",
+        "composer.sendAlternate",
+        "composer.sendAndNewThread",
+        "composer.sendAndNextThread",
+        "composer.sendBackground",
+        "composer.stash",
+        "composer.workspace",
+        "diff.toggle",
+        "editor.openFavorite",
+        "filePicker.toggle",
+        "modelPicker.jump.1",
+        "modelPicker.jump.2",
+        "modelPicker.jump.3",
+        "modelPicker.jump.4",
+        "modelPicker.jump.5",
+        "modelPicker.jump.6",
+        "modelPicker.jump.7",
+        "modelPicker.jump.8",
+        "modelPicker.jump.9",
+        "modelPicker.nextProvider",
+        "modelPicker.previousProvider",
+        "modelPicker.toggle",
+        "navigation.back",
+        "navigation.forward",
+        "preview.find",
+        "preview.focusUrl",
+        "preview.refresh",
+        "preview.resetZoom",
+        "preview.toggle",
+        "preview.zoomIn",
+        "preview.zoomOut",
+        "projectSearch.toggle",
+        "pullRequest.copyNumber",
+        "rightPanel.close",
+        "rightPanel.new",
+        "rightPanel.toggle",
+        "rightPanel.toggleMaximized",
+        "script.<id>.run",
+        "sidebar.toggle",
+        "terminal.close",
+        "terminal.new",
+        "terminal.next",
+        "terminal.previous",
+        "terminal.split",
+        "terminal.splitVertical",
+        "terminal.toggle",
+        "theme.select",
+        "themeEditor.toggle",
+        "thread.copyReference",
+        "thread.editQueuedMessage",
+        "thread.jump.1",
+        "thread.jump.2",
+        "thread.jump.3",
+        "thread.jump.4",
+        "thread.jump.5",
+        "thread.jump.6",
+        "thread.jump.7",
+        "thread.jump.8",
+        "thread.jump.9",
+        "thread.next",
+        "thread.pin",
+        "thread.previous",
+        "thread.regenerateTitle",
+        "thread.settle",
+        "thread.steerQueuedMessage",
+        "thread.stop",
+        "thread.undo",
+        "threadPanel.toggle",
+        "usage.cost",
+        "usage.limits",
+        "usage.open",
+        "usage.period.day",
+        "usage.period.month",
+        "usage.period.quarter",
+        "usage.period.week",
+        "usage.tokens",
+        "view.reopenClosed",
+        "workspace.focusNext",
+        "workspace.focusPrevious"
+      ],
+      "serverSettings": [],
+      "clientSettings": [
+        "sendShortcut",
+        "sidebarThreadSortOrder"
+      ],
+      "rpcMethods": [
+        "filesystem.browse",
+        "projectClone.start",
+        "projects.createNew",
+        "projects.ensureScratch",
+        "projects.searchContents",
+        "server.prepareTriage",
+        "sourceControl.lookupRepository",
+        "terminal.close",
+        "threads.moveWorkspace",
+        "workflows.subscribe"
+      ],
+      "orchestrationCommands": [
+        "provider-session.detach"
+      ],
+      "webTests": [
+        "t3/apps/web/src/closedViewStore.test.ts",
+        "t3/apps/web/src/components/CommandPalette.browser.test.tsx",
+        "t3/apps/web/src/components/CommandPalette.composition.browser.test.tsx",
+        "t3/apps/web/src/components/CommandPalette.logic.test.ts",
+        "t3/apps/web/src/components/CommandPaletteContent.browser.test.tsx",
+        "t3/apps/web/src/components/HistorySwipeNavigation.browser.test.tsx",
+        "t3/apps/web/src/components/HistorySwipeNavigation.test.ts",
+        "t3/apps/web/src/components/KeybindingsUpdateToast.logic.test.ts",
+        "t3/apps/web/src/components/ReopenClosedViewShortcut.browser.test.tsx",
+        "t3/apps/web/src/components/SavedViewsMenu.browser.test.tsx",
+        "t3/apps/web/src/components/search/ProjectContentSearchDialog.composition.browser.test.tsx",
+        "t3/apps/web/src/components/settings/KeybindingsSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts",
+        "t3/apps/web/src/contextMenuFallback.keyboard.browser.test.ts",
+        "t3/apps/web/src/contextMenuFallback.test.ts",
+        "t3/apps/web/src/keybindings.test.ts",
+        "t3/apps/web/src/keybindingsFocus.test.ts",
+        "t3/apps/web/src/keyboardLayout.test.ts",
+        "t3/apps/web/src/lib/projectScriptKeybindings.test.ts",
+        "t3/apps/web/src/reopenClosedView.test.ts",
+        "t3/apps/web/src/shortcutModifierState.browser.test.ts",
+        "t3/apps/web/src/shortcuts/chatRouteCommands.browser.test.ts",
+        "t3/apps/web/src/shortcuts/chatRouteCommands.test.ts",
+        "t3/apps/web/src/shortcuts/commandPaletteCommands.browser.test.tsx",
+        "t3/apps/web/src/shortcuts/dispatcher.browser.test.ts"
+      ]
+    },
+    {
+      "id": "D9b",
+      "title": "Devices: device hosts and sources, device panel (mobile device/emulator mirroring and controls)",
+      "actionHandlers": 102,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/device/DeviceAndroidFoldControls.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceControlsRail.tsx",
+          "actionHandlers": 18,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceDuoControls.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceHostUpdates.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DevicePanel.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceSetup.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceStreamView.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/device/DeviceToolsPanel.tsx",
+          "actionHandlers": 32,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/device/useDeviceControls.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/DeviceHostEditor.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/DeviceSourcesSettings.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/EasDeviceHostEditor.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SimlockDeviceHostEditor.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/useHostConnectionChecks.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/devices",
+          "file": "t3/apps/web/src/routes/_chat.settings.devices.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "deviceHosts",
+        "easDeviceHosts",
+        "enableDeviceSupport",
+        "simlockDeviceHosts",
+        "simlockDeviceHostsEnabled"
+      ],
+      "clientSettings": [],
+      "rpcMethods": [
+        "device.action",
+        "device.close",
+        "device.configure",
+        "device.detail",
+        "device.easAccount",
+        "device.list",
+        "device.open",
+        "device.shutdown",
+        "device.simlockIdentity",
+        "device.testHost",
+        "subscribeDeviceState"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/device/DevicePanel.browser.test.tsx",
+        "t3/apps/web/src/components/device/DeviceSetup.test.ts",
+        "t3/apps/web/src/components/device/DeviceStreamView.browser.test.tsx",
+        "t3/apps/web/src/components/device/useDeviceControls.browser.test.tsx",
+        "t3/apps/web/src/state/device.browser.test.tsx",
+        "t3/apps/web/src/state/device.test.ts"
+      ]
+    },
+    {
+      "id": "D9a",
+      "title": "Connection, onboarding, pairing, environments, access, T3 Connect account",
+      "actionHandlers": 269,
+      "files": [
+        {
+          "file": "t3/apps/web/src/cloud/useCloudLinkController.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/ConnectDeviceApprovalCoordinator.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/GitHubStarPrompt.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/PermissionUpdateNotice.ts",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ServerUpdateAction.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/auth/ApproveAgentSurface.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/auth/ConnectAgentSurface.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/auth/PairingRouteSurface.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/ClerkUserProfilePage.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/MobileClientsUserProfilePage.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/RemoveT3ConnectEnvironmentDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/T3ChatUserProfilePage.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/T3ConnectUserProfilePage.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/clerk/useT3ChatLink.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/CloudEnvironmentConnectList.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/ConnectCliAuthSurface.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/ConnectOnboardingDialog.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/HostRequests.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/cloud/TunnelUsage.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/desktop/SshPasswordPromptDialog.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/desktopUpdate.toast.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/onboarding/FirstRunGate.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/onboarding/WelcomeAgentSetup.tsx",
+          "actionHandlers": 23,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 7
+        },
+        {
+          "file": "t3/apps/web/src/components/onboarding/WelcomePage.tsx",
+          "actionHandlers": 25,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 6
+        },
+        {
+          "file": "t3/apps/web/src/components/permissions/PermissionChecklist.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AddEnvironmentDialog.tsx",
+          "actionHandlers": 12,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
+          "actionHandlers": 23,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ConnectDeviceApprovalSettings.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ConnectionDiagnosisDetails.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ConnectionsSettings.tsx",
+          "actionHandlers": 18,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/EnvironmentIconPicker.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/EnvironmentRoutesList.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/EnvironmentsMap.tsx",
+          "actionHandlers": 21,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/EnvironmentsMapDetails.tsx",
+          "actionHandlers": 23,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LinkAccessPicker.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LinkMachineSelect.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LinkSeveralEnvironments.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LocalEnvironmentSetting.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/RenameEnvironmentDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/RevokeConnectDeviceDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+          "actionHandlers": 19,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/sourceControlAppAccessToast.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useEnvironmentPin.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/state/peerLinks.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/access",
+          "file": "t3/apps/web/src/routes/_chat.settings.access.tsx"
+        },
+        {
+          "path": "/_chat/settings/connections",
+          "file": "t3/apps/web/src/routes/_chat.settings.connections.tsx"
+        },
+        {
+          "path": "/approve-agent",
+          "file": "t3/apps/web/src/routes/approve-agent.tsx"
+        },
+        {
+          "path": "/connect",
+          "file": "t3/apps/web/src/routes/connect.tsx"
+        },
+        {
+          "path": "/connect-agent",
+          "file": "t3/apps/web/src/routes/connect-agent.tsx"
+        },
+        {
+          "path": "/guest",
+          "file": "t3/apps/web/src/routes/guest.tsx"
+        },
+        {
+          "path": "/pair",
+          "file": "t3/apps/web/src/routes/pair.tsx"
+        },
+        {
+          "path": "/welcome",
+          "file": "t3/apps/web/src/routes/welcome.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "enablePreviewTunnel",
+        "environmentIcon",
+        "environmentName",
+        "githubStarPromptDismissed",
+        "requireConnectDeviceApproval"
+      ],
+      "clientSettings": [
+        "onboardingCompletedAt",
+        "timestampFormat"
+      ],
+      "rpcMethods": [
+        "agentSessions.import",
+        "agentSessions.scan",
+        "cloud.getRelayClientStatus",
+        "cloud.installRelayClient",
+        "peerLinks.link",
+        "peerLinks.list",
+        "peerLinks.pairLink",
+        "peerLinks.unlink",
+        "server.commitDesktopUpdate",
+        "server.getConfig",
+        "server.probe",
+        "server.reportClientActivity",
+        "server.updateServer",
+        "server.updateServerWithProgress",
+        "sourceControl.star",
+        "sourceControl.starred",
+        "subscribeAuthAccess"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/authBootstrap.test.ts",
+        "t3/apps/web/src/bootstrap.test.ts",
+        "t3/apps/web/src/clientPersistenceStorage.test.ts",
+        "t3/apps/web/src/cloud/connectCliAuth.test.ts",
+        "t3/apps/web/src/cloud/linkEnvironment.test.ts",
+        "t3/apps/web/src/cloud/managedAuth.test.ts",
+        "t3/apps/web/src/cloud/publicConfig.test.ts",
+        "t3/apps/web/src/cloud/t3ConnectState.test.ts",
+        "t3/apps/web/src/cloud/useCloudLinkController.browser.test.tsx",
+        "t3/apps/web/src/components/GitHubStarPrompt.test.ts",
+        "t3/apps/web/src/components/ServerUpdateAction.browser.test.tsx",
+        "t3/apps/web/src/components/auth/ConnectAgentSurface.logic.test.ts",
+        "t3/apps/web/src/components/auth/PairingRouteSurface.browser.test.tsx",
+        "t3/apps/web/src/components/clerk/authRedirect.test.ts",
+        "t3/apps/web/src/components/desktop/DesktopWebLinkCoordinator.browser.test.tsx",
+        "t3/apps/web/src/components/desktop/SnapShotCoordinator.browser.test.ts",
+        "t3/apps/web/src/components/desktop/SshPasswordPromptDialog.browser.test.tsx",
+        "t3/apps/web/src/components/desktopUpdate.logic.test.ts",
+        "t3/apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx",
+        "t3/apps/web/src/components/onboarding/WelcomePage.import.browser.test.tsx",
+        "t3/apps/web/src/components/permissions/usePermissionStatus.test.ts",
+        "t3/apps/web/src/components/settings/AddEnvironmentDialog.browser.test.tsx",
+        "t3/apps/web/src/components/settings/AuthorizedClientsSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ConnectionsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/EnvironmentRoutesList.browser.test.tsx",
+        "t3/apps/web/src/components/settings/EnvironmentsMap.browser.test.tsx",
+        "t3/apps/web/src/components/settings/LinkEnvironmentDialog.browser.test.tsx",
+        "t3/apps/web/src/components/settings/environmentsMap.logic.test.ts",
+        "t3/apps/web/src/components/settings/pairingUrls.test.ts",
+        "t3/apps/web/src/connection/desktopLocal.test.ts",
+        "t3/apps/web/src/connection/platform.test.ts",
+        "t3/apps/web/src/connection/runtime.browser.test.ts",
+        "t3/apps/web/src/connection/storage.browser.test.ts",
+        "t3/apps/web/src/connection/storage.test.ts",
+        "t3/apps/web/src/desktopAppActivation.test.ts",
+        "t3/apps/web/src/desktopFrontend.test.ts",
+        "t3/apps/web/src/environments/primary/bootstrap.test.ts",
+        "t3/apps/web/src/environments/primary/httpLayer.test.ts",
+        "t3/apps/web/src/hostedPairing.test.ts",
+        "t3/apps/web/src/onboarding/firstRun.logic.test.ts",
+        "t3/apps/web/src/onboarding/projectImport.logic.test.ts",
+        "t3/apps/web/src/onboarding/providerReadiness.logic.test.ts",
+        "t3/apps/web/src/onboarding/welcomePage.logic.test.ts",
+        "t3/apps/web/src/onboarding/welcomeSetup.logic.test.ts",
+        "t3/apps/web/src/state/primaryEnvironment.test.ts",
+        "t3/apps/web/src/state/server.test.ts",
+        "t3/apps/web/src/state/shell.test.ts",
+        "t3/apps/web/src/wslPaths.test.ts"
+      ]
+    },
+    {
+      "id": "D2d",
+      "title": "Settings: voice and read-aloud, snap-shot, storage, notifications, background activity, browser import",
+      "actionHandlers": 170,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/settings/BackgroundActivitySettings.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/BrowserImportWizard.tsx",
+          "actionHandlers": 13,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CaptureShortcutConfig.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CatalogCombobox.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CloudVoiceConfiguration.tsx",
+          "actionHandlers": 13,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/DatabaseStorageNotice.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/IntervalSecondsField.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/MicrophoneOrderList.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/MicrophoneTest.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ModelCatalogToolbar.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/NotificationSettings.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/OpenRouterSignIn.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ReadAloudKeyDialog.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ReadAloudSettingsSection.tsx",
+          "actionHandlers": 19,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SnapShotSettings.tsx",
+          "actionHandlers": 12,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SpeechLanguageSelect.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/StorageSettings.tsx",
+          "actionHandlers": 17,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/VoiceSettingsPanel.tsx",
+          "actionHandlers": 33,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/useSnapShotShortcutRecorder.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/lib/backgroundActivityReporter.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/snap-shot",
+          "file": "t3/apps/web/src/routes/_chat.settings.snap-shot.tsx"
+        },
+        {
+          "path": "/_chat/settings/storage",
+          "file": "t3/apps/web/src/routes/_chat.settings.storage.tsx"
+        },
+        {
+          "path": "/_chat/settings/voice",
+          "file": "t3/apps/web/src/routes/_chat.settings.voice.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "cloudSpeechCredentials",
+        "speechAcceleration",
+        "speechModelId",
+        "speechModelUnloadTimeout",
+        "speechProjectCustomWords",
+        "storageCleanup",
+        "usageHistoryRetentionDays",
+        "worktreeCleanup",
+        "worktreesDirectory"
+      ],
+      "clientSettings": [
+        "language",
+        "notificationMode",
+        "readAloud",
+        "snapShotAnimations",
+        "snapShotEnabled",
+        "snapShotFlash",
+        "snapShotIncludeAccessibility",
+        "snapShotPlaySound",
+        "snapShotShortcut",
+        "snapShotSound",
+        "speechCorrectionWord",
+        "speechCustomWords",
+        "speechLanguage",
+        "speechPostProcessingPrompt",
+        "speechRemoveFillerWords",
+        "speechSilenceFiltering",
+        "speechStreaming",
+        "speechTranslateToEnglish",
+        "voiceShortcutMode"
+      ],
+      "rpcMethods": [
+        "server.getDatabaseStorage",
+        "server.getStorageCleanupReport",
+        "server.reclaimDatabaseSpace",
+        "server.runStorageCleanup"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/settings/CaptureShortcutConfig.browser.test.tsx",
+        "t3/apps/web/src/components/settings/CloudVoiceConfiguration.browser.test.tsx",
+        "t3/apps/web/src/components/settings/SnapShotSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/SnapShotSetupDialog.logic.test.ts",
+        "t3/apps/web/src/components/settings/StorageSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx",
+        "t3/apps/web/src/components/settings/speechModelBrowser.test.ts",
+        "t3/apps/web/src/lib/backgroundActivityReporter.test.ts",
+        "t3/apps/web/src/lib/formatBytes.test.ts",
+        "t3/apps/web/src/lib/snapShotShortcut.test.ts"
+      ]
+    },
+    {
+      "id": "D2a",
+      "title": "Settings: general, appearance (themes, typography), chat, diffs, threads, archived, worktrees, maintenance",
+      "actionHandlers": 230,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/settings/AppearanceSettingsPanel.tsx",
+          "actionHandlers": 18,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ArchivedThreadsPanel.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/BranchNamingSettings.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/FontFamilyPicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/PanelAnimationsPreview.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingsFontPreviews.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingsPanels.tsx",
+          "actionHandlers": 76,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SidebarNavigationSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SidebarRowLayoutRow.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SnoozePresetsSettings.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlWritingSettings.tsx",
+          "actionHandlers": 12,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeColorPicker.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeCssEditor.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeEditorPanel.tsx",
+          "actionHandlers": 17,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeImportDialog.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemePreviewCircles.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeSearchSection.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThemeSettings.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThreadDetailsItemsRow.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ThreadTitleInstructionsSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/TypographySettings.tsx",
+          "actionHandlers": 19,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/WorktreesSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/appearance",
+          "file": "t3/apps/web/src/routes/_chat.settings.appearance.tsx"
+        },
+        {
+          "path": "/_chat/settings/archived",
+          "file": "t3/apps/web/src/routes/_chat.settings.archived.tsx"
+        },
+        {
+          "path": "/_chat/settings/chat",
+          "file": "t3/apps/web/src/routes/_chat.settings.chat.tsx"
+        },
+        {
+          "path": "/_chat/settings/diffs",
+          "file": "t3/apps/web/src/routes/_chat.settings.diffs.tsx"
+        },
+        {
+          "path": "/_chat/settings/general",
+          "file": "t3/apps/web/src/routes/_chat.settings.general.tsx"
+        },
+        {
+          "path": "/_chat/settings/maintenance",
+          "file": "t3/apps/web/src/routes/_chat.settings.maintenance.tsx"
+        },
+        {
+          "path": "/_chat/settings/threads",
+          "file": "t3/apps/web/src/routes/_chat.settings.threads.tsx"
+        },
+        {
+          "path": "/_chat/settings/worktrees",
+          "file": "t3/apps/web/src/routes/_chat.settings.worktrees.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "addProjectBaseDirectory",
+        "autoResumeLimitedThreads",
+        "automaticGitFetchInterval",
+        "backgroundActivity",
+        "backgroundActivityProfile",
+        "branchNameInstructions",
+        "branchNamePrefix",
+        "branchNamingMode",
+        "compactIdleThreads",
+        "continueThreadsAfterServerUpdate",
+        "defaultAppearance",
+        "defaultAppearanceSetAt",
+        "defaultTheme",
+        "defaultThemeSetAt",
+        "enableAgentBrowserAccess",
+        "enableProviderUpdateChecks",
+        "ghqCloneLayout",
+        "idleCompaction",
+        "keepAwakeWhileAgentsWork",
+        "newWorktreesStartFromOrigin",
+        "previousWorktreesDirectories",
+        "providerHealthRefreshInterval",
+        "responseStreamingMode",
+        "reviewGuideInstructions",
+        "reviewGuideModelSelection",
+        "reviewGuidesEnabled",
+        "sidebarAutoSettleAfterDays",
+        "sidebarAutoSettleKeepPullRequests",
+        "sidebarAutoSettleOnMerge",
+        "snoozeLimitedThreads",
+        "snoozePresets",
+        "sourceControlWritingStyle",
+        "textGenerationModelSelection",
+        "threadTitleInstructions"
+      ],
+      "clientSettings": [
+        "appearanceContrast",
+        "browserAutoShowFloatingPreview",
+        "browserCustomSearchUrl",
+        "browserDefaultAppearance",
+        "browserDefaultViewport",
+        "browserDefaultZoomFactor",
+        "browserLinkTarget",
+        "browserRecordingFrameRate",
+        "browserRecordingShowKeyPresses",
+        "browserRecordingShowMousePresses",
+        "browserSearchEngine",
+        "chatWidth",
+        "composerRichTextEnabled",
+        "confirmQuit",
+        "confirmTerminalClose",
+        "confirmThreadArchive",
+        "confirmThreadDelete",
+        "confirmThreadUnpin",
+        "diffColorScheme",
+        "diffFilesCollapsed",
+        "diffIgnoreWhitespace",
+        "diffLayout",
+        "effortDisplay",
+        "environmentIdentificationMode",
+        "followUpBehavior",
+        "fontFamilyCode",
+        "fontFamilyComposer",
+        "fontFamilySans",
+        "fontFamilyTerminal",
+        "fontSizeCode",
+        "fontSizeInterface",
+        "fontSizePrompt",
+        "fontSizeTerminal",
+        "fontSmoothing",
+        "glassOpacity",
+        "htmlPreviewWidth",
+        "inAppNotificationsEnabled",
+        "mathRenderingEnabled",
+        "panelAnimationDurationMs",
+        "persistComposerContextStrip",
+        "proactivePanelsEnabled",
+        "pullRequestLinksOpenInApp",
+        "screenReaderAnnouncements",
+        "screenReaderWindowTitle",
+        "showSkillsInSlashMenu",
+        "sideThreadOpenTarget",
+        "sidebarProjectGroupingMode",
+        "sidebarProjectSortOrder",
+        "sidebarRowLayout",
+        "sidebarWorkingShelfEnabled",
+        "toolCallVisibility",
+        "usageLimitsShowUsed",
+        "wordWrap"
+      ],
+      "rpcMethods": [
+        "orchestration.getArchivedShellSnapshot",
+        "server.listTextGeneratorModels"
+      ],
+      "orchestrationCommands": [
+        "thread.unarchive"
+      ],
+      "webTests": [
+        "t3/apps/web/src/components/settings/SettingsPanels.logic.test.ts",
+        "t3/apps/web/src/components/settings/SidebarNavigationSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ThemeImportDialog.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ThemeSearchSection.test.ts",
+        "t3/apps/web/src/components/settings/TypographySettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/colorPickers.browser.test.tsx",
+        "t3/apps/web/src/hooks/useDefaultTheme.test.ts",
+        "t3/apps/web/src/hooks/useEnvironmentTheme.test.ts",
+        "t3/apps/web/src/i18n/locales.test.ts",
+        "t3/apps/web/src/lib/color.test.ts",
+        "t3/apps/web/src/lib/readableSyntaxTheme.test.ts",
+        "t3/apps/web/src/openVsxThemes.browser.test.ts",
+        "t3/apps/web/src/openVsxThemes.test.ts",
+        "t3/apps/web/src/pierre-icons.test.ts",
+        "t3/apps/web/src/themeBackground.test.ts",
+        "t3/apps/web/src/themeBoot.test.ts",
+        "t3/apps/web/src/themeCss.browser.test.ts",
+        "t3/apps/web/src/themeCssHooks.test.ts",
+        "t3/apps/web/src/themePalette.test.ts",
+        "t3/apps/web/src/timestampFormat.test.ts",
+        "t3/apps/web/src/vscodeThemeImport.test.ts",
+        "t3/apps/web/src/worktreeCleanup.test.ts"
+      ]
+    },
+    {
+      "id": "D2b",
+      "title": "Settings: integrations, browser, source control, secrets, tools (MCP servers, skills), projects",
+      "actionHandlers": 161,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/settings/IntegrationsSettings.tsx",
+          "actionHandlers": 34,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/IssueTrackerSettings.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/McpServerDialog.tsx",
+          "actionHandlers": 18,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectActionsList.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectActionsSettings.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectDefaultsSettings.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectIconPickerDialog.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectSettingsPanel.tsx",
+          "actionHandlers": 13,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectWorktreeLayoutSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProjectsSettings.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/PullRequestRoutingSettings.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SecretProviderDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SecretSourceInput.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SecretsSettings.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingInheritance.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlAccountSettings.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlAppSignInSettings.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlHostSettings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlSettings.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SourceControlTokenSettings.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/useProjectScriptSettings.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings/browser",
+          "file": "t3/apps/web/src/routes/_chat.settings.browser.tsx"
+        },
+        {
+          "path": "/_chat/settings/integrations",
+          "file": "t3/apps/web/src/routes/_chat.settings.integrations.tsx"
+        },
+        {
+          "path": "/_chat/settings/projects",
+          "file": "t3/apps/web/src/routes/_chat.settings.projects.tsx"
+        },
+        {
+          "path": "/_chat/settings/secrets",
+          "file": "t3/apps/web/src/routes/_chat.settings.secrets.tsx"
+        },
+        {
+          "path": "/_chat/settings/source-control",
+          "file": "t3/apps/web/src/routes/_chat.settings.source-control.tsx"
+        },
+        {
+          "path": "/_chat/settings/tools",
+          "file": "t3/apps/web/src/routes/_chat.settings.tools.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "defaultAutoPull",
+        "defaultModelSelection",
+        "defaultProjectScripts",
+        "defaultRuntimeMode",
+        "defaultThreadEnvMode",
+        "disabledSkills",
+        "enableAgentDeviceAccess",
+        "fallbackModelSelection",
+        "mcpServers",
+        "offeredSourceControlProviders",
+        "projectAgentBrowserAccessOverrides",
+        "projectAutoPullOverrides",
+        "projectSettingsFolded",
+        "pullRequestMergeMethod",
+        "removeAgentCreditsOnMerge",
+        "secretProviders",
+        "sourceControlHosts",
+        "worktreeSubmodules"
+      ],
+      "clientSettings": [
+        "browserDefaultProfileId",
+        "browserProfiles",
+        "sidebarProjectGroupingOverrides"
+      ],
+      "rpcMethods": [
+        "issueTrackers.bindProject",
+        "issueTrackers.connect",
+        "issueTrackers.list",
+        "mcpGateway.servers",
+        "mcpGateway.signIn.complete",
+        "mcpGateway.signIn.start",
+        "mcpGateway.signOut",
+        "preview.clearProfile",
+        "server.checkSecretSource",
+        "server.discoverSourceControl",
+        "server.removeKeybinding",
+        "server.updateSettings",
+        "server.upsertKeybinding",
+        "sourceControl.signInCancel",
+        "sourceControl.signInStart",
+        "sourceControl.signInWait",
+        "tools.agentMcpServers",
+        "tools.list",
+        "workspace.listFolders",
+        "workspace.scanFolders"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/settings/IntegrationsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/ProjectDefaultsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/ProjectSettingsPanel.browser.test.tsx",
+        "t3/apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts",
+        "t3/apps/web/src/components/settings/SecretInput.browser.test.tsx",
+        "t3/apps/web/src/components/settings/SecretProviderDialog.logic.test.ts",
+        "t3/apps/web/src/components/settings/SecretSourceInput.browser.test.tsx",
+        "t3/apps/web/src/components/settings/SettingInheritance.test.ts",
+        "t3/apps/web/src/components/settings/SourceControlAccountSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/browserImportWizard.logic.test.ts",
+        "t3/apps/web/src/components/settings/mcpServerForm.logic.test.ts",
+        "t3/apps/web/src/components/settings/toolsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/trackedFolders.logic.test.ts",
+        "t3/apps/web/src/components/settings/useProjectScriptSettings.browser.test.tsx",
+        "t3/apps/web/src/lib/t3ProjectFileDefaults.logic.test.ts",
+        "t3/apps/web/src/projectScripts.test.ts"
+      ]
+    },
+    {
+      "id": "D2c",
+      "title": "Settings: labs, beta, diagnostics, about, open-source licenses, scheduled tasks, settings shell (nav, search, scope, restore defaults)",
+      "actionHandlers": 113,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/settings/AboutVersionTitle.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/CliCommandSettingsRow.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/DiagnosticsSettings.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ExpandableText.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/LabsSettingsPanel.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/OpenSourceLicenses.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ProcessSignalActions.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/RedactedSensitiveText.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ResourceTelemetryDiagnostics.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+          "actionHandlers": 44,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingsScopeNotice.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingsScopeSentence.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/SettingsSidebarNav.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/TelemetryExportSettings.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/settingsLayout.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/settings/useScopedSettings.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useCommitOnBlur.ts",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useSettings.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useStartTriage.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/lib/resourceTelemetryState.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/routes/_chat.settings.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/settings",
+          "file": "t3/apps/web/src/routes/_chat.settings.tsx"
+        },
+        {
+          "path": "/_chat/settings/about",
+          "file": "t3/apps/web/src/routes/_chat.settings.about.tsx"
+        },
+        {
+          "path": "/_chat/settings/beta",
+          "file": "t3/apps/web/src/routes/_chat.settings.beta.tsx"
+        },
+        {
+          "path": "/_chat/settings/diagnostics",
+          "file": "t3/apps/web/src/routes/_chat.settings.diagnostics.tsx"
+        },
+        {
+          "path": "/_chat/settings/labs",
+          "file": "t3/apps/web/src/routes/_chat.settings.labs.tsx"
+        },
+        {
+          "path": "/_chat/settings/open-source-licenses",
+          "file": "t3/apps/web/src/routes/_chat.settings.open-source-licenses.tsx"
+        },
+        {
+          "path": "/_chat/settings/scheduled-tasks",
+          "file": "t3/apps/web/src/routes/_chat.settings.scheduled-tasks.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "agentFeedback",
+        "fastWorktreeCheckout",
+        "guestSharingEnabled",
+        "linkedEnvironmentsEnabled",
+        "mcpGatewayEnabled",
+        "migrateModelPreferences",
+        "observability",
+        "promptSuggestionsEnabled",
+        "threadGroupsEnabled",
+        "workflowSkippedRunsKept",
+        "workflowsEnabled"
+      ],
+      "clientSettings": [
+        "boringSidebarEnabled",
+        "boringSidebarMultilineRows",
+        "threadPopoutWindowsEnabled"
+      ],
+      "rpcMethods": [
+        "scheduledTasks.delete",
+        "scheduledTasks.getWebhookDelivery",
+        "scheduledTasks.listWebhookDeliveries",
+        "scheduledTasks.rotateWebhookToken",
+        "scheduledTasks.runNow",
+        "scheduledTasks.setEnabled",
+        "scheduledTasks.subscribe",
+        "scheduledTasks.upsert",
+        "server.checkOtlpEndpoint",
+        "server.getNpmRelease",
+        "server.getProcessDiagnostics",
+        "server.getProcessResourceHistory",
+        "server.getResourceTelemetryHistory",
+        "server.getSettings",
+        "server.getTraceDiagnostics",
+        "server.retryResourceTelemetry",
+        "server.signalProcess",
+        "subscribeResourceTelemetry"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/bundledDev.test.ts",
+        "t3/apps/web/src/components/settings/DiagnosticsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/ResourceTelemetryDiagnostics.logic.test.ts",
+        "t3/apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx",
+        "t3/apps/web/src/components/settings/TelemetryExportSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/deviceHostConnectionChecks.test.ts",
+        "t3/apps/web/src/components/settings/deviceHostsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/easDeviceHostsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/scopedSettings.test.ts",
+        "t3/apps/web/src/components/settings/settingsScope.test.ts",
+        "t3/apps/web/src/components/settings/settingsScopeAxis.test.ts",
+        "t3/apps/web/src/components/settings/settingsScopeNavigation.test.ts",
+        "t3/apps/web/src/components/settings/settingsSearch.test.ts",
+        "t3/apps/web/src/components/settings/simlockDeviceHostsSettings.logic.test.ts",
+        "t3/apps/web/src/components/settings/updateTrackSwitch.logic.test.ts",
+        "t3/apps/web/src/hooks/useCommitOnBlur.browser.test.tsx",
+        "t3/apps/web/src/hooks/useSettings.test.ts",
+        "t3/apps/web/src/lib/bootError.test.ts",
+        "t3/apps/web/src/lib/chunkReloadGuard.test.ts",
+        "t3/apps/web/src/lib/triageTarget.test.ts",
+        "t3/apps/web/src/main.test.ts",
+        "t3/apps/web/src/observability/browserTraceExporter.test.ts",
+        "t3/apps/web/src/reactCompilerCoverage.test.ts",
+        "t3/apps/web/src/state/managedPolicy.test.ts",
+        "t3/apps/web/src/state/npmRelease.test.ts",
+        "t3/apps/web/src/versionSkew.test.ts"
+      ]
+    },
+    {
+      "id": "D8",
+      "title": "Terminal: tabs, split, focus",
+      "actionHandlers": 15,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/ThreadTerminalDrawer.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useChatTerminalActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/terminal/useThreadTerminalActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/lib/terminalFocus.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/terminal/ghostty/surface.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 5,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [],
+      "rpcMethods": [
+        "subscribeTerminalMetadata",
+        "terminal.attach",
+        "terminal.clear",
+        "terminal.observe",
+        "terminal.open",
+        "terminal.resize",
+        "terminal.write"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/ThreadTerminalDrawer.browser.test.tsx",
+        "t3/apps/web/src/components/ThreadTerminalDrawer.test.ts",
+        "t3/apps/web/src/components/terminal/closingTerminals.test.ts",
+        "t3/apps/web/src/components/terminal/terminalInputWriter.test.ts",
+        "t3/apps/web/src/lib/cycleThreadTerminal.test.ts",
+        "t3/apps/web/src/lib/projectScriptTerminal.test.ts",
+        "t3/apps/web/src/lib/revealThreadTerminal.test.ts",
+        "t3/apps/web/src/lib/terminalCloseConfirm.test.ts",
+        "t3/apps/web/src/lib/terminalCloseShortcut.test.ts",
+        "t3/apps/web/src/lib/terminalFocus.browser.test.ts",
+        "t3/apps/web/src/lib/terminalFocus.test.ts",
+        "t3/apps/web/src/state/terminalSessions.test.ts",
+        "t3/apps/web/src/terminal-links.test.ts",
+        "t3/apps/web/src/terminal/ghostty/core.test.ts",
+        "t3/apps/web/src/terminal/ghostty/keyCodes.test.ts",
+        "t3/apps/web/src/terminal/ghostty/renderer.browser.test.ts",
+        "t3/apps/web/src/terminal/ghostty/runtimeAbi.test.ts",
+        "t3/apps/web/src/terminal/ghostty/surface.test.ts",
+        "t3/apps/web/src/terminalUiStateStore.test.ts"
+      ]
+    },
+    {
+      "id": "D7b",
+      "title": "Right panel: pull requests and git actions",
+      "actionHandlers": 265,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/GitActionsControl.tsx",
+          "actionHandlers": 30,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/PullRequestThreadDialog.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/LinkPullRequestDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestActionsMenu.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestActivityUnavailableState.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestBaseBranch.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCandidatePicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestChecksPopover.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCodeTab.tsx",
+          "actionHandlers": 19,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCommentBody.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCommentForm.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCompactFilterMenu.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestComposer.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestCopyableCode.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestDetailActions.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestDetailCrumbs.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestDetailLayout.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestDiffUnavailableState.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestGhosts.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestGuideTab.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestLabelPicker.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestLinkPreview.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestListEmptyState.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestListFilters.tsx",
+          "actionHandlers": 20,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestListGroups.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestMarkdownEditor.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestMarkdownTextarea.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestMoreReplies.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestReactions.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestResolveThreadButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestReviewForm.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestReviewerPicker.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestRow.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestSpeedActions.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestStackLayers.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestStackMenu.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestStackPopover.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestSummaryTab.tsx",
+          "actionHandlers": 16,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestThreadLinks.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestTimelineTab.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestTitleEditor.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestsColumn.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestsPage.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/PullRequestsUnavailableState.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/ThreadPullRequestsPanel.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/GuideExcerpt.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/GuideRail.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/GuideStop.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/GuideTour.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/PullRequestGuideRunCoordinator.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/guide/useReviewGuideWriter.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/pullRequestPresentation.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/useInlineActionConfirm.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/usePullRequestActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/pullRequest/useThreadLinkedPullRequest.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/usePullRequestLinking.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/lib/openPullRequestLink.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/state/sourceControlActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/pull-requests",
+          "file": "t3/apps/web/src/routes/_chat.pull-requests.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [
+        "pullRequestMergeMethodOverrides"
+      ],
+      "rpcMethods": [
+        "git.preparePullRequestThread",
+        "git.resolvePullRequest",
+        "git.runStackedAction",
+        "preview.open",
+        "pullRequests.activity",
+        "pullRequests.changeBreakdown",
+        "pullRequests.checks",
+        "pullRequests.comment",
+        "pullRequests.detail",
+        "pullRequests.diffFileContents",
+        "pullRequests.filesViewed",
+        "pullRequests.filterOptions",
+        "pullRequests.generateReviewGuide",
+        "pullRequests.invalidate",
+        "pullRequests.labelCandidates",
+        "pullRequests.linkedThreads",
+        "pullRequests.list",
+        "pullRequests.listStats",
+        "pullRequests.preview",
+        "pullRequests.replyToThread",
+        "pullRequests.reportState",
+        "pullRequests.requestReviewers",
+        "pullRequests.reviewGuide",
+        "pullRequests.reviewerCandidates",
+        "pullRequests.routing",
+        "pullRequests.routingIdentity",
+        "pullRequests.runAction",
+        "pullRequests.setFilesViewed",
+        "pullRequests.setLabels",
+        "pullRequests.setReaction",
+        "pullRequests.setThreadResolution",
+        "pullRequests.stack",
+        "pullRequests.submitReview",
+        "pullRequests.subscribeLinkedThreadRefreshes",
+        "pullRequests.subscribeRefreshes",
+        "pullRequests.summary",
+        "pullRequests.threadComments",
+        "pullRequests.update",
+        "pullRequests.updateComment",
+        "review.getDiffPreview",
+        "sourceControl.appAccess",
+        "sourceControl.publishRepository",
+        "subscribeVcsStatus",
+        "vcs.init",
+        "vcs.pull",
+        "vcs.refreshBranch"
+      ],
+      "orchestrationCommands": [
+        "thread.pull-request.link",
+        "thread.pull-request.unlink"
+      ],
+      "webTests": [
+        "t3/apps/web/src/components/GitActionsControl.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/LinkPullRequestDialog.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestCodeTab.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestDetailPanel.activity.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestGuideTab.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestLinkPreview.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestMarkdown.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestMarkdownEditor.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestReactions.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestReviewAnnotation.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestStackMenu.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestSummaryTab.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/PullRequestTimelineTab.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/filesViewedStore.test.ts",
+        "t3/apps/web/src/components/pullRequest/guide/GuideExcerpt.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/guide/PullRequestGuideRunCoordinator.test.ts",
+        "t3/apps/web/src/components/pullRequest/guide/useGuideDiffFiles.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestDiff.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestDiffError.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestFilesViewed.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestList.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestMarkdown.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestProjectAssignment.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestProjectFilter.logic.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestReviewStore.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestSavedViews.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestStackSnapshot.test.ts",
+        "t3/apps/web/src/components/pullRequest/pullRequestsRouteSearch.test.ts",
+        "t3/apps/web/src/components/pullRequest/useInlineActionConfirm.browser.test.tsx",
+        "t3/apps/web/src/components/pullRequest/usePullRequestActions.browser.test.tsx",
+        "t3/apps/web/src/lib/openPullRequestLink.browser.test.tsx",
+        "t3/apps/web/src/reviewCommentContext.test.ts",
+        "t3/apps/web/src/state/pullRequests.test.ts",
+        "t3/apps/web/src/state/sourceControlActions.test.ts",
+        "t3/apps/web/src/state/vcs.test.ts"
+      ]
+    },
+    {
+      "id": "D7c",
+      "title": "Right panel: issues, workflows, usage, preview and browser surfaces",
+      "actionHandlers": 208,
+      "files": [
+        {
+          "file": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/browser/BrowserViewportResizeHandles.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/browser/HostedBrowserWebview.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/browser/ServerBrowserSurface.tsx",
+          "actionHandlers": 17,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/browser/useOpenLink.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssueCommentComposer.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssueDetailPanel.tsx",
+          "actionHandlers": 16,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 6
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssueListFilterPickers.tsx",
+          "actionHandlers": 12,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssueRow.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssueThreadLinks.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/issue/IssuesPage.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewAnnotationSpeech.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 1,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewChromeRow.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewFindBar.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewLocalServerCard.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx",
+          "actionHandlers": 13,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewRecentUrlCard.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewUnreachable.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/PreviewView.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/preview/usePreviewBridge.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsageAccessDialog.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsageLimits.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsageLimitsPooled.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsageModelDialog.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsagePage.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/usage/UsagePriceOverrides.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/workflows/WorkflowInbox.tsx",
+          "actionHandlers": 23,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/workflows/WorkflowReferences.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/workflows/WorkflowRunFeed.tsx",
+          "actionHandlers": 14,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/workflows/WorkflowsPage.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/issues",
+          "file": "t3/apps/web/src/routes/_chat.issues.tsx"
+        },
+        {
+          "path": "/_chat/usage",
+          "file": "t3/apps/web/src/routes/_chat.usage.tsx"
+        },
+        {
+          "path": "/_chat/workflows",
+          "file": "t3/apps/web/src/routes/_chat.workflows.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "usageModelAliases",
+        "usageModelFilter",
+        "usagePriceOverrides"
+      ],
+      "clientSettings": [],
+      "rpcMethods": [
+        "issues.candidates",
+        "issues.comment",
+        "issues.comments",
+        "issues.create",
+        "issues.detail",
+        "issues.linkedThreads",
+        "issues.list",
+        "issues.react",
+        "issues.setState",
+        "issues.templates",
+        "issues.update",
+        "orchestration.getWorkflowScript",
+        "preview.adjust",
+        "preview.close",
+        "preview.list",
+        "preview.reportProfiles",
+        "preview.reportStatus",
+        "preview.resize",
+        "provider.consumeResetCredit",
+        "server.getUsageSummary",
+        "server.refreshUsageRates",
+        "subscribeDiscoveredLocalServers",
+        "subscribePreviewEvents",
+        "workflows.about",
+        "workflows.answer",
+        "workflows.cancel",
+        "workflows.counts",
+        "workflows.deleteDefinition",
+        "workflows.get",
+        "workflows.getDefinition",
+        "workflows.resume",
+        "workflows.saveDefinition"
+      ],
+      "orchestrationCommands": [
+        "thread.issue.link",
+        "thread.issue.unlink"
+      ],
+      "webTests": [
+        "t3/apps/web/src/browser/BrowserDeviceToolbar.browser.test.tsx",
+        "t3/apps/web/src/browser/BrowserProfileReporter.test.ts",
+        "t3/apps/web/src/browser/BrowserSurfaceSlot.browser.test.tsx",
+        "t3/apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
+        "t3/apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
+        "t3/apps/web/src/browser/browserRecording.test.ts",
+        "t3/apps/web/src/browser/browserSurfaceStore.test.ts",
+        "t3/apps/web/src/browser/browserTargetResolver.test.ts",
+        "t3/apps/web/src/browser/browserViewportActions.test.ts",
+        "t3/apps/web/src/browser/browserViewportLayout.test.ts",
+        "t3/apps/web/src/browser/desktopTabLifetime.test.ts",
+        "t3/apps/web/src/browser/hostedBrowserWebviewStyle.test.ts",
+        "t3/apps/web/src/browser/recordingCompositor.browser.test.ts",
+        "t3/apps/web/src/browserFaviconLogic.test.ts",
+        "t3/apps/web/src/browserFaviconStore.test.ts",
+        "t3/apps/web/src/browserHistoryStore.browser.test.ts",
+        "t3/apps/web/src/browserHistoryStore.test.ts",
+        "t3/apps/web/src/components/issue/IssueDetailPanel.browser.test.tsx",
+        "t3/apps/web/src/components/issue/IssueListFilterPickers.logic.test.ts",
+        "t3/apps/web/src/components/issue/IssuesPage.browser.test.tsx",
+        "t3/apps/web/src/components/issue/issuesSearch.logic.test.ts",
+        "t3/apps/web/src/components/preview/PreviewPanelShell.browser.test.tsx",
+        "t3/apps/web/src/components/preview/PreviewView.browser.test.tsx",
+        "t3/apps/web/src/components/preview/agentOpenedPreviews.test.ts",
+        "t3/apps/web/src/components/preview/closePreviewSession.test.ts",
+        "t3/apps/web/src/components/preview/openPreviewSession.test.ts",
+        "t3/apps/web/src/components/preview/previewMiniPlayerGesture.test.ts",
+        "t3/apps/web/src/components/preview/previewMiniPlayerLayout.test.ts",
+        "t3/apps/web/src/components/preview/useDiscoveredLocalServers.test.ts",
+        "t3/apps/web/src/components/preview/usePreviewBridge.test.ts",
+        "t3/apps/web/src/components/preview/usePreviewSession.test.ts",
+        "t3/apps/web/src/components/usage/UsageAccessDialog.browser.test.tsx",
+        "t3/apps/web/src/components/usage/usagePriceForm.test.ts",
+        "t3/apps/web/src/components/usage/usagePriceTable.test.ts",
+        "t3/apps/web/src/components/usage/usagePriceTargets.test.ts",
+        "t3/apps/web/src/components/workflows/WorkflowDefinitionEditor.logic.test.ts",
+        "t3/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx",
+        "t3/apps/web/src/components/workflows/workflowInbox.logic.test.ts",
+        "t3/apps/web/src/components/workflows/workflowPane.logic.test.ts",
+        "t3/apps/web/src/components/workflows/workflowsStartup.logic.test.ts",
+        "t3/apps/web/src/lib/openIssueLink.test.ts",
+        "t3/apps/web/src/lib/previewAnnotation.test.ts",
+        "t3/apps/web/src/portDiscoveryState.test.ts",
+        "t3/apps/web/src/previewStateStore.test.ts"
+      ]
+    },
+    {
+      "id": "D7a",
+      "title": "Right panel: shell and tabs, diffs, files",
+      "actionHandlers": 135,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/DiffFilePathCopyButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/DiffPanel.tsx",
+          "actionHandlers": 20,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/RightPanelTabs.tsx",
+          "actionHandlers": 37,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/diffs/DiffCommentAnnotation.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/diffs/DiffFileStatus.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/diffs/DiffFileTree.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/AttachmentFilePreview.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/AudioPreview.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/BinaryViewer.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/ChunkedMarkdown.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/EpubNarration.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/EpubViewer.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/FileBreadcrumbs.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/FileBrowserPanel.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/FileExplorerPane.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/FilePasswordPrompt.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/FilePreviewPanel.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/files/NotebookPreview.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/OfficeViewer.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/OpenXmlOfficeViewer.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/PdfViewer.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/PreviewImageContent.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/ProjectFilePicker.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/ReadOnlySourcePreview.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/RenderedMarkdownFind.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/VirtualTablePreview.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/fileEditorDismissal.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/fileSurfaceChrome.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/office/OfficePages.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/office/Presentation.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/office/Spreadsheet.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/files/office/WordDocument.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/editorPreferences.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/fileContextMenu.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/FileMetadataThreadProvider.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useRightPanelSurfaceClose.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/useNativeFileDrag.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [],
+      "rpcMethods": [
+        "assets.createUrl",
+        "orchestration.getFullThreadDiff",
+        "orchestration.getTurnDiff",
+        "orchestration.searchThreads",
+        "projects.listEntries",
+        "projects.searchEntries",
+        "projects.writeFile",
+        "review.getBranchCommits",
+        "review.getDiffFileContents",
+        "shell.openInEditor"
+      ],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/DiffPanel.browser.test.tsx",
+        "t3/apps/web/src/components/RightPanelTabs.browser.test.tsx",
+        "t3/apps/web/src/components/RightPanelTabs.test.tsx",
+        "t3/apps/web/src/components/diffs/AnnotatableCodeView.browser.test.tsx",
+        "t3/apps/web/src/components/diffs/DiffCommentAnnotation.browser.test.tsx",
+        "t3/apps/web/src/components/diffs/DiffFileLoadingBoundary.browser.test.tsx",
+        "t3/apps/web/src/components/diffs/DiffFileTree.browser.test.tsx",
+        "t3/apps/web/src/components/diffs/StyledDiffCodeView.browser.test.tsx",
+        "t3/apps/web/src/components/diffs/codeViewContextExpansion.browser.test.ts",
+        "t3/apps/web/src/components/diffs/diffFileTree.logic.test.ts",
+        "t3/apps/web/src/components/diffs/useCodeViewFileReveal.test.ts",
+        "t3/apps/web/src/components/diffs/useCodeViewScrollRestore.test.ts",
+        "t3/apps/web/src/components/diffs/useReviewFilePatches.browser.test.tsx",
+        "t3/apps/web/src/components/files/AttachmentFilePreview.browser.test.tsx",
+        "t3/apps/web/src/components/files/AttachmentFilePreview.office.browser.test.tsx",
+        "t3/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx",
+        "t3/apps/web/src/components/files/ChunkedMarkdown.test.ts",
+        "t3/apps/web/src/components/files/FileBrowserPanel.browser.test.tsx",
+        "t3/apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
+        "t3/apps/web/src/components/files/FilePreviewPanel.test.ts",
+        "t3/apps/web/src/components/files/PdfViewer.browser.test.tsx",
+        "t3/apps/web/src/components/files/PreviewImageContent.browser.test.tsx",
+        "t3/apps/web/src/components/files/ProjectFilePicker.logic.test.ts",
+        "t3/apps/web/src/components/files/ReadOnlySourcePreview.browser.test.tsx",
+        "t3/apps/web/src/components/files/RenderedMarkdownFind.logic.test.ts",
+        "t3/apps/web/src/components/files/binaryPreview.worker.test.ts",
+        "t3/apps/web/src/components/files/diskImage.test.ts",
+        "t3/apps/web/src/components/files/epubMedia.test.ts",
+        "t3/apps/web/src/components/files/fileLineReveal.test.ts",
+        "t3/apps/web/src/components/files/filePath.test.ts",
+        "t3/apps/web/src/components/files/fileSaveCoordinator.test.ts",
+        "t3/apps/web/src/components/files/fileSaveSessions.browser.test.tsx",
+        "t3/apps/web/src/components/files/fileSaveSessions.test.ts",
+        "t3/apps/web/src/components/files/fileTreeDragMention.test.ts",
+        "t3/apps/web/src/components/files/fileTreePathReconciliation.test.ts",
+        "t3/apps/web/src/components/files/fullFileText.test.ts",
+        "t3/apps/web/src/components/files/imageDecode.browser.test.ts",
+        "t3/apps/web/src/components/files/largeText.worker.test.ts",
+        "t3/apps/web/src/components/files/office/sheet-cells.test.ts",
+        "t3/apps/web/src/components/files/office/sheet-resize.browser.test.ts",
+        "t3/apps/web/src/components/files/office/sheet-viewport.test.ts",
+        "t3/apps/web/src/components/files/officeArchive.test.ts",
+        "t3/apps/web/src/components/files/officeEncryptedStreams.test.ts",
+        "t3/apps/web/src/components/files/pdfLayout.test.ts",
+        "t3/apps/web/src/components/files/projectFilesQueryState.picker.browser.test.tsx",
+        "t3/apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx",
+        "t3/apps/web/src/components/files/projectFilesQueryState.test.ts",
+        "t3/apps/web/src/components/files/useDirectoryEntries.browser.test.tsx",
+        "t3/apps/web/src/diffFileActions.test.ts",
+        "t3/apps/web/src/diffPanelStore.test.ts",
+        "t3/apps/web/src/editorPreferences.test.ts",
+        "t3/apps/web/src/fileContextMenu.test.ts",
+        "t3/apps/web/src/filePathDisplay.test.ts",
+        "t3/apps/web/src/hooks/useFileMetadata.test.ts",
+        "t3/apps/web/src/hooks/useRightPanelSurfaceClose.browser.test.tsx",
+        "t3/apps/web/src/hooks/useWorkspaceRevision.test.ts",
+        "t3/apps/web/src/lib/diffFileContents.test.ts",
+        "t3/apps/web/src/lib/diffRendering.test.ts",
+        "t3/apps/web/src/lib/turnDiffTree.test.ts",
+        "t3/apps/web/src/remoteOpen.test.ts",
+        "t3/apps/web/src/rightPanelStore.test.ts",
+        "t3/apps/web/src/state/queries.filesystem.test.ts"
+      ]
+    },
+    {
+      "id": "D6",
+      "title": "Composer",
+      "actionHandlers": 159,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/BranchPicker.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/BranchToolbar.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/BranchToolbarBranchSelector.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 7
+        },
+        {
+          "file": "t3/apps/web/src/components/BranchToolbarEnvModeSelector.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/BranchToolbarEnvironmentSelector.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ComposerPromptEditorTiptap.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadContextChip.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/WorktreeBaseBranchPicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/WorktreeLayoutApprovalDialogHost.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/WorktreeRepositoriesControl.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ChatComposer.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 2,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerAttachmentStrip.tsx",
+          "actionHandlers": 16,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerBannerStack.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerCodeBlockLanguagePicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerCodeBlockNodeView.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerCommandMenu.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerControlsBar.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerFeedback.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerFooterControls.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerHeldSendBanner.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerModelEffort.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerPendingApprovalActions.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerPrimaryActions.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerSpeechButton.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerStashBadge.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerStashMenu.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 3,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ComposerUsageLimits.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/DraftHeroHeadline.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/GlobalVoiceInputIndicator.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ModelListRow.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ModelPickerContent.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ModelPickerSidebar.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ProviderModelPicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/QueuedRunsControl.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/SkillInlineText.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TraitsPicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/UserMessageContextChips.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/VoiceInputErrorPill.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/VoiceInputSetup.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/chatViewSend.ts",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/composerMentionDrag.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useApplyThreadModelPick.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useComposerContextImport.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useComposerResume.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useComposerSend.ts",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useDraftEnvironmentRouting.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useMultipleModelSend.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/usePasteToFocusComposer.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useQueuedRunEdit.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/workspaceFileDrop.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/composerContextPresentation.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/contextChipParts.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/speech/readAloudHighlight.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/speech/useDictationShortcut.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/speech/useDictationSubmissionShortcut.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/speech/useTextFieldSpeech.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 1,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/draft/$draftId",
+          "file": "t3/apps/web/src/routes/_chat.draft.$draftId.tsx"
+        },
+        {
+          "path": "/_chat/new",
+          "file": "t3/apps/web/src/routes/_chat.new.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [
+        "voiceMicrophone",
+        "voiceMicrophones"
+      ],
+      "rpcMethods": [
+        "assets.persistChatAttachments",
+        "attachments.createUploadUrl",
+        "attachments.delete",
+        "orchestration.getThreadLinkMetadata",
+        "orchestration.launchThread",
+        "orchestration.subscribePromptSuggestion",
+        "provider.uploadFeedback",
+        "server.getHostResources",
+        "server.getProviderRuntimeModeLimits",
+        "server.refreshProviders",
+        "vcs.createRef",
+        "vcs.createWorktree",
+        "vcs.listRefs",
+        "vcs.refreshStatus",
+        "vcs.switchRef",
+        "workspace.approveLayoutCommands",
+        "workspace.layoutCommands"
+      ],
+      "orchestrationCommands": [
+        "message.dispatch",
+        "provider.switch",
+        "queue.resume",
+        "queued-message.promote-to-steer",
+        "queued-run.cancel",
+        "queued-run.edit",
+        "queued-run.reorder",
+        "queued-run.start",
+        "thread.metadata.update",
+        "thread.model-selection.set",
+        "thread.tool-overrides.set"
+      ],
+      "webTests": [
+        "t3/apps/web/src/assets/longLivedAssetUrls.test.ts",
+        "t3/apps/web/src/components/BranchToolbar.logic.test.ts",
+        "t3/apps/web/src/components/BranchToolbarEnvironmentSelector.browser.test.tsx",
+        "t3/apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx",
+        "t3/apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx",
+        "t3/apps/web/src/components/WorktreeBaseBranchPicker.browser.test.tsx",
+        "t3/apps/web/src/components/WorktreeLayoutApprovalDialogHost.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ComposerStashMenu.browser.test.tsx",
+        "t3/apps/web/src/components/chat/DraftHeroHeadline.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ProviderModelPicker.composition.browser.test.tsx",
+        "t3/apps/web/src/components/chat/QueuedRunsControl.browser.test.tsx",
+        "t3/apps/web/src/components/chat/VoiceInputSetup.browser.test.tsx",
+        "t3/apps/web/src/components/chat/composerMentionDrag.test.ts",
+        "t3/apps/web/src/components/chat/useComposerAttachmentIntake.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useComposerContextImport.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useComposerResume.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useComposerSelection.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useComposerStash.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx",
+        "t3/apps/web/src/components/chat/workspaceFileDrop.test.ts",
+        "t3/apps/web/src/components/composerAttachmentInsertion.test.ts",
+        "t3/apps/web/src/components/composerContextPresentation.test.ts",
+        "t3/apps/web/src/components/composerFooterLayout.test.ts",
+        "t3/apps/web/src/components/composerInlineTokenPaste.test.ts",
+        "t3/apps/web/src/components/contextChipParts.browser.test.tsx",
+        "t3/apps/web/src/composer-block-shortcuts.test.ts",
+        "t3/apps/web/src/composer-code-block.test.ts",
+        "t3/apps/web/src/composer-code-languages.test.ts",
+        "t3/apps/web/src/composer-editor-mentions.test.ts",
+        "t3/apps/web/src/composer-list-continuation.test.ts",
+        "t3/apps/web/src/composer-list-split.browser.test.ts",
+        "t3/apps/web/src/composer-logic.test.ts",
+        "t3/apps/web/src/composer-rich-text-doc.test.ts",
+        "t3/apps/web/src/composer-rich-text.test.ts",
+        "t3/apps/web/src/composer-text-direction.test.ts",
+        "t3/apps/web/src/composer-undo-grouping.test.ts",
+        "t3/apps/web/src/composerDraftStore.test.ts",
+        "t3/apps/web/src/lib/attachmentUploadQueue.test.ts",
+        "t3/apps/web/src/lib/baseRefChoices.test.ts",
+        "t3/apps/web/src/lib/composerContextRecords.test.ts",
+        "t3/apps/web/src/lib/discardComposerDraft.test.ts",
+        "t3/apps/web/src/lib/imageCompression.browser.test.ts",
+        "t3/apps/web/src/lib/imageCompression.test.ts",
+        "t3/apps/web/src/lib/moveDraftToProject.test.ts",
+        "t3/apps/web/src/lib/softwareKeyboard.test.ts",
+        "t3/apps/web/src/modelSelection.test.ts",
+        "t3/apps/web/src/promptStashStore.test.ts",
+        "t3/apps/web/src/providerSkillSearch.test.ts",
+        "t3/apps/web/src/speech/browserPcmCapture.browser.test.ts",
+        "t3/apps/web/src/speech/browserVoiceInput.browser.test.ts",
+        "t3/apps/web/src/speech/pcmWorklet.test.ts",
+        "t3/apps/web/src/speech/readAloudMath.browser.test.ts",
+        "t3/apps/web/src/speech/requestMicrophone.test.ts",
+        "t3/apps/web/src/speech/useDictationShortcut.browser.test.tsx",
+        "t3/apps/web/src/speech/useEnvironmentSpeechInput.browser.test.tsx",
+        "t3/apps/web/src/worktreeLayoutApproval.test.ts"
+      ]
+    },
+    {
+      "id": "D4",
+      "title": "Sidebar, projects, thread operations",
+      "actionHandlers": 159,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/AddProjectToMachineDialog.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/CustomSnoozeDialog.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/HostedEmptyState.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/NoProjectsHero.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ProjectCloneToastCoordinator.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/ProjectPinButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ProjectScriptsControl.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/Sidebar.pointer.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/Sidebar.shiftGuard.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/Sidebar.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadGroupDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadLinkPicker.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadStatusIndicators.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/projectScriptEditor.tsx",
+          "actionHandlers": 15,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarChrome.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarDraftBlock.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarFolderDrop.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarListMarkers.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarProjectScopeMenu.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarThreadGroup.tsx",
+          "actionHandlers": 11,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarThreadHeader.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+          "actionHandlers": 26,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarThreadUndoNotice.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/sidebar/useUpdateEverything.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useNewProject.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useOpenLocalWorkspace.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useProjectGroupUpdate.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useRemoveClonedProject.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useThreadActionMenu.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useThreadActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 18
+        },
+        {
+          "file": "t3/apps/web/src/lib/sidebarTree.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/routes/_chat.index.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/",
+          "file": "t3/apps/web/src/routes/_chat.index.tsx"
+        },
+        {
+          "path": "/projects/$projectKey",
+          "file": "t3/apps/web/src/routes/projects.$projectKey.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "hiddenThreadTags",
+        "hideTaggedThreads"
+      ],
+      "clientSettings": [],
+      "rpcMethods": [
+        "orchestration.dispatchCommand",
+        "orchestration.getOlderSettledThreads",
+        "orchestration.getTurnItem",
+        "orchestration.getWorktreeThreadIds",
+        "orchestration.subscribeShell",
+        "orchestration.subscribeThread",
+        "projectClone.cancel",
+        "projectClone.retry",
+        "projects.createFromThread",
+        "projects.listIgnoredFiles",
+        "projects.mutate",
+        "projects.readFile",
+        "sourceControl.cloneRepository",
+        "subscribeProjectClones",
+        "subscribeServerLifecycle",
+        "subscribeVcsBranch",
+        "vcs.removeWorktree"
+      ],
+      "orchestrationCommands": [
+        "thread.active.reorder",
+        "thread.archive",
+        "thread.auto-settle.set",
+        "thread.create",
+        "thread.group.set",
+        "thread.mark-unread",
+        "thread.pin",
+        "thread.pin.reorder",
+        "thread.settle",
+        "thread.snooze",
+        "thread.tag.set",
+        "thread.unpin",
+        "thread.unsettle",
+        "thread.unsnooze",
+        "thread.visit"
+      ],
+      "webTests": [
+        "t3/apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx",
+        "t3/apps/web/src/components/ProjectFavicon.browser.test.tsx",
+        "t3/apps/web/src/components/Sidebar.browser.test.tsx",
+        "t3/apps/web/src/components/Sidebar.drag.test.ts",
+        "t3/apps/web/src/components/Sidebar.logic.browser.test.tsx",
+        "t3/apps/web/src/components/Sidebar.logic.test.ts",
+        "t3/apps/web/src/components/Sidebar.pointer.browser.test.tsx",
+        "t3/apps/web/src/components/Sidebar.search.browser.test.tsx",
+        "t3/apps/web/src/components/Sidebar.shiftGuard.browser.test.ts",
+        "t3/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
+        "t3/apps/web/src/components/ThreadLinkPicker.logic.test.ts",
+        "t3/apps/web/src/components/ThreadStatusIndicators.linkedPr.browser.test.tsx",
+        "t3/apps/web/src/components/ThreadStatusIndicators.test.ts",
+        "t3/apps/web/src/components/projectScriptEditor.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/SidebarDraftBlock.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/SidebarProviderUpdatePill.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/mainAppLocation.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/routeReveal.browser.test.tsx",
+        "t3/apps/web/src/components/sidebar/updateEverything.logic.test.ts",
+        "t3/apps/web/src/components/sidebar/updateEverythingRun.test.ts",
+        "t3/apps/web/src/components/threadActionMenu.logic.test.ts",
+        "t3/apps/web/src/environmentGrouping.test.ts",
+        "t3/apps/web/src/hooks/showThreadUndoNotice.test.ts",
+        "t3/apps/web/src/hooks/threadUndo.test.ts",
+        "t3/apps/web/src/hooks/useHandleNewThread.test.ts",
+        "t3/apps/web/src/hooks/useOrderWhileOpen.test.ts",
+        "t3/apps/web/src/hooks/useScratchProject.test.ts",
+        "t3/apps/web/src/hooks/useThreadActionMenu.test.ts",
+        "t3/apps/web/src/hooks/useThreadActions.permissions.test.ts",
+        "t3/apps/web/src/hooks/useThreadActions.undo.test.ts",
+        "t3/apps/web/src/hooks/useThreadVisitedMigration.test.ts",
+        "t3/apps/web/src/lib/addProjectToMachine.test.ts",
+        "t3/apps/web/src/lib/projectPaths.test.ts",
+        "t3/apps/web/src/lib/sidebarTree.browser.test.ts",
+        "t3/apps/web/src/sidebarPendingFileDropStore.test.ts",
+        "t3/apps/web/src/state/entities.relationshipShells.test.ts",
+        "t3/apps/web/src/state/threads.test.ts",
+        "t3/apps/web/src/threadSelectionStore.test.ts",
+        "t3/apps/web/src/workspaceBasenameLookup.test.ts"
+      ]
+    },
+    {
+      "id": "D10",
+      "title": "Layout: states and breakpoints (sidebar collapsed/sheet, right panel inline/sheet/max, split terminal, narrow layout)",
+      "actionHandlers": 30,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/AppRouteModal.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/AppSidebarLayout.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadPopoutHost.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/PanelLayoutControls.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/color-picker.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/menu.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/panel-tab-close-button.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/sidebar.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/toast.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ui/wizard.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/lib/workspaceFocus.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/routes/__root.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat",
+          "file": "t3/apps/web/src/routes/_chat.tsx"
+        },
+        {
+          "path": "__root__",
+          "file": "t3/apps/web/src/routes/__root.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [],
+      "rpcMethods": [],
+      "orchestrationCommands": [],
+      "webTests": [
+        "t3/apps/web/src/components/AppRouteModal.browser.test.tsx",
+        "t3/apps/web/src/components/AppSidebarLayout.browser.test.tsx",
+        "t3/apps/web/src/components/ui/combobox.test.tsx",
+        "t3/apps/web/src/components/ui/dialog.browser.test.tsx",
+        "t3/apps/web/src/components/ui/middle-truncate.test.ts",
+        "t3/apps/web/src/components/ui/sidebar.browser.test.tsx",
+        "t3/apps/web/src/components/ui/toast.browser.test.tsx",
+        "t3/apps/web/src/components/ui/tooltip.browser.test.tsx",
+        "t3/apps/web/src/hooks/useResizableWidth.browser.test.tsx",
+        "t3/apps/web/src/hooks/useRightPanelSheetLayout.browser.test.tsx",
+        "t3/apps/web/src/lib/safePolygon.test.ts",
+        "t3/apps/web/src/lib/workspaceFocus.browser.test.ts",
+        "t3/apps/web/src/threadRoutes.test.ts"
+      ]
+    },
+    {
+      "id": "D5a",
+      "title": "Thread view: timeline, messages, markdown and media rendering, find, read-aloud, citations and selection",
+      "actionHandlers": 148,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/ChatMarkdown.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/ChatView.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 2,
+          "keyListeners": 0,
+          "atomCommands": 6
+        },
+        {
+          "file": "t3/apps/web/src/components/CommandBlock.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/DevReplayHost.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/AssistantCitationChip.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/AssistantCitationCommentEditor.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/AssistantSelectionToolbar.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ChatHeader.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ChatMarkdownMedia.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ExpandedImageDialog.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/HtmlRenderDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/HtmlRenderFrame.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ImageAnnotationOverlay.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MarkdownCodeBlock.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MarkdownDetails.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MarkdownFileLink.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MarkdownMermaidCodeBlock.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MarkdownTable.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MermaidDiagram.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MessageCopyButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/MessagesTimeline.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/OpenInPicker.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/OpenInPickerShortcut.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ReadAloudBar.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ReadAloudButton.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/SnapShotAttachmentDetails.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadFindBar.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadStatusLine.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineAssistantRows.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineMinimap.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineOverlays.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineSystemDivider.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineUserMessageRow.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
+          "actionHandlers": 12,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TimelineWorkGroupRows.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/V2ItemInspector.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/V2LifecycleRow.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/WorkLog.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/WorkflowOpeningBlock.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ZoomableImage.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useAssistantCitationTarget.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useChatShortcuts.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useTimelineRewind.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/media/MediaActions.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/media/MediaVideoPlayer.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/promptLinks/NewThreadLinkView.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/promptLinks/linkedPrompt.ts",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/lib/selectionActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 2,
+          "atomCommands": 0
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/$environmentId/$threadId",
+          "file": "t3/apps/web/src/routes/_chat.$environmentId.$threadId.tsx"
+        },
+        {
+          "path": "/threads/$environmentId/$threadId",
+          "file": "t3/apps/web/src/routes/threads.$environmentId.$threadId.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [],
+      "clientSettings": [],
+      "rpcMethods": [
+        "filesystem.getMetadata",
+        "orchestration.getThreadProjection",
+        "orchestration.getThreadTitles",
+        "subscribeWorktreeSetup",
+        "threadHandoff.adopt",
+        "worktreeSetup.cancel"
+      ],
+      "orchestrationCommands": [
+        "checkpoint.rollback",
+        "prepared-run.retry",
+        "thread.fork",
+        "thread.interaction-mode.set",
+        "thread.runtime-mode.set",
+        "thread.user-input.dismiss"
+      ],
+      "webTests": [
+        "t3/apps/web/src/components/ChatMarkdown.browser.test.tsx",
+        "t3/apps/web/src/components/ChatMarkdown.permissions.browser.test.tsx",
+        "t3/apps/web/src/components/ChatView.bootstrapThreadModel.browser.test.tsx",
+        "t3/apps/web/src/components/ChatView.browser.test.tsx",
+        "t3/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx",
+        "t3/apps/web/src/components/ChatView.logic.browser.test.ts",
+        "t3/apps/web/src/components/ChatView.logic.test.ts",
+        "t3/apps/web/src/components/ChatView.modelPick.browser.test.tsx",
+        "t3/apps/web/src/components/ChatView.previewAttach.browser.test.tsx",
+        "t3/apps/web/src/components/chat/AssistantCitationChip.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ChatHeader.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ExpandedImageDialog.browser.test.tsx",
+        "t3/apps/web/src/components/chat/MarkdownCodeBlock.browser.test.tsx",
+        "t3/apps/web/src/components/chat/MarkdownCodeBlock.logic.test.ts",
+        "t3/apps/web/src/components/chat/MarkdownCopy.browser.test.tsx",
+        "t3/apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx",
+        "t3/apps/web/src/components/chat/MessagesTimeline.active-tools.test.ts",
+        "t3/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
+        "t3/apps/web/src/components/chat/MessagesTimeline.logic.test.ts",
+        "t3/apps/web/src/components/chat/OpenInPicker.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useChatShortcuts.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useTimelineRewind.browser.test.tsx",
+        "t3/apps/web/src/components/media/AttachmentImage.browser.test.tsx",
+        "t3/apps/web/src/components/media/MediaActions.test.tsx",
+        "t3/apps/web/src/components/media/MediaVideoPlayer.browser.test.tsx",
+        "t3/apps/web/src/components/media/mediaContent.test.ts",
+        "t3/apps/web/src/components/promptLinks/copyPromptLink.test.ts",
+        "t3/apps/web/src/components/promptLinks/linkedPrompt.test.ts",
+        "t3/apps/web/src/hooks/useCopyToClipboard.test.ts",
+        "t3/apps/web/src/hooks/useLiveRefresh.browser.test.tsx",
+        "t3/apps/web/src/lib/announce.browser.test.ts",
+        "t3/apps/web/src/lib/assistantCitationNavigation.test.ts",
+        "t3/apps/web/src/lib/assistantTextSelection.test.ts",
+        "t3/apps/web/src/lib/elementContext.test.ts",
+        "t3/apps/web/src/lib/incrementalHighlighting.test.ts",
+        "t3/apps/web/src/lib/lruCache.test.ts",
+        "t3/apps/web/src/lib/observeIntersection.test.ts",
+        "t3/apps/web/src/lib/pageTranslationGuard.browser.test.tsx",
+        "t3/apps/web/src/lib/preserveReadingPosition.browser.test.ts",
+        "t3/apps/web/src/lib/selectionActions.browser.test.ts",
+        "t3/apps/web/src/lib/toolCallDiff.test.ts",
+        "t3/apps/web/src/markdown-clipboard.browser.test.ts",
+        "t3/apps/web/src/markdown-clipboard.test.ts",
+        "t3/apps/web/src/markdown-links.test.ts",
+        "t3/apps/web/src/markdown/wordsHast.test.ts",
+        "t3/apps/web/src/session-logic.runtime-diagnostics.test.ts",
+        "t3/apps/web/src/session-logic.test.ts",
+        "t3/apps/web/src/textDirection.test.ts"
+      ]
+    },
+    {
+      "id": "D5b",
+      "title": "Thread view: approvals, user input and requests, plans, subagents and side threads, thread details, handoff, banners, MCP sign-in, guest share",
+      "actionHandlers": 196,
+      "files": [
+        {
+          "file": "t3/apps/web/src/components/ConfirmDialogHost.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/ThreadNotificationCoordinator.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 1,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ChatOverlayHosts.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ChildThreadApprovals.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/FeedbackRequestCard.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/GuestMessageAttachments.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/GuestShareControls.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/HandoffRequestCard.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/LinkRequestCard.tsx",
+          "actionHandlers": 10,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/LinkedThreadPane.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/McpAppFrame.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/McpSignInAction.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/McpSignInCard.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/McpSignInDialog.tsx",
+          "actionHandlers": 6,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/NativeChildWorkDialog.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ProposedPlanCard.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ProviderStatusBanner.tsx",
+          "actionHandlers": 5,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ProviderSubagentBar.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/SecretRequestCard.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/SideThreadPane.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadActivityBanners.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadAutomationsPanel.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsBlocks.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsCard.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsControl.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsIssueRows.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsPanel.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsPrRow.tsx",
+          "actionHandlers": 8,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsPrRows.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsTasks.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadDetailsUsage.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadErrorBanner.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadHandoffBanner.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadHandoffDialog.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadRelationshipsControl.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 5
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadRepositorySections.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadServersPanel.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadSubagentsPanel.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/ThreadWorkspaceDialog.tsx",
+          "actionHandlers": 7,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/TriageDraftHero.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/WorktreeSetupCard.tsx",
+          "actionHandlers": 4,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useForceStopThread.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useHandoffProject.tsx",
+          "actionHandlers": 1,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/usePendingThreadRequests.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useProjectCloneBanner.tsx",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useProjectScriptEditing.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useRightPanelActions.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useSideChat.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 4
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useSystemComposerBanners.tsx",
+          "actionHandlers": 2,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useThreadLifecycle.tsx",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 7
+        },
+        {
+          "file": "t3/apps/web/src/components/chat/useWorktreeSetup.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 2
+        },
+        {
+          "file": "t3/apps/web/src/components/guest/GuestPage.tsx",
+          "actionHandlers": 9,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/components/mcp/UseInAnotherAppDialog.tsx",
+          "actionHandlers": 18,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/hooks/useSideThreadTrigger.ts",
+          "actionHandlers": 3,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 0
+        },
+        {
+          "file": "t3/apps/web/src/state/linkedThreadView.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 3
+        },
+        {
+          "file": "t3/apps/web/src/state/use-orchestration-command.ts",
+          "actionHandlers": 0,
+          "hotkeyHooks": 0,
+          "keyListeners": 0,
+          "atomCommands": 1
+        }
+      ],
+      "routes": [
+        {
+          "path": "/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+          "file": "t3/apps/web/src/routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId.tsx"
+        }
+      ],
+      "keybindingCommands": [],
+      "serverSettings": [
+        "deviceOnboardingCompleted",
+        "dismissedMcpSignIns",
+        "projectScriptOverrides"
+      ],
+      "clientSettings": [
+        "threadDetailsItems",
+        "threadDetailsOrder",
+        "threadDetailsUsageEnabled"
+      ],
+      "rpcMethods": [
+        "agentFeedback.answerRequest",
+        "guestShare.create",
+        "mcpApps.callTool",
+        "mcpApps.readResource",
+        "mcpApps.toolInfo",
+        "mcpApps.updateModelContext",
+        "mcpGateway.serverIcons",
+        "orchestration.forceStopThread",
+        "orchestration.getNativeChildWork",
+        "orchestration.getThreadFamily",
+        "orchestration.searchThread",
+        "orchestration.searchThreadStream",
+        "orchestration.stopWorkflow",
+        "orchestration.subscribeCommandOutput",
+        "peerLinks.answerRequest",
+        "peerLinks.names",
+        "peerLinks.pairClient",
+        "peerLinks.subscribeThread",
+        "peerLinks.threadHistoryPage",
+        "peerLinks.threadItem",
+        "preview.stopLocalServer",
+        "provider.mcpSignIn.complete",
+        "provider.mcpSignIn.start",
+        "secrets.answerRequest",
+        "subscribeHtmlPreviewTheme",
+        "subscribeServerConfig",
+        "threadHandoff.cancel",
+        "threadHandoff.options",
+        "threadHandoff.start",
+        "workspace.addTaskFolderRepository",
+        "workspace.taskFolder"
+      ],
+      "orchestrationCommands": [
+        "delegated_task.completion-delivery.acknowledge",
+        "delegated_task.completion-delivery.dispose",
+        "delegated_task.request",
+        "delegated_task.wake-policy",
+        "notification.delivery.accept",
+        "prepared-run.fail",
+        "prepared-run.progress",
+        "prepared-run.release",
+        "run.interrupt",
+        "runtime-request.respond",
+        "subagent.stop",
+        "thread.auto-settle",
+        "thread.created.record",
+        "thread.delete",
+        "thread.guest-message.dismiss",
+        "thread.guest-share.close",
+        "thread.merge_back",
+        "thread.pull-request-link.sync",
+        "thread.pull-request.sync",
+        "thread.pull-request.watch",
+        "thread.stop",
+        "thread.title.regeneration.complete"
+      ],
+      "webTests": [
+        "t3/apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+        "t3/apps/web/src/components/ThreadNotificationCoordinator.logic.test.ts",
+        "t3/apps/web/src/components/backgroundThreadAnnouncement.test.ts",
+        "t3/apps/web/src/components/chat/BackgroundWorkDetails.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ChildThreadApprovals.browser.test.tsx",
+        "t3/apps/web/src/components/chat/CollapsedComposerPromptPreview.browser.test.tsx",
+        "t3/apps/web/src/components/chat/EffortGlyph.test.ts",
+        "t3/apps/web/src/components/chat/FileSearchResults.browser.test.tsx",
+        "t3/apps/web/src/components/chat/HighlightedTokens.test.ts",
+        "t3/apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ProposedPlanCard.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ProviderStatusBanner.test.ts",
+        "t3/apps/web/src/components/chat/ThreadActivityAnnouncer.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadAutomationsPanel.permissions.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadDetailsPrRow.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts",
+        "t3/apps/web/src/components/chat/ThreadErrorBanner.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadServersPanel.browser.test.tsx",
+        "t3/apps/web/src/components/chat/ThreadVisitWatermark.browser.test.tsx",
+        "t3/apps/web/src/components/chat/assistantCitationCommentDismissal.test.ts",
+        "t3/apps/web/src/components/chat/canvasStore.test.ts",
+        "t3/apps/web/src/components/chat/chatCanvasLayout.test.ts",
+        "t3/apps/web/src/components/chat/citationProcedure.test.ts",
+        "t3/apps/web/src/components/chat/composerAttachmentFiles.test.ts",
+        "t3/apps/web/src/components/chat/composerAttachmentReferences.test.ts",
+        "t3/apps/web/src/components/chat/composerCommandKey.test.ts",
+        "t3/apps/web/src/components/chat/composerContextUndo.test.ts",
+        "t3/apps/web/src/components/chat/composerControlsOwnership.test.ts",
+        "t3/apps/web/src/components/chat/composerImagePersistence.test.ts",
+        "t3/apps/web/src/components/chat/composerPromptHistory.test.ts",
+        "t3/apps/web/src/components/chat/composerProviderState.test.tsx",
+        "t3/apps/web/src/components/chat/composerSend.logic.test.ts",
+        "t3/apps/web/src/components/chat/composerSubmission.test.ts",
+        "t3/apps/web/src/components/chat/composerTypingGuard.test.ts",
+        "t3/apps/web/src/components/chat/copySnapshot.test.ts",
+        "t3/apps/web/src/components/chat/draftHeroTransition.test.ts",
+        "t3/apps/web/src/components/chat/externalLinkContextMenu.test.ts",
+        "t3/apps/web/src/components/chat/folderDrop.test.ts",
+        "t3/apps/web/src/components/chat/markdownRenderer.test.tsx",
+        "t3/apps/web/src/components/chat/markdownStreamBlocks.test.ts",
+        "t3/apps/web/src/components/chat/optimisticUserMessages.test.ts",
+        "t3/apps/web/src/components/chat/pageScrollController.test.ts",
+        "t3/apps/web/src/components/chat/preparingComposerImages.browser.test.tsx",
+        "t3/apps/web/src/components/chat/preparingComposerImages.test.ts",
+        "t3/apps/web/src/components/chat/queuedMessageEdit.test.ts",
+        "t3/apps/web/src/components/chat/runtimeModeConfig.test.ts",
+        "t3/apps/web/src/components/chat/tablePng.browser.test.ts",
+        "t3/apps/web/src/components/chat/threadContextDrag.browser.test.tsx",
+        "t3/apps/web/src/components/chat/threadDetailsItems.test.ts",
+        "t3/apps/web/src/components/chat/threadFind.test.ts",
+        "t3/apps/web/src/components/chat/threadFindHighlights.browser.test.tsx",
+        "t3/apps/web/src/components/chat/threadFindStore.test.ts",
+        "t3/apps/web/src/components/chat/timelineMinimapItems.test.ts",
+        "t3/apps/web/src/components/chat/timelineMinimapWheel.browser.test.ts",
+        "t3/apps/web/src/components/chat/timelineScrollAnchoring.test.tsx",
+        "t3/apps/web/src/components/chat/timelineScrollTarget.test.ts",
+        "t3/apps/web/src/components/chat/timelineViewport.browser.test.tsx",
+        "t3/apps/web/src/components/chat/timelineViewport.test.ts",
+        "t3/apps/web/src/components/chat/turnDetailAnnouncement.test.ts",
+        "t3/apps/web/src/components/chat/useFocusComposerOnThreadOpen.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx",
+        "t3/apps/web/src/components/chat/useTimelinePositionRestore.test.ts",
+        "t3/apps/web/src/components/guest/GuestPage.browser.test.tsx",
+        "t3/apps/web/src/components/guest/guestStream.logic.test.ts",
+        "t3/apps/web/src/components/mcp/mcpGate.test.ts",
+        "t3/apps/web/src/confirmDialog.test.ts",
+        "t3/apps/web/src/hooks/useShownThreadRouteTarget.browser.test.tsx",
+        "t3/apps/web/src/lib/contextWindow.test.ts",
+        "t3/apps/web/src/lib/runtime.test.ts",
+        "t3/apps/web/src/lib/sideChatPane.test.ts",
+        "t3/apps/web/src/lib/threadContextAttachment.test.ts",
+        "t3/apps/web/src/pendingUserInput.test.ts",
+        "t3/apps/web/src/proposedPlan.test.ts",
+        "t3/apps/web/src/questionAttachments.test.ts",
+        "t3/apps/web/src/state/linkedThreadView.test.ts",
+        "t3/apps/web/src/state/query.test.ts",
+        "t3/apps/web/src/state/revisionedQuery.test.ts",
+        "t3/apps/web/src/state/use-orchestration-command.test.ts",
+        "t3/apps/web/src/state/waitForQuerySettled.test.ts",
+        "t3/apps/web/src/threadNotifications.test.ts",
+        "t3/apps/web/src/uiStateStore.test.ts"
+      ]
+    }
+  ],
+  "unplaced": {
+    "files": [],
+    "routes": [],
+    "keybindingCommands": [],
+    "serverSettings": [],
+    "clientSettings": [],
+    "rpcMethods": [],
+    "orchestrationCommands": [],
+    "webTests": []
+  }
+}

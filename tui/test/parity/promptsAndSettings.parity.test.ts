@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_SERVER_SETTINGS, type ServerConfig } from "../../src/t3-bridge/index.ts";
 import {
+  clickComposer,
   createParityHarness,
   mountParityApp,
   screenText,
@@ -25,10 +27,10 @@ function choiceInputHarness(id = "input-1") {
     pendingUserInput: {
       id,
       prompt: "Choose a deployment direction",
-      choices: [
+      questions: [{ id: "q", question: "Choose a deployment direction", options: [
         { id: "alpha", label: "Alpha", description: "ship the small patch" },
         { id: "beta", label: "Beta", description: "run the full migration" },
-      ],
+      ] }],
     },
   });
 }
@@ -65,10 +67,10 @@ describe("pending approval and user-input prompt parity", () => {
     const harness = choiceInputHarness();
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    expect(app.focused()).toBe("t3-user-input-choices/content");
+    expect(app.focused()).toBe("t3-user-input/content");
     expect(screenText(app)).toContain("Choose a deployment direction");
     app.press("2");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", { q: "Beta" }]);
     expect(harness.state.pendingUserInput).toBeNull();
   });
 
@@ -78,23 +80,20 @@ describe("pending approval and user-input prompt parity", () => {
 
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", { q: "Beta" }]);
   });
 
-  test("submits freeform pending user input", () => {
+  test("submits freeform pending user input typed in the composer", () => {
     const harness = createParityHarness({
-      pendingUserInput: { id: "input-free", prompt: "What should happen next?" },
+      pendingUserInput: { id: "input-free", prompt: "What should happen next?", questions: [{ id: "q", question: "What should happen next?" }] },
     });
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
-    expect(app.focused()).toBe("t3-user-input-field/field");
+    // The composer is the answer field, and Enter in it submits the last question.
+    clickComposer(app);
     app.type("ship it after green tests");
     app.press("enter");
-    expect(harness.calls).toContainEqual([
-      "respondUserInput",
-      "input-free",
-      "ship it after green tests",
-    ]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-free", { q: "ship it after green tests" }]);
     expect(harness.state.pendingUserInput).toBeNull();
   });
 });
@@ -114,7 +113,8 @@ const SETTINGS_CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
 
 function navigateSettingsCategories(
@@ -149,18 +149,29 @@ describe("settings and connection dialog parity", () => {
     expect(screenText(app)).toContain("‹ Stacked ›");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Keybindings");
-    expect(screenText(app)).toContain("Command palette");
+    expect(screenText(app)).toContain("Command Palette");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Providers");
     expect(screenText(app)).not.toContain("Default model");
     app.press("down");
     expect(screenText(app)).toContain("Settings / Threads");
-    expect(screenText(app)).toMatch(/Default model\s+‹ gpt-5\.3 ›/);
+    // No environment has sent its settings yet, so server rows are read-only and say why, as on web.
+    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
+    expect(screenText(app)).toContain("Reconnect the selected environment to change this setting.");
   });
 
   test("switches the default model from Threads → Default model, not from Providers model rows", () => {
+    const serverConfig = {
+      environment: { label: "Local", serverVersion: "3.0.0", capabilities: {}, platform: { os: "darwin", arch: "arm64", machine: "laptop" } },
+      settings: DEFAULT_SERVER_SETTINGS,
+      keybindings: [],
+      issues: [],
+      providers: [],
+    } as unknown as ServerConfig;
     const harness = createParityHarness({
       modal: { kind: "settings" },
+      serverConfig,
+      environments: [{ environmentId: "env", label: "Local", phase: "connected", serverConfig, settingsWriteAllowed: true }],
       settings: {
         providerModels: [
           { provider: "openai", providerLabel: "OpenAI", instanceId: "openai", model: "gpt-5.3", label: "gpt-5.3" },
@@ -168,8 +179,9 @@ describe("settings and connection dialog parity", () => {
         ],
       },
     });
-    harness.actions.updateServerSettings = (patch) => {
-      harness.calls.push(["updateServerSettings", patch]);
+    harness.actions.updateScopedSettings = (patch) => {
+      harness.calls.push(["updateScopedSettings", patch]);
+      return Promise.resolve();
     };
     const app = mountParityApp(harness, { columns: 120, rows: 30 });
 
@@ -181,10 +193,13 @@ describe("settings and connection dialog parity", () => {
     expect(screenText(app)).toContain("Settings / Threads");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-threads-rows/content");
+    // The scope picker's Project and Environment rows open the page.
+    app.press("down");
+    app.press("down");
     app.press("enter");
 
     expect(harness.calls).toContainEqual([
-      "updateServerSettings",
+      "updateScopedSettings",
       { defaultModelSelection: { instanceId: "anthropic", model: "claude-sonnet-4.5" } },
     ]);
     expect(harness.calls.some((call) => call[0] === "selectModel")).toBe(false);

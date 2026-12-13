@@ -132,41 +132,51 @@ export function groupComposerModelPickerOptions(
   return groups;
 }
 
-/** Web prefers a model's `shortName` in the picker and the trigger, falling back to its full label. */
-export function composerModelDisplayName(option: Pick<ComposerModelPickerOption, "shortName" | "label" | "model">): string {
-  return option.shortName?.trim() || option.label || option.model;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Right-hand row details: context window, capabilities, then web's `badge` (`New`) and `instanceBadge`. */
+/** Web strips a leading sub-provider qualifier from display names (`OpenAI GPT-5` under OpenAI becomes `GPT-5`). */
+function stripLeadingSubProvider(value: string, subProvider: string | undefined): string {
+  const qualifier = subProvider?.trim();
+  if (!qualifier) return value;
+  const pattern = new RegExp(`^${escapeRegExp(qualifier)}(?:\\s*[.:/-]\\s*|\\s+)`, "iu");
+  return value.replace(pattern, "").trim() || value;
+}
+
+type ComposerModelNameOption = Pick<ComposerModelPickerOption, "provider" | "driver" | "shortName" | "label" | "model" | "subProvider">;
+
+function driverForModelName(option: ComposerModelNameOption): Parameters<typeof T3Features.ProviderClients.resolveModelShortName>[1] {
+  return (option.driver ?? option.provider ?? null) as Parameters<typeof T3Features.ProviderClients.resolveModelShortName>[1];
+}
+
+/** Web's model row name: the full catalog label, with only a duplicated sub-provider qualifier removed. */
+export function composerModelRowDisplayName(option: ComposerModelNameOption): string {
+  return stripLeadingSubProvider(option.label || option.model, option.subProvider);
+}
+
+/** Web's compact trigger name: the provider-family short name when one is derivable, otherwise the row name. */
+export function composerModelTriggerDisplayName(option: ComposerModelNameOption): string {
+  const label = option.label || option.model;
+  const shortName = T3Features.ProviderClients.resolveModelShortName(
+    {
+      name: label,
+      ...(option.shortName === undefined ? {} : { shortName: option.shortName }),
+    },
+    driverForModelName(option),
+  );
+  return stripLeadingSubProvider(shortName ?? label, option.subProvider);
+}
+
+/** Web's row badges: `New` for a new catalog model and `Unavailable`; capabilities stay in the footer controls. */
 export function composerModelPickerBadges(option: ComposerModelPickerOption): readonly string[] {
+  const unavailable = option.isUnavailable === true || option.unavailableReason !== undefined || isUnavailableAuthStatus(option.authStatus);
   const badges: string[] = [];
-  if (option.contextWindow !== undefined) {
-    badges.push(formatComposerContextWindow(option.contextWindow));
+  if (option.badge !== undefined && option.badge.length > 0) {
+    badges.push(option.badge.toLowerCase() === "new" ? "New" : option.badge);
   }
-  for (const badge of option.capabilityBadges ?? []) {
-    if (!badges.includes(badge)) badges.push(badge);
-  }
-  const unavailable = option.isUnavailable === true || option.unavailableReason !== undefined;
-  for (const badge of [option.badge, option.instanceBadge]) {
-    if (badge !== undefined && badge.length > 0 && !badges.includes(badge)) badges.push(badge);
-  }
-  if (isUnavailableAuthStatus(option.authStatus) && option.authStatus !== undefined) badges.push(option.authStatus);
   if (unavailable && !badges.some((badge) => badge.toLowerCase() === "unavailable")) badges.push("Unavailable");
   return badges;
-}
-
-export function formatComposerContextWindow(value: number | string): string {
-  if (typeof value === "string") {
-    const numeric = Number.parseInt(value.replaceAll(",", ""), 10);
-    if (!Number.isFinite(numeric)) return value;
-    return formatComposerContextWindow(numeric);
-  }
-  if (value >= 1_000_000) {
-    const millions = value / 1_000_000;
-    return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace(/\.0$/u, "")}m`;
-  }
-  if (value >= 1000) return `${Math.round(value / 1000)}k`;
-  return String(value);
 }
 
 /** True only when the model really exposes an effort control (a descriptor, an effort list, or an explicit flag). */
@@ -356,6 +366,7 @@ export function composerPickableFavorites(
   return options.filter(
     (option) =>
       favoriteKeys.has(composerProviderModelKey(option.provider, option.model)) &&
+      option.pickerReady !== false &&
       option.isUnavailable !== true &&
       option.unavailableReason === undefined &&
       !isUnavailableAuthStatus(option.authStatus),
@@ -385,7 +396,9 @@ export function deriveComposerProviderRailEntries(
     entries.set(id, existing);
   }
   return [...entries.entries()].map(([id, entry]) => {
-    const unavailable = entry.options.length === 0 || entry.options.every((option) => option.isUnavailable === true || option.unavailableReason !== undefined);
+    const unavailable = entry.options.length === 0 || entry.options.every((option) =>
+      option.pickerReady === false || option.isUnavailable === true || option.unavailableReason !== undefined
+    );
     const unauthenticated = entry.options.some((option) => isUnavailableAuthStatus(option.authStatus));
     return {
       id,
@@ -413,18 +426,26 @@ export function composerFavoriteKeySet(
   return keys;
 }
 
+/** Rows the picker list may show. Setup-provider entries remain in `options` only so the rail exists. */
+export function composerPickerRowOptions(
+  options: readonly ComposerModelPickerOption[],
+): ComposerModelPickerOption[] {
+  return options.filter((option) => option.pickerReady !== false);
+}
+
 export function filterComposerModelPickerOptions(input: {
   readonly options: readonly ComposerModelPickerOption[];
   readonly selectedProvider: ComposerModelPickerProviderSelection;
   readonly query: string;
   readonly favoriteKeys?: ReadonlySet<string>;
 }): ComposerModelPickerOption[] {
+  const rowOptions = composerPickerRowOptions(input.options);
   const query = input.query.trim();
-  if (query.length > 0) return rankComposerModelPickerOptions(input.options, query);
-  const favoriteKeys = input.favoriteKeys ?? composerFavoriteKeySet(undefined, input.options);
+  if (query.length > 0) return rankComposerModelPickerOptions(rowOptions, query);
+  const favoriteKeys = input.favoriteKeys ?? composerFavoriteKeySet(undefined, rowOptions);
   const filtered = input.selectedProvider === "favorites"
-    ? input.options.filter((option) => favoriteKeys.has(composerProviderModelKey(option.provider, option.model)))
-    : input.options.filter((option) => (option.instanceId ?? option.provider) === input.selectedProvider);
+    ? rowOptions.filter((option) => favoriteKeys.has(composerProviderModelKey(option.provider, option.model)))
+    : rowOptions.filter((option) => (option.instanceId ?? option.provider) === input.selectedProvider);
   return rankComposerModelPickerOptions(filtered, "");
 }
 
@@ -442,19 +463,6 @@ export function adjacentComposerModelPickerProvider(input: {
   const index = values.indexOf(input.selected);
   if (index < 0) return input.direction === 1 ? (values[0] ?? input.selected) : (values[values.length - 1] ?? input.selected);
   return values[(index + input.direction + values.length) % values.length] ?? input.selected;
-}
-
-export function toggleComposerModelFavorite(
-  favorites: readonly ComposerModelFavoriteRef[],
-  provider: string,
-  model: string,
-): ComposerModelFavoriteRef[] {
-  const key = composerProviderModelKey(provider, model);
-  const exists = favorites.some((favorite) => composerProviderModelKey(favorite.provider, favorite.model) === key);
-  if (exists) {
-    return favorites.filter((favorite) => composerProviderModelKey(favorite.provider, favorite.model) !== key);
-  }
-  return [...favorites, { provider, model }];
 }
 
 export function paintModelPickerSurface(frame: Frame, rect: Rect, style: number): void {

@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { T3Connection, type EnvironmentId } from "../t3-bridge/index.ts";
+import { RelayWebClientId, T3Connection, type EnvironmentId } from "../t3-bridge/index.ts";
 import { discoverLocalT3Server, type DiscoverLocalT3ServerOptions, type LocalT3ServerDiscovery } from "./discovery.ts";
 import { resolveTuiConfigDir } from "./index.ts";
 
@@ -301,56 +301,40 @@ export async function buildLocalPlatformRegistration(
 
 
 const relayUnavailableReason = new Error("T3 Connect relay is not available in t3.tui.");
-const relayClientUnavailable = Effect.fail(
-  new T3Connection.Relay.ManagedRelay.ManagedRelayUrlInvalidError({
-    relayUrl: "http://relay.invalid",
-  }),
-);
-const relayMethod = () => () => relayClientUnavailable;
 
-export const layerDisabledRelay = Layer.succeedContext(
-  Context.make(
-    T3Connection.Relay.ManagedRelay.ManagedRelayDpopSigner,
-    T3Connection.Relay.ManagedRelay.ManagedRelayDpopSigner.of({
-      thumbprint: Effect.fail(
-        new T3Connection.Relay.ManagedRelay.ManagedRelayDpopKeyLoadError({
-          keyStore: "indexed-db",
+const layerDisabledDpopSigner = Layer.succeed(
+  T3Connection.Relay.ManagedRelay.ManagedRelayDpopSigner,
+  T3Connection.Relay.ManagedRelay.ManagedRelayDpopSigner.of({
+    thumbprint: Effect.fail(
+      new T3Connection.Relay.ManagedRelay.ManagedRelayDpopKeyLoadError({
+        keyStore: "indexed-db",
+        cause: relayUnavailableReason,
+      }),
+    ),
+    createProof: (input) =>
+      Effect.fail(
+        new T3Connection.Relay.ManagedRelay.ManagedRelayDpopProofCreationError({
+          method: input.method,
+          url: input.url,
           cause: relayUnavailableReason,
         }),
       ),
-      createProof: (input) =>
-        Effect.fail(
-          new T3Connection.Relay.ManagedRelay.ManagedRelayDpopProofCreationError({
-            method: input.method,
-            url: input.url,
-            cause: relayUnavailableReason,
-          }),
-        ),
-    }),
-  ).pipe(
-    Context.add(
-      T3Connection.Relay.ManagedRelay.ManagedRelayClient,
-      T3Connection.Relay.ManagedRelay.ManagedRelayClient.of({
-        relayUrl: "http://relay.invalid",
-        listEnvironments: relayMethod(),
-        listDevices: relayMethod(),
-        createEnvironmentLinkChallenge: relayMethod(),
-        linkEnvironment: relayMethod(),
-        unlinkEnvironment: relayMethod(),
-        getT3ChatLink: relayMethod(),
-        createT3ChatLinkRequest: relayMethod(),
-        unlinkT3Chat: relayMethod(),
-        getEnvironmentStatus: relayMethod(),
-        connectEnvironment: relayMethod(),
-        registerDevice: relayMethod(),
-        unregisterDevice: relayMethod(),
-        registerLiveActivity: relayMethod(),
-        getAgentActivitySnapshot: relayMethod(),
-        resetTokenCache: Effect.void,
-      }),
-    ),
-  ),
+  }),
 );
+
+/**
+ * An http:// relay URL fails upstream's secure-URL check, so ManagedRelay.make returns its own
+ * disabled client. Every relay method, including ones added by later upstream bumps, fails with
+ * ManagedRelayUrlInvalidError without a hand-kept method list here.
+ */
+export const makeDisabledRelayLayer = (fetchImpl: typeof fetch) =>
+  T3Connection.Relay.ManagedRelay.layer({
+    relayUrl: "http://relay.invalid",
+    clientId: RelayWebClientId,
+  }).pipe(
+    Layer.provideMerge(layerDisabledDpopSigner),
+    Layer.provide(T3Connection.layerRemoteHttpClient(fetchImpl)),
+  );
 
 export interface LocalPlatformConnectionOptions extends DiscoverLocalT3ServerOptions {
   readonly fetchImpl?: typeof fetch;
@@ -400,7 +384,7 @@ export function makeNodeConnectionPlatformLayer(
     layerConnectivity,
     layerWakeups,
     layerCapabilities,
-    layerDisabledRelay,
+    makeDisabledRelayLayer(options.fetchImpl ?? fetch),
     makeLocalPlatformConnectionSourceLayer(options),
   );
 }

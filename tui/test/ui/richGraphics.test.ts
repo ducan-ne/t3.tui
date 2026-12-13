@@ -175,7 +175,7 @@ describe("project pixel icons", () => {
   test("draws a crisp project monogram on the surface in a two-cell non-graphics slot", () => {
     let consumed = 0;
     const app = makeGraphicsTestApp(false, (frame) => {
-      consumed = drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26" });
+      consumed = drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26", polarity: "dark" });
     });
     expect(consumed).toBe(2);
     expect(app.graphics()).toBe("");
@@ -188,7 +188,7 @@ describe("project pixel icons", () => {
 
   test("paints the surface behind kitty project icons", () => {
     const app = makeGraphicsTestApp(true, (frame) => {
-      drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26" });
+      drawProjectIcon(frame, { x: 0, y: 0, columns: 6, rows: 1 }, "t3code", { surfaceBg: "#1c1f26", polarity: "dark" });
     });
     expect(app.graphics()).toContain("a=p");
     expect(app.cell(0, 0).bg).toBe("#1c1f26");
@@ -221,7 +221,7 @@ describe("project pixel icons", () => {
   test("draws project initials inside narrow non-graphics rects without overflow", () => {
     let consumed = 0;
     const app = makeGraphicsTestApp(false, (frame) => {
-      consumed = drawProjectIcon(frame, { x: 0, y: 0, columns: 1, rows: 1 }, "t3code");
+      consumed = drawProjectIcon(frame, { x: 0, y: 0, columns: 1, rows: 1 }, "t3code", { polarity: "dark" });
     });
 
     expect(consumed).toBe(1);

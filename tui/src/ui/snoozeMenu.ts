@@ -72,7 +72,15 @@ const SnoozePressButton = definePrimitive({
   state: (_context: PrimitiveContext<SnoozePressButtonProps>) => ({}),
   api: () => ({}),
   slots: (slot, Root) => {
+    // Focusable, so Tab reaches every mode, unit and footer button and Enter or Space presses it.
     const Button = slot("button", {
+      focusable: true,
+      keys: (key, part) => {
+        if (key.ctrl || key.alt || !key.alone) return false;
+        if (key.name !== "enter" && !(key.name === "char" && key.text === " ")) return false;
+        part.props.onPress();
+        return true;
+      },
       press: (part) => part.props.onPress(),
       draw: (part) => {
         text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
@@ -170,6 +178,8 @@ interface SnoozeMenuState {
   amount: string;
   unit: SnoozeCustomUnit;
   customError: string | null;
+  /** The dialog put its first field in focus once; Tab wrapping around through the content must not pull focus back. */
+  customFocusPlaced: boolean;
 }
 
 export interface SnoozeMenuProps extends RootProps {
@@ -196,6 +206,7 @@ export const SnoozeMenu = definePrimitive({
     amount: "2",
     unit: "hours",
     customError: null,
+    customFocusPlaced: false,
   }),
   api: (context, state): SnoozeMenuApi => {
     const now = () => context.props().now?.() ?? new Date();
@@ -267,6 +278,7 @@ export const SnoozeMenu = definePrimitive({
         if (thread === null) return false;
         if (id === "custom") {
           state.editingCustom = true;
+          state.customFocusPlaced = false;
           state.customError = null;
           context.redraw();
           return true;
@@ -541,7 +553,10 @@ export const SnoozeMenu = definePrimitive({
           style,
         );
       }
-      if (frame.focused === `${coreId}/content`) frame.focused = `${coreId}-${api.customMode() === "date" ? "date" : "amount"}/field`;
+      if (!content.state.customFocusPlaced && frame.focused === `${coreId}/content`) {
+        content.state.customFocusPlaced = true;
+        frame.focused = `${coreId}-${api.customMode() === "date" ? "date" : "amount"}/field`;
+      }
     }
     return { Root, Content, Item };
   },

@@ -215,17 +215,16 @@ describe("multi-select and mouse prompt parity", () => {
       pendingUserInput: {
         id: "multi-1",
         prompt: "Choose all applicable targets",
-        multiSelect: true,
-        choices: [
+        questions: [{ id: "q", question: "Choose all applicable targets", multiSelect: true, options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
           { id: "gamma", label: "Gamma" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
 
-    expect(app.focused()).toBe("t3-user-input-choices/content");
+    expect(app.focused()).toBe("t3-user-input/content");
     expect(screenText(app)).toContain("[ ] 1 Alpha");
     app.press(" ");
     expect(screenText(app)).toContain("[x] 1 Alpha");
@@ -233,7 +232,7 @@ describe("multi-select and mouse prompt parity", () => {
     app.press(" ");
     expect(screenText(app)).toContain("[x] 2 Beta");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "multi-1", "Alpha,Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "multi-1", { q: ["Alpha", "Beta"] }]);
   });
 
   test("mouse click toggles a multi-select choice", () => {
@@ -242,11 +241,10 @@ describe("multi-select and mouse prompt parity", () => {
       pendingUserInput: {
         id: "multi-mouse",
         prompt: "Choose targets",
-        multiSelect: true,
-        choices: [
+        questions: [{ id: "q", question: "Choose targets", multiSelect: true, options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
@@ -255,7 +253,7 @@ describe("multi-select and mouse prompt parity", () => {
     app.click(beta!.x, beta!.y);
     expect(screenText(app)).toContain("[x] 2 Beta");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "multi-mouse", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "multi-mouse", { q: ["Beta"] }]);
   });
 
   test("mouse click submits approval options and single-select input choices", () => {
@@ -281,17 +279,17 @@ describe("multi-select and mouse prompt parity", () => {
       pendingUserInput: {
         id: "single-mouse",
         prompt: "Choose one",
-        choices: [
+        questions: [{ id: "q", question: "Choose one", options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const inputApp = createUiTestApp(input, { columns: 110, rows: 26 });
     const beta = inputApp.find("2 Beta");
     expect(beta).not.toBeNull();
     inputApp.click(beta!.x, beta!.y);
-    expect(input.calls).toContainEqual(["respondUserInput", "single-mouse", "Beta"]);
+    expect(input.calls).toContainEqual(["respondUserInput", "single-mouse", { q: "Beta" }]);
   });
 });
 

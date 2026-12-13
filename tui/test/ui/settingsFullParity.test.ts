@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resolveTuiConfigDir } from "../../src/platform/index.ts";
 import { setActiveTerminalPolarity } from "../../src/platform/terminalTheme.ts";
-import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "../../src/t3-bridge/index.ts";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, type ClientSettings, type ServerConfig } from "../../src/t3-bridge/index.ts";
+import { clickText } from "./keybindingsPageHarness.ts";
 import { createHarness, createUiTestApp, screenText } from "./testUtils.ts";
 
 const CATEGORY_INDEX = {
@@ -19,13 +20,25 @@ const CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
 
 afterEach(() => setActiveTerminalPolarity(null));
 
 function openCategory(category: keyof typeof CATEGORY_INDEX) {
-  const harness = createHarness({ modal: { kind: "settings" } });
+  const harness = createHarness({
+    modal: { kind: "settings" },
+    serverConfig: {
+      environment: { label: "test-env", serverVersion: "3.0.0", capabilities: {} },
+      settings: DEFAULT_SERVER_SETTINGS,
+      keybindings: [],
+      keybindingsConfigPath: "/home/test/.t3/keybindings.json",
+      availableEditors: [],
+      issues: [],
+      providers: [],
+    } as unknown as ServerConfig,
+  });
   harness.actions.updateClientSettings = (patch) => {
     harness.calls.push(["updateClientSettings", patch]);
     harness.state = {
@@ -39,8 +52,14 @@ function openCategory(category: keyof typeof CATEGORY_INDEX) {
   harness.actions.setTuiThemePolarity = (polarity) => {
     harness.calls.push(["setTuiThemePolarity", polarity]);
   };
-  harness.actions.upsertKeybinding = (rule) => {
-    harness.calls.push(["upsertKeybinding", rule]);
+  (harness.actions as { keybindings: unknown }).keybindings = {
+    save: async (input: unknown) => {
+      harness.calls.push(["keybindings.save", input]);
+      return true;
+    },
+    remove: async () => undefined,
+    openFile: async () => undefined,
+    canWrite: () => true,
   };
   const app = createUiTestApp(harness, { columns: 110, rows: 34 });
   for (let count = 0; count < CATEGORY_INDEX[category]; count++) app.press("down");
@@ -126,22 +145,29 @@ describe("settings full parity", () => {
   test("keybinding rebind capture saves Ctrl+Alt+J with replace semantics and Escape cancels", () => {
     const { harness, app } = openCategory("keybindings");
     expect(screenText(app)).toContain("Settings / Keybindings");
-    app.press("tab");
+    // Settings search lands on the command's row whatever rows precede it in the category.
+    app.press("/");
+    app.type("commandPalette.toggle");
+    app.press("enter");
     expect(app.focused()).toBe("t3-settings-keybindings-list/content");
     app.press("enter");
-    expect(screenText(app)).toContain("Press new shortcut");
+    expect(screenText(app)).toContain("Edit keybinding · Command Palette: Toggle");
+    clickText(app, "[Press shortcut]");
     app.press("ctrl+alt+j");
-    expect(harness.calls.find(([name]) => name === "upsertKeybinding")?.[1]).toMatchObject({
-      key: "ctrl+alt+j",
+    // Nothing is written until Save.
+    expect(harness.calls.some(([name]) => name === "keybindings.save")).toBe(false);
+    clickText(app, "[Save]");
+    expect(harness.calls.find(([name]) => name === "keybindings.save")?.[1]).toMatchObject({
+      key: "mod+alt+j",
       replace: { command: "commandPalette.toggle" },
     });
 
-    const savedCount = harness.calls.filter(([name]) => name === "upsertKeybinding").length;
+    const savedCount = harness.calls.filter(([name]) => name === "keybindings.save").length;
     app.press("enter");
-    expect(screenText(app)).toContain("Press new shortcut");
+    expect(screenText(app)).toContain("Edit keybinding");
     app.press("escape");
-    expect(screenText(app)).not.toContain("Press new shortcut");
-    expect(harness.calls.filter(([name]) => name === "upsertKeybinding")).toHaveLength(savedCount);
+    expect(screenText(app)).not.toContain("Edit keybinding");
+    expect(harness.calls.filter(([name]) => name === "keybindings.save")).toHaveLength(savedCount);
   });
 
   test("maintenance exposes only the background activity profile", () => {

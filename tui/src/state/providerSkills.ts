@@ -11,7 +11,9 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type ServerSettings,
 } from "../t3-bridge/index.ts";
+import { providerInstanceEnabledForPicker } from "./providerPickerVisibility.ts";
 
 export interface TuiProviderSkill {
   readonly name: string;
@@ -37,6 +39,7 @@ export interface ProviderSkillsProjectionInput {
   readonly serverConfig?: ServerConfig | null;
   readonly workspaceCwd?: string | null;
   readonly selectedProvider?: string | null;
+  readonly activeProjectId?: string | null;
   readonly activeProjectRoot?: string | null;
   readonly activeThreadWorktreePath?: string | null;
   readonly includeLocalFallback?: boolean;
@@ -63,8 +66,12 @@ function providerLabel(provider: ServerProvider): string {
   return provider.displayName ?? provider.instanceId;
 }
 
-function providerIsUsable(provider: ServerProvider): boolean {
-  return provider.enabled && provider.installed;
+function providerIsUsable(
+  provider: ServerProvider,
+  settings?: Partial<ServerSettings> | null,
+  projectId?: string | null,
+): boolean {
+  return provider.installed === true && providerInstanceEnabledForPicker(provider, settings, projectId ?? null);
 }
 
 function nonEmpty(value: string | null | undefined): string | null {
@@ -97,7 +104,8 @@ export interface EffectiveSkillProviderInput {
   readonly activeThread?: { readonly provider?: string | null } | null;
   readonly activeDraft?: { readonly provider?: string | null } | null;
   readonly settings?: { readonly defaultProvider?: string | null } | null;
-  readonly serverConfig?: { readonly providers?: readonly ServerProvider[] } | null;
+  readonly serverConfig?: { readonly providers?: readonly ServerProvider[]; readonly settings?: Partial<ServerSettings> | null } | null;
+  readonly activeProjectId?: string | null;
 }
 
 /**
@@ -110,7 +118,7 @@ export function resolveEffectiveSkillProvider(input: EffectiveSkillProviderInput
     nonEmpty(input.activeThread?.provider) ??
     nonEmpty(input.activeDraft?.provider) ??
     nonEmpty(input.settings?.defaultProvider) ??
-    (input.serverConfig?.providers ?? []).find(providerIsUsable)?.instanceId ??
+    (input.serverConfig?.providers ?? []).find((provider) => providerIsUsable(provider, input.serverConfig?.settings, input.activeProjectId))?.instanceId ??
     null
   );
 }
@@ -148,13 +156,14 @@ export function isProviderSkillsScanning(
  * hydration, or offline, local skill folders may supplement the (then empty) server catalog.
  */
 export function shouldIncludeLocalSkillFallback(
-  serverConfig: { readonly providers?: readonly ServerProvider[] } | null | undefined,
+  serverConfig: { readonly providers?: readonly ServerProvider[]; readonly settings?: Partial<ServerSettings> | null } | null | undefined,
   cwd: string | null,
+  projectId?: string | null,
 ): boolean {
   if (cwd === null) return true;
   return !(serverConfig?.providers ?? []).some(
     (provider) =>
-      providerIsUsable(provider) && provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd) === true,
+      providerIsUsable(provider, serverConfig?.settings, projectId) && provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd) === true,
   );
 }
 
@@ -314,7 +323,9 @@ export function collectProviderSkillsAndCommands(
   input: ProviderSkillsProjectionInput,
 ): ProviderSkillsProjection {
   const cwd = workspaceCwd(input);
-  const usableProviders = (input.serverConfig?.providers ?? []).filter(providerIsUsable);
+  const usableProviders = (input.serverConfig?.providers ?? []).filter((provider) =>
+    providerIsUsable(provider, input.serverConfig?.settings, input.activeProjectId),
+  );
   const selector = nonEmpty(input.selectedProvider);
   const selectedProvider = selector === null
     ? undefined

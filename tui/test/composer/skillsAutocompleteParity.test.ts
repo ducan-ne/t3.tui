@@ -215,6 +215,35 @@ describe("$ skill resolution", () => {
     expect(collectProviderSkillsAndCommands({ serverConfig: config(provider()), workspaceCwd: CWD, includeLocalFallback: false }).scanning).toBe(false);
   });
 
+  test("disabled and default-disabled providers do not contribute skills or slash commands", () => {
+    const fxProvider = provider({
+      instanceId: "fx",
+      driver: "fx",
+      workspaceSnapshots: [{
+        cwd: CWD,
+        checkedAt: "2026-01-01T00:01:00.000Z",
+        skills: [{ name: "fx-skill", description: "fx skill", path: `${CWD}/.fx/skills/fx-skill/SKILL.md`, enabled: true }],
+        slashCommands: [{ name: "fx-command", description: "fx command" }],
+      }],
+    });
+    const withSettings = (providerInstances: Record<string, unknown>) => ({
+      ...config(fxProvider),
+      settings: { providerInstances, projectSettingsOverrides: {} },
+    }) as ServerConfig;
+    for (const settingsConfig of [
+      withSettings({ fx: { driver: "fx", enabled: false, config: {} } }),
+      withSettings({}),
+    ]) {
+      const projection = collectProviderSkillsAndCommands({
+        serverConfig: settingsConfig,
+        workspaceCwd: CWD,
+        includeLocalFallback: false,
+      });
+      expect(projection.skills.map((skill) => skill.name)).not.toContain("fx-skill");
+      expect(projection.providerSlashCommands.map((command) => command.name)).not.toContain("fx-command");
+    }
+  });
+
   test("local fallback supplements only when no snapshot exists and never overrides server skills", () => {
     expect(shouldIncludeLocalSkillFallback(config(provider()), CWD)).toBe(false);
     expect(shouldIncludeLocalSkillFallback(config(provider({ workspaceSnapshots: [] })), CWD)).toBe(true);

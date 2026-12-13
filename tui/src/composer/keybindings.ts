@@ -36,6 +36,10 @@ export interface ShortcutMatchOptions {
   platform?: string;
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap;
   context?: Partial<ShortcutMatchContext>;
+  /** Context that is costly to read; only read once a shortcut matches the key. */
+  readContext?: () => Partial<ShortcutMatchContext>;
+  /** The commands the caller handles; when no binding for the key is one, context is never read. */
+  matchCommand?: (command: KeybindingCommand) => boolean;
   /**
    * Terminals cannot normally distinguish Cmd from Ctrl on macOS. The TUI therefore treats a
    * terminal Ctrl chord as the platform `mod` chord; disable this to keep it literal Ctrl.
@@ -149,7 +153,7 @@ export function shortcutKeyFromEvent(
   );
 }
 
-function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContext): boolean {
+export function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContext): boolean {
   switch (node.type) {
     case "identifier":
       if (node.name === "true") return true;
@@ -192,22 +196,10 @@ export function shortcutForContext(
   binding: ResolvedKeybindingRule,
   context: Partial<ShortcutMatchContext>,
 ) {
-  const shortcut = binding.shortcut;
-  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
-  if (
-    context.composerRequiresModifier &&
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  ) {
-    return { ...shortcut, shiftKey: true };
-  }
-  return shortcut;
+  return T3Shared.Keybindings.resolveShortcutForComposerModifier(
+    binding,
+    Boolean(context.composerRequiresModifier),
+  );
 }
 
 export function effectiveShortcutsForCommand(
@@ -257,39 +249,117 @@ function matchesCommandShortcut(
   return resolveShortcutCommand(input, keybindings, options) === command;
 }
 
+/**
+ * The events a TUI key is matched as, most specific first: Ctrl read as the platform `mod` (a terminal
+ * cannot tell Cmd from Ctrl), then the literal Ctrl event. A DOM-like event is matched as it is.
+ */
+export function shortcutEventCandidates(
+  input: ShortcutInput,
+  options?: Pick<ShortcutMatchOptions, "platform" | "treatCtrlAsModOnMac">,
+): readonly ShortcutEventLike[] {
+  if (!isTuiKey(input)) return [input];
+  const platform = options?.platform ?? defaultShortcutPlatform();
+  const literal = shortcutEventFromTuiKey(input, { platform, treatCtrlAsModOnMac: false });
+  if (options?.treatCtrlAsModOnMac === false) return [literal];
+  const terminalAsMod = shortcutEventFromTuiKey(input, { platform, treatCtrlAsModOnMac: true });
+  return terminalAsMod.ctrlKey === literal.ctrlKey && terminalAsMod.metaKey === literal.metaKey
+    ? [terminalAsMod]
+    : [terminalAsMod, literal];
+}
+
+/**
+ * Web's `resolveShortcutCommand`: the last binding that matches the key and whose when-clause holds,
+ * among the bindings of commands `matchCommand` accepts. A TUI key matches a binding as any of its
+ * `shortcutEventCandidates`, so a literal Ctrl rule that comes later still beats a `mod` rule before it.
+ */
 export function resolveShortcutCommand(
   input: ShortcutInput,
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
-  const event = shortcutEventLike(input, options);
-  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, options, fallback);
-  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+  const events = shortcutEventCandidates(input, options);
+  const isDottedI = events[0]?.key.toLowerCase() === "i\u0307";
+  // An exact match the caller does not handle must still block the dotted-I fallback.
+  const match = (fallback: boolean, filter: boolean) =>
+    matchShortcutCommand(events, keybindings, options, fallback, filter);
+  return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
+}
+
+const bindingIndexesByKeyCache = new WeakMap<ResolvedKeybindingsConfig, ReadonlyMap<string, readonly number[]>>();
+
+function bindingIndexesByKey(keybindings: ResolvedKeybindingsConfig): ReadonlyMap<string, readonly number[]> {
+  let indexesByKey = bindingIndexesByKeyCache.get(keybindings);
+  if (indexesByKey) return indexesByKey;
+  const built = new Map<string, number[]>();
+  keybindings.forEach((binding, index) => {
+    const indexes = built.get(binding.shortcut.key);
+    if (indexes) indexes.push(index);
+    else built.set(binding.shortcut.key, [index]);
+  });
+  indexesByKey = built;
+  bindingIndexesByKeyCache.set(keybindings, indexesByKey);
+  return indexesByKey;
 }
 
 function matchShortcutCommand(
-  event: ShortcutEventLike,
+  events: readonly ShortcutEventLike[],
   keybindings: ResolvedKeybindingsConfig,
   options: ShortcutMatchOptions | undefined,
   allowDottedIFallback: boolean,
+  filterCommands: boolean,
 ): KeybindingCommand | null {
-  const platform = resolvePlatform(options);
-  const context = resolveContext(options);
+  const matchers = events.map((event) =>
+    T3Shared.KeybindingMatching.createKeybindingShortcutMatcher(
+      event,
+      resolvePlatform(options),
+      options?.keyboardLayoutMap,
+      allowDottedIFallback,
+    ),
+  );
+  const keys = new Set(matchers.flatMap((matcher) => [...matcher.keys]));
+  const matchesEvent = (shortcut: KeybindingShortcut) => matchers.some((matcher) => matcher.matches(shortcut));
+  const indexesByKey = bindingIndexesByKey(keybindings);
+  const candidates: number[] = [];
+  for (const key of keys) {
+    const indexes = indexesByKey.get(key);
+    if (indexes) candidates.push(...indexes);
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((left, right) => right - left);
+  const matchesKey = (binding: ResolvedKeybindingRule) => {
+    const modifierShortcut = T3Shared.Keybindings.resolveShortcutForComposerModifier(binding, true);
+    return matchesEvent(binding.shortcut) || (modifierShortcut !== binding.shortcut && matchesEvent(modifierShortcut));
+  };
+  const matchCommand = filterCommands ? options?.matchCommand : undefined;
+  if (
+    matchCommand &&
+    !candidates.some((index) => {
+      const binding = keybindings[index];
+      return binding !== undefined && matchCommand(binding.command) && matchesKey(binding);
+    })
+  ) {
+    return null;
+  }
+  // Most keydowns match no shortcut, so the when-clause context is only built once one does.
+  let context: ShortcutMatchContext | undefined;
+  const readContext = () => {
+    if (context) return context;
+    const extraContext = options?.readContext?.();
+    context = resolveContext(
+      extraContext ? { ...options, context: { ...options?.context, ...extraContext } } : options,
+    );
+    return context;
+  };
 
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+  for (const index of candidates) {
     const binding = keybindings[index];
     if (!binding) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
-    if (
-      !T3Shared.KeybindingMatching.matchesKeybindingShortcut(
-        event,
-        shortcutForContext(binding, context),
-        platform,
-        options?.keyboardLayoutMap,
-        allowDottedIFallback,
-      )
-    )
-      continue;
+    if (!matchesKey(binding)) continue;
+    const bindingContext = readContext();
+    const contextDependent =
+      T3Shared.Keybindings.resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
+    if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
+    if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
     return binding.command;
   }
   return null;

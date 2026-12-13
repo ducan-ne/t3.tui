@@ -6,6 +6,7 @@ import type {
   TuiAppState,
 } from "../ui/types.ts";
 import { projectThreadShellSummary } from "./projections/threadShells.ts";
+import { optimisticDropOverride, orderItemsByPreferredIds } from "./sidebarDrop.ts";
 
 export type SidebarMode = "inbox" | "projects";
 export type SidebarSectionKind = T3State.ThreadListState.ThreadListSection;
@@ -78,6 +79,13 @@ export interface SidebarInboxModel {
   readonly showMoreLabel: string | null;
   readonly nextSnoozeWakeAt: string | null;
   readonly workingShelfEnabled: boolean;
+  /** The stored `pinOrderKey` of every thread: what a drop's plan reads (`Sidebar.tsx` `pinnedKeysById`). */
+  readonly pinnedKeysById: () => ReadonlyMap<string, string | null>;
+  /**
+   * The stored `activeOrderKey` of every thread, overlaid with the sort key of each listed Active thread
+   * (`Sidebar.tsx` `activeKeysById`).
+   */
+  readonly activeKeysById: () => ReadonlyMap<string, string | null>;
 }
 
 export interface SidebarProjectGroupModel {
@@ -224,7 +232,7 @@ function rawThreadsOf(state: TuiAppState): readonly SidebarRawThread[] {
   return state.rawThreadShells ?? state.threads.map(legacyThreadShell);
 }
 
-function deriveDelegatedUnderParent(threads: readonly SidebarRawThread[]): ReadonlySet<string> {
+export function deriveDelegatedUnderParent(threads: readonly SidebarRawThread[]): ReadonlySet<string> {
   const unarchivedKeys = new Set(
     threads
       .filter((thread) => thread.archivedAt === null)
@@ -437,6 +445,8 @@ export function deriveSidebarModel(
   const visibleInputThreads = T3State.ThreadListState.filterVisibleThreadListThreads(threads, {
     delegatedUnderParent,
   });
+  // A drop in flight lists its thread where it was dropped until the server's rows catch up (web's `optimisticDrop`).
+  const optimisticDrop = mode === "inbox" ? (state.optimisticThreadDrop ?? null) : null;
   const partition = T3State.ThreadListState.partitionThreadList({
     threads: visibleInputThreads,
     now,
@@ -445,7 +455,25 @@ export function deriveSidebarModel(
     sortActiveBySend: mode === "projects",
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
+    ...(optimisticDrop === null ? {} : { overrideThread: optimisticDropOverride(optimisticDrop, workingShelfEnabled) }),
   });
+
+  // A move in flight holds the moved row at its new place until the server's keys confirm it.
+  const pendingOrder = mode === "inbox" ? (state.pendingThreadOrder ?? null) : null;
+  const heldOrder = (section: "pinned" | "active", ordered: readonly SidebarRawThread[]) =>
+    T3State.ThreadOrderState.applyPendingThreadOrder(
+      ordered,
+      section,
+      pendingOrder?.section === section
+        ? T3State.ThreadOrderState.reconcilePendingThreadOrder(pendingOrder, ordered)
+        : null,
+    );
+  const droppedOrder = (section: "pinned" | "active", ordered: readonly SidebarRawThread[]) =>
+    optimisticDrop?.section !== section || optimisticDrop.order === null
+      ? ordered
+      : orderItemsByPreferredIds({ items: ordered, preferredIds: optimisticDrop.order, getId: scopedThreadKeyOf });
+  const pinnedThreads = heldOrder("pinned", droppedOrder("pinned", partition.pinnedThreads));
+  const activeThreads = heldOrder("active", droppedOrder("active", partition.activeThreads));
 
   const activeThreadId = options.activeThreadId === undefined
     ? state.activeThreadId
@@ -502,19 +530,19 @@ export function deriveSidebarModel(
   const sections: Record<SidebarSectionKind, SidebarSectionModel> = {
     pinned: sectionModel(
       "pinned",
-      partition.pinnedThreads,
-      partition.pinnedThreads,
+      pinnedThreads,
+      pinnedThreads,
       options.pinnedShelfExpanded ?? true,
-      partition.pinnedThreads.length,
-      rowsFor("pinned", partition.pinnedThreads),
+      pinnedThreads.length,
+      rowsFor("pinned", pinnedThreads),
     ),
     active: sectionModel(
       "active",
-      partition.activeThreads,
-      partition.activeThreads,
+      activeThreads,
+      activeThreads,
       options.activeShelfExpanded ?? true,
-      partition.activeThreads.length,
-      rowsFor("active", partition.activeThreads),
+      activeThreads.length,
+      rowsFor("active", activeThreads),
     ),
     working: sectionModel(
       "working",
@@ -542,14 +570,14 @@ export function deriveSidebarModel(
     ),
   };
   const sectionByThread = new Map<SidebarRawThread, SidebarSectionKind>();
-  for (const thread of partition.pinnedThreads) sectionByThread.set(thread, "pinned");
-  for (const thread of partition.activeThreads) sectionByThread.set(thread, "active");
+  for (const thread of pinnedThreads) sectionByThread.set(thread, "pinned");
+  for (const thread of activeThreads) sectionByThread.set(thread, "active");
   for (const thread of partition.workingThreads) sectionByThread.set(thread, "working");
   for (const thread of partition.snoozedThreads) sectionByThread.set(thread, "snoozed");
   for (const thread of partition.settledThreads) sectionByThread.set(thread, "settled");
   const orderedThreads = [
-    ...partition.pinnedThreads,
-    ...partition.activeThreads,
+    ...pinnedThreads,
+    ...activeThreads,
     ...shelves.visibleWorkingThreads,
     ...shelves.visibleSnoozedThreads,
     ...shelves.renderedSettledThreads,
@@ -571,8 +599,8 @@ export function deriveSidebarModel(
   );
   const inbox: SidebarInboxModel = {
     visibleThreads: partition.visibleThreads,
-    pinnedThreads: partition.pinnedThreads,
-    activeThreads: partition.activeThreads,
+    pinnedThreads,
+    activeThreads,
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
@@ -587,6 +615,18 @@ export function deriveSidebarModel(
     showMoreLabel: showMoreCount > 0 ? `Show ${showMoreCount} more` : null,
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     workingShelfEnabled,
+    pinnedKeysById: () => new Map(threads.map((thread) => [scopedThreadKeyOf(thread), thread.pinOrderKey ?? null] as const)),
+    activeKeysById: () =>
+      new Map([
+        ...threads.map((thread) => [scopedThreadKeyOf(thread), thread.activeOrderKey ?? null] as const),
+        ...[
+          ...T3State.ThreadSortState.activeSortKeys(
+            activeThreads,
+            workingShelfEnabled ? T3State.ThreadInboxState.inboxActiveOrder(inboxObservation.returnedAt) : undefined,
+            partition.visibleThreads,
+          ),
+        ].map(([thread, key]) => [scopedThreadKeyOf(thread), key] as const),
+      ]),
   };
 
   const usesLegacyProjectRows = state.rawThreadShells === undefined || state.rawProjects === undefined;
@@ -633,7 +673,7 @@ export function deriveSidebarModel(
         group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
       );
       const groupThreads = sortThreadsByActivity(
-        partition.activeThreads.filter((thread) => memberKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        activeThreads.filter((thread) => memberKeys.has(`${thread.environmentId}:${thread.projectId}`)),
         threadSortOrder,
       );
       return {

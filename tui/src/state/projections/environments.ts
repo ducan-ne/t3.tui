@@ -7,6 +7,12 @@ export interface EnvironmentSummaryInput {
   readonly phase: ConnectionPhase;
   readonly serverConfig?: ServerConfig | null;
   readonly errorMessage?: string;
+  readonly settingsWriteAllowed?: boolean;
+  readonly providersManageAllowed?: boolean;
+  readonly providerOperateAccess?: "granted" | "denied" | "pending";
+  readonly orchestrationReadAllowed?: boolean;
+  readonly orchestrationOperateAllowed?: boolean;
+  readonly pinned?: boolean;
 }
 
 export function projectEnvironmentSummaries(
@@ -22,5 +28,11 @@ export function projectEnvironmentSummaries(
     phase: environment.phase,
     ...(environment.serverConfig === undefined ? {} : { serverConfig: environment.serverConfig }),
     ...(environment.errorMessage === undefined ? {} : { errorMessage: environment.errorMessage }),
+    ...(environment.settingsWriteAllowed === undefined ? {} : { settingsWriteAllowed: environment.settingsWriteAllowed }),
+    ...(environment.providersManageAllowed === undefined ? {} : { providersManageAllowed: environment.providersManageAllowed }),
+    ...(environment.providerOperateAccess === undefined ? {} : { providerOperateAccess: environment.providerOperateAccess }),
+    ...(environment.orchestrationReadAllowed === undefined ? {} : { orchestrationReadAllowed: environment.orchestrationReadAllowed }),
+    ...(environment.orchestrationOperateAllowed === undefined ? {} : { orchestrationOperateAllowed: environment.orchestrationOperateAllowed }),
+    ...(environment.pinned === true ? { pinned: true } : {}),
   }));
 }

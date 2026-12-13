@@ -300,11 +300,10 @@ describe("mouse-first controls", () => {
       pendingUserInput: {
         id: "multi-submit",
         prompt: "Choose targets",
-        multiSelect: true,
-        choices: [
+        questions: [{ id: "q", question: "Choose targets", multiSelect: true, options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
@@ -314,7 +313,7 @@ describe("mouse-first controls", () => {
     const submit = app.find("[Submit]");
     expect(submit).not.toBeNull();
     app.click(submit!.x, submit!.y);
-    expect(harness.calls).toContainEqual(["respondUserInput", "multi-submit", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "multi-submit", { q: ["Beta"] }]);
   });
 
   test("structured multi-question input submits a structured answer object", () => {
@@ -642,18 +641,18 @@ describe("wave 6B: user input answers", () => {
       pendingUserInput: {
         id: "label-only",
         prompt: "Pick one",
-        choices: [
+        questions: [{ id: "q", question: "Pick one", options: [
           { id: "0", label: "  Alpha  " },
           { id: "1", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
     const alpha = app.find("Alpha");
     expect(alpha).not.toBeNull();
     app.click(alpha!.x, alpha!.y);
-    expect(harness.calls).toContainEqual(["respondUserInput", "label-only", "Alpha"]);
-    expect(harness.calls).not.toContainEqual(["respondUserInput", "label-only", "0"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "label-only", { q: "Alpha" }]);
+    expect(harness.calls).not.toContainEqual(["respondUserInput", "label-only", { q: "0" }]);
   });
 
   test("label-only structured options submit the trimmed label", () => {

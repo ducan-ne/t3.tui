@@ -157,7 +157,12 @@ export function createOlderSettledShelfUpstream<R, ER, E>(input: {
   readonly shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<T3State.ShellState.EnvironmentShellState, E>>;
-}): OlderSettledShelfUpstream {
+}): OlderSettledShelfUpstream & {
+  /** Also read by the project removal confirm, for the threads this client does not hold. */
+  readonly olderSettledThreads: Pick<OlderSettledThreadsAtoms, "olderSettledAtom">;
+  /** Also the snapshot the thread commands and shells build on (web's `threadFamilies.snapshotAtom`). */
+  readonly threadFamilies: Pick<ThreadFamilyAtoms, "snapshotAtom">;
+} {
   const olderSettledThreads = T3State.ThreadsState.createOlderSettledThreadAtoms(
     input.runtime,
     input.shellStateAtom,

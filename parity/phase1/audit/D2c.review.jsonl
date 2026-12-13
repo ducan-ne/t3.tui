@@ -1,0 +1,130 @@
+{"id":"D2c:route:/_chat/settings","verdict":"disagree","field":"keymap.command","proposed":"settings.toggle","evidence":"tui/src/platform/keybindings.ts:87","note":"The TUI binds the real command id settings.toggle, not tui.settings.open."}
+{"id":"D2c:route:/_chat/settings","verdict":"disagree","field":"keymap.upstreamChord","proposed":"mod+, (desktop application menu accelerator)","evidence":"t3/apps/desktop/src/window/DesktopApplicationMenu.ts:258","note":"Upstream opens Settings with CmdOrCtrl+, from the Electron menu, so upstreamChord is not null. The TUI also closes the modal on ctrl+, or alt+, (tui/src/ui/modals.ts:811)."}
+{"id":"D2c:layout:settings-search-open","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/ui/settings/twoPane.ts:770-780; tui/src/ui/modals.ts:815; t3/apps/web/src/components/settings/SettingsSidebarNav.tsx:168-190","note":"The auditor says ctrl+f is free, but handleSettingsPaneKey already binds ctrl+f and '/' from any pane. Upstream opens search on mod+f or '/', and the TUI has the equivalent of both."}
+{"id":"D2c:layout:settings-search-open","verdict":"disagree","field":"tui","proposed":"tui/src/ui/settings/twoPane.ts:770-780 (handleSettingsPaneKey: ctrl+f and '/' set searchMode and focus the nav pane); twoPane.ts:722 ('/' inside the nav pane)","evidence":"tui/src/ui/settings/twoPane.ts:770","note":""}
+{"id":"D2c:layout:settings-search-open","verdict":"disagree","field":"keymap.upstreamChord","proposed":"mod+f, /","evidence":"t3/apps/web/src/components/settings/SettingsSidebarNav.tsx:170-182","note":"The handler checks isFindShortcut || isSlashShortcut."}
+{"id":"D2c:layout:settings-search-open","verdict":"disagree","field":"keymap.terminalChord","proposed":"ctrl+f, /","evidence":"tui/src/ui/settings/twoPane.ts:770-780","note":""}
+{"id":"D2c:layout:settings-search-open","verdict":"disagree","field":"keymap.encodable","proposed":true,"evidence":"tui/src/ui/settings/twoPane.ts:770-780","note":"ctrl+f and '/' are plain bytes and need no kitty protocol."}
+{"id":"D2c:layout:settings-search-clear","verdict":"disagree","field":"tui","proposed":"tui/src/ui/settings/twoPane.ts:741-763 (handleSettingsEscape clears the query); twoPane.ts:715 (backspace); twoPane.ts:1340-1360 (mouse [×]); tui/src/ui/modals.ts:806","evidence":"tui/src/ui/settings/twoPane.ts:741","note":"Lines 542-546 cited by the auditor are jumpToSearchResult, not the Escape handling."}
+{"id":"D2c:layout:settings-breadcrumb-close","verdict":"disagree","field":"tui","proposed":"tui/src/ui/settings/twoPane.ts:1391 (breadcrumb); tui/src/ui/modals.ts:800,806 (close button, Escape)","evidence":"tui/src/ui/settings/twoPane.ts:1391","note":"twoPane.ts:57 is the NavHit type, not the breadcrumb."}
+{"id":"D2c:layout:settings-scope-sentence","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/settingsTwoPaneEditable.test.ts::server scalar writes pass the selected multi-environment id","evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts","note":"This test covers the machine axis, which is the only scope axis the TUI has."}
+{"id":"D2c:rpc:server.getSettings","verdict":"disagree","field":"status","proposed":"ported","evidence":"t3/packages/client-runtime/src/state/server.ts:1669-1672; t3/apps/web/src/hooks/useSettings.ts:366; tui/src/state/runtime.ts:1838,1974","note":"The web UI never calls server.getSettings; only rpc.ts:655 defines it. Its settingsValueAtom is derived from configValueAtom(...).settings, and the TUI reads the same server.settingsValueAtom, so the read path is identical."}
+{"id":"D2c:rpc:server.getSettings","verdict":"disagree","field":"tui","proposed":"tui/src/state/runtime.ts:1838,1974 (server.settingsValueAtom)","evidence":"tui/src/state/runtime.ts:1838","note":"The note that the TUI never reads settings outside configValueAtom is wrong."}
+{"id":"D2c:action:diag-open-logs-folder","verdict":"disagree","field":"writePath","proposed":{"rpc":"shell.openInEditor","payloadShape":"{cwd:logsDirectoryPath,editor,projectRoot?}"},"evidence":"t3/apps/web/src/components/settings/DiagnosticsSettings.tsx:813-827; t3/apps/web/src/editorPreferences.ts:86-150; t3/packages/contracts/src/rpc.ts:532","note":"This is not a null write path. The web opens the logs directory through shell.openInEditor, and the TUI already has actions.openEditor (tui/src/state/runtime.ts:2995)."}
+{"id":"D2c:action:about-check-for-updates","verdict":"disagree","field":"tui","proposed":"tui/src/platform/selfUpdate.ts:77 (runUpgrade, --check); tui/src/app.ts:1622 (t3-tui upgrade [--check])","evidence":"tui/src/platform/selfUpdate.ts:77-159","note":"A terminal alternative already exists as a CLI subcommand. There is no row in the Settings modal."}
+{"id":"D2c:action:about-check-for-updates","verdict":"disagree","field":"tuiTest","proposed":"tui/test/platform/selfUpdate.test.ts","evidence":"tui/test/platform/selfUpdate.test.ts","note":"The test file exists."}
+{"id":"D2c:action:about-check-for-updates","verdict":"disagree","field":"note","proposed":"The terminal alternative is the existing `t3-tui upgrade [--check]`, which resolves the latest GitHub release. npm distribution was dropped in commit 97af678. The auditor's proposal (server.getNpmRelease and a tui.updates.channel setting) is obsolete. The remaining gap is an in-app update row or notice in Settings > About.","evidence":"tui/src/platform/selfUpdate.ts:6,118","note":""}
+{"id":"D2c:action:about-update-track-select","verdict":"disagree","field":"status","proposed":"n/a","evidence":"t3/apps/web/src/components/settings/SettingsPanels.tsx:210,2558","note":"The Latest/Nightly switch belongs to the desktop updater or hosted-channel build, gated on hasDesktopBridge or HOSTED_APP_CHANNEL. The TUI ships a single latest release channel through `t3-tui upgrade`."}
+{"id":"D2c:action:scheduled-task-editor-destination","verdict":"missing-row","field":null,"proposed":{"id":"D2c:action:scheduled-task-editor-destination","kind":"action","upstream":"t3/apps/web/src/components/settings/ScheduledTasksSettings.tsx:1396","behavior":"Destination combobox in the task editor. It searches the project's threads (onChange at :1429) and binds the task to an existing thread or to New thread. Clearing the thread sets unbindThread on save.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.scheduledTasks.field","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"scheduledTasks.upsert","payloadShape":"{threadId:ThreadId|null,unbindThread?:true,threadMode?}"},"upstreamTests":[],"priority":"P1","note":"Separate handler from the thread-mode select at :1375. tui/src has no scheduled-task UI."},"evidence":"t3/apps/web/src/components/settings/ScheduledTasksSettings.tsx:1396,1429,1811","note":"No audit row covers this combobox."}
+{"id":"D2c:action:webhook-deliveries-refresh-back","verdict":"missing-row","field":null,"proposed":{"id":"D2c:action:webhook-deliveries-refresh-back","kind":"action","upstream":"t3/apps/web/src/components/settings/ScheduledTasksSettings.tsx:1119","behavior":"In the deliveries dialog, Refresh re-queries listWebhookDeliveries (:1127) and Back returns from a delivery's detail to the list (:1119).","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.scheduledTasks.deliveries","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"scheduledTasks.listWebhookDeliveries","payloadShape":"{id,acceptAnyOutcome:true}"},"upstreamTests":[],"priority":"P2","note":"Two handlers with no row."},"evidence":"t3/apps/web/src/components/settings/ScheduledTasksSettings.tsx:1119,1127","note":""}
+{"id":"D2c:layout:settings-scope-project-checkout-axes","verdict":"missing-row","field":null,"proposed":{"id":"D2c:layout:settings-scope-project-checkout-axes","kind":"layout","upstream":"t3/apps/web/src/components/settings/SettingsScopeSentence.tsx:585","behavior":"The project axis (selectProjectAxis, :617) and the checkout axis (selectCheckoutAxis, :585) comboboxes narrow which project or checkout settings reads and writes target. The TUI only has the machine axis.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.settings.scope","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"server.updateSettings","payloadShape":"{patch:{projectSettingsOverrides:{...}}} (planned by useUpdateScopedSettings)"},"upstreamTests":[],"priority":"P1","note":"The file has 9 handlers but only 3 rows. The TUI blocks projectSettingsOverrides in serverSettingsSafety.ts."},"evidence":"t3/apps/web/src/components/settings/SettingsScopeSentence.tsx:585,617; tui/src/state/serverSettingsSafety.ts:3","note":""}
+{"id":"D2c:route:/_chat/settings/about","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:route:/_chat/settings/beta","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:route:/_chat/settings/diagnostics","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:route:/_chat/settings/labs","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:route:/_chat/settings/open-source-licenses","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:route:/_chat/settings/scheduled-tasks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-nav-sections","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-nav-keyboard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-search-results","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-scope-pins","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-scope-notice","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-scoped-write-planner","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-restore-defaults","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-row-reset","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-commit-on-blur","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.workflowsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.promptSuggestionsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.mcpGatewayEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.guestSharingEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.linkedEnvironmentsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.threadGroupsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.workflowSkippedRunsKept","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.fastWorktreeCheckout","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.agentFeedback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.migrateModelPreferences","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:server.observability","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:client.boringSidebarEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:client.boringSidebarMultilineRows","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:setting:client.threadPopoutWindowsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.subscribe","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.upsert","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.setEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.runNow","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.listWebhookDeliveries","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.getWebhookDelivery","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:scheduledTasks.rotateWebhookToken","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.checkOtlpEndpoint","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.getNpmRelease","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.getProcessDiagnostics","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.getProcessResourceHistory","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.getResourceTelemetryHistory","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.getTraceDiagnostics","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.retryResourceTelemetry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:server.signalProcess","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:rpc:subscribeResourceTelemetry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:copy-version","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:cli-command-install","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:mobile-app-qr","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:about-open-welcome","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:about-view-privacy-policy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:about-view-licenses-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:about-org-support-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:labs-guest-signin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:labs-simlock-hosts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:labs-workflow-skipped-runs-reset","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-refresh-processes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-process-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:process-signal-sigint","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:process-signal-sigkill","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-resource-window-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-refresh-resources","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-refresh-traces","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:diag-copy-trace-id","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:expandable-text-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:redacted-sensitive-text-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:resource-monitor-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:resource-monitor-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:resource-history-window-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:resource-tree-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:telemetry-endpoint-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:telemetry-endpoint-test","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:telemetry-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:telemetry-discard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-new","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-run-now","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:webhook-deliveries-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:webhook-delivery-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:webhook-copy-url","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:webhook-rotate-token","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-environment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-title-prompt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-workspace","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-model","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-schedule-type","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-webhook-config","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-webhook-filters","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-signature","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-thread-mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-editor-enabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:scheduled-task-thread-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:licenses-search-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:licenses-search-type","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:licenses-entry-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:licenses-source-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:licenses-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:triage-start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:triage-copy-cli-command","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-deep-links","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-scope-environment-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:layout:settings-maintenance-category","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:settings-nav-compact-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:settings-nav-connect-signin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:action:settings-search-result-hover","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2c:meta:sibling-domain-tests","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}

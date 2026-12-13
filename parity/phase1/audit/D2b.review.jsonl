@@ -1,0 +1,165 @@
+{"id":"D2b:route:/_chat/settings/browser","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:route:/_chat/settings/integrations","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:route:/_chat/settings/projects","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:route:/_chat/settings/secrets","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:route:/_chat/settings/source-control","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:route:/_chat/settings/tools","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.defaultAutoPull","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.defaultModelSelection","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.defaultProjectScripts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.defaultRuntimeMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.defaultThreadEnvMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.disabledSkills","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.enableAgentDeviceAccess","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.fallbackModelSelection","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.mcpServers","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.offeredSourceControlProviders","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.projectAgentBrowserAccessOverrides","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.projectAutoPullOverrides","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.projectSettingsFolded","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.pullRequestMergeMethod","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/packages/contracts/src/settings.ts:1270,1310; t3/apps/web/src/components/settings/ProjectDefaultsSettings.tsx:512-522; tui/src/ui/settings/catalog.ts:1163-1182","note":"pullRequestMergeMethod is project-scoped (PROJECT_SCOPED_SERVER_SETTING_KEYS, ProjectSettingsOverrides) and written via useUpdateScopedSettings; the TUI only writes the global value, so project scope is missing (the same reason worktreeSubmodules and defaultAutoPull are partial)."}
+{"id":"D2b:setting:server.removeAgentCreditsOnMerge","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/packages/contracts/src/settings.ts:1266,1306; t3/apps/web/src/components/settings/ProjectDefaultsSettings.tsx:482-492; tui/src/ui/settings/catalog.ts:1336","note":"removeAgentCreditsOnMerge is project-scoped (ProjectSettingsOverrides); the TUI has only the global toggle and no reset-to-default button."}
+{"id":"D2b:setting:server.secretProviders","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.sourceControlHosts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:server.worktreeSubmodules","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:client.browserDefaultProfileId","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:client.browserProfiles","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:setting:client.sidebarProjectGroupingOverrides","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:issueTrackers.bindProject","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:issueTrackers.connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:issueTrackers.list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:mcpGateway.servers","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:mcpGateway.signIn.complete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:mcpGateway.signIn.start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:mcpGateway.signOut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:preview.clearProfile","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:server.checkSecretSource","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:server.discoverSourceControl","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:server.removeKeybinding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"keybindingsDefaultsDigest is optional in ServerRemoveKeybindingInput and added by the client-runtime wrapper (server.ts:2397-2440), which the TUI shares."}
+{"id":"D2b:rpc:server.updateSettings","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:server.upsertKeybinding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"keybindingsDefaultsDigest is optional in ServerUpsertKeybindingInput and added by the client-runtime wrapper (server.ts:2397-2440), which the TUI shares."}
+{"id":"D2b:rpc:sourceControl.signInCancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:sourceControl.signInStart","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:sourceControl.signInWait","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:tools.agentMcpServers","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:tools.list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"No web component calls tools.list (only the client-runtime atom at state/server.ts:1990), so n/a holds."}
+{"id":"D2b:rpc:workspace.listFolders","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:workspace.scanFolders","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:rpc:cmd.project.update","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560 (mutateProject -> request(WS_METHODS.projectsMutate)); t3/packages/contracts/src/rpc.ts:526,1802","note":"Project create/update/delete use the dedicated projects.mutate RPC (payload ProjectMutation {type:'project.update'|'project.delete',commandId,projectId,...}), not orchestration.dispatchCommand. The payload shape in the row is otherwise right."}
+{"id":"D2b:rpc:cmd.project.delete","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:493-496,551-559; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC with {type:'project.delete',commandId,projectId,force:true}."}
+{"id":"D2b:action:browser-agent-browser-access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-add-blank","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-import-cookies","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-rename","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-set-default","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-clear-data","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-profile-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-link-target","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-auto-show-floating-preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-search-engine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-default-viewport","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-default-zoom","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-default-appearance","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:browser-recording-frame-rate","verdict":"disagree","field":"status","proposed":"n/a","evidence":"t3/apps/web/src/components/settings/IntegrationsSettings.tsx:640-695","note":"Frame rate configures recordings of the embedded browser panel, which the TUI does not have; same disposition as browser-recording-input-overlays (n/a)."}
+{"id":"D2b:action:browser-recording-input-overlays","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:pull-request-links-open-in-app","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:device-hub-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:device-agent-access-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:device-tools-check-update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:issue-tracker-load-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:issue-tracker-connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:issue-tracker-disconnect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:issue-tracker-add-account","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:issue-tracker-bind-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-scan","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-offered-provider-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-app-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-app-sign-in-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-app-sign-out","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-token-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-token-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-account-enable-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-account-pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-account-use-active","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-account-reveal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-host-settings-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-host-settings-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:pull-request-routing-permission","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-source-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-source-check","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-form-transport","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-form-variables","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-form-oauth","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-server-sign-out","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-servers-recheck","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-gateway-off-open-labs","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:agent-mcp-server-import","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:agent-mcp-server-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-settings-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-rename","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"updateProject sends the ProjectMutation {type:'project.update',commandId,projectId,title} over projects.mutate, not orchestration.dispatchCommand."}
+{"id":"D2b:action:project-icon-choose-icon","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-icon-choose-file","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-icon-reset","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-pin","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC ({type:'project.update',commandId,projectId,pinned})."}
+{"id":"D2b:action:project-pin","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/hooks/useProjectGroupUpdate.ts:45-101,121; t3/apps/web/src/components/CommandPalette.tsx:2030-2040; tui/src/state/runtime.ts:2958-2964; tui/src/ui/sidebarMenu.ts:299-306","note":"Web pins/unpins every member of the project group (all environments) and gates on capabilities.projectOrganization; the TUI pins a single project id. The palette action:project-pin item has no TUI counterpart (only the sidebar context menu)."}
+{"id":"D2b:action:project-archive","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-remove","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:493-496,551-559; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC ({type:'project.delete',commandId,projectId,force:true}), sent once per group member."}
+{"id":"D2b:action:project-checkout-remove","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:493-496,551-559; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-checkout-grouping-rule","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-import-t3json","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-reset-override","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-actions-shortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-repositories-add-folder","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC ({type:'project.update',commandId,projectId,trackFolders:[{path,name}]})."}
+{"id":"D2b:action:project-repositories-remove-folder","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC ({...,untrackFolders:[path]})."}
+{"id":"D2b:action:project-repositories-add-suggested","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-worktree-layout-approve","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:projects-import-open-welcome","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:settings-scope-show-all-environments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:setting-inheritance-clear-override","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:layout:settings-project-scope","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-validate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-kind-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-name","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-command-args","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-url","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-variable-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-variable-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-variable-secret","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-variable-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-registration-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-oauth-client","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-form-removed-guard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:mcp-import-dropped-note","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-form-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-form-name","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-form-account","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:secret-provider-form-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-color","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-lucide-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-lucide-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-monogram","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-emoji-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-emoji-paste","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-icon-picker-save","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-icon-picker-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-favicon-picker-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:project-favicon-picker-select","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-favicon-picker-external","verdict":"disagree","field":"writePath.rpc","proposed":"projects.mutate","evidence":"t3/packages/client-runtime/src/operations/commands.ts:441-560; t3/packages/contracts/src/rpc.ts:526,1802","note":"Same projects.mutate RPC."}
+{"id":"D2b:action:project-favicon-picker-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2b:action:source-control-app-sign-in-copy-open","verdict":"missing-row","field":null,"proposed":{"id":"D2b:action:source-control-app-sign-in-copy-open","kind":"action","upstream":"t3/apps/web/src/components/settings/SourceControlAppSignInSettings.tsx:243","behavior":"While GitHub device-flow sign-in waits, shows the user code with a Copy code button (:243) and a Copy code & open GitHub link to the verification URI (:255), plus the expiry time.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.settings.sourceControl.signIn.copyCode","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":null,"upstreamTests":[],"priority":"P1","note":"Needed to finish sourceControl.signInStart/Wait in a terminal (copy via OSC52 and print the URL). Install/revoke links at :275,:278."},"evidence":"t3/apps/web/src/components/settings/SourceControlAppSignInSettings.tsx:243,255,275,278","note":null}
+{"id":"D2b:action:setting-inheritance-open-overriding-project","verdict":"missing-row","field":null,"proposed":{"id":"D2b:action:setting-inheritance-open-overriding-project","kind":"action","upstream":"t3/apps/web/src/components/settings/SettingInheritance.tsx:526","behavior":"In the global-scope inheritance notice, each project that overrides the setting is a link (project.open) that opens that project's settings page.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.settings.inheritance.openProject","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":null,"upstreamTests":[],"priority":"P2","note":"Sibling of D2b:action:setting-inheritance-clear-override (:507); the TUI has no override list at all."},"evidence":"t3/apps/web/src/components/settings/SettingInheritance.tsx:526","note":null}
+{"id":"D2b:action:project-repositories-folder-browser","verdict":"missing-row","field":null,"proposed":{"id":"D2b:action:project-repositories-folder-browser","kind":"action","upstream":"t3/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx:307","behavior":"Add-folder dialog: type a path or query, browse subfolders via workspace.listFolders, go to the parent folder, pick a folder, then Add or Cancel.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.settings.projects.repos.browse","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"workspace.listFolders","payloadShape":"{path/query} then projects.mutate {type:'project.update',commandId,projectId,trackFolders:[{path,name}]}"},"upstreamTests":[],"priority":"P1","note":"Handlers :307 submit, :330 query, :337 parent, :347 pick, :377 cancel. Existing rows only cover the entry buttons (:207,:288)."},"evidence":"t3/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx:307-377","note":null}
+{"id":"D2b:action:tools-load-retry","verdict":"missing-row","field":null,"proposed":{"id":"D2b:action:tools-load-retry","kind":"action","upstream":"t3/apps/web/src/components/settings/ToolsSettingsPanel.tsx:224","behavior":"Retry button when mcpGateway.servers (:224) or tools.agentMcpServers (:833) fails to load.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.settings.tools.retry","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":null,"upstreamTests":[],"priority":"P2","note":"Distinct from mcp-servers-recheck (:505/:313)."},"evidence":"t3/apps/web/src/components/settings/ToolsSettingsPanel.tsx:224,833","note":null}

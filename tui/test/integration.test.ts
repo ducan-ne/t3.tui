@@ -4,6 +4,7 @@ import {
   cliArgvFromProcess,
   createGlobalKeyHandler,
   createIntegratedRenderOptions,
+  formatCliHelp,
   parseTuiCliFlags,
   runProbeConnect,
 } from "../src/app.ts";
@@ -176,6 +177,9 @@ describe("t3.tui full 4-track integration", () => {
     expect(parsed.token).toBe("tok");
     expect(parsed.probeConnect).toBe(true);
     expect(parsed.probeTimeoutMs).toBe(2500);
+    // Probe flags still parse for internal verification, but end-user help does not advertise them.
+    expect(formatCliHelp()).not.toContain("--probe");
+    expect(formatCliHelp()).not.toContain("--no-auto-issue-token");
   });
 
   test("wires T3Composer, DiffView, HighlightedMarkdown, slash commands, and global shortcuts", () => {

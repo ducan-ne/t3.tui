@@ -3,10 +3,12 @@ import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts"
 import {
   BRAND_ICON_SIZE,
   compositeOntoSurface,
+  surfaceBgCacheKey,
   renderBrandIcon,
   type BrandIconKind,
   type IconPalette,
 } from "./brandAssets.ts";
+import { resolveTerminalPolarity } from "../../platform/terminalTheme.ts";
 import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 
 export type ProviderIconKind = BrandIconKind;
@@ -284,7 +286,7 @@ function getProviderIconImageForFrame(
     providerFrameImageCache.set(frame, cache);
   }
   const cellAspectRatio = resolveTerminalCellAspectRatio();
-  const key = `${kind}:${polarity}:${accentColor ?? ""}:${typeof surfaceBg === "string" ? surfaceBg : ""}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const key = `${kind}:${polarity}:${accentColor ?? ""}:${surfaceBgCacheKey(surfaceBg, polarity)}:${cellAspectCacheKey(cellAspectRatio)}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   const rendered = renderedProviderPixels(kind, polarity, accentColor, surfaceBg, cellAspectRatio);
@@ -306,13 +308,14 @@ export function drawProviderIcon(
   const kind = resolveProviderIconKind(providerOrModel);
   const columns = options.preferPixelImage !== false && rect.columns >= ICON_COLUMNS ? ICON_COLUMNS : 1;
   const slot: Rect = { x: rect.x, y: rect.y, columns, rows: 1 };
+  const polarity = options.polarity ?? resolveTerminalPolarity();
   if (columns === ICON_COLUMNS && frame.graphics) {
     drawImage(
       frame,
       slot,
-      getProviderIconImageForFrame(frame, kind, options.polarity ?? "dark", identityAccent(providerOrModel), options.surfaceBg),
+      getProviderIconImageForFrame(frame, kind, polarity, identityAccent(providerOrModel), options.surfaceBg),
     );
-    applyImageSurfaceBg(frame, slot, options.surfaceBg, options.polarity);
+    applyImageSurfaceBg(frame, slot, options.surfaceBg, polarity);
     return columns;
   }
 

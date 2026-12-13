@@ -170,11 +170,10 @@ describe("Wave 2 integrated app shell", () => {
       pendingUserInput: {
         id: "input-wave2",
         prompt: "Choose release steps",
-        multiSelect: true,
-        choices: [
+        questions: [{ id: "q", question: "Choose release steps", multiSelect: true, options: [
           { id: "test", label: "Run tests" },
           { id: "deploy", label: "Deploy" },
-        ],
+        ] }],
       },
     }));
 

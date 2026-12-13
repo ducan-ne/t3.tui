@@ -333,7 +333,8 @@ describe("draft hero and empty states", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 26 });
     const screen = screenText(app);
     expect(screen).toContain("What should we work on?");
-    expect(screen).toContain("Add a project, or start without one.");
+    // Web's hero offers "start without one" only where an environment has a scratch folder (`NoProjectsHero`).
+    expect(screen).toContain("Add a project to start your first thread.");
     expect(screen).not.toContain("Connected to T3 Code");
     clickLabel(app, "[+ Add project]");
     expect(harness.calls).toContainEqual(["setModal", { kind: "add-project" }]);
@@ -634,9 +635,9 @@ describe("queued runs tray", () => {
 
   function trayHarness(count: number) {
     const harness = createHarness({ sidebarVisible: false, activeQueueWorkflow: queued(count) });
-    harness.actions.promoteQueuedRun = (runId) => harness.calls.push(["promoteQueuedRun", runId]);
+    harness.actions.sendQueuedRun = (runId) => harness.calls.push(["sendQueuedRun", runId]);
     harness.actions.cancelQueuedRun = (runId) => harness.calls.push(["cancelQueuedRun", runId]);
-    harness.actions.editQueuedRun = (runId, text) => harness.calls.push(["editQueuedRun", runId, text]);
+    harness.actions.editQueuedRun = (runId) => harness.calls.push(["editQueuedRun", runId]);
     return harness;
   }
 
@@ -651,21 +652,27 @@ describe("queued runs tray", () => {
     clickLabel(app, "[Send now]", 1);
     clickLabel(app, "[Edit]", 0);
     clickLabel(app, "[Cancel]", 1);
-    expect(harness.calls).toContainEqual(["promoteQueuedRun", "qr-2"]);
-    expect(harness.calls).toContainEqual(["editQueuedRun", "qr-1", "queued prompt 1"]);
+    expect(harness.calls).toContainEqual(["sendQueuedRun", "qr-2"]);
+    expect(harness.calls).toContainEqual(["editQueuedRun", "qr-1"]);
     expect(harness.calls).toContainEqual(["cancelQueuedRun", "qr-2"]);
   });
 
-  test("shows three items and a Show all N queued toggle", () => {
+  test("a queue longer than three shows two items and a Show all N queued toggle, as web's QUEUE_VISIBLE_ROWS", () => {
     const harness = trayHarness(5);
     const app = createUiTestApp(harness, { columns: 130, rows: 30 });
-    expect(screenText(app)).toContain("queued prompt 3");
-    expect(screenText(app)).not.toContain("queued prompt 4");
+    expect(screenText(app)).toContain("queued prompt 2");
+    expect(screenText(app)).not.toContain("queued prompt 3");
     clickLabel(app, "Show all 5 queued");
     expect(screenText(app)).toContain("queued prompt 5");
     expect(screenText(app)).toContain("Show fewer");
     clickLabel(app, "Show fewer");
-    expect(screenText(app)).not.toContain("queued prompt 4");
+    expect(screenText(app)).not.toContain("queued prompt 3");
+  });
+
+  test("a queue of three shows every item and no toggle", () => {
+    const app = createUiTestApp(trayHarness(3), { columns: 130, rows: 30 });
+    expect(screenText(app)).toContain("queued prompt 3");
+    expect(screenText(app)).not.toContain("Show all");
   });
 });
 
@@ -742,7 +749,7 @@ describe("approval, user input and secret prompts", () => {
     expect(screenText(app)).not.toContain("1 Accept");
   });
 
-  test("structured questions show option descriptions and an Other row", () => {
+  test("structured questions show option descriptions, and no Other row: the answer is typed in the composer", () => {
     const harness = createHarness({
       sidebarVisible: false,
       pendingUserInput: {
@@ -763,7 +770,7 @@ describe("approval, user input and secret prompts", () => {
     const screen = screenText(createUiTestApp(harness, { columns: 110, rows: 34 }));
     expect(screen).toContain("— skips the checks");
     expect(screen).toContain("⟨run quickly⟩");
-    expect(screen).toContain("Other:");
+    expect(screen).not.toContain("Other:");
     const closed = createHarness({
       sidebarVisible: false,
       pendingUserInput: {
@@ -773,29 +780,6 @@ describe("approval, user input and secret prompts", () => {
       } as never,
     });
     expect(screenText(createUiTestApp(closed, { columns: 110, rows: 34 }))).not.toContain("Other:");
-  });
-
-  test("a secret request masks typed characters, Enter submits and Esc cancels", () => {
-    const secretState = {
-      sidebarVisible: false,
-      pendingSecretRequest: { id: "sec1", title: "API key needed", secretName: "OPENAI_API_KEY" },
-    } as Partial<TuiAppState>;
-    const harness = createHarness(secretState);
-    harness.actions.respondSecretRequest = (id, value) => harness.calls.push(["respondSecretRequest", id, value]);
-    const app = createUiTestApp(harness, { columns: 110, rows: 34 });
-    expect(screenText(app)).toContain("Secret requested");
-    app.click(positions(app, "OPENAI_API_KEY")[0]!.x + 2, positions(app, "OPENAI_API_KEY")[0]!.y);
-    app.type("hunter2");
-    expect(screenText(app)).toContain("OPENAI_API_KEY: •••••••");
-    expect(screenText(app)).not.toContain("hunter2");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["respondSecretRequest", "sec1", "hunter2"]);
-
-    const cancel = createHarness(secretState);
-    cancel.actions.respondSecretRequest = (id, value) => cancel.calls.push(["respondSecretRequest", id, value]);
-    const cancelApp = createUiTestApp(cancel, { columns: 110, rows: 34 });
-    clickLabel(cancelApp, "[Cancel]");
-    expect(cancel.calls).toContainEqual(["respondSecretRequest", "sec1", null]);
   });
 });
 

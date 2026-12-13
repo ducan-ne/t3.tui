@@ -34,6 +34,23 @@ describe("Wave 3B composer parity projection", () => {
     expect([two.provider, two.model, two.effort]).toEqual(["claude", "opus", "low"]);
   });
 
+  test("the no-selection fallback uses the filtered picker catalog, never a hidden raw provider", () => {
+    const rawConfig = {
+      providers: [
+        { instanceId: "fx", driver: "fx", models: [{ slug: "fx-alpha", name: "fx Alpha" }] },
+        { instanceId: "codex", driver: "codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
+      ],
+      settings: {},
+    } as never;
+    const visible = deriveEffectiveComposerModelSelection({
+      serverConfig: rawConfig,
+      fallbackProviderModels: [{ provider: "codex", model: "gpt-5", pickerReady: true }],
+    });
+    expect([visible.provider, visible.model]).toEqual(["codex", "gpt-5"]);
+    const empty = deriveEffectiveComposerModelSelection({ serverConfig: rawConfig, fallbackProviderModels: [] });
+    expect([empty.provider, empty.model]).toEqual(["", ""]);
+  });
+
   test("unified @ combines workspace paths, threads, projects, environments, and models", () => {
     const suggestions = buildUnifiedComposerSuggestions({
       trigger: detectComposerTrigger("@so", 3), environmentId: env, activeThreadId: "t1",
@@ -48,6 +65,23 @@ describe("Wave 3B composer parity projection", () => {
     expect(types.has("path")).toBe(true);
     expect(types.has("model")).toBe(true);
     expect(suggestions.some((item) => item.type === "thread" || item.type === "project" || item.type === "environment")).toBe(true);
+  });
+
+  test("@ model mentions come from the picker-visible catalog, so disabled providers do not leak in", () => {
+    const rawConfig = {
+      providers: [
+        { instanceId: "fx", driver: "fx", displayName: "fx", models: [{ slug: "fx-alpha", name: "fx Alpha" }] },
+        { instanceId: "codex", driver: "codex", displayName: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
+      ],
+    } as never;
+    const input = {
+      serverConfig: rawConfig,
+      providerModelOptions: [{ provider: "codex", model: "gpt-5", pickerReady: true }],
+    } as const;
+    const codexSuggestions = buildUnifiedComposerSuggestions({ trigger: detectComposerTrigger("@gpt", 4), ...input });
+    expect(codexSuggestions.some((item) => item.type === "model" && item.value === "gpt-5")).toBe(true);
+    const fxSuggestions = buildUnifiedComposerSuggestions({ trigger: detectComposerTrigger("@fx", 3), ...input });
+    expect(fxSuggestions.some((item) => item.type === "model" && item.value === "fx-alpha")).toBe(false);
   });
 
   test("slash and skill triggers surface provider commands and honor showSkillsInSlashMenu", () => {

@@ -67,7 +67,7 @@ import {
 } from "../diff/nativeMarkdown.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
-import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedLines } from "./threadFeed/types.ts";
+import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./threadFeed/types.ts";
 import {
   flashMessageCopied,
   markdownDetailsStateRecord,
@@ -76,13 +76,23 @@ import {
 } from "./threadFeed/types.ts";
 import { scheduleThrottledSpinnerRedraw, statusGlyph, type T3Styles } from "./theme.ts";
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
+import { queuedTrayRowCount, renderQueuedTray } from "./queuedRunsTray.ts";
+import { attachmentTrayRows, renderAttachmentTray } from "./attachmentStrip.ts";
+import { branchToolbarRowCount, renderBranchToolbarLine } from "./branchToolbar.ts";
+import { renderWorktreeRepositoriesChip, worktreeRepositoriesChipRows } from "./worktreeRepositories.ts";
+import { branchMismatchBanner, renderBranchMismatchBanner } from "./branchMismatchBanner.ts";
+import { toggleBackgroundSetupChip, toggleWorktreeSetupDetails } from "./worktreeSetupCard.ts";
+import { runFeedbackRequestAction } from "./feedbackRequestCard.ts";
+import { runMcpSignInAction } from "./mcpSignInCard.ts";
 import {
   findThreadMatches,
   highlightThreadFindMatches,
   installThreadFindKeys,
+  lineText as transcriptLineText,
   renderThreadFindBar,
   ThreadFind,
 } from "./threadFind.ts";
+import { findStartMatchIndex } from "../state/threadFindStart.ts";
 export {
   findThreadMatches,
   formatThreadFindCount,
@@ -414,6 +424,14 @@ export interface ToolRowMetadata {
   readonly copyWidth?: number;
 }
 
+/** The message a feed line belongs to: the one whose copy row is the first at or below it. */
+function messageIdOfFeedLine(rows: readonly ThreadFeedActionRow[], line: number): string | undefined {
+  for (const row of rows) {
+    if (row.start >= line && (row.action.kind === "copy-message" || row.action.kind === "copy-prompt-link")) return row.action.messageId;
+  }
+  return undefined;
+}
+
 export interface TranscriptLines {
   readonly lines: Line[];
   readonly toolRows: readonly ToolRowMetadata[];
@@ -622,6 +640,7 @@ function transcriptInlineSkills(state: TuiAppState): readonly { readonly name: s
   const projection = collectProviderSkillsAndCommands({
     serverConfig: state.serverConfig,
     workspaceCwd: transcriptWorkspaceCwd(state) ?? null,
+    activeProjectId: state.activeProjectId,
     selectedProvider: state.composerControls?.provider ?? state.settings.defaultProvider ?? null,
     includeLocalFallback: false,
   });
@@ -1289,6 +1308,9 @@ interface FeedLinesCacheKey {
   readonly shellRunner: boolean;
   readonly timestampFormat: string;
   readonly spinnerTick: number;
+  readonly worktreeSetup: TuiAppState["worktreeSetup"];
+  readonly worktreeSetupTick: number;
+  readonly requestCards: TuiAppState["requestCards"];
 }
 
 const feedLinesCache = new Map<string, { readonly key: FeedLinesCacheKey; readonly value: ThreadFeedLines }>();
@@ -1343,6 +1365,9 @@ function memoizedThreadFeedLines(
     shellRunner: markdownShellRunnerRegistered(),
     timestampFormat: state.clientSettings?.timestampFormat ?? "locale",
     spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(Date.now() / SPINNER_TICK_MS) : 0,
+    worktreeSetup: state.worktreeSetup,
+    worktreeSetupTick: state.worktreeSetup?.snapshot.phase === "running" ? Math.floor(Date.now() / 1000) : 0,
+    requestCards: state.requestCards,
   };
   const cached = feedLinesCache.get(threadKey);
   if (cached && feedLinesKeyEquals(cached.key, key)) {
@@ -1463,6 +1488,29 @@ function runThreadFeedAction(
         actions.insertComposerText?.(`${quoted}\n\n`);
       }
       return;
+    case "feedback-request":
+      runFeedbackRequestAction(action, actions.feedbackRequest);
+      return;
+    case "mcp-sign-in":
+      runMcpSignInAction(action, actions.mcpSignIn);
+      return;
+    case "worktree-setup": {
+      const threadKey = String(action.threadId);
+      if (action.op === "details" || action.op === "background-chip") {
+        if (action.op === "details") toggleWorktreeSetupDetails(threadKey);
+        else toggleBackgroundSetupChip(threadKey);
+        expansionVersion += 1;
+        frame.redraw();
+      } else if (action.op === "cancel") {
+        void actions.cancelWorktreeSetup?.(threadKey);
+      } else if (action.op === "work-locally") {
+        void actions.worktreeSetupWorkLocally?.(threadKey);
+      } else if (action.terminalId !== undefined) {
+        options.openTerminalTab?.(action.terminalId);
+        frame.redraw();
+      }
+      return;
+    }
     case "open-url": {
       if (options.onOpenExternalUrl) {
         options.onOpenExternalUrl(action.url);
@@ -1660,7 +1708,7 @@ function draftHeroLines(
   );
 }
 
-/** Shown when there is nothing to work in yet: no project, no thread, no draft. */
+/** Shown when there is nothing to work in yet: no project, no thread, no draft (web's `NoProjectsHero`). */
 function noProjectsHeroLines(
   actions: TuiAppActions,
   columns: number,
@@ -1671,12 +1719,25 @@ function noProjectsHeroLines(
     if (actions.openAddProjectModal) actions.openAddProjectModal();
     else actions.setModal({ kind: "add-project" });
   };
+  // `Start without a project` only where an environment offers a scratch folder (web's `scratchTargetEnvironmentId`).
+  const scratchEnvironmentId = actions.startScratchThread === undefined ? null : (actions.scratchEnvironmentId?.() ?? null);
+  const addPill = { text: "[+ Add project]", style: styles.pillSurface, press: addProject, label: "Add project" };
+  const scratchPill = scratchEnvironmentId === null
+    ? null
+    : {
+        text: "[Start without a project]",
+        style: styles.pillSurface,
+        press: () => void actions.startScratchThread?.(scratchEnvironmentId),
+        label: "Start without a project",
+      };
+  const sideBySide = scratchPill !== null && widthOf(addPill.text) + 2 + widthOf(scratchPill.text) <= columns;
   return layoutHero(
     [
       [{ text: "What should we work on?", style: styles.accent }],
-      [{ text: "Add a project, or start without one.", style: styles.muted }],
+      [{ text: scratchPill === null ? "Add a project to start your first thread." : "Add a project, or start without one.", style: styles.muted }],
       [],
-      [{ text: "[+ Add project]", style: styles.pillSurface, press: addProject, label: "Add project" }],
+      sideBySide ? [addPill, { text: "  ", style: 0 }, scratchPill] : [addPill],
+      ...(scratchPill === null || sideBySide ? [] : [[scratchPill]]),
     ],
     columns,
     rows,
@@ -1704,85 +1765,6 @@ function offlineHeroLines(
     columns,
     rows,
   );
-}
-
-// ── Queued runs tray ────────────────────────────────────────────────────────
-// Queued prompts sit directly above the composer, one row each (three at first), with their own buttons.
-
-const QUEUED_TRAY_COLLAPSED_ITEMS = 3;
-const queuedTrayExpanded = new Set<string>();
-
-function queuedTrayRowCount(queued: number, expanded: boolean): number {
-  if (queued === 0) return 0;
-  return (expanded ? queued : Math.min(queued, QUEUED_TRAY_COLLAPSED_ITEMS)) + (queued > QUEUED_TRAY_COLLAPSED_ITEMS ? 1 : 0);
-}
-
-interface QueuedTrayButton {
-  readonly id: string;
-  readonly label: string;
-  readonly press: () => void;
-}
-
-function renderQueuedTray(
-  frame: Frame,
-  rect: Rect,
-  threadKey: string,
-  queuedRuns: readonly { readonly run: { readonly id: unknown }; readonly text: string; readonly attachments?: readonly unknown[] }[],
-  actions: TuiAppActions,
-  styles: T3Styles,
-): void {
-  if (rect.rows <= 0 || queuedRuns.length === 0) return;
-  const expanded = queuedTrayExpanded.has(threadKey);
-  const shown = expanded ? queuedRuns : queuedRuns.slice(0, QUEUED_TRAY_COLLAPSED_ITEMS);
-  for (const [index, queued] of shown.entries()) {
-    const y = rect.y + index;
-    if (y >= rect.y + rect.rows) break;
-    const runId = String(queued.run.id);
-    const buttons: QueuedTrayButton[] = [
-      { id: "send", label: "[Send now]", press: () => actions.promoteQueuedRun?.(runId) },
-      { id: "edit", label: "[Edit]", press: () => actions.editQueuedRun?.(runId, queued.text) },
-      { id: "cancel", label: "[Cancel]", press: () => actions.cancelQueuedRun?.(runId) },
-    ];
-    const buttonsWidth = buttons.reduce((sum, button) => sum + widthOf(button.label) + 1, 0);
-    const attachments = queued.attachments?.length ?? 0;
-    const preview = `${(queued.text.split("\n", 1)[0] ?? "").trim() || "Queued message"}${attachments > 0 ? ` (+${attachments} attachment${attachments === 1 ? "" : "s"})` : ""}`;
-    const room = Math.max(4, rect.columns - 2 - buttonsWidth - 1);
-    text(frame, rect.x, y, "◇ ", styles.approval, rect);
-    text(frame, rect.x + 2, y, truncate(preview, room), styles.text, rect);
-    let x = rect.x + rect.columns - buttonsWidth;
-    for (const button of buttons) {
-      const width = widthOf(button.label);
-      if (x >= rect.x + 2) {
-        const buttonRect = { x, y, columns: width, rows: 1 };
-        text(frame, x, y, button.label, styles.accent, buttonRect);
-        ThreadFeedHitArea.Root(
-          frame,
-          { id: `t3-queued-run-${button.id}-${index}`, label: `${button.label.slice(1, -1)} queued run`, onPress: button.press },
-          (hit) => ThreadFeedHitArea.FocusableArea(hit, buttonRect),
-        );
-      }
-      x += width + 1;
-    }
-  }
-  if (queuedRuns.length > QUEUED_TRAY_COLLAPSED_ITEMS && shown.length < rect.rows) {
-    const y = rect.y + shown.length;
-    const label = expanded ? "Show fewer" : `Show all ${queuedRuns.length} queued`;
-    const labelRect = { x: rect.x + 2, y, columns: Math.min(widthOf(label), Math.max(1, rect.columns - 2)), rows: 1 };
-    text(frame, labelRect.x, y, label, styles.accent, labelRect);
-    ThreadFeedHitArea.Root(
-      frame,
-      {
-        id: "t3-queued-run-toggle",
-        label,
-        onPress: () => {
-          if (expanded) queuedTrayExpanded.delete(threadKey);
-          else queuedTrayExpanded.add(threadKey);
-          frame.redraw();
-        },
-      },
-      (hit) => ThreadFeedHitArea.FocusableArea(hit, labelRect),
-    );
-  }
 }
 
 // ── Thread error banner ─────────────────────────────────────────────────────
@@ -1959,6 +1941,14 @@ export function renderThreadView(
   const useUpstreamFeed = (state.feedEntries?.length ?? 0) > 0 || feedProjection.entries.length > 0;
 
   ThreadFind.Root(frame, { id: "t3-thread-find-controller", label: "Thread find" }, (find) => {
+    // A search result asked for find on this thread (web's `openThreadFindOnQuery`): it opens on the query, at the result's message.
+    const pendingFind = state.pendingThreadFind;
+    if (pendingFind !== undefined && pendingFind.threadId === state.activeThreadId) {
+      find.api.setQuery(pendingFind.find.query);
+      find.api.setStart(pendingFind.find.start ?? null);
+      find.api.open(frame);
+      actions.clearPendingThreadFind?.();
+    }
     const findRows = find.state.open ? 1 : 0;
     // Thread Details is a static, content-sized card at the top-right; the chat lane steps aside for it only where they meet.
     const detailsRect = measureInlineThreadDetailsRect(inner, state, actions, findRows);
@@ -1996,20 +1986,26 @@ export function renderThreadView(
         // Keep the composer aligned and centered with the active chat lane so it never shifts off-axis from the feed.
         const composerLane = cardLane;
         const composerRows = composerRowsFor(composerLane.columns);
-        const queuedRuns = feedProjection.queueWorkflow
-          ? feedProjection.queueWorkflow.queuedRuns
-          : [];
         const threadKey = transcriptThreadKey(state);
-        const trayRows = queuedTrayRowCount(queuedRuns.length, queuedTrayExpanded.has(threadKey));
+        const queueRows = queuedTrayRowCount(threadKey, feedProjection.queueWorkflow, state);
+        // The attachments (and a held send's banner) sit under the queue, directly above the composer.
+        const attachmentRows = attachmentTrayRows(state, cardLane.columns, actions);
+        const trayRows = queueRows + attachmentRows;
+        // Web's branch toolbar sits under the composer: one row, when the terminal has room for it.
+        const toolbarRows = work.rows >= composerRows + trayRows + 8 ? branchToolbarRowCount(state) : 0;
+        // Web's branch-changed notice: one row above the composer's tray.
+        const branchBanner = branchMismatchBanner(state);
+        const chipRows = worktreeRepositoriesChipRows(state);
+        const bannerRows = chipRows + (branchBanner === null ? 0 : 1);
         const errorBanner = threadErrorBannerLines(feedProjection.runtime, cardLane.columns, dismissedThreadErrors.get(threadKey));
         const runtimeErrorRows = errorBanner?.rows.length ?? 0;
         const chromeRows = findRows + runtimeErrorRows;
         const neededPromptRows = pendingPromptRows(state);
         const promptRows = Math.min(
           neededPromptRows,
-          Math.max(0, work.rows - composerRows - chromeRows - trayRows - 3),
+          Math.max(0, work.rows - composerRows - chromeRows - trayRows - toolbarRows - bannerRows - 3),
         );
-        const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - trayRows - chromeRows);
+        const transcriptRows = Math.max(0, work.rows - composerRows - promptRows - trayRows - toolbarRows - bannerRows - chromeRows);
         const findRect = { x: fullLane.x, y: work.y, columns: fullLane.columns, rows: findRows };
         const runtimeErrorRect = {
           x: cardLane.x,
@@ -2031,18 +2027,20 @@ export function renderThreadView(
           columns: promptsLane.columns,
           rows: promptRows,
         };
+        const bannerRect = { x: composerLane.x, y: promptsY + promptRows, columns: composerLane.columns, rows: bannerRows };
         const trayRect = {
           x: composerLane.x,
-          y: promptsY + promptRows,
+          y: promptsY + promptRows + bannerRows,
           columns: composerLane.columns,
           rows: trayRows,
         };
         const composerRect = {
           x: composerLane.x,
-          y: work.y + chromeRows + transcriptRows + promptRows + trayRows,
+          y: work.y + chromeRows + transcriptRows + promptRows + bannerRows + trayRows,
           columns: composerLane.columns,
-          rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows - trayRows),
+          rows: Math.max(0, work.rows - chromeRows - transcriptRows - promptRows - bannerRows - trayRows - toolbarRows),
         };
+        const toolbarRect = { x: composerLane.x, y: composerRect.y + composerRect.rows, columns: composerLane.columns, rows: toolbarRows };
 
         const renderComposer = () => {
           if (composerRect.rows <= 0) return;
@@ -2059,9 +2057,11 @@ export function renderThreadView(
                 : {
                     submitComposerPayload: (
                       payload: Parameters<NonNullable<TuiAppActions["submitComposerPayload"]>>[0],
+                      sendOptions?: Parameters<NonNullable<TuiAppActions["submitComposerPayload"]>>[1],
                     ) => {
-                      submitPayload(payload);
+                      const sent = submitPayload(payload, sendOptions);
                       scrollTranscriptToEnd(transcriptThreadKey(state));
+                      return sent;
                     },
                   }),
             };
@@ -2082,7 +2082,7 @@ export function renderThreadView(
 
         const renderPrompts = () => {
           if (promptsRect.rows > 0) {
-            renderPendingPrompts(frame, promptsRect, state, actions, styles);
+            renderPendingPrompts(frame, promptsRect, state, actions, styles, options.onOpenExternalUrl);
           }
         };
 
@@ -2157,6 +2157,18 @@ export function renderThreadView(
               : (feedLines?.imageOverlays ?? []);
             if (find.state.open) {
               find.api.setMatches(findThreadMatches(transcript.lines, find.state.query));
+              // A search result starts find on its own message's hit: the message a line belongs to is the next one whose copy row follows it.
+              const start = find.api.takeStart();
+              if (start !== null) {
+                find.api.select(
+                  findStartMatchIndex({
+                    matches: find.state.matches,
+                    lineText: (line) => transcriptLineText(transcript.lines[line] ?? []),
+                    messageIdOfLine: (line) => messageIdOfFeedLine(feedActionRows, line),
+                    start,
+                  }),
+                );
+              }
             }
             const displayLines =
               find.state.open && find.state.query
@@ -2561,8 +2573,12 @@ export function renderThreadView(
 
         const interactiveFocusStart = frame.focusables.length;
         if (promptRows > 0) renderPrompts();
-        renderQueuedTray(frame, trayRect, threadKey, queuedRuns, actions, styles);
+        if (chipRows > 0) renderWorktreeRepositoriesChip(frame, { ...bannerRect, rows: chipRows }, state, actions, styles);
+        if (branchBanner !== null) renderBranchMismatchBanner(frame, { ...bannerRect, y: bannerRect.y + chipRows, rows: 1 }, branchBanner, actions, styles);
+        renderQueuedTray(frame, { ...trayRect, rows: queueRows }, threadKey, feedProjection.queueWorkflow, state, actions, styles);
+        renderAttachmentTray(frame, { ...trayRect, y: trayRect.y + queueRows, rows: attachmentRows }, state, actions, styles);
         renderComposer();
+        renderBranchToolbarLine(frame, toolbarRect, state, actions, styles);
         if (frame.focusables.length > interactiveFocusStart) {
           const interactiveFocusables = frame.focusables.splice(interactiveFocusStart);
           frame.focusables.splice(transcriptFocusStart, 0, ...interactiveFocusables);
@@ -2592,7 +2608,7 @@ export function renderThreadView(
         (hit) => ThreadFeedHitArea.Area(hit, frame.rect),
       );
     }
-    installThreadFindKeys(frame, find);
+    installThreadFindKeys(frame, find, state.resolvedKeybindings);
     installTranscriptScrollKeys(frame);
     installThreadViewKeys(frame, state, actions);
   });

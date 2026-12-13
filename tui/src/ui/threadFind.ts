@@ -17,6 +17,10 @@ import {
   markdownLinkLineTargets,
 } from "../diff/nativeMarkdown.ts";
 import type { T3Styles } from "./theme.ts";
+import { effectiveTuiKeybindings } from "../platform/keybindings.ts";
+import type { ThreadFindStartHint } from "../state/threadFindStart.ts";
+import { shortcuts } from "../platform/shortcutDispatcher.ts";
+import type { ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
 
 export const THREAD_FIND_INPUT_ID = "t3-thread-find/field";
 
@@ -171,6 +175,8 @@ export interface ThreadFindState {
   renderedQueryVersion: number;
   navigationId: number;
   pendingScrollRow: number | null;
+  /** Where the next matches start (a search result's message), until they are known. */
+  start: ThreadFindStartHint | null;
   returnFocus: string;
   searching?: boolean;
   error?: string | null;
@@ -182,6 +188,12 @@ export interface ThreadFindApi {
   toggle(frame: Frame): void;
   setQuery(query: string): void;
   setMatches(matches: readonly ThreadFindMatch[]): void;
+  /** Asks find to start on the hit of this message that reads like `near`, once there are matches. */
+  setStart(start: ThreadFindStartHint | null): void;
+  /** The start still waiting for matches; null once matches existed to start on. */
+  takeStart(): ThreadFindStartHint | null;
+  /** Moves to the match at `index`, as stepping to it does. */
+  select(index: number): void;
   setSearching?(searching: boolean): void;
   setError?(error: string | null): void;
   step(delta: number): boolean;
@@ -210,6 +222,7 @@ export const ThreadFind = definePrimitive({
     renderedQueryVersion: -1,
     navigationId: 0,
     pendingScrollRow: null,
+    start: null,
     returnFocus: "",
     searching: false,
     error: null,
@@ -245,6 +258,7 @@ export const ThreadFind = definePrimitive({
         const next = query.slice(0, 200);
         if (next === state.query) return;
         state.query = next;
+        state.start = null;
         state.queryVersion += 1;
         state.matchIndex = 0;
         state.navigationId = 0;
@@ -261,6 +275,23 @@ export const ThreadFind = definePrimitive({
           return;
         }
         state.matchIndex = matches.length === 0 ? 0 : Math.min(state.matchIndex, matches.length - 1);
+      },
+      setStart(start) {
+        state.start = start;
+      },
+      takeStart() {
+        if (state.matches.length === 0) return null;
+        const start = state.start;
+        state.start = null;
+        return start;
+      },
+      select(index) {
+        const match = state.matches[index];
+        if (match === undefined) return;
+        state.matchIndex = index;
+        state.navigationId += 1;
+        state.pendingScrollRow = match.lineIndex;
+        context.redraw();
       },
       setSearching(searching) {
         state.searching = searching;
@@ -401,10 +432,6 @@ export function renderThreadFindBar(
   });
 }
 
-function ctrlF(key: Key): boolean {
-  return key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === "f";
-}
-
 function findNavigationDelta(key: Key, inputFocused: boolean, inputNavigationMode: boolean): 1 | -1 | null {
   if (key.ctrl || key.alt) return null;
   if (key.name === "f3") return key.shift ? -1 : 1;
@@ -432,16 +459,28 @@ function threadFindScope(id: string): boolean {
   );
 }
 
-export function installThreadFindKeys(frame: Frame, find: ThreadFindController): void {
+export function installThreadFindKeys(frame: Frame, find: ThreadFindController, keybindings?: ResolvedKeybindingsConfig): void {
+  // `chat.find` (Mod+F by default; rebinding it moves find-in-thread) is a capture scope of the thread
+  // surface, so it reaches find before the composer or a feed widget treats the chord as its own.
+  shortcuts.registerDrawn(
+    frame,
+    {
+      "chat.find": () => {
+        find.api.toggle(frame);
+        return true;
+      },
+    },
+    {
+      capture: true,
+      keybindings: () => effectiveTuiKeybindings(keybindings),
+      when: () => threadFindScope(frame.focused) && frame.traps.length === 0,
+    },
+  );
   for (const focusable of frame.focusables) {
     if (!threadFindScope(focusable.id)) continue;
     const original = focusable.keys;
     const inputFocused = focusable.id === THREAD_FIND_INPUT_ID;
     focusable.keys = (key: Key) => {
-      if (ctrlF(key)) {
-        find.api.toggle(frame);
-        return true;
-      }
       if (find.state.open && key.name === "escape") {
         find.api.close(frame);
         return true;

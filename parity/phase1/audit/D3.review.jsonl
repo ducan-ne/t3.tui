@@ -1,0 +1,224 @@
+{"id":"D3:command:workspace.focusNext","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:workspace.focusPrevious","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:sidebar.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:navigation.back","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:navigation.forward","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:terminal.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:terminal.split","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:terminal.splitVertical","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:terminal.new","verdict":"disagree","field":"tui","proposed":"tui/src/terminal/drawer.ts:187","evidence":"tui/src/terminal/drawer.ts:187","note":"Status is partial but tui is null; the partial behavior lives at this line."}
+{"id":"D3:command:terminal.close","verdict":"disagree","field":"tui","proposed":"tui/src/state/terminalProjection.ts:693","evidence":"tui/src/state/terminalProjection.ts:693","note":"Status is partial but tui is null; the partial behavior lives at this line."}
+{"id":"D3:command:terminal.previous","verdict":"disagree","field":"tui","proposed":"tui/src/terminal/drawer.ts:196","evidence":"tui/src/terminal/drawer.ts:196","note":"Status is partial but tui is null; the partial behavior lives at this line."}
+{"id":"D3:command:terminal.next","verdict":"disagree","field":"tui","proposed":"tui/src/terminal/drawer.ts:196","evidence":"tui/src/terminal/drawer.ts:196","note":"Status is partial but tui is null; the partial behavior lives at this line."}
+{"id":"D3:command:rightPanel.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:rightPanel.new","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:threadPanel.toggle","verdict":"disagree","field":"tui","proposed":"tui/src/app.ts:1318","evidence":"tui/src/app.ts:1318","note":"Status is partial but tui is null; the partial behavior lives at this line."}
+{"id":"D3:command:rightPanel.toggleMaximized","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:rightPanel.close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:view.reopenClosed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:pullRequest.copyNumber","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:diff.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.focusUrl","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.zoomIn","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.zoomOut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.resetZoom","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:preview.find","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:commandPalette.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:filePicker.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:projectSearch.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:usage.open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:theme.select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:appearance.cycle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:themeEditor.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.stash","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.sendAlternate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.sendBackground","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.sendAndNewThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.sendAndNextThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.dictation","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.cycleHost","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.effort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.increaseEffort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.decreaseEffort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.workspace","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.previousWorktree","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:composer.branch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:chat.new","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:chat.newLocal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:chat.newWithoutProject","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:chat.find","verdict":"disagree","field":"tui","proposed":"tui/src/ui/threadFind.ts:447","evidence":"tui/src/ui/threadFind.ts:447","note":"Status is partial but tui is null; the hardcoded Ctrl+F handler lives at this line."}
+{"id":"D3:command:editor.openFavorite","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:usage.cost","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:246","evidence":"tui/src/ui/workspace/usageView.ts:246","note":"Status is partial but tui is null; the mouse-only metric switch lives at this line."}
+{"id":"D3:command:usage.tokens","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:246","evidence":"tui/src/ui/workspace/usageView.ts:246","note":"Status is partial but tui is null; the mouse-only metric switch lives at this line."}
+{"id":"D3:command:usage.limits","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:246","evidence":"tui/src/ui/workspace/usageView.ts:246","note":"Status is partial but tui is null; the mouse-only metric switch lives at this line."}
+{"id":"D3:command:usage.period.day","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:235","evidence":"tui/src/ui/workspace/usageView.ts:235","note":"Status is partial but tui is null; the mouse-only range pills live at this line."}
+{"id":"D3:command:usage.period.week","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:235","evidence":"tui/src/ui/workspace/usageView.ts:235","note":"Status is partial but tui is null; the mouse-only range pills live at this line."}
+{"id":"D3:command:usage.period.month","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:235","evidence":"tui/src/ui/workspace/usageView.ts:235","note":"Status is partial but tui is null; the mouse-only range pills live at this line."}
+{"id":"D3:command:usage.period.quarter","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspace/usageView.ts:235","evidence":"tui/src/ui/workspace/usageView.ts:235","note":"Status is partial but tui is null; the mouse-only range pills live at this line."}
+{"id":"D3:command:modelPicker.toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:modelPicker.previousProvider","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1304","note":"platform/keybindings.ts:591 is only a comment and a return false; the behavior is movePickerProvider in handlePickerCommand."}
+{"id":"D3:command:modelPicker.nextProvider","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1304","note":"platform/keybindings.ts:591 is only a comment and a return false; the behavior is movePickerProvider in handlePickerCommand."}
+{"id":"D3:command:modelPicker.jump.1","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"With the picker open the focused picker handler resolves the keybinding with modelPickerOpen:true (isDesktop defaults true) and selects visibleOptions()[jump], like web. Outside the picker web's rule is inactive too, because thread.jump wins when !modelPickerOpen. The global selectModelAt branch is dead code. Chord needs the kitty protocol (encodable false) but the TUI binds it."}
+{"id":"D3:command:modelPicker.jump.1","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"The row points at the dead global branch (platform/keybindings.ts:561); the working handler is handlePickerCommand."}
+{"id":"D3:command:modelPicker.jump.2","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.2","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.3","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.3","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.4","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.4","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.5","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.5","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.6","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.6","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.7","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.7","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.8","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.8","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:modelPicker.jump.9","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/composer/controlsBar.ts:1291-1315; tui/src/composer/controlsBar.ts:1317; tui/src/composer/keybindings.ts:77","note":"Same as modelPicker.jump.1: the picker handler implements it."}
+{"id":"D3:command:modelPicker.jump.9","verdict":"disagree","field":"tui","proposed":"tui/src/composer/controlsBar.ts:1291","evidence":"tui/src/composer/controlsBar.ts:1291-1315","note":"Same as modelPicker.jump.1."}
+{"id":"D3:command:thread.stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.steerQueuedMessage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.editQueuedMessage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.previous","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.next","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.copyReference","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.regenerateTitle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.undo","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.1","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.2","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.3","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.4","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.5","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.6","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.7","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.8","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:thread.jump.9","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:command:script.<id>.run","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:new-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:new-thread-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:new-thread-without-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:triage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:find-current-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:find-in-browser-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:port-forwards","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:copy-prompt-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:copy-prompt-link-with-context","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:copy-thread-reference","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:link-pull-request","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:open-thread-pull-requests","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:open-thread-subagents","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:share-thread-with-guest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:restart-agent-session","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:thread-action","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:open-file-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:search-project-contents","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:new-project","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/addProjectAndDraftFlow.test.ts::createNewProject needs a new-projects folder and uses the createNew command","evidence":"tui/test/ui/addProjectAndDraftFlow.test.ts:574","note":"'::n/a' is not a test name; this test exercises projects.createNew with {name}."}
+{"id":"D3:action:action:add-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-browse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-clone","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-connect-environment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-wsl-folder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:change-theme","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:change-appearance","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:theme-editor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:pull-requests","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:issues","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:use-in-another-app","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:workflows","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:usage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:workspace-focus-next","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:workspace-focus-previous","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:settings","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:action:project-pin","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:'project.update', commandId, projectId, pinned:boolean}, written once per member project of the group in every environment","evidence":"t3/apps/web/src/hooks/useProjectGroupUpdate.ts:121-127; t3/packages/client-runtime/src/operations/commands.ts:482,527","note":"Web has no project.pin/project.unpin command; pinning is a project.update with pinned. TUI pinProject (runtime.ts:2958) already uses projectCommands.update {projectId, pinned} for one project only."}
+{"id":"D3:action:action:project-pin","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/state/runtime.ts:2958-2965; tui/src/ui/sidebarMenu.ts:302","note":"The same project.update write exists in the TUI and is reachable from the sidebar menu; only the palette row and the multi-environment group fan-out are missing."}
+{"id":"D3:action:action:project-settings","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:setting-search-items","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-thread-and-project-results","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-actions-only-prefix","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-view-stack","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-in-palette-shortcuts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-thread-drag","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-surface","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:thread-search-overlay","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:content-search-toggles","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:content-search-open-match","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:navigation-history-buttons","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:history-swipe-navigation","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:context-menu-fallback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:thread-jump-hints","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-edit-chord","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-editor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-reset","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-unassign","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-open-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-config-warning","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:route:/_chat/settings/keybindings","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:setting:client.sendShortcut","verdict":"disagree","field":"status","proposed":"ported","evidence":"tui/src/ui/settings/catalog.ts:1262; tui/src/ui/settings/catalog.ts:420-426","note":"The auditor's claim that catalog.ts has no sendShortcut control is wrong: a 'Send shortcut' choice row with the same three values (enter, mod-enter-multiline, mod-enter) exists and writes through updateClientSettings, the TUI's equivalent of web's client-local settings write."}
+{"id":"D3:setting:client.sendShortcut","verdict":"disagree","field":"note","proposed":"Control exists at ui/settings/catalog.ts:1262 (enter / mod-enter-multiline / mod-enter), persisted client-locally via updateClientSettings (runtime.ts:2472) like web's client settings; consumed at app.ts:899 and composer/logic.ts. Same three values and same client-local write.","evidence":"tui/src/ui/settings/catalog.ts:1262","note":"Replaces the incorrect 'no control' note."}
+{"id":"D3:setting:client.sidebarThreadSortOrder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:filesystem.browse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:projectClone.start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:projects.createNew","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:projects.ensureScratch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:projects.searchContents","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:server.prepareTriage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:sourceControl.lookupRepository","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:terminal.close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:threads.moveWorkspace","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:workflows.subscribe","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src (rg 'workflows.subscribe|workflowsSubscribe' finds nothing); t3/apps/web/src/components/ReopenClosedViewShortcut.tsx:95","note":"The D3-relevant use is validating a workflow run on reopen-closed-view, which the TUI does not do (no persisted closed-view store, no call site)."}
+{"id":"D3:rpc:cmd.provider-session.detach","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:server.upsertKeybinding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:server.removeKeybinding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:orchestration.searchThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:shell.openInEditor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:layout:when-context-engine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:layout:keybindings-settings-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-submit-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:new-project-publish-host-select","verdict":"disagree","field":"writePath","proposed":{"rpc":"sourceControl.publishRepository","payloadShape":"after projects.createNew {name}: {cwd:<workspaceRoot>, provider:<definition.kind>, repository:getNewProjectRepository(target, workspaceRoot), visibility:'private'}"},"evidence":"t3/apps/web/src/hooks/useNewProject.ts:34-48,86-90,116-121; t3/packages/contracts/src/project.ts:574-577","note":"ProjectCreateNewInput is only {name}; there is no publish field. Publishing is a second RPC, sourceControl.publishRepository, fired after createNew succeeds."}
+{"id":"D3:action:new-project-publish-toggle-row","verdict":"disagree","field":"writePath","proposed":{"rpc":"sourceControl.publishRepository","payloadShape":"after projects.createNew {name}: {cwd:<workspaceRoot>, provider:<definition.kind>, repository:getNewProjectRepository(target, workspaceRoot), visibility:'private'}"},"evidence":"t3/apps/web/src/hooks/useNewProject.ts:34-48,86-90,116-121; t3/packages/contracts/src/project.ts:574-577","note":"ProjectCreateNewInput is only {name}; there is no publish field. Publishing is a second RPC, sourceControl.publishRepository, fired after createNew succeeds."}
+{"id":"D3:action:new-project-summary-path-preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:add-project-remote-repository-summary","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-row-click-execute","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-row-pin-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-row-shortcut-label","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-row-drag-start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:palette-row-checked-state","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-menu-trigger","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-apply-view","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-save-current","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-rename","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-name-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:saved-views-dialog-submit-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-search-escape","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-type-chord-text","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-explicit-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-conflict-warning","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-unassigned-restores-default-when","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-popover","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-expression-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-add-condition-group","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-operator-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-negate-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-variable-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-when-remove-node","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-row-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-reset-payload","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-write-all-environments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-new-command-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-new-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-new-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:action:keybindings-empty-and-readonly-state","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D3:rpc:sourceControl.publishRepository","verdict":"missing-row","field":null,"proposed":{"id":"D3:rpc:sourceControl.publishRepository","kind":"rpc","upstream":"t3/apps/web/src/hooks/useNewProject.ts:40","behavior":"After a new project is created with a publish target selected, the repository is published to the chosen source-control host as a private repo; failures toast with a retry hint, success toasts 'Published to <host>'.","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"sourceControl.publishRepository","payloadShape":"{cwd:<workspaceRoot>, provider, repository, visibility:'private'}"},"upstreamTests":[],"priority":"P2","note":"No call site in tui/src (rg publishRepository empty). addProjectDialog.ts has no publish target, so createNewProject only sends {name} (runtime.ts:2859). Not in the D3 rpcMethods checklist but it is the write behind the new-project publish rows."},"evidence":"t3/apps/web/src/hooks/useNewProject.ts:34-60,116-121; t3/packages/contracts/src/rpc.ts:764","note":"Coverage gap: the publish rows pointed at the wrong RPC and no row owned the real one."}

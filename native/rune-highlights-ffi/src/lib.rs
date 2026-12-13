@@ -6,6 +6,7 @@ use std::ptr;
 use std::slice;
 use std::str;
 
+mod image;
 mod markdown;
 mod markdown_ast;
 

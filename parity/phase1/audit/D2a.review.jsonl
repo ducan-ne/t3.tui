@@ -1,0 +1,192 @@
+{"id":"D2a:route:/_chat/settings/general","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87 binds mod+, (ctrl+, in a terminal), which needs the kitty keyboard protocol","note":"The palette and sidebar entries are the encodable way in"}
+{"id":"D2a:route:/_chat/settings/appearance","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/chat","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/settings/catalog.ts:1261-1272: composerRichTextEnabled, sideThreadOpenTarget and screenReader* are written but nothing outside catalog.ts reads them","note":"The route cannot be ported while its own rows are partial"}
+{"id":"D2a:route:/_chat/settings/chat","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/diffs","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/diff/rightPanel.ts:2300 hard-codes diffIgnoreWhitespace:false; tui/src/ui/settings/catalog.ts:1295-1296 proactivePanelsEnabled and pullRequestLinksOpenInApp have no reader","note":"The route's own rows are partial"}
+{"id":"D2a:route:/_chat/settings/diffs","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/threads","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/worktrees","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/maintenance","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"mod+, is not encodable without kitty"}
+{"id":"D2a:route:/_chat/settings/archived","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:rpc:orchestration.getArchivedShellSnapshot","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:rpc:server.listTextGeneratorModels","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:rpc:cmd.thread.unarchive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:archived-list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:archived-unarchive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:archived-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:archived-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:settings-reset-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:settings-restore-defaults","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:layout:client-settings-store","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.addProjectBaseDirectory","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts:335-353 only edits branchNamePrefix","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.autoResumeLimitedThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.automaticGitFetchInterval","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.backgroundActivity","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.backgroundActivityProfile","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.branchNameInstructions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.branchNamePrefix","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.branchNamingMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.compactIdleThreads","verdict":"disagree","field":"behavior","proposed":"Legacy boolean/mode key for idle compaction. Web reads it as the fallback and, for servers without idleCompaction, writes it through idleCompactionPatch. The TUI has no need to write it.","evidence":"t3/packages/contracts/src/settings.ts:2072-2081; t3/apps/web/src/components/settings/scopedSettings.ts:132,307","note":"The n/a status is still right; only the claim that web writes just idleCompaction is wrong"}
+{"id":"D2a:setting:server.continueThreadsAfterServerUpdate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.defaultAppearance","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/hooks/useDefaultTheme.ts:93-103,110 adopts defaultAppearance once per defaultAppearanceSetAt into the client appearance mode","note":"Web consumes it, so it is not n/a. The TUI could seed tui.themePolarity (catalog.ts:474, theme-polarity.json) the same way"}
+{"id":"D2a:setting:server.defaultAppearanceSetAt","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/hooks/useDefaultTheme.ts:93-103 uses it as the adoption generation marker","note":"Needed together with defaultAppearance"}
+{"id":"D2a:setting:server.defaultTheme","verdict":"disagree","field":"status","proposed":"terminal-alt","evidence":"t3/apps/web/src/hooks/useDefaultTheme.ts:57-90 web adopts the environment default theme once per generation","note":"Web consumes it. Map it together with D2a:action:theme-select"}
+{"id":"D2a:setting:server.defaultThemeSetAt","verdict":"disagree","field":"status","proposed":"terminal-alt","evidence":"t3/apps/web/src/hooks/useDefaultTheme.ts:15-17,57-90 generation marker for defaultTheme adoption","note":"Needed together with defaultTheme"}
+{"id":"D2a:setting:server.enableAgentBrowserAccess","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.enableProviderUpdateChecks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.ghqCloneLayout","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts:865-886 never activates Clone into host folders","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.idleCompaction","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.keepAwakeWhileAgentsWork","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"The test checks labels and kind only, not the write"}
+{"id":"D2a:setting:server.newWorktreesStartFromOrigin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"The test checks labels only, not the write"}
+{"id":"D2a:setting:server.previousWorktreesDirectories","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.providerHealthRefreshInterval","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.responseStreamingMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.reviewGuideInstructions","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsWave10Parity.test.ts:221-241 only checks merge method and writing style","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.reviewGuideModelSelection","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.reviewGuidesEnabled","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsWave10Parity.test.ts:221-241 only checks merge method and writing style","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.sidebarAutoSettleAfterDays","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.sidebarAutoSettleKeepPullRequests","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts:865-873 never activates Keep threads with a PR","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.sidebarAutoSettleOnMerge","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts:865-873 only activates auto-resume, snooze and inactive-threads","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:server.snoozeLimitedThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.snoozePresets","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.sourceControlWritingStyle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.textGenerationModelSelection","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:server.threadTitleInstructions","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/settingsTwoPaneEditable.test.ts:405-423 edits branchNameInstructions, not thread title instructions","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:client.appearanceContrast","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserAutoShowFloatingPreview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserCustomSearchUrl","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserDefaultAppearance","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserDefaultViewport","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserDefaultZoomFactor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserLinkTarget","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserRecordingFrameRate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserRecordingShowKeyPresses","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserRecordingShowMousePresses","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.browserSearchEngine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.chatWidth","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.composerRichTextEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.confirmQuit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.confirmTerminalClose","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/settingsFullParity.test.ts::general exposes notifications, sidebar, confirmations, and display preferences with client patches","evidence":"tui/test/ui/settingsFullParity.test.ts:104 (render only); tui/test/ui/settingsParityV3.test.ts:172-184 omits this row","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:client.confirmThreadArchive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.confirmThreadDelete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.confirmThreadUnpin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.diffColorScheme","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.diffFilesCollapsed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.diffIgnoreWhitespace","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.diffLayout","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.effortDisplay","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.environmentIdentificationMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.followUpBehavior","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontFamilyCode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontFamilyComposer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontFamilySans","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontFamilyTerminal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontSizeCode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontSizeInterface","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontSizePrompt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontSizeTerminal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.fontSmoothing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.glassOpacity","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.htmlPreviewWidth","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.inAppNotificationsEnabled","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/settingsFullParity.test.ts::general exposes notifications, sidebar, confirmations, and display preferences with client patches","evidence":"tui/test/ui/settingsFullParity.test.ts:108-110 asserts the inAppNotificationsEnabled patch; tui/test/ui/settingsParityV3.test.ts:172-184 omits it","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:client.mathRenderingEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.panelAnimationDurationMs","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.persistComposerContextStrip","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.proactivePanelsEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.pullRequestLinksOpenInApp","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.screenReaderAnnouncements","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/settingsFullParity.test.ts::chat exposes composer, follow-ups, activity, and screen reader controls","evidence":"tui/test/ui/settingsFullParity.test.ts:79 (render only); tui/test/ui/settingsWave10Parity.test.ts:156 checks labels; tui/test/ui/settingsParityV3.test.ts:156-169 omits it","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:client.screenReaderWindowTitle","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/settingsFullParity.test.ts::chat exposes composer, follow-ups, activity, and screen reader controls","evidence":"tui/test/ui/settingsFullParity.test.ts:79 (render only); tui/test/ui/settingsParityV3.test.ts:156-169 omits it","note":"The cited test does not exercise this row"}
+{"id":"D2a:setting:client.showSkillsInSlashMenu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sideThreadOpenTarget","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sidebarProjectGroupingMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sidebarProjectSortOrder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sidebarRowLayout","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sidebarWorkingShelfEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.toolCallVisibility","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.usageLimitsShowUsed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.wordWrap","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.language","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.timestampFormat","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.sendShortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:setting:client.notificationMode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-navigation-entries","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:thread-details-items","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:diagnostics-view","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:storage-cleanup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:worktree-cleanup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:worktrees-directory","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:worktree-submodules","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:settings-scope-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-appearance-mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-variant-halves","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-duplicate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-export","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-color-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-css-editor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-openvsx","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-preview-widgets","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:settings-text-field-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:settings-offline-lock","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-customize-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-reset","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-drag-move-item","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-drag-cancel-escape","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-keyboard-move","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-add-spacer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-item-form","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-row-height","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-preview-environments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-preview-randomize","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-preview-width","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:sidebar-rows-preview-select-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-add-option","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-remove-option","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-when-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-time-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-duration-amount","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-duration-unit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-reset-defaults","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:snooze-sort-and-preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-color-area-and-hue","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-color-popover-hex","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-color-popover-rgb","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-color-popover-escape-revert","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-role-hex-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-css-tab-indent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-css-enter-autoindent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-name","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-appearance-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-advanced-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-role-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-inspect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-minimize","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-drag-resize","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-close-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-merge-by-name","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-editor-custom-css-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-choose-files","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-drop-files","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-json-editor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-add-theme","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-batch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-conflict-update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-conflict-keep-both","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-conflict-back","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-import-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-query","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-popular-chip","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-sort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-install","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-update-confirm","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:theme-search-view-source","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:font-picker-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:font-picker-discover-fonts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:panel-animation-replay","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:prompt-font-preview-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D2a:action:storage-cleanup-run","verdict":"missing-row","field":null,"proposed":{"id":"D2a:action:storage-cleanup-run","kind":"action","upstream":"t3/apps/web/src/components/settings/StorageSettings.tsx:445","behavior":"Maintenance > Cleanup: Delete now runs server.runStorageCleanup (input {}) on every supported environment, toasts per-environment failures, and shows the last-run report from server.getStorageCleanupReport.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.storage.cleanupNow","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"server.runStorageCleanup","payloadShape":"{environmentId, input:{}}"},"upstreamTests":[],"priority":"P2","note":"No call site in tui/src (rg runStorageCleanup finds nothing). Separate from the storageCleanup settings patch in D2a:action:storage-cleanup."},"evidence":"t3/apps/web/src/components/settings/StorageSettings.tsx:72,445; t3/packages/contracts/src/rpc.ts:637-638","note":null}
+{"id":"D2a:setting:server.sourceControlWriterModelSelection","verdict":"missing-row","field":null,"proposed":{"id":"D2a:setting:server.sourceControlWriterModelSelection","kind":"setting","upstream":"t3/apps/web/src/components/settings/SourceControlWritingSettings.tsx:532","behavior":"Use a separate model (picker plus traits, on/off switch) for commit messages, pull request text and branch names. Off writes null and falls back to the text generation model.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"setting:${…}","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"server.updateSettings","payloadShape":"{patch:{sourceControlWriterModelSelection:{instanceId,model,options}|null}}"},"upstreamTests":[],"priority":"P1","note":"No TUI row. The key is absent from SAFE_SERVER_SETTINGS_SCALAR_PATCH_KEYS (tui/src/state/serverSettingsSafety.ts:21-61), so the guard would block a write. Also tracked in D1:setting:server.sourceControlWriterModelSelection."},"evidence":"t3/apps/web/src/components/settings/SourceControlWritingSettings.tsx:532; t3/packages/contracts/src/settings.ts:1302","note":null}

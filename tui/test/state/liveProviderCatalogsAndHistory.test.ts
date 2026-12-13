@@ -10,10 +10,10 @@ import { buildUnifiedComposerSuggestions } from "../../src/state/composerProject
 import { createLocalTuiStore } from "../../src/state/index.ts";
 import { collectProviderSkillsAndCommands } from "../../src/state/providerSkills.ts";
 import { createLiveTuiStore, type TuiLiveServices } from "../../src/state/runtime.ts";
-import { assertSafeServerSettingsPatch } from "../../src/state/serverSettingsSafety.ts";
+import { settingsScopeContextOf } from "../../src/state/settingsScopeContext.ts";
 import { activeEnvironmentId } from "../../src/state/workspaceProjection.ts";
 import { issueLocalSessionTokenViaCli } from "../../src/platform/connectivity.ts";
-import type { ServerConfig, ServerProvider } from "../../src/t3-bridge/index.ts";
+import { DEFAULT_SERVER_SETTINGS, T3Connection, type ServerConfig, type ServerProvider } from "../../src/t3-bridge/index.ts";
 import type { T3State } from "../../src/t3-bridge/index.ts";
 import { createT3Styles } from "../../src/ui/index.ts";
 import { renderWorkspaceView } from "../../src/ui/workspaceViews.ts";
@@ -64,6 +64,8 @@ function shellFixture(): T3State.ModelsState.EnvironmentThreadShell {
     branch: "feature/live",
     worktreePath: "/workspace/project-a",
     modelSelection: { provider: "claude", model: "sonnet", instanceId: "claude-main" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
     runtime: {
       mode: "sandbox",
       providerInstanceId: "claude-main",
@@ -113,6 +115,9 @@ function patchLiveAtoms(
   shell: T3State.ModelsState.EnvironmentThreadShell,
 ) {
   Reflect.set(services.threads, "navigationThreadShellsAtom", Atom.make([shell]));
+  // A send needs the `orchestration:operate` scope, as web's `onSend` does.
+  Reflect.set(services.session, "sessionStateAtom", () =>
+    Atom.make(AsyncResult.success({ authenticated: true, permissions: ["orchestration:operate"] })));
   Reflect.set(services.threadDetails, "historyAtom", () =>
     Atom.make({
       historyCursor: "cursor-1",
@@ -364,29 +369,20 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
   });
 
 
-  test("server settings positive allowlist rejects replace-shaped and unknown keys", () => {
-    expect(() => assertSafeServerSettingsPatch({ projectScriptOverrides: {} })).toThrow(/projectScriptOverrides/);
-    expect(() => assertSafeServerSettingsPatch({ backgroundActivity: {} })).toThrow(/backgroundActivity/);
-    expect(() => assertSafeServerSettingsPatch({ futureReplaceShapedKey: {} })).toThrow(/futureReplaceShapedKey/);
-    expect(() => assertSafeServerSettingsPatch({
-      enablePreviewTunnel: true,
-      setModelFavorites: [{ provider: "claude-main", model: "sonnet", favorite: true }],
-      setModelsHidden: [{ provider: "claude-main", model: "sonnet", hidden: false }],
-    })).not.toThrow();
-  });
-
   test("approval and user-input projections preserve request contracts and exact responses", async () => {
     const env = isolatedTempEnv("t3-request-contract-test");
     const store = createIsolatedLiveStore(env);
     try {
       patchLiveAtoms(store.liveServices!, shellFixture());
+      Reflect.set(store.liveServices!.session, "sessionStateAtom", () =>
+        Atom.make(AsyncResult.success({ authenticated: true, permissions: ["orchestration:operate"] })));
       Reflect.set(store.liveServices!.threadDetails, "pendingRequestsAtom", () => Atom.make({
         approvals: [{
           requestId: "approval-request-1",
           requestKind: "command",
           detail: "Run tests",
           reason: "needs approval",
-          responseCapability: "always",
+          responseCapability: "live",
           options: [
             { decision: "acceptForSession", label: "Accept for session" },
             { decision: "decline", label: "Decline" },
@@ -411,7 +407,7 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
         requestKind: "command",
         detail: "Run tests",
         reason: "needs approval",
-        responseCapability: "always",
+        responseCapability: "live",
       });
       expect(store.getState().pendingApproval?.options?.[0]).toMatchObject({ decision: "acceptForSession" });
       expect(store.getState().pendingUserInput).toMatchObject({
@@ -435,8 +431,11 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
         },
       });
       store.actions.respondApproval("approval-request-1", "acceptForSession");
-      store.actions.respondUserInput("input-request-1", "chosen");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      store.actions.respondUserInput("input-request-1", { "question-real": "chosen" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       store.actions.respondUserInput("input-request-1", { "question-real": ["a", "b"] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(approvalCalls).toEqual([{
         environmentId: "env-a",
         input: { threadId: "thread-a", requestId: "approval-request-1", decision: "acceptForSession" },
@@ -451,7 +450,7 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
     }
   });
 
-  test("draft submission carries composer instance, model, runtime mode, and effort options", () => {
+  test("draft submission carries composer instance, model, runtime mode, and effort options", async () => {
     const env = isolatedTempEnv("t3-draft-submit-contract-test");
     const store = createIsolatedLiveStore(env);
     try {
@@ -467,11 +466,13 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
       Reflect.set(store.liveServices!.commands, "setModelSelection", {
         run: () => Effect.succeed({}),
       });
+      recordCommand(store, "setRuntimeMode");
       store.actions.selectProviderModel?.("claude-main", "sonnet");
       store.actions.setEffort?.("high");
       store.actions.setRuntimeMode?.("auto");
       store.actions.updateComposerDraft("ship it");
-      store.actions.submitComposer("ship it");
+      // The mode differs from the thread's, so web's pre-send write settles before the turn starts.
+      await store.actions.submitComposerPayload?.({ text: "ship it" });
       const target = startTurnCalls[0] as { readonly input?: Record<string, unknown> } | undefined;
       const modelSelection = target?.input?.modelSelection as Record<string, unknown> | undefined;
       expect(modelSelection).toMatchObject({ instanceId: "claude-main", model: "sonnet" });
@@ -509,22 +510,23 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
     }
   });
 
-  test("6A-3: auto-accept-edits is never escalated to auto and explicit changes still apply", () => {
+  test("6A-3: auto-accept-edits is never escalated to auto and explicit changes still apply", async () => {
     const env = isolatedTempEnv("t3-runtime-mode-test");
     const store = createIsolatedLiveStore(env);
     try {
       patchLiveAtoms(store.liveServices!, { ...shellFixture(), runtimeMode: "auto-accept-edits" } as never);
       refreshProjection(store);
       const calls = recordCommand(store, "startTurn");
+      recordCommand(store, "setRuntimeMode");
       expect(store.getState().composerControls?.runtimeMode).toBe("auto-accept-edits");
       store.actions.submitComposer("first");
       expect(calls[0]?.input?.runtimeMode).toBe("auto-accept-edits");
       store.actions.setRuntimeMode?.("full-access");
       expect(store.getState().composerControls?.runtimeMode).toBe("full-access");
-      store.actions.submitComposer("second");
+      await store.actions.submitComposerPayload?.({ text: "second" });
       expect(calls[1]?.input?.runtimeMode).toBe("full-access");
       store.actions.setRuntimeMode?.("auto");
-      store.actions.submitComposer("third");
+      await store.actions.submitComposerPayload?.({ text: "third" });
       expect(calls[2]?.input?.runtimeMode).toBe("auto");
     } finally {
       store.dispose();
@@ -616,7 +618,8 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
         options: [{ id: "effort", value: "high" }],
       });
       expect(bootstrap.runtimeMode).toBe("auto-accept-edits");
-      expect(bootstrap.interactionMode).toBe("plan");
+      // Web's draft send always bootstraps with DEFAULT_INTERACTION_MODE (its composer has no plan toggle).
+      expect(bootstrap.interactionMode).toBe("default");
       expect(startTurnCalls[0]?.input?.runtimeMode).toBe("auto-accept-edits");
 
       // Promoting a draft navigates to the newly created thread; returning to thread-a restores its controls.
@@ -630,7 +633,7 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
     }
   });
 
-  test("6B-4: active thread provider wins over a selection made in a different thread", () => {
+  test("6B-4: active thread provider wins over a selection made in a different thread", async () => {
     const env = isolatedTempEnv("t3-provider-priority-test");
     const store = createIsolatedLiveStore(env);
     try {
@@ -646,10 +649,10 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
       recordCommand(store, "setModelSelection");
       store.actions.selectThread("thread-a");
       store.actions.selectProviderModel?.("claude-main", "opus");
-      store.actions.submitComposer("explicit");
+      await store.actions.submitComposerPayload?.({ text: "explicit" });
       expect(calls[0]?.input?.modelSelection).toMatchObject({ instanceId: "claude-main", model: "opus" });
       store.actions.selectThread("thread-b");
-      store.actions.submitComposer("other thread");
+      await store.actions.submitComposerPayload?.({ text: "other thread" });
       expect(calls[1]?.input?.modelSelection).toMatchObject({ instanceId: "codex-main", model: "gpt-5" });
     } finally {
       store.dispose();
@@ -707,78 +710,161 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
     }
   });
 
-  test("6A-6: removeKeybinding string fallback forwards the matched when clause", () => {
-    const env = isolatedTempEnv("t3-remove-keybinding-when-test");
+  test("the composer picker omits disabled providers and applies hidden-model and ordering preferences", () => {
+    const env = isolatedTempEnv("t3-picker-visibility-test");
     const store = createIsolatedLiveStore(env);
     try {
-      Reflect.set(store.liveServices!.server, "configValueAtom", () => Atom.make({
-        keybindings: [{
-          command: "terminal.toggle",
-          shortcut: { key: "j", modKey: false, metaKey: false, ctrlKey: true, shiftKey: false, altKey: true },
-          whenAst: { type: "identifier", name: "terminalFocus" },
-        }],
-      }));
-      const removeCalls: unknown[] = [];
-      Reflect.set(store.liveServices!.server, "removeKeybinding", {
-        run: (_registry: unknown, target: unknown) => {
-          removeCalls.push(target);
-          return Effect.succeed({});
-        },
+      const model = (slug: string, overrides: Record<string, unknown> = {}) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...overrides,
       });
-      store.actions.removeKeybinding?.("terminal.toggle", "env-explicit");
-      expect(removeCalls).toEqual([{
-        environmentId: "env-explicit",
-        input: { key: "ctrl+alt+j", command: "terminal.toggle", when: "terminalFocus" },
-      }]);
+      Reflect.set(store.liveServices!.server, "configValueAtom", () => Atom.make({
+        cwd: "/workspace/project-a",
+        environment: { label: "env", serverVersion: "3.0.0", capabilities: {} },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            codex: { driver: "codex", enabled: true, config: { customModels: [{ slug: "custom", name: "custom" }] } },
+            fx: { driver: "fx", enabled: false, config: {} },
+          },
+          providerModelPreferences: {
+            codex: { hiddenModels: ["hidden"], modelOrder: ["zeta", "alpha"] },
+          },
+        },
+        keybindings: [],
+        issues: [],
+        providers: [
+          {
+            instanceId: "fx",
+            driver: "fx",
+            displayName: "fx",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [model("fx-alpha")],
+          },
+          {
+            instanceId: "codex",
+            driver: "codex",
+            displayName: "Codex",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [model("alpha"), model("hidden"), model("zeta"), model("custom", { isCustom: true })],
+          },
+        ],
+      }));
+      Reflect.set(store.liveServices!.projects, "projectsAtom", Atom.make([projectFixture()]));
+      refreshProjection(store);
+      const rows = store.getState().settings.providerModels ?? [];
+      expect(rows.filter((entry) => entry.provider === "fx")).toEqual([]);
+      expect(rows.filter((entry) => entry.provider === "codex").map((entry) => entry.model)).toEqual(["zeta", "alpha", "custom"]);
+      expect(rows.every((entry) => entry.pickerReady !== false)).toBe(true);
+
+      store.actions.createThread("project-a");
+      expect(store.getState().composerControls).toMatchObject({ provider: "codex", model: "zeta" });
     } finally {
       store.dispose();
       env.cleanup();
     }
   });
 
-  test("6A-7: allowlist accepts legitimate scalar/delta keys and still blocks replace-map keys", () => {
-    expect(() => assertSafeServerSettingsPatch({
-      autoResumeLimitedThreads: true,
-      snoozeLimitedThreads: false,
-      guestSharingEnabled: true,
-      linkedEnvironmentsEnabled: true,
-      sidebarAutoSettleAfterDays: 7,
-      sourceControlWritingStyle: "concise",
-      setProviderModelOrder: [{ provider: "claude-main", models: ["sonnet"] }],
-    })).not.toThrow();
-    for (const key of [
-      "providerInstances", "favorites", "providerModelPreferences", "projectSettingsOverrides",
-      "projectAgentBrowserAccessOverrides", "projectScriptOverrides", "projectAutoPullOverrides",
-      "backgroundActivity", "sourceControlHosts", "mcpServers", "usageLimitSources", "textGenerators",
-      "secretProviders", "usagePriceOverrides", "usageModelAliases", "defaultProjectScripts",
-      "disabledSkills", "snoozePresets",
-    ]) {
-      expect(() => assertSafeServerSettingsPatch({ [key]: {} })).toThrow(new RegExp(key));
+  test("a scoped settings save calls server.updateSettings on each connected environment and reports failures as a notice", async () => {
+    const env = isolatedTempEnv("t3-settings-scoped-write-test");
+    const store = createIsolatedLiveStore(env);
+    try {
+      const configFor = (label: string) => ({
+        environment: { label, serverVersion: "3.0.0", capabilities: {}, platform: { os: "linux", arch: "x64", machine: "server" } },
+        settings: DEFAULT_SERVER_SETTINGS,
+        keybindings: [],
+        issues: [],
+        providers: [],
+      });
+      const configs: Record<string, ReturnType<typeof configFor>> = { "env-a": configFor("Laptop"), "env-b": configFor("Server") };
+      Reflect.set(store.liveServices!.catalog, "catalogValueAtom", Atom.make({
+        isReady: true,
+        entries: new Map([["env-a", { enabled: true }], ["env-b", { enabled: true }]]),
+      }));
+      Reflect.set(store.liveServices!.catalog, "stateValueAtom", () =>
+        Atom.make({ ...T3Connection.AVAILABLE_CONNECTION_STATE, phase: "connected" }));
+      Reflect.set(store.liveServices!.server, "configValueAtom", (environmentId: string) => Atom.make(configs[environmentId] ?? null));
+      Reflect.set(store.liveServices!.session, "sessionStateAtom", () =>
+        Atom.make(AsyncResult.success({ authenticated: true, permissions: ["settings:write"] })));
+      const requests: unknown[] = [];
+      Reflect.set(store.liveServices!.server, "updateSettings", {
+        run: (_registry: unknown, request: { readonly environmentId: string; readonly input: { readonly patch: Record<string, unknown> } }) => {
+          requests.push(request);
+          return request.environmentId === "env-b"
+            ? Effect.fail(new Error("rpc failed"))
+            : Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...request.input.patch });
+        },
+      });
+      refreshProjection(store);
+      expect(store.getState().environments?.map((environment) => environment.settingsWriteAllowed)).toEqual([true, true]);
+
+      await store.actions.updateScopedSettings?.({ branchNamePrefix: "feature" });
+      expect(requests).toEqual([
+        { environmentId: "env-a", input: { patch: { branchNamePrefix: "feature" } } },
+        { environmentId: "env-b", input: { patch: { branchNamePrefix: "feature" } } },
+      ]);
+      const notice = store.getState().settingsNotice;
+      expect(notice?.title).toBe("Setting saved on some environments");
+      expect(notice?.description).toContain("rpc failed");
+      expect(notice?.description).toContain("Saved on Laptop.");
+      // The saved value shows until the config stream echoes it; the failed write is dropped.
+      expect(store.getState().pendingScopedWrites?.map((write) => [String(write.environmentId), write.patch as Record<string, unknown>])).toEqual([
+        ["env-a", { branchNamePrefix: "feature" }],
+      ]);
+      expect(settingsScopeContextOf(store.getState(), "scoped").targets.map((target) => [String(target.environmentId), target.settings.branchNamePrefix])).toEqual([
+        ["env-a", "feature"],
+        ["env-b", DEFAULT_SERVER_SETTINGS.branchNamePrefix],
+      ]);
+    } finally {
+      store.dispose();
+      env.cleanup();
     }
   });
 
-  test("removeKeybinding forwards exact object and updateServerSettings returns a rejecting promise", async () => {
-    const env = isolatedTempEnv("t3-settings-command-contract-test");
+  test("a project scope save writes that project's override on its environment, not the environment default", async () => {
+    const env = isolatedTempEnv("t3-settings-project-scope-test");
     const store = createIsolatedLiveStore(env);
     try {
-      const removeCalls: unknown[] = [];
-      Reflect.set(store.liveServices!.server, "removeKeybinding", {
-        run: (_registry: unknown, target: unknown) => {
-          removeCalls.push(target);
-          return Effect.succeed({});
+      const config = {
+        environment: { label: "Laptop", serverVersion: "3.0.0", capabilities: {}, platform: { os: "linux", arch: "x64", machine: "server" } },
+        settings: DEFAULT_SERVER_SETTINGS,
+        keybindings: [],
+        issues: [],
+        providers: [],
+      };
+      Reflect.set(store.liveServices!.catalog, "catalogValueAtom", Atom.make({ isReady: true, entries: new Map([["env-a", { enabled: true }]]) }));
+      Reflect.set(store.liveServices!.catalog, "stateValueAtom", () =>
+        Atom.make({ ...T3Connection.AVAILABLE_CONNECTION_STATE, phase: "connected" }));
+      Reflect.set(store.liveServices!.server, "configValueAtom", () => Atom.make(config));
+      Reflect.set(store.liveServices!.session, "sessionStateAtom", () =>
+        Atom.make(AsyncResult.success({ authenticated: true, permissions: ["settings:write"] })));
+      Reflect.set(store.liveServices!.projects, "projectsAtom", Atom.make([projectFixture()]));
+      const requests: unknown[] = [];
+      Reflect.set(store.liveServices!.server, "updateSettings", {
+        run: (_registry: unknown, request: { readonly input: { readonly patch: Record<string, unknown> } }) => {
+          requests.push(request);
+          return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...request.input.patch });
         },
       });
-      store.actions.removeKeybinding?.({ key: "ctrl+alt+j", command: "terminal.toggle", when: "terminalFocus" }, "env-explicit");
-      expect(removeCalls).toEqual([{
-        environmentId: "env-explicit",
-        input: { key: "ctrl+alt+j", command: "terminal.toggle", when: "terminalFocus" },
-      }]);
+      refreshProjection(store);
+      const [group] = settingsScopeContextOf(store.getState(), "scoped").groups;
+      store.actions.selectSettingsScope?.({ project: group!.projectKey });
+      expect(settingsScopeContextOf(store.getState(), "scoped").scope.kind).toBe("project");
 
-      Reflect.set(store.liveServices!.server, "updateSettings", {
-        run: () => Effect.fail(new Error("rpc failed")),
-      });
-      await expect(store.actions.updateServerSettings?.({ enablePreviewTunnel: true }, "env-explicit")).rejects.toThrow(/rpc failed/);
-      expect(store.getState().statusMessage).toContain("Update server settings failed");
+      await store.actions.updateScopedSettings?.({ branchNamePrefix: "feature" });
+      expect(requests).toEqual([
+        { environmentId: "env-a", input: { patch: { projectSettingsOverrides: { "project-a": { branchNamePrefix: "feature" } } } } },
+      ]);
+      expect(settingsScopeContextOf(store.getState(), "scoped").target?.settings.branchNamePrefix).toBe("feature");
     } finally {
       store.dispose();
       env.cleanup();
@@ -842,14 +928,15 @@ describe("live provider catalogs, history, details, and usage filter safety", ()
     }
   });
 
-  test("usage model row filtering and clearing stay local and never emit updateServerSettings", () => {
+  test("usage model row filtering and clearing stay local and never write server settings", () => {
     const env = isolatedTempEnv("t3-usage-filter-test");
     try {
       const harness = createHarness({ activeView: "usage", usageSummary } as never);
       const patches: unknown[] = [];
       const clearCalls: unknown[] = [];
-      harness.actions.updateServerSettings = (patch) => {
+      harness.actions.updateScopedSettings = (patch) => {
         patches.push(patch);
+        return Promise.resolve();
       };
       harness.actions.clearUsageModelFilter = () => {
         clearCalls.push(true);

@@ -18,6 +18,7 @@ import { uiIcons } from "../../src/ui/icons.ts";
 import { padSquareRgbaForSlot } from "../../src/ui/graphics/iconSlot.ts";
 import { resetProjectIconCache } from "../../src/ui/graphics/projectIcons.ts";
 import { resetProviderIconCache } from "../../src/ui/graphics/providerIcons.ts";
+import { setActiveTerminalBackgroundHex } from "../../src/platform/terminalTheme.ts";
 
 function makeSquareRgba(size: number, r = 200, g = 100, b = 50, a = 255): Uint8Array {
   const rgba = new Uint8Array(size * size * 4);
@@ -55,6 +56,7 @@ function captureFirstDrawnImage(graphics: boolean, draw: (frame: Frame) => void)
 
 afterEach(() => {
   setTerminalCellAspectRatioForTests(null);
+  setActiveTerminalBackgroundHex(null);
   resetProviderIconCache();
   resetProjectIconCache();
 });
@@ -213,6 +215,16 @@ describe("file, provider, and project icon aspect ratio & surface compositing", 
     expect(darkDefaultImg!.pixels[1]).toBe(0x18);
     expect(darkDefaultImg!.pixels[2]).toBe(0x1b);
     expect(darkDefaultImg!.pixels[3]).toBe(255);
+
+    setActiveTerminalBackgroundHex("#101314");
+    const probedDefaultImg = captureFirstDrawnImage(true, (frame) => {
+      drawFileIcon(frame, { x: 0, y: 0, columns: 2, rows: 1 }, "src/index.ts", { surfaceBg: "default", polarity: "dark" });
+    });
+    expect(probedDefaultImg).not.toBeNull();
+    expect(probedDefaultImg!.pixels[0]).toBe(0x10);
+    expect(probedDefaultImg!.pixels[1]).toBe(0x13);
+    expect(probedDefaultImg!.pixels[2]).toBe(0x14);
+    setActiveTerminalBackgroundHex(null);
 
     const lightDefaultImg = captureFirstDrawnImage(true, (frame) => {
       drawFileIcon(frame, { x: 0, y: 0, columns: 2, rows: 1 }, "src/index.ts", { surfaceBg: "default", polarity: "light" });

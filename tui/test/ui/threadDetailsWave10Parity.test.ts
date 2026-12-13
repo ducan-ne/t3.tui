@@ -153,9 +153,9 @@ describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Proj
   });
 
   test("2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads", () => {
-    const patches: unknown[] = [];
+    const opened: unknown[] = [];
     const actions = stubActions({
-      updateActiveDraft: (patch) => patches.push(patch),
+      branchToolbar: { open: (picker: string) => (opened.push(picker), true) } as never,
     });
 
     const draftState = baseState({
@@ -192,11 +192,8 @@ describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Proj
     workspace.action?.({ state: draftState, actions });
     branch.action?.({ state: draftState, actions });
 
-    expect(patches).toEqual([
-      { environmentId: "env-2" },
-      { envMode: "worktree" },
-      { branch: "feat/wave10" },
-    ]);
+    // The rows open web's pickers (Run on, Workspace, Branch) instead of cycling values.
+    expect(opened).toEqual(["host", "workspace", "branch"]);
 
     // Locked server thread
     const lockedState = baseState({
@@ -223,7 +220,8 @@ describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Proj
     expect(lockedWorkspace.kind).toBe("text");
     expect(lockedWorkspace.label).toBe("wt-1");
     expect(lockedWorkspace.detail).toBeUndefined();
-    expect(lockedBranch.kind).toBe("text");
+    // Web's panel branch select stays live on a started thread: it checks the ref out and updates the thread.
+    expect(lockedBranch.kind).toBe("action");
   });
 
   test("3. Action rows dispatch real actions, Automations/Servers ignore wrong sources, Repositories shows +N more", () => {

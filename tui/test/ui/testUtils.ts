@@ -1,6 +1,9 @@
 import { createTestApp } from "tui";
+import { T3Shared, type ServerConfig, type ServerSettings, type ServerSettingsPatch } from "../../src/t3-bridge/index.ts";
+import { createGlobalKeyHandler } from "../../src/app.ts";
 import { renderT3App } from "../../src/ui/index.ts";
-import type { T3AppRenderOptions, TuiAppActions, TuiAppState } from "../../src/ui/types.ts";
+import type { T3AppRenderOptions, TuiAppActions, TuiAppState, TuiEnvironmentSummary } from "../../src/ui/types.ts";
+import { wireRequestAnswers } from "./requestAnswersWiring.ts";
 
 export type ActionCall = readonly [string, ...unknown[]];
 
@@ -8,6 +11,8 @@ export interface UiHarness {
   state: TuiAppState;
   actions: TuiAppActions;
   calls: ActionCall[];
+  /** The runtime's answering of an open question, over this harness's state (see requestAnswersWiring.ts). */
+  answers: ReturnType<typeof wireRequestAnswers>;
 }
 
 export function createBaseState(): TuiAppState {
@@ -119,10 +124,95 @@ export function createBaseState(): TuiAppState {
   };
 }
 
+/** The runtime projects the active server as a connected environment this session may change settings on. */
+function activeServerEnvironments(state: TuiAppState): readonly TuiEnvironmentSummary[] | undefined {
+  if (!state.serverConfig) return undefined;
+  // Fixtures often omit the platform every server reports; the sidebar's machine icon reads it.
+  const reported: Partial<ServerConfig["environment"]> = state.serverConfig.environment ?? {};
+  const environment = { ...reported, platform: reported.platform ?? { os: "darwin", arch: "arm64", machine: "laptop" } };
+  return [
+    {
+      environmentId: state.activeEnvironmentId ?? "env",
+      label: state.settings.environmentName ?? "test-env",
+      phase: state.connection.phase,
+      serverConfig: { ...state.serverConfig, environment } as ServerConfig,
+      settingsWriteAllowed: true,
+      providerOperateAccess: "granted",
+      orchestrationReadAllowed: true,
+    },
+  ];
+}
+
+/** Replaces one environment's server settings, and the active server config when it is that environment's. */
+export function setEnvironmentServerSettings(harness: UiHarness, environmentId: string, settings: ServerSettings): void {
+  const environments = (harness.state.environments ?? []).map((environment) =>
+    environment.environmentId === environmentId && environment.serverConfig
+      ? { ...environment, serverConfig: { ...environment.serverConfig, settings } as ServerConfig }
+      : environment,
+  );
+  const activeId = harness.state.activeEnvironmentId ?? harness.state.environments?.[0]?.environmentId ?? "env";
+  harness.state = {
+    ...harness.state,
+    environments,
+    ...(activeId === environmentId && harness.state.serverConfig
+      ? { serverConfig: { ...harness.state.serverConfig, settings } as ServerConfig }
+      : {}),
+  };
+}
+
+/**
+ * Records the settings writes rows make (`updateScopedSettings`, `clearScopedSettings`,
+ * `updateModelPreferences`, `toggleModelFavorite`) and echoes scoped patches into every
+ * environment's settings, as the server config stream does after a save.
+ */
+export function recordSettingsWrites(harness: UiHarness): void {
+  const echo = (patch: Record<string, unknown>) => {
+    for (const environment of harness.state.environments ?? []) {
+      const settings = environment.serverConfig?.settings;
+      if (!settings) continue;
+      setEnvironmentServerSettings(
+        harness,
+        environment.environmentId,
+        T3Shared.ServerSettingsShared.applyServerSettingsPatch(settings, patch as ServerSettingsPatch),
+      );
+    }
+  };
+  harness.actions.selectSettingsScope = (search) => {
+    harness.calls.push(["selectSettingsScope", search]);
+    harness.state = { ...harness.state, settingsScope: search };
+  };
+  harness.actions.updateScopedSettings = (patch) => {
+    harness.calls.push(["updateScopedSettings", patch]);
+    echo(patch as Record<string, unknown>);
+    return Promise.resolve();
+  };
+  harness.actions.clearScopedSettings = (keys, field) => {
+    harness.calls.push(["clearScopedSettings", keys, ...(field === undefined ? [] : [field])]);
+    return Promise.resolve();
+  };
+  harness.actions.updateModelPreferences = (patch, environmentId) => {
+    harness.calls.push(["updateModelPreferences", patch, ...(environmentId === undefined ? [] : [environmentId])]);
+    return Promise.resolve();
+  };
+  harness.actions.toggleModelFavorite = (provider, model, environmentId) => {
+    harness.calls.push(["toggleModelFavorite", provider, model, ...(environmentId === undefined ? [] : [environmentId])]);
+    return Promise.resolve();
+  };
+}
+
+/** The patches settings rows sent through the scoped write path. */
+export function scopedSettingsPatches(harness: UiHarness): Record<string, unknown>[] {
+  return harness.calls.flatMap((call) => (call[0] === "updateScopedSettings" ? [call[1] as Record<string, unknown>] : []));
+}
+
 export function createHarness(initial: Partial<TuiAppState> = {}): UiHarness {
   const harness = {} as UiHarness;
   const calls: ActionCall[] = [];
   harness.state = { ...createBaseState(), ...initial };
+  if (initial.environments === undefined) {
+    const environments = activeServerEnvironments(harness.state);
+    if (environments) harness.state = { ...harness.state, environments };
+  }
   harness.calls = calls;
   const record = (name: string, ...args: unknown[]) => {
     calls.push([name, ...args]);
@@ -135,6 +225,9 @@ export function createHarness(initial: Partial<TuiAppState> = {}): UiHarness {
     selectThread(threadId) {
       record("selectThread", threadId);
       harness.state = { ...harness.state, activeThreadId: threadId };
+    },
+    endSidebarSelection() {
+      harness.state = { ...harness.state, sidebarNavigations: (harness.state.sidebarNavigations ?? 0) + 1 };
     },
     createThread(projectId) {
       record("createThread", projectId);
@@ -198,6 +291,14 @@ export function createHarness(initial: Partial<TuiAppState> = {}): UiHarness {
       record("quit");
     },
   };
+  harness.answers = wireRequestAnswers({
+    get state() {
+      return harness.state;
+    },
+    actions: harness.actions,
+    calls,
+    update: (change) => void (harness.state = change(harness.state)),
+  });
   return harness;
 }
 
@@ -207,6 +308,8 @@ export function createUiTestApp(
     columns?: number;
     rows?: number;
     renderOptions?: T3AppRenderOptions;
+    /** Bootstraps the app's shortcuts, as `runApp` does, so keys no part takes reach the dispatcher. */
+    shortcuts?: boolean;
   } = {},
 ): ReturnType<typeof createTestApp> {
   return createTestApp({
@@ -214,6 +317,7 @@ export function createUiTestApp(
     rows: options.rows ?? 24,
     mouse: true,
     view: (frame) => renderT3App(frame, harness.state, harness.actions, options.renderOptions),
+    ...(options.shortcuts === true ? { keys: createGlobalKeyHandler(() => harness.state, () => harness.actions) } : {}),
   });
 }
 

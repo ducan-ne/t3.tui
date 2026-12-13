@@ -1,3 +1,4 @@
+import type { ComposerAttachmentView } from "./composerAttachments.ts";
 import { Atom } from "effect/reactivity";
 import type { Frame, Key, Rect } from "tui";
 import {
@@ -101,6 +102,7 @@ export function deriveEffectiveComposerModelSelection(input: {
   readonly rawThreadShells?: readonly ThreadShellLike[];
   readonly activeThreadProjection?: unknown;
   readonly serverConfig?: LooseServerConfig | null;
+  readonly fallbackProviderModels?: readonly Pick<ProviderModelOption, "provider" | "model" | "pickerReady" | "isUnavailable">[];
   readonly composerControls?: {
     readonly provider?: string;
     readonly model?: string;
@@ -133,8 +135,12 @@ export function deriveEffectiveComposerModelSelection(input: {
   const providerConfig = configured
     ? input.serverConfig?.providers.find((provider) => provider.instanceId === configured.instanceId)
     : undefined;
-  const normalize = (model: string) =>
-    (T3Shared.ModelShared.normalizeModelSlug(model, (providerConfig?.driver ?? configured?.instanceId ?? "") as never) ?? model);
+  const normalizeForProvider = (model: string, provider: { readonly driver?: unknown; readonly instanceId?: unknown } | undefined) =>
+    (T3Shared.ModelShared.normalizeModelSlug(
+      model,
+      (typeof provider?.driver === "string" ? provider.driver : typeof provider?.instanceId === "string" ? provider.instanceId : "") as never,
+    ) ?? model);
+  const normalize = (model: string) => normalizeForProvider(model, providerConfig);
   const manual = input.composerControls;
   if (configured) {
     const descriptors = providerConfig?.models ?? [];
@@ -168,11 +174,23 @@ export function deriveEffectiveComposerModelSelection(input: {
       reportedSelection,
     };
   }
-  const firstProvider = input.serverConfig?.providers.find((provider) => provider.models.length > 0);
-  const firstModel = firstProvider?.models[0];
+  if (input.fallbackProviderModels !== undefined) {
+    const firstOption = input.fallbackProviderModels.find((option) => option.pickerReady !== false && option.isUnavailable !== true);
+    const firstProvider = input.serverConfig?.providers.find((provider) => provider.instanceId === firstOption?.provider);
+    return {
+      provider: firstOption?.provider ?? "",
+      model: firstOption ? normalizeForProvider(firstOption.model, firstProvider) : "",
+      effort: manual?.effort ?? null,
+      source: "default",
+      selection: null,
+      reportedSelection,
+    };
+  }
+  const firstProvider = input.serverConfig?.providers.find((provider) => (provider.models ?? []).length > 0);
+  const firstModel = firstProvider?.models?.[0];
   return {
     provider: firstProvider?.instanceId ?? "",
-    model: firstModel ? normalize(firstModel.slug) : "",
+    model: firstModel ? normalizeForProvider(firstModel.slug, firstProvider) : "",
     effort: manual?.effort ?? null,
     source: "default",
     selection: null,
@@ -338,6 +356,9 @@ export interface UnifiedComposerSuggestionInput {
   readonly workspaceFiles?: readonly string[];
   readonly diffFiles?: readonly { path: string; additions?: number; deletions?: number }[];
   readonly serverConfig?: ServerConfig | null;
+  /** Picker-visible catalog rows; when supplied, raw server providers outside it never become model mentions. */
+  readonly providerModelOptions?: readonly Pick<ProviderModelOption, "provider" | "model" | "pickerReady" | "isUnavailable" | "isLegacy">[];
+  readonly activeProjectId?: string | null;
   readonly selectedProvider?: string | null;
   /** Provider used to resolve `/` and `$` skills; defaults to `selectedProvider`. Unmatched values fall back to all usable providers. */
   readonly skillProvider?: string | null;
@@ -403,9 +424,21 @@ export function buildUnifiedComposerSuggestions(
         });
       }
     }
-    const providers = (input.serverConfig?.providers ?? []).filter(
-      (provider) => input.selectedProvider == null || provider.instanceId === input.selectedProvider,
-    );
+    const mentionable = input.providerModelOptions === undefined
+      ? null
+      : new Set(
+          input.providerModelOptions
+            .filter((option) => option.pickerReady !== false && option.isUnavailable !== true && option.isLegacy !== true)
+            .map((option) => `${option.provider}\u0000${option.model}`),
+        );
+    const providers = (input.serverConfig?.providers ?? [])
+      .filter((provider) => input.selectedProvider == null || provider.instanceId === input.selectedProvider)
+      .map((provider) => mentionable === null
+        ? provider
+        : {
+            ...provider,
+            models: (provider.models ?? []).filter((model) => mentionable.has(`${provider.instanceId}\u0000${model.slug}`)),
+          });
     for (const provider of providers) {
       const candidates: ComposerModelCandidate[] = provider.models.flatMap((model) =>
         model.isLegacy
@@ -485,6 +518,7 @@ export function buildUnifiedComposerSuggestions(
     const providerProjection = collectProviderSkillsAndCommands({
       serverConfig: input.serverConfig ?? null,
       workspaceCwd: input.workspaceCwd ?? null,
+      activeProjectId: input.activeProjectId ?? null,
       selectedProvider: input.skillProvider ?? input.selectedProvider ?? null,
       showSkillsInSlashMenu: input.showSkillsInSlashMenu,
       ...(input.includeLocalFallback === undefined ? {} : { includeLocalFallback: input.includeLocalFallback }),
@@ -569,7 +603,7 @@ export interface ComposerProjectionState extends Omit<TuiAppState, "clientSettin
   } | null;
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion | string | null;
   readonly pendingContextReferences?: readonly ComposerContextRecord[];
-  readonly composerAttachments?: readonly ChatAttachment[];
+  readonly composerAttachments?: readonly ComposerAttachmentView[];
   readonly composerCitations?: readonly AssistantCitation[];
   readonly workspaceEntries?: readonly ComposerWorkspacePathEntry[];
   readonly composerRunning?: boolean;
@@ -604,6 +638,7 @@ export function projectComposerState(
     rawThreadShells: (state.rawThreadShells ?? []) as never,
     activeThreadProjection: state.activeThreadProjection,
     serverConfig: state.serverConfig,
+    fallbackProviderModels: state.settings.providerModels ?? [],
     composerControls: state.composerControls,
   });
   const pullRequestEntries = (state.pullRequestEntries ?? []) as readonly ComposerPullRequestEntry[];
@@ -628,6 +663,7 @@ export function projectComposerState(
       activeDraft: state.activeDraft as { readonly provider?: string | null } | null | undefined,
       settings: state.settings,
       serverConfig: state.serverConfig,
+      activeProjectId: state.activeProjectId,
     }) ?? modelSelection.provider;
   const suggestions = buildUnifiedComposerSuggestions({
     trigger,
@@ -640,11 +676,13 @@ export function projectComposerState(
     workspaceFiles: state.workspaceFiles,
     diffFiles: state.diffFiles,
     serverConfig: state.serverConfig,
+    activeProjectId: state.activeProjectId,
+    providerModelOptions: state.settings.providerModels ?? [],
     selectedProvider: modelSelection.provider,
     skillProvider,
     workspaceCwd,
     showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
-    includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig, workspaceCwd),
+    includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig, workspaceCwd, state.activeProjectId),
     providerSkillsScanning: state.providerSkillsScanning === true,
     pullRequestEntries,
     threadPullRequests,

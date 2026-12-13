@@ -161,7 +161,7 @@ describe("transcript mouse text selection", () => {
     expect(app.copied().at(-1)).toBe("open");
   });
 
-  test("typing 'c' in a pending user-input answer field is not swallowed while a transcript selection exists", () => {
+  test("typing 'c' in the composer, a pending question's answer field, is not swallowed while a transcript selection exists", () => {
     const harness = createHarness({
       sidebarVisible: false,
       messages: [],
@@ -184,7 +184,7 @@ describe("transcript mouse text selection", () => {
     drag(app, start, { x: start.x + 4, y: start.y });
     expect(app.copied()).toEqual(["alpha"]);
 
-    const answerPlaceholder = cellOf(app, "Type your answer");
+    const answerPlaceholder = cellOf(app, "Ask anything...");
     app.click(answerPlaceholder.x, answerPlaceholder.y);
     app.type("cat");
     expect(app.copied()).toEqual(["alpha"]);

@@ -457,7 +457,7 @@ describe("Thread Details upstream desktop layout parity", () => {
         projectTitle: "t3code",
         envMode: "worktree",
         branch: "feat/draft",
-        worktreePath: "/work/t3code/.worktrees/d1",
+        worktreePath: null,
       },
     });
     installActions(draftHarness);

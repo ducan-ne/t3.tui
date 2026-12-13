@@ -74,14 +74,16 @@ function controlsHarness(): UiHarness {
   return harness;
 }
 
-function controlsApp(harness: UiHarness, barY = 16) {
+function controlsApp(harness: UiHarness, barY = 16, webComposer = false) {
   return createTestApp({
     columns: 104,
     rows: 24,
     mouse: true,
     view(frame) {
       textUnderneath(frame, 0, 3);
-      renderComposerControlsBar(frame, { x: 0, y: barY, columns: 104, rows: 1 }, harness.state, harness.actions);
+      renderComposerControlsBar(frame, { x: 0, y: barY, columns: 104, rows: 1 }, harness.state, harness.actions, {
+        ...(webComposer ? { webComposer: true } : {}),
+      });
     },
   });
 }
@@ -93,7 +95,7 @@ function textUnderneath(frame: Frame, x: number, y: number): void {
 }
 
 function openPicker(app: ReturnType<typeof controlsApp>): void {
-  const point = app.find("[Sonnet 4 ▾]");
+  const point = app.find("Sonnet 4");
   expect(point).not.toBeNull();
   app.click(point!.x, point!.y);
 }
@@ -112,12 +114,50 @@ describe("grouped searchable model picker parity", () => {
     expect(screen).toContain("Claude");
     expect(screen).toContain("Codex / OpenAI");
     expect(screen).toContain("Gemini");
-    // Without Kitty graphics the icon slot is a monogram glyph; the label still starts after a clean gap.
-    expect(screen).toMatch(/✓\S{0,2}\s+Sonnet 4/);
-    expect(screen).toContain("200k reasoning");
+    // Web's row order is icon, model name, selected check, then compact inline badges.
+    expect(screen).toMatch(/\S\s+Sonnet 4 ✓/);
+    expect(screen).not.toContain("200k reasoning");
     expect(screen).toContain("Unavailable");
     const rowInsidePicker = app.screen()[5] ?? "";
     expect(rowInsidePicker.slice(1, 55)).not.toContain("xxx");
+  });
+
+  test("setup-provider snapshots keep their rail entry but never offer model rows", () => {
+    const harness = controlsHarness();
+    harness.state = {
+      ...harness.state,
+      settings: {
+        ...harness.state.settings,
+        providerModels: [
+          ...MODELS,
+          {
+            provider: "fx",
+            providerLabel: "fx",
+            model: "fx-alpha",
+            label: "fx Alpha",
+            pickerReady: false,
+            isUnavailable: true,
+            unavailableReason: "authentication required",
+          },
+        ],
+      },
+    };
+    const app = controlsApp(harness, 16, true);
+    openPicker(app);
+    expect(app.screen().join("\n")).toContain("fx");
+    app.press("left");
+    app.press("down");
+    app.press("down");
+    app.press("down");
+    app.press("down");
+    const setupScreen = app.screen().join("\n");
+    expect(setupScreen).toContain("Setup required");
+    expect(setupScreen).toContain("authentication required");
+    app.press("escape");
+    openPicker(app);
+    app.type("fx alpha");
+    const screen = app.screen().join("\n");
+    expect(screen).not.toContain("fx Alpha");
   });
 
   test("live fuzzy search narrows across providers, hides the rail, and shows no match counter", () => {
@@ -130,6 +170,24 @@ describe("grouped searchable model picker parity", () => {
     expect(screen).not.toContain("Providers");
     expect(screen).toContain("GPT-5.4");
     expect(screen).not.toContain("Opus 4");
+  });
+
+  test("a subProvider is the row's only muted suffix, inline after the model name", () => {
+    const harness = controlsHarness();
+    harness.state = {
+      ...harness.state,
+      settings: {
+        ...harness.state.settings,
+        providerModels: MODELS.map((option) => option.model === "gpt-5.4" ? { ...option, subProvider: "azure" } : option),
+      },
+    };
+    const app = controlsApp(harness);
+    openPicker(app);
+    app.type("gpt");
+    const row = app.screen().find((line) => line.includes("GPT-5.4")) ?? "";
+    expect(row).toContain("GPT-5.4 azure");
+    expect(row).not.toContain("200k");
+    expect(row).not.toContain("Effort");
   });
 
   test("arrows skip group headers and Enter selects the highlighted model", () => {

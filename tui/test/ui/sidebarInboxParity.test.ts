@@ -16,6 +16,8 @@ import { createHarness, createUiTestApp, screenText } from "./testUtils.ts";
 
 const NOW = "2026-01-01T12:00:00.000Z";
 const BASE = "2026-01-01T00:00:00.000Z";
+// A wake far enough out that the thread stays snoozed until woken by hand.
+const SNOOZED_UNTIL_WOKEN = "9999-12-31T23:59:59.000Z";
 
 function rawThread(id: string, overrides: Record<string, unknown> = {}): SidebarRawThread {
   return {
@@ -291,7 +293,7 @@ describe("sidebar inbox UI parity", () => {
     const pinned = rawThread("inbox-pinned", { title: "Inbox pinned", pinnedAt: BASE });
     const snoozed = rawThread("inbox-snoozed", {
       title: "Inbox snoozed",
-      snoozedUntil: T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL,
+      snoozedUntil: SNOOZED_UNTIL_WOKEN,
       snoozedAt: BASE,
     });
     const harness = createHarness(stateWithRaw([active, pinned, snoozed], undefined, {
@@ -481,7 +483,7 @@ describe("sidebar inbox UI parity", () => {
   test("thread action menu unsnoozes a snoozed thread", () => {
     const thread = rawThread("snoozed-menu-target", {
       title: "Snoozed menu target",
-      snoozedUntil: T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL,
+      snoozedUntil: SNOOZED_UNTIL_WOKEN,
       snoozedAt: BASE,
     });
     const harness = createHarness(stateWithRaw([thread], undefined, { activeThreadId: "snoozed-menu-target" }));

@@ -5,6 +5,8 @@ import {
   detectTerminalPolaritySync,
   polarityFromOsc11Rgb,
   probeTerminalBackgroundOsc11,
+  resolveTerminalBackgroundHex,
+  terminalBackgroundHexFromOsc11Rgb,
   resolveT3ThemeMode,
   resolveTerminalPolarity,
   setActiveTerminalPolarity,
@@ -78,6 +80,8 @@ describe("terminal theme polarity", () => {
     expect(polarityFromOsc11Rgb("rgb:0000/0000/0000")).toBe("dark");
     expect(polarityFromOsc11Rgb("rgb:f/f/f")).toBe("light");
     expect(polarityFromOsc11Rgb("not-a-response")).toBeNull();
+    expect(terminalBackgroundHexFromOsc11Rgb("rgb:0000/0000/0000")).toBe("#000000");
+    expect(terminalBackgroundHexFromOsc11Rgb("rgb:ffff/ffff/ffff")).toBe("#ffffff");
   });
 
   test("probes OSC 11 only on interactive non-test TTYs and updates active polarity", async () => {
@@ -103,6 +107,7 @@ describe("terminal theme polarity", () => {
     expect(redraws).toBe(1);
     expect(input.listenerCount()).toBe(0);
     expect(resolveTerminalPolarity("system", { env: {}, platform: "linux" })).toBe("light");
+    expect(resolveTerminalBackgroundHex("light")).toBe("#ffffff");
   });
 
   test("OSC 11 probe resolves null immediately in headless or test environments", async () => {

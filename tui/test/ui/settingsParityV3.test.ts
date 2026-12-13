@@ -7,7 +7,15 @@ import {
 } from "../../src/t3-bridge/index.ts";
 import { T3Shared } from "../../src/t3-bridge/index.ts";
 import type { TuiAppState } from "../../src/ui/index.ts";
-import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
+import { debugSettingsUiState } from "../../src/ui/settings/twoPane.ts";
+import {
+  createHarness,
+  createUiTestApp,
+  recordSettingsWrites,
+  scopedSettingsPatches,
+  screenText,
+  type UiHarness,
+} from "./testUtils.ts";
 
 const CATEGORY_INDEX = {
   general: 0,
@@ -24,14 +32,15 @@ const CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
 
 function clientSettings(patch: Partial<ClientSettings> = {}): ClientSettings {
   return { ...DEFAULT_CLIENT_SETTINGS, ...patch };
 }
 
-function serverConfig(settingsPatch: Record<string, unknown> = {}): ServerConfig {
+function serverConfig(settingsPatch: Record<string, unknown> = {}, keybindings: ServerConfig["keybindings"] = []): ServerConfig {
   return {
     environment: {
       label: "test-env",
@@ -39,7 +48,9 @@ function serverConfig(settingsPatch: Record<string, unknown> = {}): ServerConfig
       capabilities: {},
     },
     settings: { ...DEFAULT_SERVER_SETTINGS, ...settingsPatch },
-    keybindings: [],
+    keybindings,
+    keybindingsConfigPath: "/home/test/.t3/keybindings.json",
+    availableEditors: [],
     issues: [],
     providers: [],
   } as unknown as ServerConfig;
@@ -56,23 +67,17 @@ function augmentHarness(harness: UiHarness): UiHarness {
       } as ClientSettings,
     };
   };
-  harness.actions.updateServerSettings = (patch) => {
-    harness.calls.push(["updateServerSettings", patch]);
-    if (harness.state.serverConfig) {
-      harness.state = {
-        ...harness.state,
-        serverConfig: {
-          ...harness.state.serverConfig,
-          settings: { ...harness.state.serverConfig.settings, ...patch },
-        } as ServerConfig,
-      };
-    }
-  };
-  harness.actions.upsertKeybinding = (rule) => {
-    harness.calls.push(["upsertKeybinding", rule]);
-  };
-  harness.actions.removeKeybinding = (target) => {
-    harness.calls.push(["removeKeybinding", target]);
+  recordSettingsWrites(harness);
+  (harness.actions as { keybindings: unknown }).keybindings = {
+    save: async (input: unknown) => {
+      harness.calls.push(["keybindings.save", input]);
+      return true;
+    },
+    remove: async (row: unknown) => {
+      harness.calls.push(["keybindings.remove", row]);
+    },
+    openFile: async () => undefined,
+    canWrite: () => true,
   };
   return harness;
 }
@@ -119,11 +124,7 @@ function clientPatches(harness: UiHarness): Record<string, unknown>[] {
   );
 }
 
-function serverPatches(harness: UiHarness): Record<string, unknown>[] {
-  return harness.calls.flatMap((call) =>
-    call[0] === "updateServerSettings" ? [call[1] as Record<string, unknown>] : [],
-  );
-}
+const serverPatches = scopedSettingsPatches;
 
 describe("editable client settings parity v3", () => {
   test("diff layout invokes both the layout action and the persisted client patch", () => {
@@ -210,7 +211,7 @@ describe("editable client settings parity v3", () => {
 });
 
 describe("live server settings and keybindings parity v3", () => {
-  test("server settings rows call updateServerSettings with exact patches", () => {
+  test("server settings rows send exact patches through the scoped write path", () => {
     const harness = createSettingsHarness({
       serverConfig: serverConfig({
         workflowsEnabled: true,
@@ -226,57 +227,66 @@ describe("live server settings and keybindings parity v3", () => {
     expect(serverPatches(harness)).toContainEqual({ workflowsEnabled: false });
     activateSetting(app, "Suggest next prompt");
     expect(serverPatches(harness)).toContainEqual({ promptSuggestionsEnabled: true });
+    activateSetting(app, "MCP gateway");
+    expect(serverPatches(harness)).toContainEqual({ mcpGatewayEnabled: !DEFAULT_SERVER_SETTINGS.mcpGatewayEnabled });
+    activateSetting(app, "Guest links");
+    expect(serverPatches(harness)).toContainEqual({ guestSharingEnabled: !DEFAULT_SERVER_SETTINGS.guestSharingEnabled });
+    activateSetting(app, "Linked environments");
+    expect(serverPatches(harness)).toContainEqual({ linkedEnvironmentsEnabled: !DEFAULT_SERVER_SETTINGS.linkedEnvironmentsEnabled });
   });
 
-  test("synchronous server mutation failures surface inline without destroying the overlay", () => {
-    const harness = createSettingsHarness({ serverConfig: serverConfig() });
-    harness.actions.updateServerSettings = () => {
-      throw new Error("managed by organizational policy");
-    };
+  test("Thread groups (LabsSettingsPanel ThreadGroupsRow) turns the machine's threadGroupsEnabled on through the scoped write path", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ threadGroupsEnabled: false }) });
     const app = openCategory(harness, "labs");
-    activateSetting(app, "Workflows");
-    expect(screenText(app)).toContain("Server settings update failed: managed by organizational policy");
-    expect(screenText(app)).toContain("Projects & Threads");
+    expect(screenText(app)).toContain("Thread groups");
+    activateSetting(app, "Thread groups");
+    expect(serverPatches(harness)).toContainEqual({ threadGroupsEnabled: true });
   });
 
   test("live resolved keybindings render in the Keybindings category and reset overrides", () => {
     const custom = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
       { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
     ]);
-    const harness = createSettingsHarness({ resolvedKeybindings: custom });
+    const harness = createSettingsHarness({ serverConfig: serverConfig({}, custom) });
     const app = openCategory(harness, "keybindings");
     const screen = screenText(app);
     expect(screen).toContain("Settings / Keybindings");
     expect(screen).toContain("Ctrl+X");
-    expect(screen).toContain("Command palette");
-    expect(screen).toContain("Custom");
+    expect(screen).toContain("Command Palette");
     expect(screen).toContain("[Reset]");
 
     clickText(app, "[Reset]");
     expect(harness.calls).toContainEqual([
-      "removeKeybinding",
-      { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
+      "keybindings.save",
+      {
+        key: "mod+k",
+        command: "commandPalette.toggle",
+        when: "!terminalFocus",
+        replace: { key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" },
+      },
     ]);
 
     expect(app.focused()).toBe("t3-settings-keybindings-list/content");
     app.press("enter");
-    app.press("ctrl+alt+j");
-    const call = harness.calls.find(([name]) => name === "upsertKeybinding");
-    expect(call?.[1]).toMatchObject({ key: "ctrl+alt+j", command: "commandPalette.toggle" });
+    expect(screenText(app)).toContain("Edit keybinding");
   });
 
-  test("default keybinding rows enter capture and save a replacement shortcut", () => {
-    const harness = createSettingsHarness();
+  test("default keybinding rows open the editor and save a replacement shortcut", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig() });
     const app = openCategory(harness, "keybindings");
     expect(screenText(app)).toContain("[Rebind]");
-    app.press("tab");
+    app.press("/");
+    app.type("commandPalette.toggle");
     app.press("enter");
-    expect(screenText(app)).toContain("Press new shortcut");
+    app.press("enter");
+    expect(screenText(app)).toContain("Edit keybinding");
+    clickText(app, "[Press shortcut]");
     app.press("ctrl+alt+j");
-    const call = harness.calls.find(([name]) => name === "upsertKeybinding");
+    clickText(app, "[Save]");
+    const call = harness.calls.find(([name]) => name === "keybindings.save");
     expect(call).toBeDefined();
     expect(call?.[1]).toMatchObject({
-      key: "ctrl+alt+j",
+      key: "mod+alt+j",
       command: "commandPalette.toggle",
       when: "!terminalFocus",
       replace: { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus" },
@@ -284,14 +294,17 @@ describe("live server settings and keybindings parity v3", () => {
   });
 
   test("TUI-local and server shortcut rows are listed in one scrollable table", () => {
-    const harness = createSettingsHarness();
+    const harness = createSettingsHarness({ serverConfig: serverConfig() });
     const app = openCategory(harness, "keybindings");
     const screen = screenText(app);
-    expect(screen).toContain("Ctrl+J");
-    expect(screen).toContain("Stop active run");
-    expect(screen).toContain("Command palette");
-    for (let count = 0; count < 120; count++) app.wheel(80, 15, "down");
-    expect(screenText(app)).toContain("usage.period.quarter");
+    expect(screen).toContain("Ctrl+K");
+    expect(screen).toContain("Command Palette");
+    const rows = debugSettingsUiState(harness.actions).categoryRows;
+    expect(rows.some((row) => row.keybinding?.command === "thread.stop")).toBe(true);
+    expect(rows.some((row) => row.keybinding?.command === "tui.settings.toggle")).toBe(true);
+    // Far past the end of the table: its last row, the TUI-only Workflows view, shows however many commands precede it.
+    for (let count = 0; count < 400; count++) app.wheel(80, 15, "down");
+    expect(screenText(app)).toContain("tui.view.workflows");
     // No invented footer: the scrollbar alone marks position.
     expect(screenText(app)).not.toMatch(/\b(\d+)\/\1\b/);
   });
@@ -317,6 +330,7 @@ describe("settings overlay structure v3", () => {
       "Maintenance",
       "Labs",
       "About",
+      "Archive",
       "TUI",
     ];
     const navLine = (label: string) => lines.findIndex((line) => new RegExp(`\\s${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s{2,}`).test(line.slice(0, 40) + "  "));

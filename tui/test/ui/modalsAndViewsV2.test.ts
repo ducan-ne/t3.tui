@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createTestApp } from "tui";
+import { DEFAULT_SERVER_SETTINGS } from "../../src/t3-bridge/index.ts";
 import { resolveTuiConfigDir } from "../../src/platform/index.ts";
 import { createAnsiFallbackTerminalEmulator } from "../../src/terminal/ansiFallback.ts";
 import { TerminalDrawer, type TerminalDrawerProps } from "../../src/terminal/drawer.ts";
@@ -202,7 +203,8 @@ const SETTINGS_CATEGORY_INDEX = {
   maintenance: 11,
   labs: 12,
   about: 13,
-  tui: 14,
+  archived: 14,
+  tui: 15,
 } as const;
 
 function navigateSettingsCategories(
@@ -248,11 +250,12 @@ describe("expanded settings dialog v2", () => {
 
     navigateSettingsCategories(app, "keybindings");
     expect(screenText(app)).toContain("Settings / Keybindings");
-    expect(screenText(app)).toContain("Ctrl+J");
-    expect(screenText(app)).toContain("Stop active run");
+    expect(screenText(app)).toContain("Search keybindings");
+    expect(screenText(app)).toContain("Add keybinding");
+    expect(screenText(app)).toContain("Open keybindings.json");
   });
 
-  test("lists grouped provider models without a fake default action", () => {
+  test("Providers without an environment lists no offline models and no fake default action", () => {
     const harness = createV2Harness({
       modal: { kind: "settings" },
       settings: {
@@ -273,17 +276,12 @@ describe("expanded settings dialog v2", () => {
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
     navigateSettingsCategories(app, "providers");
     expect(screenText(app)).toContain("Settings / Providers");
-    expect(screenText(app)).toContain("OpenAI · GPT-5");
-    expect(screenText(app)).toContain("Anthropic · Claude Sonnet");
-    // Offline fallback rows carry the default indicator and slug metadata too.
-    expect(screenText(app)).toContain("[Default]");
-    expect(screenText(app)).toContain("gpt-5 · OpenAI · Default");
-    expect(screenText(app)).toContain("claude-sonnet · Anthropic");
+    expect(screenText(app)).toContain("Connect an environment to set up its providers.");
+    expect(screenText(app)).not.toContain("OpenAI · GPT-5");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-model-list/content");
     app.press("down");
     app.press("enter");
-    // Model rows only favorite/hide; Threads → Default model owns defaultModelSelection.
     expect(screenText(app)).not.toContain("[Set default]");
     expect(harness.calls.some(([name]) => name === "selectProviderModel" || name === "selectModel")).toBe(false);
   });
@@ -314,22 +312,32 @@ describe("expanded settings dialog v2", () => {
     expect(harness.calls).toContainEqual(["updateDiffLayout", "split"]);
   });
 
-  test("lists projects with roots and thread counts and quick-jumps to a project", () => {
-    const harness = createV2Harness({ modal: { kind: "settings" } });
+  test("Projects lists a choice per project under web's notice, and a choice picks that project's settings", () => {
+    const harness = createV2Harness({
+      modal: { kind: "settings" },
+      rawProjects: [
+        { environmentId: "env", id: "p1", title: "t3code", workspaceRoot: "/work/t3code", defaultModelSelection: null, scripts: [] },
+        { environmentId: "env", id: "p2", title: "website", workspaceRoot: "/work/website", defaultModelSelection: null, scripts: [] },
+      ] as never,
+    });
+    harness.actions.selectSettingsScope = (search) => harness.calls.push(["selectSettingsScope", search]);
     const app = createUiTestApp(harness, { columns: 110, rows: 30 });
     navigateSettingsCategories(app, "projects");
     const screen = screenText(app);
     expect(screen).toContain("Settings / Projects");
+    expect(screen).toContain("Choose a project to manage its name, icon, checkouts and");
     expect(screen).toContain("t3code");
     expect(screen).toContain("/work/t3code");
-    expect(screen).toContain("2 threads");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-projects-rows/content");
+    // The scope picker's Project and Environment rows come first, then one choice per project.
+    app.press("down");
+    app.press("down");
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["selectProject", "p2"]);
-    expect(harness.state.activeProjectId).toBe("p2");
-    expect(harness.state.modal).toEqual({ kind: "none" });
+    const [, search] = harness.calls.find(([name]) => name === "selectSettingsScope")!;
+    expect(search).toEqual({ project: expect.any(String) });
+    expect(harness.state.modal).toEqual({ kind: "settings" });
   });
 
   test("renders server diagnostics in Environments and terminal diagnostics in TUI", () => {
@@ -340,6 +348,9 @@ describe("expanded settings dialog v2", () => {
         serverVersion: "2.4.6",
         capabilities: { pullRequests: true, issues: true, workflows: true },
       },
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [],
+      issues: [],
     } as unknown as NonNullable<TuiAppState["serverConfig"]>;
     const harness = createV2Harness({
       modal: { kind: "settings" },
@@ -365,7 +376,7 @@ describe("expanded settings dialog v2", () => {
     expect(envScreen).toMatch(/Server version\s+2\.4\.6/);
     expect(envScreen).toMatch(/Capabilities\s+3/);
 
-    for (let count = 0; count < 4; count++) app.press("down");
+    for (let count = 0; count < 5; count++) app.press("down");
     const tuiScreen = screenText(app);
     expect(tuiScreen).toContain("Settings / TUI");
     expect(tuiScreen).toContain("Theme Polarity");
@@ -802,7 +813,12 @@ describe("wave 10 command palette parity", () => {
   });
 
   test("offers Change theme, Project settings, and Restart agent session and never Plan mode", () => {
-    const harness = createV2Harness();
+    const harness = createV2Harness({
+      rawProjects: [
+        { environmentId: "env", id: "p1", title: "t3code", workspaceRoot: "/work/t3code", defaultModelSelection: null, scripts: [] },
+        { environmentId: "env", id: "p2", title: "website", workspaceRoot: "/work/website", defaultModelSelection: null, scripts: [] },
+      ] as never,
+    });
     harness.actions.openSettingsCategory = (categoryId) => harness.calls.push(["openSettingsCategory", categoryId]);
     harness.actions.openProjectSettings = (projectId) => harness.calls.push(["openProjectSettings", projectId]);
     harness.actions.restartSession = () => harness.calls.push(["restartSession"]);

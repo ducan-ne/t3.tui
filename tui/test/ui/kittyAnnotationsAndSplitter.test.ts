@@ -419,14 +419,27 @@ describe("PaneSplitter hover indicator", () => {
     app.input(`\x1b[<0;${divider.x + 4};${middle + 1}m`);
   });
 
-  test("idle moves elsewhere return false and trigger zero redraws", () => {
+  test("idle moves that cross no hover edge trigger zero redraws", () => {
     const { app, layout, renders } = mountSplitter();
     app.settle();
-    const before = renders();
-    for (let step = 0; step < 25; step += 1) {
-      app.input(move(layout.thread.x + 5 + step, layout.thread.y + 3));
-      app.input(move(layout.sidebar.x + 2, layout.sidebar.y + 2 + step));
-    }
+    let before = renders();
+    for (let step = 0; step < 25; step += 1) app.input(move(layout.thread.x + 5 + step, layout.thread.y + 3 + (step % 4)));
+    app.settle();
+    expect(renders()).toBe(before);
+
+    // Coming onto a sidebar row draws its hover buttons (web's row :hover); moving about inside it draws nothing more.
+    // The top bar shows the same title; the row is the one inside the sidebar.
+    const lines = app.screen();
+    const rowY = lines.findIndex(
+      (line, index) => index >= layout.sidebar.y && line.slice(0, layout.sidebar.columns).includes("Implement TUI shell"),
+    );
+    expect(rowY).toBeGreaterThan(layout.sidebar.y);
+    const rowX = lines[rowY]!.indexOf("Implement TUI shell");
+    app.input(move(rowX, rowY));
+    app.settle();
+    expect(renders()).toBeGreaterThan(before);
+    before = renders();
+    for (let step = 0; step < 10; step += 1) app.input(move(rowX + step, rowY));
     app.settle();
     expect(renders()).toBe(before);
   });

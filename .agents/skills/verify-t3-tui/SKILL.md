@@ -216,4 +216,4 @@ otool -L tui/dist/t3-tui
 nm -gU tui/dist/t3-tui | grep t3_
 ```
 
-Feature-specific verification recipes live in `features/README.md`. Extend those files when a user-visible surface changes. Keep `/maintain-verification-skill` in mind for the maintenance loop.
+What is ported, and which test proves each row, lives in `parity/manifest.json` (summary: `PARITY.md`). A PTY run is evidence for a manifest row, not a substitute for its `tuiTest`.

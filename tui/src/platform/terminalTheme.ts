@@ -36,6 +36,7 @@ export interface Osc11ProbeOptions {
 
 let cachedMacOSInterfaceStyle: string | null | undefined;
 let activeTerminalPolarity: TerminalPolarity | null = null;
+let activeTerminalBackgroundHex: `#${string}` | null = null;
 
 function normalizeThemeMode(value: unknown): T3ThemeMode | null {
   return value === "light" || value === "dark" || value === "system" ? value : null;
@@ -192,14 +193,44 @@ function linearChannel(value: number): number {
   return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }
 
+function osc11Match(response: string): RegExpExecArray | null {
+  return /rgb:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/i.exec(response);
+}
+
 export function polarityFromOsc11Rgb(response: string): TerminalPolarity | null {
-  const match = /rgb:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/i.exec(response);
+  const match = osc11Match(response);
   if (!match?.[1] || !match[2] || !match[3]) return null;
   const r = linearChannel(componentLuminance(match[1]));
   const g = linearChannel(componentLuminance(match[2]));
   const b = linearChannel(componentLuminance(match[3]));
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return luminance > 0.5 ? "light" : "dark";
+}
+
+function component8(text: string): number {
+  const digits = Math.max(1, text.length);
+  const maximum = 16 ** digits - 1;
+  return Math.max(0, Math.min(255, Math.round((Number.parseInt(text, 16) / maximum) * 255)));
+}
+
+/** The exact background color an OSC 11 response reports, as `#rrggbb` when it can be read. */
+export function terminalBackgroundHexFromOsc11Rgb(response: string): `#${string}` | null {
+  const match = osc11Match(response);
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+  const hex = [match[1], match[2], match[3]]
+    .map((component) => component8(component).toString(16).padStart(2, "0"))
+    .join("");
+  return `#${hex}` as `#${string}`;
+}
+
+/** Test and startup hook for the terminal background learned through OSC 11. */
+export function setActiveTerminalBackgroundHex(hex: `#${string}` | null): void {
+  activeTerminalBackgroundHex = hex;
+}
+
+/** The terminal's own background if OSC 11 answered; otherwise the polarity's conservative fallback. */
+export function resolveTerminalBackgroundHex(polarity: TerminalPolarity): `#${string}` {
+  return activeTerminalBackgroundHex ?? (polarity === "light" ? "#ffffff" : "#18181b");
 }
 
 function isTestEnvironment(env: NodeJS.ProcessEnv): boolean {
@@ -232,12 +263,13 @@ export function probeTerminalBackgroundOsc11(options: Osc11ProbeOptions = {}): P
       clearTimeout(timer);
       input.removeListener("data", onData);
     };
-    const settle = (polarity: TerminalPolarity | null) => {
+    const settle = (polarity: TerminalPolarity | null, backgroundHex: `#${string}` | null = null) => {
       if (settled) return;
       settled = true;
       cleanup();
       if (polarity) {
         activeTerminalPolarity = polarity;
+        if (backgroundHex !== null) activeTerminalBackgroundHex = backgroundHex;
         options.onPolarity?.(polarity);
         options.redraw?.();
       }
@@ -247,7 +279,7 @@ export function probeTerminalBackgroundOsc11(options: Osc11ProbeOptions = {}): P
       buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
       if (buffer.length > 4096) buffer = buffer.slice(-1024);
       const polarity = polarityFromOsc11Rgb(buffer);
-      if (polarity) settle(polarity);
+      if (polarity) settle(polarity, terminalBackgroundHexFromOsc11Rgb(buffer));
     };
     const timer = setTimeout(() => settle(null), timeoutMs);
     (timer as { unref?: () => void }).unref?.();

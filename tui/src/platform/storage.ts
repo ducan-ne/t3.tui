@@ -128,13 +128,7 @@ const makeCatalog = (paths: TuiStoragePaths) =>
     return { read: Semaphore.withPermit(lock, load), update };
   });
 
-type TargetOperation =
-  | "list-targets"
-  | "list-disabled-targets"
-  | "register-connection"
-  | "set-connection-routes"
-  | "remove-connection"
-  | "set-connection-enabled";
+type TargetOperation = T3Connection.ConnectionPersistenceError["operation"];
 
 const targetError = (operation: TargetOperation) => (error: { readonly message: string }) =>
   new T3Connection.Persistence.ConnectionPersistenceError({ operation, message: error.message });
@@ -158,6 +152,14 @@ export function makeConnectionStorageLayer(paths = resolveTuiStoragePaths()) {
           Effect.map((document) => document.disabledEnvironmentIds),
           Effect.mapError(targetError("list-disabled-targets")),
         ),
+        listRemoved: catalog.read.pipe(
+          Effect.map((document) => document.removedEnvironmentIds ?? []),
+          Effect.mapError(targetError("list-targets")),
+        ),
+        listPinned: catalog.read.pipe(
+          Effect.map((document) => document.pinnedEnvironmentIds),
+          Effect.mapError(targetError("list-pinned-targets")),
+        ),
       });
       const registrationStore = T3Connection.Persistence.ConnectionRegistrationStore.of({
         register: (registration, routes, _sshTunnelClaim) =>
@@ -170,9 +172,11 @@ export function makeConnectionStorageLayer(paths = resolveTuiStoragePaths()) {
           catalog
             .update((document) => T3Connection.setRoutesInCatalog(document, environmentId, routes))
             .pipe(Effect.mapError(targetError("set-connection-routes"))),
-        remove: (environmentId) =>
+        remove: (environmentId, options) =>
           catalog
-            .update((document) => T3Connection.removeConnectionFromCatalog(document, environmentId))
+            .update((document) =>
+              T3Connection.removeConnectionFromCatalog(document, environmentId, options),
+            )
             .pipe(Effect.mapError(targetError("remove-connection"))),
         setEnabled: (environmentId, enabled) =>
           catalog
@@ -180,6 +184,15 @@ export function makeConnectionStorageLayer(paths = resolveTuiStoragePaths()) {
               T3Connection.setConnectionEnabledInCatalog(document, environmentId, enabled),
             )
             .pipe(Effect.mapError(targetError("set-connection-enabled"))),
+        forgetRemoved: catalog
+          .update(T3Connection.forgetRemovedConnectionsInCatalog)
+          .pipe(Effect.mapError(targetError("remove-connection"))),
+        setPinned: (environmentId, pinned) =>
+          catalog
+            .update((document) =>
+              T3Connection.setConnectionPinnedInCatalog(document, environmentId, pinned),
+            )
+            .pipe(Effect.mapError(targetError("set-connection-pinned"))),
       });
       const profileStore = T3Connection.ProfileStore.make({
         get: (connectionId) =>

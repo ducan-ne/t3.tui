@@ -4,9 +4,10 @@ import { T3Shared } from "../../src/t3-bridge/index.ts";
 import {
   createKeybindingAwareGlobalHandler,
   effectiveTuiKeybindings,
-  formatTuiKeybindingTable,
+  buildTuiKeybindingRows,
   resolveTuiKeybindingCommand,
 } from "../../src/platform/keybindings.ts";
+import { tuiKeymapLayer } from "../../src/platform/tuiKeymap.ts";
 import { createHarness } from "../ui/testUtils.ts";
 
 function key(text: string, overrides: Partial<Key> = {}): Key {
@@ -40,10 +41,10 @@ describe("TUI keybinding resolution", () => {
       ["b", "sidebar.toggle"],
       ["d", "diff.toggle"],
       ["j", "terminal.toggle"],
-      [",", "settings.toggle"],
+      [",", "tui.settings.toggle"],
       ["n", "chat.new"],
       [".", "thread.stop"],
-      ["r", "connection.reconnect"],
+      ["r", "tui.connection.reconnect"],
     ] as const;
     for (const [text, command] of expectations) {
       expect(resolveTuiKeybindingCommand(key(text), undefined, { platform: "MacIntel" })).toBe(command);
@@ -92,24 +93,33 @@ describe("TUI keybinding resolution", () => {
     ).toBeNull();
   });
 
-  test("effective config keeps server bindings authoritative and fills only missing commands", () => {
+  test("effective config is the server's rules followed by the TUI layer, which wins conflicts", () => {
     const custom = resolvedCustom({ key: "ctrl+x", command: "commandPalette.toggle" });
     const effective = effectiveTuiKeybindings(custom);
-    expect(effective.at(-1)).toMatchObject({ command: "commandPalette.toggle" });
+    const layer = [...tuiKeymapLayer()];
+    expect(effective.slice(-layer.length)).toEqual(layer);
+    expect(effective.slice(0, -layer.length)).toContainEqual(custom[0]!);
     expect(effective.filter((binding) => binding.command === "commandPalette.toggle")).toHaveLength(1);
-    expect(effective.some((binding) => binding.command === "thread.jump.1")).toBe(true);
-    expect(effective.some((binding) => String(binding.command) === "settings.toggle")).toBe(true);
+    expect(effective.some((binding) => String(binding.command) === "tui.settings.toggle")).toBe(true);
+    // Without a server config the upstream defaults apply.
+    const offline = effectiveTuiKeybindings(undefined);
+    expect(offline.some((binding) => binding.command === "thread.jump.1")).toBe(true);
+    expect(offline.some((binding) => binding.command === "commandPalette.toggle")).toBe(true);
   });
 
-  test("formats the live keybinding table with terminal Ctrl labels and custom markers", () => {
+  test("rows list one entry per command with the server chord and the terminal chord", () => {
     const custom = resolvedCustom({ key: "ctrl+x", command: "commandPalette.toggle", when: "!terminalFocus" });
-    const table = formatTuiKeybindingTable(custom);
-    expect(table).toContain("Ctrl+X");
-    expect(table).toContain("Command palette");
-    expect(table).toContain("commandPalette.toggle [Custom]");
-    expect(table).toContain("Ctrl+J");
-    expect(table).toContain("thread.stop [TUI]");
-    expect(formatTuiKeybindingTable(undefined)).toContain("Ctrl+K");
+    const rows = buildTuiKeybindingRows(custom);
+    expect(rows[0]).toMatchObject({
+      command: "commandPalette.toggle",
+      label: "Command Palette: Toggle",
+      server: { key: "ctrl+x", label: "Ctrl+X", typeable: true },
+      serverSource: "Custom",
+      terminalSource: "Server",
+    });
+    expect(new Set(rows.map((row) => row.command)).size).toBe(rows.length);
+    const settings = rows.find((row) => row.command === "tui.settings.toggle");
+    expect(settings).toMatchObject({ server: null, serverSource: "TUI only", terminal: { label: "Alt+," } });
   });
 });
 
@@ -147,14 +157,18 @@ describe("keybinding-aware global handler", () => {
     expect(harness.state.terminalDrawerVisible).toBe(true);
     expect(handler(key("d"))).toBe(true);
     expect(harness.state.diffDrawerVisible).toBe(true);
-    expect(handler(key(","))).toBe(true);
-    expect(harness.state.modal).toEqual({ kind: "settings" });
     expect(handler(key("r"))).toBe(true);
     expect(harness.calls).toContainEqual(["reconnect"]);
     expect(handler(key("."))).toBe(true);
     expect(harness.calls).toContainEqual(["stopActiveRun"]);
     expect(handler(key("n"))).toBe(true);
     expect(harness.calls).toContainEqual(["createThread", "p1"]);
+    expect(handler(key(","))).toBe(true);
+    expect(harness.state.modal).toEqual({ kind: "settings" });
+    // Settings is a page: the chat route's commands (chat.new) are not live over it, as on web.
+    harness.calls.length = 0;
+    expect(handler(key("n"))).toBe(false);
+    expect(harness.calls).toEqual([]);
   });
 
   test("routes thread jumps and model picker jumps through live server defaults", () => {

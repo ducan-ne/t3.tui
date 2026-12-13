@@ -3,15 +3,19 @@ import { basename, join } from "node:path";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
   resolveProviderInstanceEnabled,
   T3Features,
   T3Shared,
   type ClientSettings,
+  type ServerSettings,
 } from "../../t3-bridge/index.ts";
 import { resolveRuneHighlightsLibPath } from "../../diff/runeBackend.ts";
 import { getActiveKittyGraphicsCapability } from "../../platform/kittyGraphics.ts";
 import { resolveTuiConfigDir } from "../../platform/index.ts";
-import { buildTuiKeybindingRows, type TuiKeybindingTableRow } from "../../platform/keybindings.ts";
+import { connectedEnvironmentsSupport, settingsScopeContextOf, type SettingsScopeContext } from "../../state/settingsScopeContext.ts";
+import { keybindingsRows, type KeybindingRuleView } from "./keybindings.ts";
+import { tuiKeymapRevision } from "../../platform/tuiKeymap.ts";
 import {
   applyPersistedTuiIconStyle,
   resolveT3ThemeMode,
@@ -22,15 +26,20 @@ import { resolveGhosttyVtLibPath } from "../../terminal/ghosttyBackend.ts";
 import tuiPackage from "../../../package.json" with { type: "json" };
 import { resolveUiIconStyle, setActiveUiIconStyle, uiIcons, type UiIconStyle, type UiIcons } from "../icons.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
+import { isSettingsScopeRow, settingsScopeBoundaryNotice, settingsScopeRows } from "./scopeRows.ts";
+import { detachedProvidersPageView, PROVIDERS_FILTER_ROW_ID, providersPageRows, type ProvidersPageView } from "./providers.ts";
+import { providerHealthIntervalRow } from "./providerHealthInterval.ts";
+import { archivedRows } from "./archived.ts";
+import { projectsRows } from "./projects.ts";
 import {
   clientSettingsOf,
   onOff,
+  serverRowBinding,
   serverSettingsOf,
-  serverSettingsReadOnly,
-  settingsEnvironmentId,
+  settingsScopeModeOf,
   unknownRecord,
   updateClientSettings,
-  updateServerSettings,
+  type ServerRowBinding,
 } from "./shared.ts";
 
 export const SETTINGS_CATEGORY_GROUPS = [
@@ -71,6 +80,7 @@ export const SETTINGS_CATEGORY_GROUPS = [
       { value: "maintenance", label: "Maintenance" },
       { value: "labs", label: "Labs" },
       { value: "about", label: "About" },
+      { value: "archived", label: "Archive" },
       { value: "tui", label: "TUI" },
     ],
   },
@@ -101,6 +111,7 @@ const CATEGORY_ICON_KEYS: Readonly<Record<SettingsCategoryValue, keyof UiIcons>>
   maintenance: "categoryMaintenance",
   labs: "categoryLabs",
   about: "categoryAbout",
+  archived: "categoryArchive",
   tui: "categoryTui",
 };
 
@@ -113,9 +124,6 @@ export function settingsCategoryIcon(value: SettingsCategoryValue): string {
   return uiIcons()[CATEGORY_ICON_KEYS[value]];
 }
 
-export const PROVIDERS_FILTER_ROW_ID = "providers.modelFilter";
-export const PROVIDERS_SECTION_ID = "providers:section:providers";
-
 export type SettingRowKind =
   | "section"
   | "info"
@@ -126,7 +134,6 @@ export type SettingRowKind =
   | "provider"
   | "model"
   | "keybinding"
-  | "project"
   | "environment";
 
 export interface SettingRow {
@@ -139,11 +146,15 @@ export interface SettingRow {
   readonly description?: string;
   readonly searchTerms?: readonly string[];
   readonly textValue?: string;
+  /** A text row's input placeholder, shown dimmed while the value or the draft is empty, as web's input shows it. */
+  readonly placeholder?: string;
+  /** The draft is masked while typed, as a password input. */
+  readonly secretInput?: boolean;
   readonly validateText?: (value: string) => string | null;
-  readonly keybinding?: TuiKeybindingTableRow;
-  /** Model rows of a collapsed provider stay in the list so settings search finds them, but are not displayed. */
-  readonly collapsed?: boolean;
-  /** Single-line row (no description line); keeps a 15-provider / 60-model catalog scannable. */
+  /** Rewrites the draft after each change, as web's `normalizeDraft` (a pasted folder path replaces the box). */
+  readonly normalizeDraft?: (previous: string, next: string) => string;
+  readonly keybinding?: KeybindingRuleView;
+  /** Single-line row (no description line); keeps a long model list scannable. */
   readonly dense?: boolean;
   /** Written through the server; unavailable while the environment is not connected. */
   readonly serverScoped?: boolean;
@@ -151,33 +162,49 @@ export interface SettingRow {
   readonly readOnly?: boolean;
   /** Non-default rows can be reset with `r`. */
   reset?(): void;
+  /** A provider instance in the Providers list. */
   readonly provider?: {
     readonly instanceId: string;
     readonly driver: string;
     readonly accentColor?: string;
     readonly displayName: string;
     readonly enabled: boolean;
-    readonly expanded: boolean;
-    readonly status: string;
+    /** The instance the editor below the list shows. */
+    readonly selected: boolean;
+    readonly statusKey: string;
     readonly summary: string;
-    readonly modelCount: number;
-    readonly favoriteCount: number;
-    readonly hiddenCount: number;
+    readonly versionLabel?: string;
+    /** The scope's projects override the device's switch for this instance. */
+    readonly projectOverride?: boolean;
   };
+  /** A model in the selected provider's Models section. */
   readonly model?: {
-    readonly provider: string;
-    readonly providerLabel: string;
-    /** Favorites and filter results are not nested under a provider row, so they name the provider themselves. */
-    readonly showProvider?: boolean;
-    readonly model: string;
+    readonly instanceId: string;
+    readonly slug: string;
+    readonly name: string;
+    readonly isCustom: boolean;
     readonly favorite: boolean;
+    /** Hidden from the model picker. */
     readonly hidden: boolean;
-    readonly isDefault?: boolean;
+    readonly capabilities: readonly string[];
     toggleFavorite?(): void;
     toggleHidden?(): void;
+    moveUp?(): void;
+    moveDown?(): void;
+    edit?(): void;
+    remove?(): void;
   };
+  /** Left out of settings search: web's search has no item for it (an archived thread). */
+  readonly searchable?: false;
+  /** What search shows and matches in place of `label`, for a row that stands for another search item. */
+  readonly searchTitle?: string;
+  /** A second action, bound to `key` and drawn as `[label]` beside the control. */
+  readonly secondary?: { readonly key: string; readonly label: string; run(): void };
+  /** Enter or → on a provider row: show the instance in the editor. */
+  open?(): void;
   run?(direction: 1 | -1): void;
-  saveText?(value: string): void;
+  /** A save that resolves later keeps the draft open until it does; `false` keeps it for another try. */
+  saveText?(value: string): void | boolean | Promise<boolean>;
 }
 
 interface RowInput {
@@ -191,14 +218,12 @@ interface RowInput {
   readonly searchTerms?: readonly string[];
   readonly textValue?: string;
   readonly validateText?: (value: string) => string | null;
-  readonly keybinding?: TuiKeybindingTableRow;
-  readonly collapsed?: boolean;
+  readonly normalizeDraft?: (previous: string, next: string) => string;
+  readonly keybinding?: KeybindingRuleView;
   readonly dense?: boolean;
   readonly serverScoped?: boolean;
   readonly readOnly?: boolean;
   readonly reset?: () => void;
-  readonly provider?: SettingRow["provider"];
-  readonly model?: SettingRow["model"];
   readonly run?: (direction: 1 | -1) => void;
   readonly saveText?: (value: string) => void;
 }
@@ -267,16 +292,26 @@ function clientResetFor(actions: TuiAppActions, key: string, current: unknown): 
   return { reset: () => updateClientSettings(actions, { [key]: fallback }) };
 }
 
-function serverResetFor(
-  state: TuiAppState,
-  actions: TuiAppActions,
-  key: string,
-  current: unknown,
-): { readonly reset?: () => void } {
-  const fallback = (DEFAULT_SERVER_SETTINGS as unknown as Record<string, unknown>)[key];
-  if (fallback === undefined || Object.is(fallback, current)) return {};
-  return { reset: () => updateServerSettings(actions, { [key]: fallback }, settingsEnvironmentId(state)) };
+/** Server rows show where their value comes from, or why they cannot change, before the description. */
+function scopedDescription(description: string, binding: ServerRowBinding): string {
+  return binding.scopeNote === undefined ? description : `${binding.scopeNote} · ${description}`;
 }
+
+/**
+ * A server row the page's scope cannot change keeps its value but loses every control. Selected
+ * environments that disagree show "Mixed" instead of one of their values, as web's controls do.
+ */
+function boundRow(input: RowInput, binding: ServerRowBinding): SettingRow {
+  const mixed = binding.mixed && (input.kind === "boolean" || input.kind === "choice" || input.kind === "text");
+  const built = row({
+    ...input,
+    ...(mixed ? { valueText: MIXED_VALUE, ...(input.kind === "text" ? { textValue: "" } : {}) } : {}),
+    serverScoped: true,
+  });
+  return binding.readOnly ? lockServerRow(built) : built;
+}
+
+export const MIXED_VALUE = "Mixed";
 
 function clientBoolean(
   clientSettings: ClientSettings,
@@ -308,18 +343,20 @@ function serverBoolean(
   label: string,
   description: string,
 ): SettingRow {
-  const current = (serverSettingsOf(state) as unknown as Record<string, unknown>)[key] === true;
-  return row({
+  const binding = serverRowBinding(state, actions, category, { settingKeys: [key as keyof ServerSettings] });
+  // A mixed switch reads as off, so flipping it turns every selected environment on (web ScopedSwitch).
+  const current = !binding.mixed && (binding.settings as unknown as Record<string, unknown>)[key] === true;
+  return boundRow({
     id: `server.${key}`,
     category,
     kind: "boolean",
     label,
     valueText: current ? "On" : "Off",
-    description,
+    description: scopedDescription(description, binding),
     searchTerms: [label, key, description],
-    run: () => updateServerSettings(actions, { [key]: !current }, settingsEnvironmentId(state)),
-    ...serverResetFor(state, actions, key, current),
-  });
+    run: () => binding.write({ [key]: !current }),
+    ...binding.resetFor(key, current),
+  }, binding);
 }
 
 function clientChoice(
@@ -364,25 +401,26 @@ function serverChoice(
   fallback: string,
   labels?: readonly string[],
 ): SettingRow {
-  const raw = (serverSettingsOf(state) as unknown as Record<string, unknown>)[key];
+  const binding = serverRowBinding(state, actions, category, { settingKeys: [key as keyof ServerSettings] });
+  const raw = (binding.settings as unknown as Record<string, unknown>)[key];
   const current = typeof raw === "string" && values.includes(raw) ? raw : fallback;
   const index = Math.max(0, values.indexOf(current));
   const display = labels?.[index] ?? current;
-  return row({
+  return boundRow({
     id: `server.${key}`,
     category,
     kind: "choice",
     label,
     valueText: display,
     ...(labels === undefined ? {} : { choiceLabels: labels }),
-    description,
+    description: scopedDescription(description, binding),
     searchTerms: [label, key, description, ...values, ...(labels ?? [])],
     run: (direction = 1) => {
       const next = values[(index + direction + values.length) % values.length] ?? current;
-      updateServerSettings(actions, { [key]: next }, settingsEnvironmentId(state));
+      binding.write({ [key]: next });
     },
-    ...serverResetFor(state, actions, key, current),
-  });
+    ...binding.resetFor(key, current),
+  }, binding);
 }
 
 function serverText(
@@ -394,21 +432,22 @@ function serverText(
   description: string,
   validateText?: (value: string) => string | null,
 ): SettingRow {
-  const raw = (serverSettingsOf(state) as unknown as Record<string, unknown>)[key];
+  const binding = serverRowBinding(state, actions, category, { settingKeys: [key as keyof ServerSettings] });
+  const raw = (binding.settings as unknown as Record<string, unknown>)[key];
   const current = typeof raw === "string" ? raw : "";
-  return row({
+  return boundRow({
     id: `server.${key}`,
     category,
     kind: "text",
     label,
     valueText: current.length > 0 ? current : "empty",
-    description,
+    description: scopedDescription(description, binding),
     searchTerms: [label, key, description, current],
     textValue: current,
     ...(validateText === undefined ? {} : { validateText }),
-    saveText: (value) => updateServerSettings(actions, { [key]: value.trim() }, settingsEnvironmentId(state)),
-    ...serverResetFor(state, actions, key, current),
-  });
+    saveText: (value) => binding.write({ [key]: value.trim() }),
+    ...binding.resetFor(key, current),
+  }, binding);
 }
 
 const TIMESTAMP_FORMATS = ["locale", "12-hour", "24-hour"] as const;
@@ -449,6 +488,33 @@ const MERGE_METHOD_LABELS = ["Last selected", "Merge commit", "Squash and merge"
 const BACKGROUND_ACTIVITY_PROFILES = ["balanced", "performance", "battery-saver"] as const;
 const IDLE_COMPACTION_MODES = ["onReturn", "beforeCacheExpires", "off"] as const;
 const IDLE_COMPACTION_LABELS = ["When you return", "Before the cache expires (beta)", "Never"] as const;
+
+/**
+ * Web's ScopedCompactIdleThreadsRow: the mode an older server keeps in `compactIdleThreads` reads
+ * as one, and Reset writes the default mode, since `idleCompaction` itself has no default.
+ */
+function compactIdleThreadsRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
+  const binding = serverRowBinding(state, actions, "providers", { settingKeys: ["idleCompaction", "compactIdleThreads"] });
+  const current = globalIdleCompaction(binding.settings);
+  const index = Math.max(0, IDLE_COMPACTION_MODES.indexOf(current));
+  const description =
+    "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.";
+  return boundRow({
+    id: "server.idleCompaction",
+    category: "providers",
+    kind: "choice",
+    label: "Compact idle threads",
+    valueText: IDLE_COMPACTION_LABELS[index] ?? current,
+    choiceLabels: IDLE_COMPACTION_LABELS,
+    description: scopedDescription(description, binding),
+    searchTerms: ["Compact idle threads", "idleCompaction", description, ...IDLE_COMPACTION_MODES, ...IDLE_COMPACTION_LABELS],
+    run: (direction = 1) => {
+      const next = IDLE_COMPACTION_MODES[(index + direction + IDLE_COMPACTION_MODES.length) % IDLE_COMPACTION_MODES.length];
+      if (next !== undefined) binding.write({ idleCompaction: next });
+    },
+    ...binding.resetFor("idleCompaction", current, globalIdleCompaction(DEFAULT_SERVER_SETTINGS)),
+  }, binding);
+}
 const DIFF_COLOR_SCHEMES = ["red-green", "blue-orange"] as const;
 const DIFF_COLOR_LABELS = ["Red & green (default)", "Blue & orange"] as const;
 const CHAT_WIDTHS = ["comfortable", "wide", "full"] as const;
@@ -524,7 +590,7 @@ function iconStyleRow(): SettingRow {
 /** Cheap fingerprint of every non-`state` input that rows depend on; part of the UI row-memo key. */
 export function settingsRowsVolatileKey(actions: TuiAppActions): string {
   const kitty = getActiveKittyGraphicsCapability(process.env);
-  return `${resolveUiIconStyle()}|${themePolarityOverrides.get(actions) ?? ""}|${kitty.probeStatus}`;
+  return `${resolveUiIconStyle()}|${themePolarityOverrides.get(actions) ?? ""}|${kitty.probeStatus}|${tuiKeymapRevision()}`;
 }
 
 function diffLayoutRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
@@ -622,7 +688,8 @@ function numberTextRow(
     readonly maximum?: number;
   },
 ): SettingRow {
-  const raw = (serverSettingsOf(state) as unknown as Record<string, unknown>)[input.key];
+  const binding = serverRowBinding(state, actions, input.category, { settingKeys: [input.key as keyof ServerSettings] });
+  const raw = (binding.settings as unknown as Record<string, unknown>)[input.key];
   const current = typeof raw === "number" ? String(raw) : "";
   const validate = (value: string): string | null => {
     const trimmed = value.trim();
@@ -632,375 +699,23 @@ function numberTextRow(
     if (input.maximum !== undefined && parsed > input.maximum) return `Enter at most ${input.maximum}.`;
     return null;
   };
-  return row({
+  return boundRow({
     id: `server.${input.key}`,
     category: input.category,
     kind: "text",
     label: input.label,
     valueText: current.length > 0 ? `${current}${input.suffix ?? ""}` : "empty",
-    description: input.description,
+    description: scopedDescription(input.description, binding),
     searchTerms: [input.label, input.key, input.description],
     textValue: current,
     validateText: validate,
     saveText: (value) => {
       const trimmed = value.trim();
       if (validate(trimmed) !== null) return;
-      updateServerSettings(actions, { [input.key]: Number.parseInt(trimmed, 10) }, settingsEnvironmentId(state));
+      binding.write({ [input.key]: Number.parseInt(trimmed, 10) });
     },
-    ...serverResetFor(state, actions, input.key, typeof raw === "number" ? raw : undefined),
-  });
-}
-
-function providerSummary(authState: string, modelCount: number, favoriteCount: number, hiddenCount: number): string {
-  return [
-    authState,
-    `${modelCount} ${modelCount === 1 ? "model" : "models"}`,
-    `${favoriteCount} ★`,
-    ...(hiddenCount > 0 ? [`${hiddenCount} hidden`] : []),
-  ].join(" · ");
-}
-
-function providerAndModelRows(
-  state: TuiAppState,
-  actions: TuiAppActions,
-  modelFilter: string,
-  providerExpansion: ReadonlyMap<string, boolean>,
-  serverReadOnly: boolean,
-): SettingRow[] {
-  const rows: SettingRow[] = [];
-  const providers = state.serverConfig?.providers ?? [];
-  const serverSettings = serverSettingsOf(state);
-  const clientSettings = clientSettingsOf(state);
-  const serverFavorites = Array.isArray(serverSettings.favorites) ? serverSettings.favorites : [];
-  const clientFavorites = Array.isArray(clientSettings.favorites) ? clientSettings.favorites : [];
-  const favorites = state.serverConfig ? serverFavorites : clientFavorites;
-  const useServerDeltas = state.serverConfig != null;
-  // Models are only marked Default when the server's persisted selection (or, offline, the client's) says so.
-  const defaultSelection = unknownRecord(serverSettings.defaultModelSelection);
-  const defaultInstanceId = typeof defaultSelection?.instanceId === "string" ? defaultSelection.instanceId : state.settings.defaultProvider;
-  const defaultModelSlug = typeof defaultSelection?.model === "string" ? defaultSelection.model : state.settings.defaultModel;
-  const locked = useServerDeltas && serverReadOnly;
-  const favoriteFor = (provider: string, model: string) =>
-    favorites.some((favorite) => String(favorite.provider) === provider && favorite.model === model);
-  const hiddenFor = (provider: string, model: string) => {
-    const prefs = state.serverConfig
-      ? unknownRecord(unknownRecord(serverSettings.providerModelPreferences)?.[provider])
-      : unknownRecord(unknownRecord(clientSettings.providerModelPreferences)?.[provider]);
-    const hidden = Array.isArray(prefs?.hiddenModels) ? prefs.hiddenModels : [];
-    return hidden.includes(model);
-  };
-  const setFavorite = (provider: string, model: string, favorite: boolean) => {
-    if (useServerDeltas) {
-      updateServerSettings(actions, { setModelFavorites: [{ provider, model, favorite }] }, settingsEnvironmentId(state));
-      return;
-    }
-    const next = clientFavorites.filter((entry) => !(String(entry.provider) === provider && entry.model === model));
-    if (favorite) next.push({ provider, model } as (typeof clientFavorites)[number]);
-    updateClientSettings(actions, { favorites: next });
-  };
-  const setHidden = (provider: string, model: string, hidden: boolean) => {
-    if (useServerDeltas) {
-      updateServerSettings(actions, { setModelsHidden: [{ provider, model, hidden }] }, settingsEnvironmentId(state));
-      return;
-    }
-    const existing = unknownRecord(clientSettings.providerModelPreferences) ?? {};
-    const providerPrefs = unknownRecord(existing[provider]) ?? {};
-    const currentHidden = Array.isArray(providerPrefs.hiddenModels)
-      ? providerPrefs.hiddenModels.filter((entry): entry is string => typeof entry === "string")
-      : [];
-    const nextHidden = currentHidden.filter((entry) => entry !== model);
-    if (hidden) nextHidden.push(model);
-    updateClientSettings(actions, {
-      providerModelPreferences: {
-        ...existing,
-        [provider]: { ...providerPrefs, hiddenModels: nextHidden },
-      },
-    });
-  };
-
-  const filter = modelFilter.trim().toLowerCase();
-  const filtering = filter.length > 0;
-  const matches = (providerName: string, slug: string, name: string) =>
-    !filtering || providerName.toLowerCase().includes(filter) || slug.toLowerCase().includes(filter) || name.toLowerCase().includes(filter);
-  const filterRow = (matchCount: number | null) => row({
-    id: PROVIDERS_FILTER_ROW_ID,
-    category: "providers",
-    kind: "text",
-    label: "Filter",
-    valueText: modelFilter.length > 0 ? modelFilter : "all models",
-    description: matchCount === null
-      ? "Type to find any model across every provider. The filter is local and never written to settings."
-      : `${matchCount} ${matchCount === 1 ? "model matches" : "models match"} across all providers · Esc clears`,
-    searchTerms: ["filter search models provider"],
-    textValue: modelFilter,
-    saveText: () => {},
-  });
-  if (providers.length > 0) {
-    const entries = providers.map((provider) => {
-      const instance = serverSettings.providerInstances?.[provider.instanceId];
-      const enabled = resolveProviderInstanceEnabled(instance ?? { driver: provider.driver });
-      const auth = unknownRecord(provider.auth);
-      const authState = String(typeof auth?.status === "string" ? auth.status : provider.status);
-      const displayName = provider.displayName ?? provider.instanceId;
-      return {
-        provider,
-        instance,
-        enabled,
-        authState,
-        displayName,
-        favoriteCount: provider.models.filter((model) => favoriteFor(provider.instanceId, model.slug)).length,
-        hiddenCount: provider.models.filter((model) => hiddenFor(provider.instanceId, model.slug)).length,
-      };
-    });
-    const preferredProvider = state.settings.defaultProvider;
-    const autoExpandedId = (
-      entries.find(({ provider }) => preferredProvider !== undefined && (provider.instanceId === preferredProvider || provider.driver === preferredProvider))
-      ?? entries.find((entry) => entry.enabled)
-      ?? entries[0]
-    )?.provider.instanceId;
-
-    const modelRow = (
-      idPrefix: "model" | "favorite",
-      entry: (typeof entries)[number],
-      model: (typeof providers)[number]["models"][number],
-      collapsed: boolean,
-      showProvider: boolean,
-    ): SettingRow => {
-      const { provider, displayName } = entry;
-      const favorite = favoriteFor(provider.instanceId, model.slug);
-      const hidden = hiddenFor(provider.instanceId, model.slug);
-      const isDefault = defaultModelSlug === model.slug &&
-        (defaultInstanceId === provider.instanceId || defaultInstanceId === provider.driver || defaultInstanceId === undefined);
-      return row({
-        id: `${idPrefix}.${provider.instanceId}.${model.slug}`,
-        category: "providers",
-        kind: "model",
-        label: model.name,
-        valueText: model.slug,
-        description: `${model.slug} · ${displayName}${isDefault ? " · Default" : ""}${hidden ? " · hidden from picker" : ""}`,
-        searchTerms: ["model provider favorite hidden default", model.name, model.slug, displayName],
-        dense: true,
-        ...(collapsed ? { collapsed: true } : {}),
-        model: {
-          provider: provider.instanceId,
-          providerLabel: displayName,
-          ...(showProvider ? { showProvider: true } : {}),
-          model: model.slug,
-          favorite,
-          hidden,
-          ...(isDefault ? { isDefault: true } : {}),
-          ...(locked
-            ? {}
-            : {
-                toggleFavorite: () => setFavorite(provider.instanceId, model.slug, !favorite),
-                toggleHidden: () => setHidden(provider.instanceId, model.slug, !hidden),
-              }),
-        },
-      });
-    };
-
-    if (filtering) {
-      const results: SettingRow[] = [];
-      for (const entry of entries) {
-        for (const model of entry.provider.models) {
-          if (matches(entry.displayName, model.slug, model.name)) results.push(modelRow("model", entry, model, false, true));
-        }
-      }
-      rows.push(filterRow(results.length), section("providers", "results", `Matching models (${results.length})`));
-      if (results.length === 0) rows.push(info("providers", "no-match", `No models match “${modelFilter.trim()}”.`));
-      rows.push(...results);
-      return rows;
-    }
-
-    const favoriteRows: SettingRow[] = [];
-    for (const entry of entries) {
-      for (const model of entry.provider.models) {
-        if (favoriteFor(entry.provider.instanceId, model.slug)) favoriteRows.push(modelRow("favorite", entry, model, false, true));
-      }
-    }
-    rows.push(filterRow(null));
-    if (favoriteRows.length > 0) {
-      rows.push(section("providers", "favorites", `Favorites (${favoriteRows.length})`), ...favoriteRows);
-    }
-    rows.push(section(
-      "providers",
-      "providers",
-      `Providers (${entries.length})`,
-      "Click a provider to browse its models · the ●/○ switch turns it on or off.",
-    ));
-    for (const entry of entries) {
-      const { provider, instance, enabled, authState, displayName, favoriteCount, hiddenCount } = entry;
-      const config = unknownRecord(instance?.config);
-      const expanded = providerExpansion.get(provider.instanceId) ?? provider.instanceId === autoExpandedId;
-      const summary = providerSummary(authState, provider.models.length, favoriteCount, hiddenCount);
-      rows.push(row({
-        id: `provider.${provider.instanceId}`,
-        category: "providers",
-        kind: "provider",
-        label: displayName,
-        valueText: enabled ? "On" : "Off",
-        description: summary,
-        searchTerms: ["provider agent cli auth models", displayName, provider.instanceId, provider.driver],
-        dense: true,
-        provider: {
-          instanceId: provider.instanceId,
-          driver: provider.driver,
-          ...(typeof provider.accentColor === "string" ? { accentColor: provider.accentColor } : {}),
-          displayName,
-          enabled,
-          expanded,
-          status: authState,
-          summary,
-          modelCount: provider.models.length,
-          favoriteCount,
-          hiddenCount,
-        },
-        ...(serverReadOnly
-          ? { readOnly: true, serverScoped: true }
-          : {
-              run: () => actions.upsertProviderInstance?.(
-                provider.instanceId,
-                {
-                  ...(instance ?? { driver: provider.driver }),
-                  enabled: !enabled,
-                  ...(config !== null && typeof config.enabled === "boolean" ? { config: { ...config, enabled: !enabled } } : {}),
-                },
-                settingsEnvironmentId(state),
-              ),
-            }),
-      }));
-      if (expanded && provider.models.length === 0) {
-        rows.push(info("providers", `empty.${provider.instanceId}`, "No models reported by this provider yet."));
-      }
-      for (const model of provider.models) rows.push(modelRow("model", entry, model, !expanded, false));
-    }
-    return rows;
-  }
-
-  const providerOptions = state.settings.providerModels ?? [];
-  const defaultProvider = state.settings.defaultProvider;
-  const source = providerOptions.length > 0
-    ? providerOptions.map((option) => ({
-        provider: option.provider,
-        providerLabel: option.providerLabel,
-        slug: option.model,
-        name: option.label,
-        favorite: option.isFavorite === true,
-      }))
-    : state.settings.availableModels.map((model) => ({
-        provider: state.settings.defaultProvider ?? "default",
-        providerLabel: state.settings.defaultProvider ?? "Default",
-        slug: model,
-        name: model,
-        favorite: false,
-      }));
-  const offlineRows: SettingRow[] = [];
-  for (const option of source) {
-    if (!matches(option.providerLabel, option.slug, option.name)) continue;
-    const hidden = hiddenFor(option.provider, option.slug);
-    const favorite = favoriteFor(option.provider, option.slug) || option.favorite;
-    const isDefault = state.settings.defaultModel === option.slug &&
-      (defaultProvider === undefined || defaultProvider === option.provider);
-    offlineRows.push(row({
-      id: `model.${option.provider}.${option.slug}`,
-      category: "providers",
-      kind: "model",
-      label: `${option.providerLabel} · ${option.name}`,
-      valueText: option.slug,
-      description: `${option.slug} · ${option.providerLabel}${isDefault ? " · Default" : ""}${state.serverConfig ? "" : " · offline"}`,
-      searchTerms: ["model provider default", option.provider, option.providerLabel, option.slug, option.name],
-      model: {
-        provider: option.provider,
-        providerLabel: option.providerLabel,
-        model: option.slug,
-        favorite,
-        hidden,
-        ...(isDefault ? { isDefault: true } : {}),
-        ...((state.serverConfig || providerOptions.length > 0) && !locked
-          ? {
-              toggleFavorite: () => setFavorite(option.provider, option.slug, !favorite),
-              toggleHidden: () => setHidden(option.provider, option.slug, !hidden),
-            }
-          : {}),
-      },
-    }));
-  }
-  rows.push(
-    filterRow(filtering ? offlineRows.length : null),
-    section("providers", "models", `Models (${offlineRows.length})`),
-    ...offlineRows,
-  );
-  if (source.length === 0) rows.push(info("providers", "empty", "No models reported by the server yet."));
-  return rows;
-}
-
-function keybindingRows(state: TuiAppState): SettingRow[] {
-  const entries: SettingRow[] = [
-    section("keybindings", "commands", "Commands", "Rebind server shortcuts, reset custom overrides, and review terminal-only keys."),
-  ];
-  const bindings = buildTuiKeybindingRows(state.resolvedKeybindings);
-  const descriptionCounts = new Map<string, number>();
-  for (const binding of bindings) descriptionCounts.set(binding.description, (descriptionCounts.get(binding.description) ?? 0) + 1);
-  for (const binding of bindings) {
-    const duplicate = (descriptionCounts.get(binding.description) ?? 0) > 1;
-    const context = binding.when ? `when ${binding.when}` : String(binding.command);
-    const editable = binding.command !== "settings.toggle" && binding.command !== "connection.reconnect";
-    entries.push(row({
-      id: `keybinding.${binding.id}`,
-      category: "keybindings",
-      kind: editable ? "keybinding" : "info",
-      label: duplicate ? `${binding.description} · ${context}` : binding.description,
-      valueText: binding.shortcutLabel,
-      description: `${String(binding.command)}${binding.when ? ` when ${binding.when}` : ""}`,
-      searchTerms: ["keybinding keyboard shortcut hotkey command", binding.shortcutLabel, binding.key, binding.description, String(binding.command), binding.when],
-      keybinding: binding,
-    }));
-  }
-  return entries;
-}
-
-function projectRows(state: TuiAppState, actions: TuiAppActions): SettingRow[] {
-  const rows: SettingRow[] = [
-    section("projects", "projects", "Projects"),
-  ];
-  for (const project of state.projects) {
-    const threadCount = Math.max(
-      project.threadIds.length,
-      state.threads.filter((thread) => thread.projectId === project.id).length,
-    );
-    const raw = state.rawProjects?.find((candidate) => String(candidate.id) === project.id);
-    const rawRecord = raw as unknown as Record<string, unknown> | undefined;
-    const scripts = raw && state.serverConfig
-      ? T3Shared.ProjectScripts.resolveProjectScripts(state.serverConfig.settings, { id: raw.id, scripts: raw.scripts ?? [] })
-      : [];
-    const workspaces = Array.isArray(rawRecord?.workspaces) ? rawRecord.workspaces : [];
-    const tracked = Array.isArray(rawRecord?.trackedFolders) ? rawRecord.trackedFolders : [];
-    const worktrees = Math.max(workspaces.length, tracked.length);
-    const git = unknownRecord(rawRecord?.git);
-    const branch = typeof git?.branch === "string" ? git.branch : undefined;
-    rows.push(row({
-      id: `project.${project.id}`,
-      category: "projects",
-      kind: "project",
-      label: project.title,
-      valueText: project.id === state.activeProjectId ? "Open" : "Enter",
-      description: [
-        project.workspaceRoot ?? project.environmentId,
-        branch,
-        `${threadCount} ${threadCount === 1 ? "thread" : "threads"}`,
-        `${worktrees} ${worktrees === 1 ? "worktree" : "worktrees"}`,
-        `${scripts.length} ${scripts.length === 1 ? "script" : "scripts"}`,
-      ].filter((part) => part !== undefined).join(" · "),
-      searchTerms: ["project workspace root worktree scripts branch open", project.title, project.workspaceRoot ?? "", branch ?? ""],
-      run: () => {
-        actions.selectProject(project.id);
-        actions.setActiveView?.("threads");
-        actions.setModal({ kind: "none" });
-      },
-    }));
-  }
-  if (state.projects.length === 0) rows.push(info("projects", "empty", "No projects reported by the server yet."));
-  return rows;
+    ...binding.resetFor(input.key, typeof raw === "number" ? raw : undefined),
+  }, binding);
 }
 
 function environmentRows(state: TuiAppState, actions: TuiAppActions): SettingRow[] {
@@ -1036,7 +751,7 @@ function environmentRows(state: TuiAppState, actions: TuiAppActions): SettingRow
       id: `environment.${environment.environmentId}`,
       category: "environments",
       kind: "environment",
-      label: `${environment.environmentId === settingsEnvironmentId(state) ? "●" : "○"} ${environment.label ?? environment.environmentId}`,
+      label: `${environment.environmentId === (state.activeEnvironmentId ?? environments[0]?.environmentId) ? "●" : "○"} ${environment.label ?? environment.environmentId}`,
       valueText: environment.phase,
       description: `${String(origin)} · choose to edit and browse this environment`,
       searchTerms: ["environment connection machine remote local reconnect", environment.label ?? "", environment.environmentId],
@@ -1088,12 +803,11 @@ function tuiRows(state: TuiAppState, actions: TuiAppActions): SettingRow[] {
 }
 
 export interface BuildSettingsRowsOptions {
-  readonly modelFilter?: string;
-  /** Explicit expand/collapse choices by provider instance id; unset providers follow the auto-expand default. */
-  readonly providerExpansion?: ReadonlyMap<string, boolean>;
+  /** The Providers page's selection, filter and confirm; a detached page shows its first instance. */
+  readonly providers?: ProvidersPageView;
+  /** The Keybindings page's search text. */
+  readonly keybindingsQuery?: string;
 }
-
-const NO_PROVIDER_EXPANSION: ReadonlyMap<string, boolean> = new Map();
 /** Read once at module load; never touched per render frame. */
 const TUI_VERSION: string = tuiPackage.version;
 
@@ -1133,53 +847,51 @@ function defaultModelCandidates(state: TuiAppState): readonly DefaultModelCandid
 
 function defaultModelRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
   const candidates = defaultModelCandidates(state);
-  const selection = unknownRecord(serverSettingsOf(state).defaultModelSelection);
+  const binding = serverRowBinding(state, actions, "threads", { settingKeys: ["defaultModelSelection"] });
+  const selection = unknownRecord(binding.settings.defaultModelSelection);
   const selectedInstance = typeof selection?.instanceId === "string" ? selection.instanceId : state.settings.defaultProvider;
   const selectedModel = typeof selection?.model === "string" ? selection.model : state.settings.defaultModel;
   const index = candidates.findIndex((candidate) =>
     candidate.model === selectedModel && (selectedInstance === undefined || candidate.instanceId === selectedInstance));
   const current = index >= 0 ? candidates[index] : undefined;
-  return row({
+  return boundRow({
     id: "server.defaultModelSelection",
     category: "threads",
     kind: "choice",
     label: "Default model",
     valueText: current?.label ?? selectedModel ?? "Not selected",
-    description: "Default model for new threads. Projects can override it.",
+    description: scopedDescription("Default model for new threads. Projects can override it.", binding),
     searchTerms: ["default model new threads provider selection", ...candidates.map((candidate) => candidate.label)],
     run: (direction = 1) => {
       if (candidates.length === 0) return;
       const next = candidates[(Math.max(0, index) + (index < 0 ? 0 : direction) + candidates.length) % candidates.length];
       if (!next) return;
-      // A single structured key: the whole selection is replaced, never a provider map.
-      updateServerSettings(actions, { defaultModelSelection: { instanceId: next.instanceId, model: next.model } }, settingsEnvironmentId(state));
+      binding.write({ defaultModelSelection: { instanceId: next.instanceId, model: next.model } } as never);
     },
-    ...(selection === null
-      ? {}
-      : { reset: () => updateServerSettings(actions, { defaultModelSelection: null }, settingsEnvironmentId(state)) }),
-  });
+    ...binding.resetFor("defaultModelSelection", selection, null),
+  }, binding);
 }
 
-function mergeMethodRow(state: TuiAppState, actions: TuiAppActions, raw: unknown): SettingRow {
+function mergeMethodRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
+  const binding = serverRowBinding(state, actions, "source-control", { settingKeys: ["pullRequestMergeMethod"] });
+  const raw: unknown = binding.settings.pullRequestMergeMethod;
   const current = typeof raw === "string" && (MERGE_METHODS as readonly string[]).includes(raw) && raw !== "last-selected" ? raw : "last-selected";
   const index = Math.max(0, (MERGE_METHODS as readonly string[]).indexOf(current));
-  return row({
+  return boundRow({
     id: "server.pullRequestMergeMethod",
     category: "source-control",
     kind: "choice",
     label: "Default merge method",
     valueText: MERGE_METHOD_LABELS[index] ?? "Last selected",
     choiceLabels: MERGE_METHOD_LABELS,
-    description: "Method used when merging pull requests. Last selected remembers your previous choice.",
+    description: scopedDescription("Method used when merging pull requests. Last selected remembers your previous choice.", binding),
     searchTerms: ["default merge method pull request squash rebase merge commit last selected", ...MERGE_METHOD_LABELS],
     run: (direction = 1) => {
       const next = MERGE_METHODS[(index + direction + MERGE_METHODS.length) % MERGE_METHODS.length] ?? "last-selected";
-      updateServerSettings(actions, { pullRequestMergeMethod: next === "last-selected" ? null : next }, settingsEnvironmentId(state));
+      binding.write({ pullRequestMergeMethod: next === "last-selected" ? null : next } as never);
     },
-    ...(current === "last-selected"
-      ? {}
-      : { reset: () => updateServerSettings(actions, { pullRequestMergeMethod: null }, settingsEnvironmentId(state)) }),
-  });
+    ...binding.resetFor("pullRequestMergeMethod", current === "last-selected" ? null : current, null),
+  }, binding);
 }
 
 function projectGroupingRow(clientSettings: ClientSettings, actions: TuiAppActions): SettingRow {
@@ -1218,6 +930,10 @@ function diffFileStateRow(clientSettings: ClientSettings, actions: TuiAppActions
   });
 }
 
+function showWorktreesDirectory(context: SettingsScopeContext): boolean {
+  return context.scope.kind !== "project" && context.scope.kind !== "checkout" && connectedEnvironmentsSupport(context, "worktreesDirectory");
+}
+
 export function buildSettingsRows(
   state: TuiAppState,
   actions: TuiAppActions,
@@ -1229,7 +945,6 @@ export function buildSettingsRows(
   }
   const clientSettings = clientSettingsOf(state);
   const serverSettings = serverSettingsOf(state);
-  const serverReadOnly = serverSettingsReadOnly(state);
   const rows: SettingRow[] = [];
 
   rows.push(
@@ -1272,18 +987,14 @@ export function buildSettingsRows(
     clientBoolean(clientSettings, actions, "chat", "screenReaderWindowTitle", "Screen reader window title", "Include thread status in the window title."),
   );
 
-  rows.push(...providerAndModelRows(state, actions, options.modelFilter ?? "", options.providerExpansion ?? NO_PROVIDER_EXPANSION, serverReadOnly));
-  if ((options.modelFilter ?? "").trim().length === 0) {
-    const compactIdleThreads = (serverSettings as unknown as Record<string, unknown>).compactIdleThreads;
-    const idleCompactionFallback = typeof compactIdleThreads === "string"
-      ? compactIdleThreads
-      : compactIdleThreads === true ? "beforeCacheExpires" : "onReturn";
-    rows.push(
-      section("providers", "context", "Context"),
-      serverChoice(state, actions, "providers", "idleCompaction", "Compact idle threads", IDLE_COMPACTION_MODES, "Choose when idle threads compact their context.", idleCompactionFallback, IDLE_COMPACTION_LABELS),
-    );
-  }
-  rows.push(...keybindingRows(state));
+  rows.push(
+    ...providersPageRows(state, actions, options.providers ?? detachedProvidersPageView(), () => [
+      section("providers", "advanced", "Advanced"),
+      providerHealthIntervalRow(state, actions),
+      compactIdleThreadsRow(state, actions),
+    ]),
+  );
+  rows.push(...keybindingsRows(state, actions, options.keybindingsQuery ?? ""));
 
   rows.push(
     section("diffs", "diffs", "Diffs"),
@@ -1298,7 +1009,13 @@ export function buildSettingsRows(
 
   rows.push(
     section("worktrees", "creation", "Creation"),
-    serverText(state, actions, "worktrees", "worktreesDirectory", "Worktree location", "Base directory where new agent worktrees are created."),
+    // Web hides the row in a project scope and while an environment in scope cannot move its worktrees.
+    ...(showWorktreesDirectory(settingsScopeContextOf(state, settingsScopeModeOf("worktrees")))
+      ? [{
+          ...serverText(state, actions, "worktrees", "worktreesDirectory", "Worktree location", "Base directory where new agent worktrees are created."),
+          normalizeDraft: T3Shared.PathShared.resolvePastedPath,
+        }]
+      : []),
     serverBoolean(state, actions, "worktrees", "newWorktreesStartFromOrigin", "Start from remote", "Use the latest commit of the base branch’s tracked remote branch when creating worktrees."),
     serverChoice(state, actions, "worktrees", "worktreeSubmodules", "Submodules", WORKTREE_SUBMODULES, "Choose how git submodules are initialized in new worktrees.", "recursive", WORKTREE_SUBMODULE_LABELS),
     section("worktrees", "branches", "Branches"),
@@ -1311,65 +1028,83 @@ export function buildSettingsRows(
       : []),
   );
 
-  const writingStyle = unknownRecord(serverSettings.sourceControlWritingStyle) ?? {};
+  const writingBinding = serverRowBinding(state, actions, "source-control", { settingKeys: ["sourceControlWritingStyle"] });
+  const instructionsBinding = serverRowBinding(state, actions, "source-control", {
+    settingKeys: ["sourceControlWritingStyle"],
+    settingField: "customInstructions",
+  });
+  const templatesBinding = serverRowBinding(state, actions, "source-control", {
+    settingKeys: ["sourceControlWritingStyle"],
+    settingField: "followChangeRequestTemplates",
+  });
+  const writingStyle = unknownRecord(writingBinding.settings.sourceControlWritingStyle) ?? {};
+  const writingDefaults = DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle;
   const WRITING_MODES = ["repo_conventions", "conventional_commits", "custom"] as const;
   const writingMode = WRITING_MODES.find((mode) => mode === writingStyle.mode) ?? "repo_conventions";
   const writingModeIndex = WRITING_MODES.indexOf(writingMode);
   const customInstructions = typeof writingStyle.customInstructions === "string" ? writingStyle.customInstructions : "";
   const followTemplates = writingStyle.followChangeRequestTemplates !== false;
-  // The whole struct is written back so no sibling field is dropped.
-  const writeWritingStyle = (patch: Record<string, unknown>) =>
-    updateServerSettings(actions, {
-      sourceControlWritingStyle: {
-        mode: writingMode,
-        customInstructions,
-        followChangeRequestTemplates: followTemplates,
-        ...patch,
-      },
-    }, settingsEnvironmentId(state));
+  // Web writes only the fields a control changes; the server and the project planner fill the rest.
+  const writeWritingStyle = (binding: ServerRowBinding, patch: Record<string, unknown>) =>
+    binding.write({ sourceControlWritingStyle: patch } as never);
   const WRITING_LABELS = ["Repository conventions", "Conventional Commits", "Custom instructions"] as const;
   rows.push(
     section("source-control", "repositories", "Repositories"),
     serverBoolean(state, actions, "source-control", "defaultAutoPull", "Automatically pull", "Pull the base branch before creating new worktrees."),
     section("source-control", "commits-and-pull-requests", "Commits & pull requests"),
-    mergeMethodRow(state, actions, serverSettings.pullRequestMergeMethod),
+    mergeMethodRow(state, actions),
     serverBoolean(state, actions, "source-control", "removeAgentCreditsOnMerge", "Remove agent credits when merging", "Strip agent attribution when composing merge commit content."),
-    row({
+    boundRow({
       id: "server.sourceControlWritingStyle",
       category: "source-control",
       kind: "choice",
       label: "Commit and pull request writing",
       valueText: WRITING_LABELS[writingModeIndex] ?? "Repository conventions",
       choiceLabels: WRITING_LABELS,
-      description: "How commit messages and pull-request text are written.",
+      description: scopedDescription("How commit messages and pull-request text are written.", writingBinding),
       searchTerms: ["commit and pull request writing style conventional commits repository conventions custom instructions"],
-      run: (direction = 1) => writeWritingStyle({
+      run: (direction = 1) => writeWritingStyle(writingBinding, {
         mode: WRITING_MODES[(writingModeIndex + direction + WRITING_MODES.length) % WRITING_MODES.length] ?? "repo_conventions",
+        // The custom instructions field exists only in custom mode; leaving it carries its text along.
+        ...(writingMode === "custom" ? { customInstructions: customInstructions.trim() } : {}),
       }),
-    }),
+      ...(writingBinding.reset === "override"
+        ? writingBinding.resetFor("sourceControlWritingStyle", writingStyle)
+        : writingBinding.reset === "own" && (writingMode !== writingDefaults.mode || customInstructions !== writingDefaults.customInstructions)
+          ? { reset: () => writeWritingStyle(writingBinding, { mode: writingDefaults.mode, customInstructions: writingDefaults.customInstructions }) }
+          : {}),
+    }, writingBinding),
     ...(writingMode === "custom"
-      ? [row({
+      ? [boundRow({
           id: "server.sourceControlWritingStyle.customInstructions",
           category: "source-control",
           kind: "text",
           label: "Custom instructions",
           valueText: customInstructions.length > 0 ? customInstructions : "empty",
-          description: "Custom instructions for commit and pull-request text.",
+          description: scopedDescription("Custom instructions for commit and pull-request text.", instructionsBinding),
           searchTerms: ["writing instructions custom commit pull request"],
           textValue: customInstructions,
-          saveText: (value) => writeWritingStyle({ customInstructions: value.trim() }),
-        })]
+          saveText: (value) => {
+            const next = value.trim();
+            if (next !== customInstructions) writeWritingStyle(instructionsBinding, { customInstructions: next });
+          },
+        }, instructionsBinding)]
       : []),
-    row({
+    boundRow({
       id: "server.sourceControlWritingStyle.followChangeRequestTemplates",
       category: "source-control",
       kind: "boolean",
       label: "Follow pull request templates",
       valueText: followTemplates ? "On" : "Off",
-      description: "Fill repository pull-request templates when they exist.",
+      description: scopedDescription("Fill repository pull-request templates when they exist.", templatesBinding),
       searchTerms: ["pull request template follow change request"],
-      run: () => writeWritingStyle({ followChangeRequestTemplates: !followTemplates }),
-    }),
+      run: () => writeWritingStyle(templatesBinding, { followChangeRequestTemplates: !followTemplates }),
+      ...(templatesBinding.reset === "override"
+        ? templatesBinding.resetFor("sourceControlWritingStyle", writingStyle)
+        : templatesBinding.reset === "own" && (templatesBinding.mixed || followTemplates !== writingDefaults.followChangeRequestTemplates)
+          ? { reset: () => writeWritingStyle(templatesBinding, { followChangeRequestTemplates: writingDefaults.followChangeRequestTemplates }) }
+          : {}),
+    }, templatesBinding),
     serverBoolean(state, actions, "source-control", "reviewGuidesEnabled", "Review guides", "Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review."),
     ...(serverSettings.reviewGuidesEnabled
       ? [serverText(state, actions, "source-control", "reviewGuideInstructions", "Review guide instructions", "Custom instructions used when generating review guides.")]
@@ -1386,7 +1121,10 @@ export function buildSettingsRows(
     ),
   );
 
-  const autoSettleDays = typeof serverSettings.sidebarAutoSettleAfterDays === "number" ? serverSettings.sidebarAutoSettleAfterDays : null;
+  const autoSettleBinding = serverRowBinding(state, actions, "threads", { settingKeys: ["sidebarAutoSettleAfterDays"] });
+  const autoSettleDays = typeof autoSettleBinding.settings.sidebarAutoSettleAfterDays === "number"
+    ? autoSettleBinding.settings.sidebarAutoSettleAfterDays
+    : null;
   const streamingIndex = Math.max(0, RESPONSE_STREAMING_MODES.indexOf(serverSettings.responseStreamingMode as (typeof RESPONSE_STREAMING_MODES)[number]));
   rows.push(
     section("threads", "new-threads", "New threads"),
@@ -1405,7 +1143,10 @@ export function buildSettingsRows(
       RESPONSE_STREAMING_LABELS,
     ),
     section("threads", "new-projects", "New projects"),
-    serverText(state, actions, "threads", "addProjectBaseDirectory", "Add project base directory", "Directory where the project picker starts when adding a project."),
+    {
+      ...serverText(state, actions, "threads", "addProjectBaseDirectory", "Add project base directory", "Directory where the project picker starts when adding a project."),
+      normalizeDraft: T3Shared.PathShared.resolvePastedPath,
+    },
     serverBoolean(state, actions, "threads", "ghqCloneLayout", "Clone into host folders", "Clones go to github.com/owner/repo under the folder above, like ghq."),
     section("threads", "text-generation", "Text generation"),
     serverText(state, actions, "threads", "threadTitleInstructions", "Thread title instructions", "Custom instructions used when generating thread titles. Paste preserves newlines; they appear as ⏎ in the terminal editor."),
@@ -1414,16 +1155,17 @@ export function buildSettingsRows(
     serverBoolean(state, actions, "threads", "snoozeLimitedThreads", "Snooze limited threads", "Snooze threads that hit provider usage limits."),
     section("threads", "auto-settle", "Auto-settle"),
     serverBoolean(state, actions, "threads", "sidebarAutoSettleOnMerge", "Auto-settle merged threads", "Settle a thread when its pull request merges. Closed pull requests still settle automatically."),
-    row({
+    boundRow({
       id: "server.sidebarAutoSettleAfterDays.enabled",
       category: "threads",
       kind: "boolean",
       label: "Auto-settle inactive threads",
       valueText: autoSettleDays === null ? "Off" : "On",
-      description: "Sidebar threads with no activity for the configured number of days settle automatically.",
+      description: scopedDescription("Sidebar threads with no activity for the configured number of days settle automatically.", autoSettleBinding),
       searchTerms: ["auto settle inactive threads sidebar days"],
-      run: () => updateServerSettings(actions, { sidebarAutoSettleAfterDays: autoSettleDays === null ? DEFAULT_AUTO_SETTLE_DAYS : null }, settingsEnvironmentId(state)),
-    }),
+      run: () => autoSettleBinding.write({ sidebarAutoSettleAfterDays: autoSettleDays === null ? DEFAULT_AUTO_SETTLE_DAYS : null } as never),
+      ...autoSettleBinding.resetFor("sidebarAutoSettleAfterDays", autoSettleDays),
+    }, autoSettleBinding),
     ...(autoSettleDays !== null
       ? [
           numberTextRow(state, actions, {
@@ -1442,7 +1184,7 @@ export function buildSettingsRows(
     ...snoozeRows,
   );
 
-  rows.push(...projectRows(state, actions));
+  rows.push(...projectsRows(state, actions));
   rows.push(...environmentRows(state, actions));
 
   rows.push(
@@ -1456,6 +1198,14 @@ export function buildSettingsRows(
     ...(clientSettings.boringSidebarEnabled
       ? [clientBoolean(clientSettings, actions, "labs", "boringSidebarMultilineRows", "Two-line folder rows", "Show branch and pull request details on a second folder row.")]
       : []),
+    serverBoolean(
+      state,
+      actions,
+      "labs",
+      "threadGroupsEnabled",
+      "Thread groups",
+      "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
+    ),
   );
 
   rows.push(...maintenanceRows(state, actions));
@@ -1467,11 +1217,23 @@ export function buildSettingsRows(
     info("about", "license", "License", "MIT (T3 Code); trademarks are not covered by the MIT license."),
   );
 
+  rows.push(...archivedRows(state, actions));
   rows.push(...tuiRows(state, actions));
+  return withSettingsScope(state, actions, rows);
+}
 
-  if (!serverReadOnly) return rows;
-  return rows.map((candidate) =>
-    candidate.id.startsWith("server.") || candidate.serverScoped === true ? lockServerRow(candidate) : candidate);
+/** Each scoped page opens with its scope picker; a scope it cannot edit replaces the page with why. */
+function withSettingsScope(state: TuiAppState, actions: TuiAppActions, rows: readonly SettingRow[]): SettingRow[] {
+  const scoped: SettingRow[] = [];
+  const blocked = new Set<SettingsCategoryValue>();
+  for (const { value } of SETTINGS_CATEGORIES) {
+    scoped.push(...settingsScopeRows(state, actions, value));
+    const notice = settingsScopeBoundaryNotice(state, value);
+    if (notice === null) continue;
+    blocked.add(value);
+    scoped.push(info(value, "scope-unavailable", notice));
+  }
+  return [...scoped, ...rows.filter((candidate) => !blocked.has(candidate.category))];
 }
 
 function normalizeSearchText(value: string): string {
@@ -1481,7 +1243,7 @@ function normalizeSearchText(value: string): string {
 function searchScore(query: string, row: SettingRow): number | null {
   const needle = normalizeSearchText(query);
   if (!needle) return null;
-  const title = normalizeSearchText(row.label);
+  const title = normalizeSearchText(row.searchTitle ?? row.label);
   const category = normalizeSearchText(settingsCategoryLabel(row.category));
   const description = normalizeSearchText(row.description ?? "");
   const keywords = normalizeSearchText((row.searchTerms ?? []).join(" "));
@@ -1529,14 +1291,14 @@ export function searchSettingsRows(
     }
   }
   for (const setting of rows) {
-    if (setting.id === PROVIDERS_FILTER_ROW_ID || setting.id.startsWith("favorite.")) continue;
+    if (setting.id === PROVIDERS_FILTER_ROW_ID || isSettingsScopeRow(setting) || setting.searchable === false) continue;
     const score = searchScore(trimmed, setting);
     if (score === null) continue;
     const existing = results.get(setting.id);
     if (existing && existing.score >= score) continue;
     results.set(setting.id, {
       id: `row:${setting.id}`,
-      title: setting.label,
+      title: setting.searchTitle ?? setting.label,
       category: setting.category,
       categoryLabel: settingsCategoryLabel(setting.category),
       categoryIcon: settingsCategoryIcon(setting.category),

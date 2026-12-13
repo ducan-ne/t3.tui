@@ -19,7 +19,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Keys whose object values replace the prior map atomically instead of deep-merging stale entries. */
-const ATOMIC_REPLACE_KEYS = new Set<string>(["threadDetailsItems"]);
+const ATOMIC_REPLACE_KEYS = new Set<string>(["threadDetailsItems", "sidebarProjectGroupingOverrides"]);
 
 function mergeJson(base: unknown, override: unknown): unknown {
   if (isPlainObject(base) && isPlainObject(override)) {

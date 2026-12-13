@@ -726,7 +726,25 @@ export function renderTopBar(
         terminalAvailable: options.terminalAvailable ?? (actions.toggleTerminalDrawer !== undefined && rect.columns >= 48),
       });
       const brandX = layout.actions.sidebar.x + layout.actions.sidebar.columns + 1;
-      text(frame, brandX, rect.y, layout.brand, styles.headerAccent, rect);
+      // Web's `SidebarBrand` is a link to `/`: the T3 logo returns home.
+      if (layout.brand !== "") {
+        const brandRect = { x: brandX, y: rect.y, columns: widthOf(layout.brand), rows: 1 };
+        TopBarButton.Root(
+          frame,
+          {
+            id: "t3-topbar-home",
+            label: "T3 Code home",
+            labelText: layout.brand,
+            styleOverride: styles.headerAccent,
+            styles,
+            onPress: () => {
+              actions.setActiveView?.("threads");
+              actions.openIndex?.();
+            },
+          },
+          (root) => TopBarButton.Button(root, brandRect, null, { value: "home", label: "T3 Code home" }),
+        );
+      }
 
       const button = (
         key: string,

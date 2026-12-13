@@ -31,25 +31,24 @@ import type {
   TuiAppActions,
   TuiAppState,
 } from "../ui/types.ts";
-import { T3Shared, T3State, type ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
-import { modelPickerJumpIndexFromCommand, resolveShortcutCommand } from "./keybindings.ts";
+import { effectiveKeymap } from "../platform/tuiKeymap.ts";
+import { DEFAULT_SERVER_SETTINGS, T3Shared, T3State, type ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
+import { pendingQuestionPill } from "../state/composerRequests.ts";
+import { modelPickerJumpIndexFromCommand } from "./keybindings.ts";
+import { shortcuts, type CommandLookup } from "../platform/shortcutDispatcher.ts";
 import type { ComposerStashEntry, ComposerStashStore } from "./stashStore.ts";
-import {
-  clientSettingsOf,
-  serverSettingsOf,
-  settingsEnvironmentId,
-  updateClientSettings,
-  updateServerSettings,
-} from "../ui/settings/shared.ts";
+import { clientSettingsOf } from "../ui/settings/shared.ts";
 import {
   adjacentComposerModelPickerProvider,
   composerFavoriteKeySet,
-  composerModelDisplayName,
+  composerModelRowDisplayName,
+  composerModelTriggerDisplayName,
   composerModelOptionControls,
   composerModelOptionControlValue,
   composerModelPickerBadges,
   composerModelTriggerSuffix,
   composerPickableFavorites,
+  composerPickerRowOptions,
   composerProviderModelKey,
   decodeComposerModelPickerValue,
   deriveComposerProviderRailEntries,
@@ -61,7 +60,6 @@ import {
   rankComposerModelPickerOptions,
   splitLegacyComposerModels,
   stepComposerModelOptionControl,
-  toggleComposerModelFavorite,
   type ComposerEffortDisplay,
   type ComposerModelFavoriteRef,
   type ComposerModelOptionControl,
@@ -142,6 +140,10 @@ export interface ComposerControlsBarProps extends RootProps {
   readonly composerRunning?: boolean;
   /** The draft has text or attachments to send. */
   readonly canSend?: boolean;
+  /** A question is open in the composer: the send pill advances or submits it, with web's label (`ComposerPrimaryActions`). */
+  readonly pendingQuestion?: { readonly label: string; readonly enabled: boolean };
+  /** A queued message is open in the composer: the send pill saves it (web's check `Update queued message`). */
+  readonly editingQueuedMessage?: boolean;
   /** How a send behaves while a turn runs: web's `Queue` or `Steer` (from `followUpBehavior`). */
   readonly followUpBehavior?: "steer" | "queue";
   /** False while steering is blocked (compaction): a running send queues. */
@@ -176,7 +178,8 @@ export interface ComposerControlsBarProps extends RootProps {
   readonly onDeleteStashEntry?: (entry: ComposerStashEntry) => void;
   readonly onStopRun?: () => void;
   readonly onStopActiveRun?: () => void;
-  readonly onSend?: () => void;
+  /** `alternate`: a Ctrl-click on the pill, web's modifier-click that sends the other of steer and queue. */
+  readonly onSend?: (options?: { readonly alternate?: boolean }) => void;
 }
 
 /** `providers` and `models` are the two picker columns; any other value is a footer control id. */
@@ -457,7 +460,11 @@ function pillStyle(part: PillPartLike, kind: ComposerControlPillKind): StyleInpu
   }
   const palette = pillSurfacePalette(part.frame);
   if (part.focused) return palette.selected;
-  if (kind === "send" && part.props.canSend === false && part.props.composerRunning !== true) return palette.muted;
+  if (kind === "send" && part.props.pendingQuestion !== undefined) {
+    if (!part.props.pendingQuestion.enabled) return palette.muted;
+  } else if (kind === "send" && part.props.canSend === false && (part.props.composerRunning !== true || part.props.editingQueuedMessage === true)) {
+    return palette.muted;
+  }
   if (kind === "stop" && part.props.composerRunning === true && part.props.canStopRun !== true) return palette.muted;
   const colored = (fg: Color, bold = false) => part.frame.styles.style({ bg: palette.bg, fg, bold });
   switch (kind) {
@@ -712,7 +719,7 @@ export const ComposerControlsBar = definePrimitive({
           ? { label: "No model", muted: true }
           : { label: web ? "[   Choose model ▾]" : "[Choose model ▾]", muted: false };
       }
-      const name = option === undefined ? (model ?? "") : composerModelDisplayName(option);
+      const name = option === undefined ? (model ?? "") : composerModelTriggerDisplayName(option);
       const suffix = composerModelTriggerSuffix(modelControls(), props().effortDisplay ?? "label");
       if (web) return { label: `[   ${suffix.length > 0 ? `${name} · ${suffix}` : name} ▾]`, muted: false };
       if (unified) return { label: `[${name} ▾]${suffix.length > 0 ? ` · ${suffix}` : ""}`, muted: false };
@@ -753,7 +760,14 @@ export const ComposerControlsBar = definePrimitive({
         out.push({ kind: "stash", label: `[stash: ${stashCount}]`, compactLabel: `[⎘${stashCount}]`, priority: 60 });
       }
       const sendable = props().canSend === true;
-      if (composerRunning() && sendable) {
+      const question = props().pendingQuestion;
+      if (question !== undefined) {
+        // Web's pending-action button replaces Send, Steer and Queue while a question is open.
+        out.push({ kind: "send", label: `[${question.label}]`, priority: 100 });
+      } else if (props().editingQueuedMessage === true) {
+        // Web shows the update button, never Steer, Queue or Stop, while a queued message is edited.
+        out.push({ kind: "send", label: "[✓ Update]", priority: 100 });
+      } else if (composerRunning() && sendable) {
         // A running turn with something to send: queue or steer it. Stop is only for an empty composer.
         out.push({ kind: "send", label: dispatchMode() === "queue" ? "[⏎ Queue]" : "[↗ Steer]", priority: 100 });
       } else if (props().canStopRun === true) {
@@ -794,7 +808,7 @@ export const ComposerControlsBar = definePrimitive({
 
     function pickerOptions(): ProviderModelOption[] {
       if (props().webComposer !== true) {
-        return rankComposerModelPickerOptions(effectivePickerOptions(), state.pickerQuery);
+        return composerPickerRowOptions(rankComposerModelPickerOptions(effectivePickerOptions(), state.pickerQuery));
       }
       return filterComposerModelPickerOptions({
         options: effectivePickerOptions(),
@@ -1104,11 +1118,11 @@ export const ComposerControlsBar = definePrimitive({
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
         case "send":
-          if (props().canSend === false) {
+          if (props().pendingQuestion !== undefined ? !props().pendingQuestion!.enabled : props().canSend === false) {
             if (key?.mouse) restoreComposerFocus(frame, coreId);
             return;
           }
-          props().onSend?.();
+          props().onSend?.(key?.mouse !== undefined && key.ctrl ? { alternate: true } : undefined);
           if (key?.mouse) restoreComposerFocus(frame, coreId);
           return;
       }
@@ -1287,25 +1301,24 @@ export const ComposerControlsBar = definePrimitive({
       return false;
     }
 
-    /** `modelPicker.previousProvider`, `nextProvider`, and `jump.N`, resolved with the `modelPickerOpen` context. */
-    function handlePickerCommand(key: Key, frame: Frame, coreId: string): boolean {
-      const command = resolveShortcutCommand(key, props().keybindings ?? T3Shared.Keybindings.DEFAULT_RESOLVED_KEYBINDINGS, {
-        context: { modelPickerOpen: true, composerFocus: false },
-      });
-      if (command === "modelPicker.previousProvider" || command === "modelPicker.nextProvider") {
-        if (pickerSearching()) return true;
-        movePickerProvider(command === "modelPicker.previousProvider" ? -1 : 1);
-        return true;
-      }
-      const jump = command === null ? null : modelPickerJumpIndexFromCommand(command);
-      if (jump !== null) {
-        const option = visibleOptions()[jump];
-        if (!option) return true;
-        const value = encodePickerValue(option.provider, option.model);
-        state.pickerHighlighted = value;
-        return selectPickerValue(value, key, frame, coreId);
-      }
-      return false;
+    /** The picker's scope while it is open: `modelPicker.previousProvider`, `nextProvider` and `jump.N`. */
+    function pickerCommands(frame: Frame, coreId: string): CommandLookup {
+      return (command) => {
+        if (command === "modelPicker.previousProvider" || command === "modelPicker.nextProvider") {
+          return () => {
+            if (!pickerSearching()) movePickerProvider(command === "modelPicker.previousProvider" ? -1 : 1);
+          };
+        }
+        const jump = modelPickerJumpIndexFromCommand(command);
+        if (jump === null) return undefined;
+        return (key) => {
+          const option = visibleOptions()[jump];
+          if (!option) return;
+          const value = encodePickerValue(option.provider, option.model);
+          state.pickerHighlighted = value;
+          selectPickerValue(value, key, frame, coreId);
+        };
+      };
     }
 
     function handlePickerKey(key: Key, frame: Frame, coreId: string): boolean {
@@ -1314,7 +1327,6 @@ export const ComposerControlsBar = definePrimitive({
         setPickerOpen(false, key, frame, coreId);
         return true;
       }
-      if ((key.ctrl || key.alt) && handlePickerCommand(key, frame, coreId)) return true;
       if (
         props().webComposer !== true &&
         (key.name === "left" || key.name === "right" || key.name === "tab") &&
@@ -1402,6 +1414,7 @@ export const ComposerControlsBar = definePrimitive({
       activateFooterItem,
       setPickerQuery,
       handlePickerKey,
+      pickerCommands,
     };
   },
   agent: (root) => ({
@@ -1497,6 +1510,12 @@ export const ComposerControlsBar = definePrimitive({
       draw: (picker) => {
         const { frame, rect } = picker;
         if (rect.columns < 24 || rect.rows < 7) return;
+        // Capture phase: the provider steps are the picker's own chords, ahead of its search and list keys.
+        shortcuts.registerDrawn(frame, picker.api.pickerCommands(frame, picker.core.id), {
+          capture: true,
+          keybindings: () => picker.props.keybindings ?? effectiveKeymap(),
+          context: () => ({ modelPickerOpen: true, composerFocus: false }),
+        });
         const popover = surfacePalette(frame, false);
         const selectedSurface = surfacePalette(frame, true);
         paintModelPickerSurface(frame, rect, popover.base);
@@ -1662,14 +1681,23 @@ export const ComposerControlsBar = definePrimitive({
         const listScrollable = rows.length > listRows;
         const listRect: Rect = { x: rightX, y: listY, columns: Math.max(1, rightColumns - (listScrollable ? 1 : 0)), rows: listRows };
         if (rows.length === 0) {
-          text(
-            frame,
-            listRect.x + 1,
-            listRect.y,
-            picker.state.pickerProviderSelection === "favorites" && !query ? "No favorites yet" : "No models found",
-            popover.muted,
-            listRect,
-          );
+          const selectedRailEntry = railRows[selectedRailIndex]?.entry ?? null;
+          const setupReason = selectedRailEntry?.options.find((option) => option.unavailableReason !== undefined)?.unavailableReason;
+          if (!query && selectedRailEntry?.status === "setup") {
+            text(frame, listRect.x + 1, listRect.y, "Setup required", popover.warning, listRect);
+            if (setupReason !== undefined && listRect.rows > 1) {
+              text(frame, listRect.x + 1, listRect.y + 1, truncate(setupReason, Math.max(0, listRect.columns - 1)), popover.muted, listRect);
+            }
+          } else {
+            text(
+              frame,
+              listRect.x + 1,
+              listRect.y,
+              picker.state.pickerProviderSelection === "favorites" && !query ? "No favorites yet" : "No models found",
+              popover.muted,
+              listRect,
+            );
+          }
         } else {
           const current = picker.api.currentPickerValue();
           const highlightedRow = rows.findIndex((row) => row.kind !== "header" && row.value === current);
@@ -1723,11 +1751,8 @@ export const ComposerControlsBar = definePrimitive({
                     : popover.text;
                 if (active || selected) paint(item.frame, rowRect, selectedSurface.base);
                 const markerStyle = active || selected ? selectedSurface.accent : popover.muted;
-                text(item.frame, rowRect.x, y, selected ? "✓" : " ", markerStyle, rowRect);
                 const badges = composerModelPickerBadges(row.option as ComposerModelPickerOption);
-                const detail = badges.join(" ");
                 const starX = rowRect.x + rowRect.columns - 1;
-                const detailWidth = Math.min(widthOf(detail), Math.max(0, rowRect.columns - 12));
                 const iconLayout = drawIconWithGap(
                   item.frame,
                   { x: rowRect.x + 1, y, columns: Math.min(4, rowRect.columns - 1), rows: 1 },
@@ -1741,27 +1766,55 @@ export const ComposerControlsBar = definePrimitive({
                   },
                 );
                 const labelX = iconLayout.textX;
-                const labelColumns = Math.max(0, rowRect.x + rowRect.columns - labelX - detailWidth - 2);
+                // Web's row order is name, selected check, muted subProvider, compact badges, then ★.
+                const availableColumns = Math.max(0, starX - labelX - 1);
+                const subProvider = row.option.subProviderLabel ?? row.option.subProvider;
+                const subProviderWidth = subProvider === undefined || subProvider.length === 0
+                  ? 0
+                  : Math.min(widthOf(subProvider), 14, Math.max(0, Math.floor(availableColumns / 3)));
+                const badgeWidths = badges.map((badge) => widthOf(badge) + 1);
+                const badgesWidth = badgeWidths.reduce((sum, width) => sum + width, 0);
+                const selectedWidth = selected ? 2 : 0;
+                const suffixWidth = selectedWidth + (subProviderWidth > 0 ? subProviderWidth + 1 : 0) + badgesWidth;
+                const displayName = composerModelRowDisplayName(row.option);
+                const minimumLabelColumns = Math.min(widthOf(displayName), Math.min(8, availableColumns));
+                const labelColumns = Math.max(minimumLabelColumns, availableColumns - suffixWidth);
+                const shownLabel = truncate(displayName, labelColumns);
                 drawMatches(
                   item.frame,
                   labelX,
                   y,
-                  truncate(composerModelDisplayName(row.option), labelColumns),
+                  shownLabel,
                   query,
                   style,
                   rowRect,
                   active || selected ? selectedSurface.match : popover.match,
                 );
-                if (detailWidth > 0) {
-                  const shown = truncate(detail, detailWidth);
+                let suffixX = labelX + widthOf(shownLabel);
+                const suffixEndX = starX - 1;
+                if (selected && suffixX + 2 <= suffixEndX) {
+                  text(item.frame, suffixX + 1, y, "✓", markerStyle, rowRect);
+                  suffixX += 2;
+                }
+                if (subProviderWidth > 0 && suffixX + subProviderWidth + 1 <= suffixEndX) {
                   text(
                     item.frame,
-                    starX - widthOf(shown) - 1,
+                    suffixX + 1,
                     y,
-                    shown,
+                    truncate(subProvider ?? "", subProviderWidth),
                     active || selected ? selectedSurface.muted : popover.muted,
                     rowRect,
                   );
+                  suffixX += subProviderWidth + 1;
+                }
+                for (const badge of badges) {
+                  const badgeWidth = widthOf(badge);
+                  if (suffixX + badgeWidth + 1 > suffixEndX) break;
+                  const badgeStyle = badge.toLowerCase() === "unavailable"
+                    ? (active || selected ? selectedSurface.warning : popover.warning)
+                    : (active || selected ? selectedSurface.accent : popover.accent);
+                  text(item.frame, suffixX + 1, y, badge, badgeStyle, rowRect);
+                  suffixX += badgeWidth + 1;
                 }
                 // `★` is always shown for a favorite; the empty `☆` appears only on the hovered or highlighted row.
                 if (favorite || active || hovered) {
@@ -1775,7 +1828,7 @@ export const ComposerControlsBar = definePrimitive({
                   );
                 }
               },
-              { value: row.value, label: `${row.option.providerLabel} ${composerModelDisplayName(row.option)}` },
+              { value: row.value, label: `${row.option.providerLabel} ${composerModelRowDisplayName(row.option)}` },
             );
           }
         }
@@ -2069,7 +2122,7 @@ export interface RenderComposerControlsBarOptions {
   readonly onRestoreStash?: (entry: ComposerStashEntry) => void;
   /** Escape hatch for hosts that manage stash popping themselves (no `stashStore`). */
   readonly onPopStash?: () => void;
-  readonly onSend?: () => void;
+  readonly onSend?: (options?: { readonly alternate?: boolean }) => void;
   readonly webComposer?: boolean;
   readonly favoriteModels?: readonly ComposerModelFavoriteRef[];
   readonly onToggleModelFavorite?: (provider: string, model: string) => void;
@@ -2130,10 +2183,20 @@ export function renderPendingComposerPopover(frame: Frame): void {
   for (const popover of pending.byId.values()) popover.render();
 }
 
+/** The environment the composer sends to: the open draft's or the active thread's. */
+function composerEnvironmentId(state: TuiAppState): string | undefined {
+  return state.activeDraft?.environmentId ??
+    state.threads.find((thread) => thread.id === state.activeThreadId)?.environmentId ??
+    state.activeEnvironmentId ??
+    undefined;
+}
+
+/** Web `useEnvironmentModelPreferences`: the environment's favourites, or this device's legacy ones. */
 function composerFavoriteModels(state: TuiAppState): readonly ComposerModelFavoriteRef[] {
-  const serverFavorites = serverSettingsOf(state).favorites;
-  const clientFavorites = clientSettingsOf(state).favorites;
-  const favorites = serverFavorites ?? clientFavorites ?? [];
+  const { favorites } = T3Shared.ServerSettingsShared.resolveModelPreferences(
+    state.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+    clientSettingsOf(state),
+  );
   return favorites.map((favorite) => ({ provider: String(favorite.provider), model: favorite.model }));
 }
 
@@ -2143,24 +2206,19 @@ function toggleComposerFavorite(
   provider: string,
   model: string,
 ): void {
-  const favorites = composerFavoriteModels(state);
-  const key = composerProviderModelKey(provider, model);
-  const favorited = favorites.some((favorite) => composerProviderModelKey(favorite.provider, favorite.model) === key);
-  if (state.serverConfig != null) {
-    updateServerSettings(actions, {
-      setModelFavorites: [{ provider, model, favorite: !favorited }],
-    }, settingsEnvironmentId(state));
-    return;
-  }
-  updateClientSettings(actions, {
-    favorites: toggleComposerModelFavorite(favorites, provider, model),
-  });
+  void actions.toggleModelFavorite?.(provider, model, composerEnvironmentId(state));
 }
 
 /**
  * One-line integration helper for `app.ts`: render the controls bar for the current app state and
  * wire every pill to the corresponding optional `TuiAppActions` method.
  */
+/** The send pill's question state, or nothing. Compact labels where the bar is narrow, as web's `compact`. */
+function pendingQuestionProps(state: TuiAppState, columns: number): { readonly pendingQuestion?: { readonly label: string; readonly enabled: boolean } } {
+  const pill = pendingQuestionPill(state, columns < 48);
+  return pill === null ? {} : { pendingQuestion: pill };
+}
+
 export function renderComposerControlsBar(
   frame: Frame,
   rect: Rect,
@@ -2171,7 +2229,11 @@ export function renderComposerControlsBar(
   if (rect.columns <= 0 || rect.rows <= 0) return;
   const controls = state.composerControls;
   const providerModels = extra.providerModels ?? fallbackProviderModels(state);
-  const model = controls?.model ?? state.settings.defaultModel ?? providerModels[0]?.model;
+  // With nothing selected, the first available model: what a send uses (`resolveComposerModel`).
+  const model =
+    controls?.model ??
+    state.settings.defaultModel ??
+    (providerModels.find((option) => option.isUnavailable !== true) ?? providerModels[0])?.model;
   const provider =
     controls?.provider ??
     state.settings.defaultProvider ??
@@ -2200,27 +2262,29 @@ export function renderComposerControlsBar(
     (state.composerAttachments?.length ?? 0) > 0 ||
     (state.pendingContextReferences?.length ?? 0) > 0;
   const canSend = hasContent && (state.activeThreadId !== null || state.activeDraft != null);
-  const serverDefaultMode = serverSettingsOf(state).defaultRuntimeMode as ComposerRuntimeMode | undefined;
+  const serverDefaultMode = state.serverConfig?.settings.defaultRuntimeMode as ComposerRuntimeMode | undefined;
   const defaultRuntimeMode = extra.defaultRuntimeMode ?? serverDefaultMode ?? DEFAULT_COMPOSER_RUNTIME_MODE;
   const supportedRuntimeModes = state.serverConfig?.providers.find(
     (candidate) => candidate.instanceId === provider,
   )?.supportedRuntimeModes as readonly ComposerRuntimeMode[] | undefined;
   const clientSettings = clientSettingsOf(state);
 
-  setComposerCommandHandlers({
-    stash: () => {
-      if (!stashStore) return false;
-      if (state.composerDraft.length > 0) {
-        if (stashStore.stash(stashThreadId, state.composerDraft) === null) return false;
-        actions.updateComposerDraft("");
-        return true;
-      }
-      const entry = stashStore.pop(stashThreadId);
-      if (!entry) return false;
-      restoreEntry(entry);
+  const stash = () => {
+    if (!stashStore) return false;
+    if (state.composerDraft.length > 0) {
+      if (stashStore.stash(stashThreadId, state.composerDraft) === null) return false;
+      actions.updateComposerDraft("");
       return true;
-    },
-  });
+    }
+    const entry = stashStore.pop(stashThreadId);
+    if (!entry) return false;
+    restoreEntry(entry);
+    return true;
+  };
+  // The palette runs the stash through the composer's registered action; the key reaches it in the capture
+  // phase while the composer draws, so no focused widget (the terminal, the picker's search) swallows it.
+  setComposerCommandHandlers({ stash });
+  shortcuts.registerDrawn(frame, { "composer.stash": stash }, { capture: true });
 
   ComposerControlsBar.Root(
     frame,
@@ -2234,7 +2298,7 @@ export function renderComposerControlsBar(
       defaultRuntimeMode,
       ...(supportedRuntimeModes === undefined ? {} : { supportedRuntimeModes }),
       ...(clientSettings.effortDisplay === undefined ? {} : { effortDisplay: clientSettings.effortDisplay }),
-      ...(state.resolvedKeybindings === undefined ? {} : { keybindings: state.resolvedKeybindings }),
+      keybindings: effectiveKeymap(state.resolvedKeybindings),
       providerModels,
       unifiedModelPicker: extra.webComposer === true
         ? true
@@ -2245,6 +2309,8 @@ export function renderComposerControlsBar(
       canStopRun: state.canStopRun === true,
       composerRunning: state.composerRunning ?? state.canStopRun === true,
       canSend,
+      ...(state.queuedRunEdit == null ? {} : { editingQueuedMessage: true }),
+      ...pendingQuestionProps(state, rect.columns),
       ...(clientSettings.followUpBehavior === undefined ? {} : { followUpBehavior: clientSettings.followUpBehavior }),
       ...(state.composerCanSteer === undefined ? {} : { canSteer: state.composerCanSteer }),
       anchorRect: rect,

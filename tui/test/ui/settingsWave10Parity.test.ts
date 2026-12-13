@@ -5,17 +5,24 @@ import {
   type ClientSettings,
   type ServerConfig,
 } from "../../src/t3-bridge/index.ts";
-import { SAFE_SERVER_SETTINGS_PATCH_KEYS } from "../../src/state/serverSettingsSafety.ts";
 import { buildSettingsRows, searchSettingsRows, type SettingRow } from "../../src/ui/settings/catalog.ts";
+import { isSettingsScopeRow } from "../../src/ui/settings/scopeRows.ts";
 import { debugSettingsUiState } from "../../src/ui/settings/twoPane.ts";
 import type { TuiAppState } from "../../src/ui/index.ts";
-import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
+import {
+  createHarness,
+  createUiTestApp,
+  recordSettingsWrites,
+  scopedSettingsPatches,
+  screenText,
+  type UiHarness,
+} from "./testUtils.ts";
 
 type TestApp = ReturnType<typeof createUiTestApp>;
 
 function liveServerConfig(settingsPatch: Record<string, unknown> = {}): ServerConfig {
   return {
-    environment: { label: "test-env", serverVersion: "3.0.0", capabilities: {} },
+    environment: { label: "test-env", serverVersion: "3.0.0", capabilities: { worktreesDirectory: true } },
     settings: { ...DEFAULT_SERVER_SETTINGS, ...settingsPatch },
     keybindings: [],
     issues: [],
@@ -52,18 +59,7 @@ function settingsHarness(initial: Partial<TuiAppState> = {}): UiHarness {
       clientSettings: { ...(harness.state.clientSettings ?? DEFAULT_CLIENT_SETTINGS), ...patch } as ClientSettings,
     };
   };
-  harness.actions.updateServerSettings = (patch, environmentId) => {
-    harness.calls.push(["updateServerSettings", patch, ...(environmentId === undefined ? [] : [environmentId])]);
-    if (harness.state.serverConfig) {
-      harness.state = {
-        ...harness.state,
-        serverConfig: {
-          ...harness.state.serverConfig,
-          settings: { ...harness.state.serverConfig.settings, ...patch },
-        } as ServerConfig,
-      };
-    }
-  };
+  recordSettingsWrites(harness);
   return harness;
 }
 
@@ -77,17 +73,20 @@ function rowById(rows: readonly SettingRow[], id: string): SettingRow {
   return found;
 }
 
+/** A page's own rows, without the scope picker every scoped page opens with. */
+function pageRows(rows: readonly SettingRow[], category: SettingRow["category"]): SettingRow[] {
+  return rows.filter((row) => row.category === category && !isSettingsScopeRow(row));
+}
+
 function labelsOf(rows: readonly SettingRow[], category: SettingRow["category"]): string[] {
-  return rows.filter((row) => row.category === category && row.kind !== "section").map((row) => row.label);
+  return pageRows(rows, category).filter((row) => row.kind !== "section").map((row) => row.label);
 }
 
 function sectionsOf(rows: readonly SettingRow[], category: SettingRow["category"]): string[] {
-  return rows.filter((row) => row.category === category && row.kind === "section").map((row) => row.label);
+  return pageRows(rows, category).filter((row) => row.kind === "section").map((row) => row.label);
 }
 
-function serverPatches(harness: UiHarness): Record<string, unknown>[] {
-  return harness.calls.flatMap((call) => (call[0] === "updateServerSettings" ? [call[1] as Record<string, unknown>] : []));
-}
+const serverPatches = scopedSettingsPatches;
 
 function clientPatches(harness: UiHarness): Record<string, unknown>[] {
   return harness.calls.flatMap((call) => (call[0] === "updateClientSettings" ? [call[1] as Record<string, unknown>] : []));
@@ -95,7 +94,7 @@ function clientPatches(harness: UiHarness): Record<string, unknown>[] {
 
 const CATEGORY_INDEX: Record<string, number> = {
   general: 0, appearance: 1, chat: 2, diffs: 3, keybindings: 4, providers: 5, threads: 6, projects: 7,
-  "source-control": 8, worktrees: 9, environments: 10, maintenance: 11, labs: 12, about: 13, tui: 14,
+  "source-control": 8, worktrees: 9, environments: 10, maintenance: 11, labs: 12, about: 13, archived: 14, tui: 15,
 };
 
 function openCategory(harness: UiHarness, category: string): TestApp {
@@ -203,13 +202,6 @@ describe("settings web copy and missing core rows", () => {
     for (const patch of serverPatches(harness)) expect(Object.hasOwn(patch, "providerInstances")).toBe(false);
   });
 
-  test("providerInstances is still never allowlisted while the new structured keys are", () => {
-    expect(SAFE_SERVER_SETTINGS_PATCH_KEYS.has("providerInstances")).toBe(false);
-    for (const key of ["defaultModelSelection", "defaultRuntimeMode", "responseStreamingMode"]) {
-      expect(SAFE_SERVER_SETTINGS_PATCH_KEYS.has(key)).toBe(true);
-    }
-  });
-
   test("Providers owns Compact idle threads with exact web option copy", () => {
     const rows = rowsOf(settingsHarness());
     const compact = rowById(rows, "server.idleCompaction");
@@ -282,7 +274,7 @@ describe("settings web copy and missing core rows", () => {
 });
 
 describe("settings offline guard, errors, and keyboard", () => {
-  test("offline server rows are read-only with a reconnect notice and never mutate defaults", () => {
+  test("offline server rows are read-only with web's reconnect reason and never mutate defaults", () => {
     const harness = settingsHarness({
       connection: { phase: "disconnected", serverOrigin: "http://localhost:3777", environmentName: "test-env" },
     });
@@ -297,24 +289,27 @@ describe("settings offline guard, errors, and keyboard", () => {
     expect(rowById(rows, "client.wordWrap").readOnly).toBeUndefined();
 
     const app = openCategory(harness, "threads");
-    expect(screenText(app)).toContain("Reconnect to change server settings");
+    expect(screenText(app)).toContain("Reconnect the selected environment to change this setting.");
     app.press("tab");
-    app.press("enter");
-    app.press("right");
+    for (let row = 0; row < 6; row++) {
+      app.press("enter");
+      app.press("right");
+      app.press("down");
+    }
     expect(serverPatches(harness)).toEqual([]);
 
     const online = settingsHarness();
-    expect(screenText(openCategory(online, "threads"))).not.toContain("Reconnect to change server settings");
+    expect(screenText(openCategory(online, "threads"))).not.toContain("Reconnect the selected environment");
   });
 
   test("client and server settings errors are surfaced in the settings pane", () => {
     const harness = settingsHarness({
       clientSettingsError: "disk full",
-      serverSettingsError: "revision conflict",
+      settingsNotice: { level: "error", title: "Setting not saved", description: "revision conflict" },
     });
     const screen = screenText(openCategory(harness, "general"));
     expect(screen).toContain("Client settings update failed: disk full");
-    expect(screen).toContain("Server settings update failed: revision conflict");
+    expect(screen).toContain("Setting not saved: revision conflict");
   });
 
   test("Tab and Shift+Tab switch between the nav and rows panes", () => {
@@ -349,7 +344,9 @@ describe("settings offline guard, errors, and keyboard", () => {
   test("clicking another row cancels an active inline edit", () => {
     const harness = settingsHarness();
     const app = openCategory(harness, "worktrees");
-    app.press("tab");
+    app.press("/");
+    app.type("Worktree location");
+    app.press("enter");
     app.press("enter");
     const ui = debugSettingsUiState(harness.actions);
     expect(ui.editing?.rowId).toBe("server.worktreesDirectory");

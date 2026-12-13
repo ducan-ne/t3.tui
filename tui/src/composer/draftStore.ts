@@ -211,6 +211,11 @@ export class ComposerDraftStore {
     return serializeDraft(draft);
   }
 
+  /** Puts back what `peek` returned before the draft was discarded. */
+  restore(threadId: string, state: ComposerDraftState): void {
+    this.drafts.set(threadId, deserializeDraft(state));
+  }
+
   clear(threadId: string): ComposerDraftState {
     const draft = emptyDraft();
     this.drafts.set(threadId, draft);

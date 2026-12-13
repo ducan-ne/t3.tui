@@ -135,6 +135,8 @@ describe("chat transcript and composer behavior parity", () => {
 
   test("executes exact local slash commands /diff /settings /sidebar /model and /clear", () => {
     const harness = createParityHarness();
+    // /clear arms a fresh session only where web can (a started conversation on a server that supports it).
+    harness.actions.clearSession = () => true;
     const app = mountParityApp(harness, { columns: 140, rows: 30 });
     const typeCommand = (command: string) => {
       app.type(command);

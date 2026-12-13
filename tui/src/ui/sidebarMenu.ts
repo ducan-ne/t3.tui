@@ -13,10 +13,13 @@ import {
 } from "tui";
 import { T3State, type EnvironmentId, type ThreadId } from "../t3-bridge/index.ts";
 import { ThreadLinks } from "../t3-bridge/shared.ts";
+import { isThreadTriageAction, threadActionRequiresOperate } from "../state/threadActionLogic.ts";
 import { uiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import type { T3Styles } from "./theme.ts";
 import type { ProjectSummary, ThreadSummary, TuiAppActions } from "./types.ts";
+import { groupMenuItemSpecs, type ThreadGroup } from "../state/threadGroups.ts";
+import type { SidebarBulkMenuActionId, SidebarGroupMenuActionId } from "./sidebarGroupMenu.ts";
 
 function pointInside(frame: Frame, rect: Rect): boolean {
   const { x, y } = frame.pointer;
@@ -28,11 +31,16 @@ export type SidebarThreadMenuActionId =
   | "pin"
   | "settle"
   | "snooze"
+  | "group"
+  | `group:${string}`
+  | "ungroup"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
   | "filter-by-project"
-  | "auto-settle"
+  | "turn-into-project"
+  | "auto-settle:enabled"
+  | "auto-settle:disabled"
   | "copy-path"
   | "copy-branch"
   | "copy-thread-link"
@@ -43,7 +51,15 @@ export type SidebarThreadMenuActionId =
 
 export type SidebarProjectMenuActionId = "new-thread" | "copy-path" | "pin-project" | "project-settings";
 
-export type SidebarMenuActionId = SidebarThreadMenuActionId | SidebarProjectMenuActionId;
+/** The items a draft row's menu and the recent searches list open (`openItems`). */
+export type SidebarCustomMenuActionId = "discard-draft" | "clear-search-history" | `search:${string}`;
+
+export type SidebarMenuActionId =
+  | SidebarThreadMenuActionId
+  | SidebarProjectMenuActionId
+  | SidebarGroupMenuActionId
+  | SidebarBulkMenuActionId
+  | SidebarCustomMenuActionId;
 
 export interface SidebarMenuItem<Id extends string = SidebarMenuActionId> {
   readonly id: Id;
@@ -88,11 +104,14 @@ export interface SidebarThreadMenuOptions {
   readonly projectFilter?: { readonly label: string; readonly isActive: boolean; run(): void } | null;
   /** The thread opted out of auto-settle (`autoSettleDisabledAt`). */
   readonly autoSettleDisabled?: boolean;
+  /** The group items: absent while the thread's machine has Thread groups off. `current` is the thread's group now. */
+  readonly groupMenu?: { readonly current: ThreadGroup | null; readonly groups: readonly ThreadGroup[] };
 }
 
 /**
- * The terminal sidebar's thread context menu. Order, labels, separators and disabled states follow
- * the upstream `threadActionMenu.logic.ts` subset supported by `TuiAppActions`.
+ * The terminal sidebar's thread context menu. Order, labels, separators and disabled states follow web's
+ * `buildThreadActionMenuItems` (`threadActionMenu.logic.ts`) for the actions `TuiAppActions` supports; what a
+ * connection may do, and which servers support, comes from `actions.threadMenuContext` (web `readMenu`).
  */
 export function buildSidebarThreadMenuItems(
   thread: ThreadSummary,
@@ -101,7 +120,9 @@ export function buildSidebarThreadMenuItems(
 ): SidebarThreadMenuItem[] {
   const icons = uiIcons();
   const items: SidebarThreadMenuItem[] = [];
-  const running = isThreadRunning(thread);
+  const context = actions.threadMenuContext?.(thread.id) ?? null;
+  const running = context === null ? isThreadRunning(thread) : context.isRunning;
+  const supports = context?.supports ?? { settlement: true, autoSettleOptOut: true, snooze: true, pinning: true, titleRegeneration: true };
   const copy = actions.copyToClipboard;
   const startThread = (branch?: string) => {
     if (actions.openDraftThread) actions.openDraftThread(thread.projectId);
@@ -118,7 +139,7 @@ export function buildSidebarThreadMenuItems(
       run: () => startThread(branch),
     });
   }
-  if (actions.pinThread) {
+  if (actions.pinThread && supports.pinning) {
     const pinned = thread.pinned === true;
     items.push({
       id: "pin",
@@ -133,8 +154,8 @@ export function buildSidebarThreadMenuItems(
       },
     });
   }
-  if (actions.settleThread) {
-    const settled = isThreadSettled(thread);
+  if (actions.settleThread && supports.settlement) {
+    const settled = context === null ? isThreadSettled(thread) : context.isSettled;
     items.push({
       id: "settle",
       label: settled ? "Un-settle thread" : "Settle thread",
@@ -143,18 +164,36 @@ export function buildSidebarThreadMenuItems(
     });
   }
   const wakeAt = snoozeWakeTime(thread.snoozedUntil);
-  const snoozed = wakeAt !== null && wakeAt > Date.now();
-  if (snoozed ? actions.unsnoozeThread : actions.snoozeThread) {
+  const snoozed = context === null ? wakeAt !== null && wakeAt > Date.now() : context.isSnoozed;
+  if ((snoozed ? actions.unsnoozeThread : actions.openSnoozeMenu) && supports.snooze) {
     items.push({
       id: "snooze",
       label: snoozed ? "Wake thread" : "Snooze…",
       icon: icons.snooze,
+      ...(!snoozed && context?.canSnoozeNow === false ? { disabled: true } : {}),
       run: () => {
         if (snoozed) actions.unsnoozeThread?.(thread.id);
-        else if (actions.openSnoozeMenu) actions.openSnoozeMenu(thread.id);
-        else actions.snoozeThread?.(thread.id, T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL);
+        else actions.openSnoozeMenu?.(thread.id);
       },
     });
+  }
+  if (options.groupMenu !== undefined && actions.setThreadGroups) {
+    const { current, groups } = options.groupMenu;
+    for (const spec of groupMenuItemSpecs({ grouped: current !== null, groups })) {
+      const id = spec.id;
+      items.push({
+        id,
+        label: spec.label,
+        icon: id === "ungroup" ? "⊟" : "≡",
+        ...(spec.separatorBefore === true ? { separatorBefore: true } : {}),
+        run: () => {
+          const joined = id.startsWith("group:") ? groups.find((group) => `group:${group.id}` === id) : undefined;
+          if (joined !== undefined) void actions.setThreadGroups?.([{ threadId: thread.id, group: joined, expectedGroup: current }]);
+          else if (id === "group") actions.openThreadGroupDialog?.({ kind: "add", threadIds: [thread.id] });
+          else if (id === "ungroup") void actions.setThreadGroups?.([{ threadId: thread.id, group: null, expectedGroup: current }]);
+        },
+      });
+    }
   }
   let separatorPending = true;
   const push = (item: SidebarThreadMenuItem) => {
@@ -166,18 +205,21 @@ export function buildSidebarThreadMenuItems(
       id: "rename",
       label: "Rename thread",
       icon: "✎",
-      run: () => actions.renameThread?.(thread.id, thread.title),
+      run: () => {},
     });
   }
-  if (actions.regenerateThreadTitle) {
+  if (actions.regenerateThreadTitle && supports.titleRegeneration) {
+    const regenerating = context?.isRegeneratingTitle === true;
     push({
       id: "regenerate-title",
-      label: "Regenerate title",
+      label: regenerating ? "Regenerating…" : "Regenerate title",
       icon: "↻",
+      ...(regenerating ? { disabled: true } : {}),
       run: () => actions.regenerateThreadTitle?.(thread.id),
     });
   }
-  if (actions.markThreadUnread && threadHasCompletedRun(thread) && !running) {
+  const completedRun = context === null ? threadHasCompletedRun(thread) : context.hasCompletedRun;
+  if (actions.markThreadUnread && completedRun && !running) {
     push({
       id: "mark-unread",
       label: "Mark unread",
@@ -194,13 +236,28 @@ export function buildSidebarThreadMenuItems(
       run: () => filter.run(),
     });
   }
-  if (actions.setAutoSettleBehavior) {
-    const disabled = options.autoSettleDisabled === true;
+  if (actions.turnThreadIntoProject && context?.canTurnIntoProject === true) {
     push({
-      id: "auto-settle",
-      label: disabled ? "Auto-settle: Follow settings" : "Auto-settle: Never",
+      id: "turn-into-project",
+      label: "Turn into project",
+      icon: icons.folder,
+      disabled: running,
+      run: () => actions.turnThreadIntoProject?.(thread.id),
+    });
+  }
+  if (actions.setAutoSettleBehavior && supports.autoSettleOptOut) {
+    const enabled = context === null ? options.autoSettleDisabled !== true : context.autoSettleEnabled;
+    push({
+      id: "auto-settle:enabled",
+      label: `${enabled ? "✓ " : "  "}Auto-settle: Follow settings`,
       icon: "⏲",
-      run: () => actions.setAutoSettleBehavior?.(thread.id, disabled ? "default" : "never"),
+      run: () => actions.setAutoSettleBehavior?.(thread.id, "default"),
+    });
+    push({
+      id: "auto-settle:disabled",
+      label: `${enabled ? "  " : "✓ "}Auto-settle: Never`,
+      icon: "⏲",
+      run: () => actions.setAutoSettleBehavior?.(thread.id, "never"),
     });
   }
 
@@ -272,12 +329,19 @@ export function buildSidebarThreadMenuItems(
       },
     });
   }
-  return items;
+  // Web's final map: a connection without the operate scope cannot run the write items (triage stays while not denied).
+  if (context === null || context.canOperate) return items;
+  return items.map((item) =>
+    threadActionRequiresOperate(item.id.startsWith("auto-settle") ? "auto-settle" : item.id) &&
+    !(context.canTriage && isThreadTriageAction(item.id))
+      ? { ...item, disabled: true }
+      : item,
+  );
 }
 
 /** Project folder / scope-popover context menu: `New thread`, `Copy path`, `Pin project`, `Project settings`. */
 export function buildSidebarProjectMenuItems(
-  project: Pick<ProjectSummary, "id" | "pinned" | "workspaceRoot">,
+  project: Pick<ProjectSummary, "id" | "pinned" | "canPin" | "workspaceRoot">,
   actions: TuiAppActions,
 ): SidebarProjectMenuItem[] {
   const icons = uiIcons();
@@ -296,7 +360,7 @@ export function buildSidebarProjectMenuItems(
   if (copy && path) {
     items.push({ id: "copy-path", label: "Copy path", icon: icons.folder, run: () => copy(path, "path") });
   }
-  if (actions.pinProject) {
+  if (actions.pinProject && project.canPin === true) {
     const pinned = project.pinned === true;
     items.push({
       id: "pin-project",
@@ -323,11 +387,21 @@ export function sidebarMenuRowCount(items: readonly SidebarMenuItem[]): number {
 
 export type SidebarMenuTarget =
   | { readonly kind: "thread"; readonly id: string }
-  | { readonly kind: "project"; readonly id: string };
+  | { readonly kind: "project"; readonly id: string }
+  /** A group heading, by its row value (`group:<section>:<group id>`). */
+  | { readonly kind: "group"; readonly id: string }
+  /** The selected threads. */
+  | { readonly kind: "bulk" }
+  /** The caller's own items (`openItems`): a draft row's menu, the recent searches. */
+  | { readonly kind: "items" };
 
 export interface SidebarThreadMenuApi {
   open(threadId: string, anchor: Rect, frame?: Frame): void;
   openProject(projectId: string, anchor: Rect, frame?: Frame): void;
+  openGroup(groupValue: string, anchor: Rect, frame?: Frame): void;
+  openBulk(anchor: Rect, frame?: Frame): void;
+  /** Opens a menu of the caller's own items; closing it returns focus to `returnFocusId` (the list by default). */
+  openItems(items: readonly SidebarMenuItem[], anchor: Rect, frame?: Frame, returnFocusId?: string): void;
   close(frame?: Frame): void;
   isOpen(): boolean;
   target(): SidebarMenuTarget | null;
@@ -336,9 +410,6 @@ export interface SidebarThreadMenuApi {
   project(): ProjectSummary | undefined;
   items(): readonly SidebarMenuItem[];
   current(): string;
-  isRenaming(): boolean;
-  renameDraft(): string | null;
-  submitRename(frame?: Frame): boolean;
   move(key: Key): boolean;
   execute(id: string, frame?: Frame): boolean;
 }
@@ -347,7 +418,8 @@ interface SidebarThreadMenuState {
   target: SidebarMenuTarget | null;
   highlighted: string;
   anchor: Rect | null;
-  renameDraft: string | null;
+  customItems: readonly SidebarMenuItem[];
+  returnFocusId: string | null;
 }
 
 interface SidebarThreadMenuProps extends RootProps {
@@ -359,6 +431,12 @@ interface SidebarThreadMenuProps extends RootProps {
   readonly threadOptions?: (thread: ThreadSummary) => SidebarThreadMenuOptions;
   readonly styles: T3Styles;
   readonly listFocusId: string;
+  /** Menu > Rename thread: the row's inline editor takes over (web `onStartRename`). */
+  readonly onStartRename?: (thread: ThreadSummary, frame: Frame) => void;
+  /** The items of a group heading's menu. */
+  readonly groupMenuItems?: (groupValue: string) => readonly SidebarMenuItem[];
+  /** The items of the bulk menu over the selection. */
+  readonly bulkMenuItems?: () => readonly SidebarMenuItem[];
 }
 
 function firstEnabled(items: readonly SidebarMenuItem[]): string {
@@ -371,7 +449,8 @@ export const SidebarThreadMenu = definePrimitive({
     target: null,
     highlighted: "",
     anchor: null,
-    renameDraft: null,
+    customItems: [],
+    returnFocusId: null,
   }),
   api: (context, state): SidebarThreadMenuApi => {
     function thread() {
@@ -386,6 +465,7 @@ export const SidebarThreadMenu = definePrimitive({
     }
     function items(): readonly SidebarMenuItem[] {
       const props = context.props();
+      if (state.target?.kind === "items") return state.customItems;
       const currentThread = thread();
       if (currentThread) {
         return buildSidebarThreadMenuItems(currentThread, props.actions, {
@@ -393,6 +473,8 @@ export const SidebarThreadMenu = definePrimitive({
           ...(props.threadOptions?.(currentThread) ?? {}),
         });
       }
+      if (state.target?.kind === "group") return props.groupMenuItems?.(state.target.id) ?? [];
+      if (state.target?.kind === "bulk") return props.bulkMenuItems?.() ?? [];
       const currentProject = project();
       return currentProject ? buildSidebarProjectMenuItems(currentProject, props.actions) : [];
     }
@@ -405,29 +487,28 @@ export const SidebarThreadMenu = definePrimitive({
       state.target = null;
       state.highlighted = "";
       state.anchor = null;
-      state.renameDraft = null;
-      if (frame) frame.focused = context.props().listFocusId;
+      state.customItems = [];
+      if (frame) frame.focused = state.returnFocusId ?? context.props().listFocusId;
+      state.returnFocusId = null;
       context.redraw();
-    }
-    function submitRename(frame?: Frame): boolean {
-      const currentThread = thread();
-      const draft = state.renameDraft?.trim() ?? "";
-      if (!currentThread || draft.length === 0) return false;
-      context.props().actions.renameThread?.(currentThread.id, draft);
-      reset(frame);
-      return true;
     }
     function openTarget(target: SidebarMenuTarget, anchor: Rect, frame?: Frame) {
       state.target = target;
       state.anchor = { ...anchor };
       state.highlighted = firstEnabled(items());
-      state.renameDraft = null;
       if (frame) frame.focused = `${context.id}/content`;
       context.redraw();
     }
     return {
       open: (threadId, anchor, frame) => openTarget({ kind: "thread", id: threadId }, anchor, frame),
       openProject: (projectId, anchor, frame) => openTarget({ kind: "project", id: projectId }, anchor, frame),
+      openItems(items, anchor, frame, returnFocusId) {
+        state.customItems = items;
+        state.returnFocusId = returnFocusId ?? null;
+        openTarget({ kind: "items" }, anchor, frame);
+      },
+      openGroup: (groupValue, anchor, frame) => openTarget({ kind: "group", id: groupValue }, anchor, frame),
+      openBulk: (anchor, frame) => openTarget({ kind: "bulk" }, anchor, frame),
       close(frame) {
         if (state.target === null) return;
         reset(frame);
@@ -439,9 +520,6 @@ export const SidebarThreadMenu = definePrimitive({
       project,
       items,
       current,
-      isRenaming: () => state.renameDraft !== null,
-      renameDraft: () => state.renameDraft,
-      submitRename,
       move(key) {
         const all = items().filter((item) => item.disabled !== true);
         if (all.length === 0 || key.ctrl || key.alt) return false;
@@ -460,8 +538,9 @@ export const SidebarThreadMenu = definePrimitive({
         const item = items().find((candidate) => candidate.id === id);
         if (!item || item.disabled === true) return false;
         if (id === "rename") {
-          state.renameDraft = thread()?.title ?? "";
-          context.redraw();
+          const renaming = thread();
+          reset(frame);
+          if (renaming !== undefined && frame !== undefined) context.props().onStartRename?.(renaming, frame);
           return true;
         }
         item.run();
@@ -504,24 +583,6 @@ export const SidebarThreadMenu = definePrimitive({
 
     /** Handles a key for the open menu; shared by the focused content and the backdrop. */
     function handleKey(api: SidebarThreadMenuApi, frame: Frame, state: SidebarThreadMenuState, key: Key): boolean {
-      if (api.isRenaming()) {
-        if (key.name === "escape" && key.alone) {
-          api.close(frame);
-          return true;
-        }
-        if (key.name === "enter" && key.alone) return api.submitRename(frame);
-        if (key.name === "backspace" && key.alone) {
-          state.renameDraft = (api.renameDraft() ?? "").slice(0, -1);
-          frame.redraw();
-          return true;
-        }
-        if ((key.name === "char" || key.base === "space") && key.alone && !key.ctrl && !key.alt) {
-          state.renameDraft = `${api.renameDraft() ?? ""}${key.text}`;
-          frame.redraw();
-          return true;
-        }
-        return true;
-      }
       if (key.name === "escape" && key.alone) {
         api.close(frame);
         return true;
@@ -555,23 +616,6 @@ export const SidebarThreadMenu = definePrimitive({
             () => content.api.close(content.frame),
             { style: styles.surfaces.popover.muted, label: "Close menu" },
           );
-        if (content.api.isRenaming()) {
-          const draft = content.api.renameDraft() ?? "";
-          const saveLabel = "[Save]";
-          text(content.frame, body.x, body.y, truncate("Rename thread", body.columns), styles.surfaces.popover.accent, body);
-          text(content.frame, body.x, body.y + 1, truncate(draft, body.columns), styles.surfaces.popover.text, body);
-          renderOverlayCloseButton(
-            content.frame,
-            { x: body.x, y: body.y + Math.min(2, Math.max(0, body.rows - 1)), columns: Math.min(widthOf(saveLabel), body.columns), rows: 1 },
-            "t3-sidebar-thread-menu-save",
-            () => {
-              content.api.submitRename(content.frame);
-            },
-            { text: saveLabel, style: styles.surfaces.popover.accent, label: "Save thread title" },
-          );
-          closeButton();
-          return;
-        }
         const items = content.api.items();
         // Rows scroll with the highlight when the terminal is shorter than the menu.
         const at = Math.max(0, items.findIndex((item) => item.id === content.api.current()));

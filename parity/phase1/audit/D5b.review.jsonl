@@ -1,0 +1,225 @@
+{"id":"D5b:action:approval-respond","verdict":"disagree","field":"note","proposed":"Same shared respondToApproval; real gaps: no `feedback` text, no responding guard, failures not surfaced as a thread error (web setThreadError), no operate-scope gate. Not a gap: web also shows only pendingApprovals[0].","evidence":"t3/apps/web/src/components/chat/usePendingThreadRequests.ts:360-399","note":"Web sets activePendingApproval = pendingApprovals[0] (line 360), so the auditor's 'only approvals[0]' gap does not exist."}
+{"id":"D5b:rpc:cmd.runtime-request.respond","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:user-input-answer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:user-input-dismiss","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.user-input.dismiss\",commandId,threadId,requestId}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1135-1143","note":"The row names the atom (dismissUserInput); the wire command is thread.user-input.dismiss."}
+{"id":"D5b:action:child-thread-approvals","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-answer","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,turnItemId,answer:{type:\"save\",secret}|{type:\"save\",values:{[field]:string}}|{type:\"decline\"}|{type:\"reference\",reference}}","evidence":"t3/packages/contracts/src/secretRequest.ts:18-33","note":"Status missing is right: pendingSecretRequest is never populated (tui/src/ui/types.ts:396) and respondSecretRequest has no implementation (rg in tui/src finds only types.ts and prompts.ts)."}
+{"id":"D5b:rpc:secrets.answerRequest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:feedback-request-answer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:agentFeedback.answerRequest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-answer","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,turnItemId,answer:{type:\"link\",environmentId?,label?,urls:[string,...],access,pairingCode}|{type:\"use-existing\",environmentId}|{type:\"decline\"}}","evidence":"t3/packages/contracts/src/peerLink.ts:247-267","note":null}
+{"id":"D5b:rpc:peerLinks.answerRequest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-request-card","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-handoff-start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-handoff-banner","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:threadHandoff.start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:threadHandoff.cancel","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,turnItemId?,handoffId?}: with turnItemId it declines the agent request; without it cancels a waiting move or clears a failed one","evidence":"t3/packages/contracts/src/rpc.ts:1064-1078","note":null}
+{"id":"D5b:rpc:threadHandoff.options","verdict":"disagree","field":"writePath","proposed":{"rpc":"threadHandoff.options","payloadShape":"{threadId} -> {options:ThreadHandoffOption[]}"},"evidence":"t3/packages/contracts/src/rpc.ts:1046-1050","note":"writePath was null."}
+{"id":"D5b:action:proposed-plan-expand","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/messageActionsParity.test.ts::shows the heading as the title and collapses long plans behind [Expand plan]","evidence":"tui/test/ui/messageActionsParity.test.ts:549","note":"Test exists. Web collapses at >900 chars or >20 lines with a 10-line preview (ProposedPlanCard.tsx:100-105); TUI uses PLAN_COLLAPSE_ROWS=20 rendered rows (render.ts:74), so thresholds still differ."}
+{"id":"D5b:action:proposed-plan-copy","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/messageActionsParity.test.ts::[Copy] copies the raw plan and [Implement Plan] submits","evidence":"tui/test/ui/messageActionsParity.test.ts:561","note":null}
+{"id":"D5b:action:proposed-plan-download","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:proposed-plan-save-to-workspace","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:proposed-plan-implement","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/messageActionsParity.test.ts::[Copy] copies the raw plan and [Implement Plan] submits","evidence":"tui/test/ui/messageActionsParity.test.ts:561","note":null}
+{"id":"D5b:action:proposed-plan-implement","verdict":"disagree","field":"note","proposed":"TUI-only affordance, so n/a is right. Web has no implement control at 7e2d295: TimelineAssistantRows.tsx:352-380 only renders ProposedPlanCard (copy/download/save/expand), and PLAN_IMPLEMENTATION_PROMPT_PREFIX is only used by composerPromptHistory.ts:148. The upstream pointer and the 'not web prefix' comparison are misleading.","evidence":"t3/apps/web/src/components/chat/TimelineAssistantRows.tsx:352","note":null}
+{"id":"D5b:action:subagent-open-child","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagent-stop","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"rg 'stopSubagent|stop-subagent' tui/test: no hits; cited test covers workspaceViews.ts:497 stop rows only","note":"The feed-card [Stop] (threadView.ts:1413 -> runtime.ts:2571) has no test."}
+{"id":"D5b:rpc:orchestration.stopWorkflow","verdict":"disagree","field":"note","proposed":"defaultEnvironmentId() resolves explicit ?? state.activeEnvironmentId ?? active thread's env ?? first env (runtime.ts:1824-1832), so it is wrong only for rows of non-active environments (workspaceViews.ts:497). stopSubagent still always uses stopWorkflow instead of interruptTurn{threadId,subagentId} / child interrupt per resolveOverviewSubagentStopTarget.","evidence":"tui/src/state/runtime.ts:2563-2576","note":null}
+{"id":"D5b:rpc:cmd.subagent.stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.run.interrupt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:force-stop-thread","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,runId?} (runId pins the run that ignored Stop); only offered with orchestrate scope and capabilities.threadForceStop","evidence":"t3/apps/web/src/components/chat/useForceStopThread.ts:20-36","note":null}
+{"id":"D5b:rpc:orchestration.forceStopThread","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,runId?}","evidence":"t3/apps/web/src/components/chat/useForceStopThread.ts:30-33; t3/packages/contracts/src/orchestrationV2.ts:5122","note":null}
+{"id":"D5b:action:activity-banner-stop-and-goal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-error-banner-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:provider-status-banner","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:usage-limit-recovery-banner","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:worktree-setup-card","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:project-clone-banner","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-card","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-action","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:provider.mcpSignIn.start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:provider.mcpSignIn.complete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:server.dismissedMcpSignIns","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:server.deviceOnboardingCompleted","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:server.projectScriptOverrides","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:client.threadDetailsItems","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:client.threadDetailsOrder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:setting:client.threadDetailsUsageEnabled","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-details-toggle","verdict":"disagree","field":"keymap.terminalChord","proposed":"ctrl+i / alt+i (key `i` alone)","evidence":"tui/src/app.ts:1317; tui/src/ui/threadView.ts:1213-1220","note":"The real binding is ctrl+i (also alt+i); web has no keybinding command for this."}
+{"id":"D5b:action:thread-details-toggle","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/app.ts:1317","note":"ctrl+i is Tab without the kitty keyboard protocol; alt+i is the encodable fallback."}
+{"id":"D5b:action:thread-details-pr-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.pull-request.watch","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.watch\",commandId,threadId,host,repository,number,watching:boolean}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1085-1092,1385-1397","note":"Status missing stands for the PR-row action. The TUI Stop path (shared interruptThreadTurn) already dispatches watching:false when no run is active and the server lacks threadStop (commands.ts:1081-1094)."}
+{"id":"D5b:action:thread-details-issue-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-details-tasks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-details-usage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"The Set up button is added as a separate missing-row."}
+{"id":"D5b:action:thread-details-servers","verdict":"disagree","field":"writePath.payloadShape","proposed":"stop {pid,port}; forward / stop-forward through the client port-forward lib (no RPC); open through previewEnvironment.open","evidence":"t3/packages/contracts/src/preview.ts:354-357; t3/apps/web/src/components/chat/ThreadServersPanel.tsx:205-304","note":null}
+{"id":"D5b:rpc:preview.stopLocalServer","verdict":"disagree","field":"writePath.payloadShape","proposed":"{pid,port}","evidence":"t3/packages/contracts/src/preview.ts:354-357","note":null}
+{"id":"D5b:action:thread-details-automations","verdict":"disagree","field":"writePath.rpc","proposed":"scheduledTasks.runNow | scheduledTasks.setEnabled","evidence":"t3/packages/contracts/src/rpc.ts:697-699","note":"'server.runScheduledTaskNow' is the atom name, not the wire method."}
+{"id":"D5b:action:thread-details-automations","verdict":"disagree","field":"writePath.payloadShape","proposed":"runNow {id}; setEnabled {id,enabled}","evidence":"t3/packages/contracts/src/scheduledTask.ts:319-333","note":"The key is `id`, not `taskId`."}
+{"id":"D5b:action:thread-details-repositories","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,repositoryPath}","evidence":"t3/packages/contracts/src/workspaceFolders.ts:99-103","note":"Remove-from-thread (ThreadRepositorySections.tsx:174,303) is a client-side unpin with no RPC."}
+{"id":"D5b:rpc:workspace.addTaskFolderRepository","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,repositoryPath}","evidence":"t3/packages/contracts/src/workspaceFolders.ts:99-103","note":null}
+{"id":"D5b:rpc:workspace.taskFolder","verdict":"disagree","field":"writePath.payloadShape","proposed":"{worktreePath} -> {taskFolder|null}","evidence":"t3/packages/contracts/src/workspaceFolders.ts:87-96","note":null}
+{"id":"D5b:action:thread-relationships-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-relationships-merge-back","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.merge_back\",commandId,createdBy:\"user\",creationSource,sourceThreadId,targetThreadId,sourcePoint:{type:\"run\",runId}}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1248-1258","note":null}
+{"id":"D5b:rpc:cmd.thread.merge_back","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.merge_back\",commandId,createdBy:\"user\",creationSource,sourceThreadId,targetThreadId,sourcePoint:{type:\"run\",runId}}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1248-1258","note":null}
+{"id":"D5b:action:thread-relationships-stop","verdict":"disagree","field":"writePath.payloadShape","proposed":"workflow member: orchestration.stopWorkflow {threadId,subagentId}; subagent: threadEnvironment.interruptTurn {threadId:agent.threadId,subagentId:agent.id}","evidence":"t3/apps/web/src/components/chat/ThreadRelationshipsControl.tsx:835-857","note":"stopSession is the separate 'Disconnect agent session' menu item (lines 816, 1190); it dispatches provider-session.detach per provider session (commands.ts:1190-1204). See the new row D5b:action:thread-relationships-detach."}
+{"id":"D5b:action:side-thread-pane","verdict":"disagree","field":"tuiTest","proposed":"tui/test/diff/rightPanelFullParity.test.ts::Pull Request 4 sub-tabs, Issue details, Turns actions, and Side Chat [Open in main view]","evidence":"tui/test/diff/rightPanelFullParity.test.ts:266,365","note":null}
+{"id":"D5b:action:side-chat-create","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/state/composerProjection.ts:212,239; rg 'sideChat|createSideChat' tui/src","note":"/side and /btw exist only in the slash menu (composer/T3Composer.ts:87-88). No caller passes sideChat and nothing creates a side-chat thread, so the typed text goes out as an ordinary message."}
+{"id":"D5b:action:provider-subagent-bar","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/components/ChatView.tsx:2100-2101,2130; t3/apps/web/src/components/chat/ProviderSubagentBar.tsx:20-91; tui/src/ui/shell.ts:72","note":"Web replaces the composer on provider-subagent threads with a read-only bar (model, effort, live status, 'Runs on its own', Open parent). The TUI has only the parent breadcrumb; rg 'Runs on its own|isProviderSubagent' tui/src finds nothing."}
+{"id":"D5b:action:provider-subagent-bar","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/shellHeaderToggles.test.ts","note":"The cited test covers breadcrumb overflow, not the bar."}
+{"id":"D5b:action:native-child-work-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:orchestration.getNativeChildWork","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:orchestration.getThreadFamily","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-workspace-dialog","verdict":"disagree","field":"writePath.rpc","proposed":"threads.moveWorkspace","evidence":"t3/packages/contracts/src/rpc.ts:530,1834-1841","note":"'projects.moveThreadWorkspace' is not a wire method; the atom is projectEnvironment.moveThreadWorkspace."}
+{"id":"D5b:action:thread-workspace-dialog","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,target:{type:\"project\",projectId}|{type:\"scratch\"}|{type:\"directory\",path}|{type:\"project-directory\",path}} -> {projectId,cwd}","evidence":"t3/packages/contracts/src/rpc.ts:1827-1841; t3/apps/web/src/components/CommandPalette.tsx:2401-2407","note":null}
+{"id":"D5b:action:guest-share-create","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:guestShare.create","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-share-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.guest-share.close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-message-resolve","verdict":"disagree","field":"writePath.payloadShape","proposed":"dismiss: {type:\"thread.guest-message.dismiss\",commandId,threadId,guestMessageId}; send: {type:\"message.dispatch\",commandId,threadId,messageId,...} (server supplies the text)","evidence":"t3/packages/client-runtime/src/operations/commands.ts:613-640","note":null}
+{"id":"D5b:rpc:cmd.thread.guest-message.dismiss","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.guest-message.dismiss\",commandId,threadId,guestMessageId}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:623-630","note":"The key is guestMessageId, not messageId."}
+{"id":"D5b:action:guest-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:route:/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:linked-thread-pane-connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:peerLinks.pairClient","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:peerLinks.subscribeThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:peerLinks.threadHistoryPage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:peerLinks.threadItem","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:peerLinks.names","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:background-work-details","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:orchestration.subscribeCommandOutput","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:orchestration.searchThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:orchestration.searchThreadStream","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-app-frame","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:mcpApps.callTool","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:mcpApps.readResource","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:mcpApps.toolInfo","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:mcpApps.updateModelContext","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:mcpGateway.serverIcons","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:triage-draft-hero","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:confirm-dialog","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/threadOperations.test.ts::confirmation settings gate delete/archive/unpin and cancellation does not run commands","evidence":"tui/test/ui/threadOperations.test.ts:96","note":"The cited canSnooze test does not exercise confirmation."}
+{"id":"D5b:rpc:cmd.thread.delete","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/sidebarV2.test.ts::opens the action menu with m (web order, no hotkeys) and executes items by click or keyboard","evidence":"tui/test/ui/sidebarV2.test.ts:305,350","note":"The cited canSnooze test never deletes. This test checks the deleteThread action, not the dispatched command."}
+{"id":"D5b:action:thread-lifecycle","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/components/chat/useThreadLifecycle.tsx:263,292,357,443,485,551; tui/src/state/runtime.ts:2279-2337","note":"useThreadLifecycle is unsettle/unsnooze of the active thread, switch checkout to the thread branch (vcs.switchRef), stop background work, open related thread and sendStandaloneCommand (/goal); pin/archive/delete live in useThreadActions. The TUI has settle/unsnooze but no switchRef, no background-work stop and no standalone command send."}
+{"id":"D5b:action:thread-lifecycle","verdict":"disagree","field":"tuiTest","proposed":"tui/test/ui/sidebarV2.test.ts::uses direct hotkeys p/e/x for pin, settle, and archive","evidence":"tui/test/ui/sidebarV2.test.ts:271","note":null}
+{"id":"D5b:action:thread-completion-notifications","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/settings/catalog.ts:1237-1238; rg 'toast|notif' tui/src finds no consumer","note":"An in-app toast for another thread finishing, failing or needing input is fully portable (shell.ts already has a status toast). Only the OS notification is terminal-alt (bell / OSC 9). Nothing consumes inAppNotificationsEnabled or notificationMode."}
+{"id":"D5b:action:chat-overlay-hosts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:layout:thread-find-and-timeline","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/ui/ has no threadSearch.parity.test.ts; tui/test/parity/threadSearch.parity.test.ts exists but tests sidebar thread search (titles/messages), not in-thread find","note":"The cited path does not exist."}
+{"id":"D5b:layout:composer-logic-and-markdown","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:layout:web-state-plumbing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:subscribeServerConfig","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:subscribeHtmlPreviewTheme","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.delegated_task.completion-delivery.acknowledge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.delegated_task.completion-delivery.dispose","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.delegated_task.request","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.delegated_task.wake-policy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.notification.delivery.accept","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.prepared-run.fail","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.prepared-run.progress","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.prepared-run.release","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.auto-settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.created.record","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.pull-request-link.sync","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.pull-request.sync","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:rpc:cmd.thread.title.regeneration.complete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-message-attachment-open-image","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-message-attachment-open-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-decline","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,turnItemId,answer:{type:\"decline\"}}","evidence":"t3/packages/contracts/src/peerLink.ts:264","note":null}
+{"id":"D5b:action:link-request-open-review","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-choose-machine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-enter-address","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-enter-pairing-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-choose-access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-wizard-nav","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:link-request-submit-link","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,turnItemId,answer:{type:\"link\",environmentId?,label?,urls:[...],access,pairingCode}|{type:\"use-existing\",environmentId}}","evidence":"t3/packages/contracts/src/peerLink.ts:247-267","note":"There is no `target:{url}|machine` field; a typed address becomes urls[]."}
+{"id":"D5b:action:mcp-sign-in-dialog-open-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-dialog-copy-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-dialog-paste-callback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-dialog-finish","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:mcp-sign-in-dialog-cancel-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:provider-status-set-up","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:provider-status-open-provider-setup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:provider-status-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:provider-status-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-submit-values","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-choose-source","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-decline","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-open-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:secret-request-reveal-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:activity-banner-open-child-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:goal-resume","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:goal-clear","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:background-work-stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:branch-mismatch-restore","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:branch-mismatch-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-automations-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-automations-manage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-details-popover-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-pr-resolve-conflicts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-pr-mark-ready","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-pr-fix-checks","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-pr-merge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-pr-stop-watching","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.pull-request.watch\",commandId,threadId,host,repository,number,watching:false}","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1085-1092","note":null}
+{"id":"D5b:action:thread-pr-checks-popover","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-adopt-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-open-on-machine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-retry-failed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-dismiss-failed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:lineage-workflow-stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:lineage-workflow-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:lineage-workflow-phase-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:lineage-workflow-member-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagents-panel-open-in-main","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagents-panel-workflow-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagents-panel-phase-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagents-panel-retry-load","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:subagents-panel-open-remote-child","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:side-thread-open-click","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:side-thread-open-alternate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:side-thread-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-missing-choose-folder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-missing-continue-without-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-missing-check-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-dialog-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-dialog-choose-destination","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:workspace-dialog-submit","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,target:{type:\"project\",projectId}|{type:\"scratch\"}|{type:\"directory\",path}|{type:\"project-directory\",path}}","evidence":"t3/packages/contracts/src/rpc.ts:1827-1841","note":"The dialog sends project|scratch; the palette folder flow sends directory|project-directory."}
+{"id":"D5b:action:workspace-dialog-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:worktree-setup-details-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:worktree-setup-open-terminal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:worktree-setup-work-locally","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:worktree-setup-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-target-project-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:handoff-clone-project-to-target","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:environment-banner-reconnect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:environment-banner-disconnect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:server-update-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:server-update-dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-page-join","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-page-send-message","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-page-attach-files","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:guest-page-remove-staged-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-step-nav","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-choose-app","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-choose-other","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-choose-access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-wizard-buttons","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-gate-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-gate-turn-on","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-gate-check-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-primary-handoff","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-docs-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-another-way-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-get-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-copy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:use-in-another-app-manage-access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5b:action:thread-details-usage-access-setup","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-details-usage-access-setup","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadDetailsUsage.tsx:159","behavior":"Usage row shows a Set up button (providers-manage scope) that opens UsageAccessDialog so the user allows reading the agent's sign-in for usage limits","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"server.updateSettings (providerInstances via serverEnvironment.mutateProviderInstance)","payloadShape":"per UsageAccessDialog.tsx:50"},"upstreamTests":[],"priority":"P2","note":"TUI details Usage block (panel.ts:669) only renders windows; serverSettingsSafety.ts:2 forbids a raw providerInstances patch, so a targeted write path is needed."},"evidence":"t3/apps/web/src/components/usage/UsageAccessDialog.tsx:50; tui/src/ui/threadDetails/panel.ts:669","note":null}
+{"id":"D5b:action:thread-error-copy-admin-request","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-error-copy-admin-request","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadErrorBanner.tsx:125","behavior":"Copy-admin-request button on the ChatGPT usage-limit error banner (copyAdminRequest at :19)","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"TUI banner has only [×]."},"evidence":"tui/src/ui/threadView.ts:1815-1830; t3/apps/web/src/components/chat/ThreadErrorBanner.tsx:125","note":null}
+{"id":"D5b:action:usage-limit-copy-admin-request","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:usage-limit-copy-admin-request","kind":"action","upstream":"t3/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx:141","behavior":"Copy admin request button in the usage-limit recovery banner","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"No recovery banner in the TUI; see D5b:action:usage-limit-recovery-banner."},"evidence":"t3/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx:141","note":null}
+{"id":"D5b:action:project-clone-cancel","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:project-clone-cancel","kind":"action","upstream":"t3/apps/web/src/components/chat/useProjectCloneBanner.tsx:89","behavior":"Cancel a running project clone from the thread banner","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"projectClone.cancel","payloadShape":"{projectId} -> {applied}"},"upstreamTests":[],"priority":"P2","note":"rg projectClone tui/src finds nothing."},"evidence":"t3/packages/contracts/src/rpc.ts:772,1741-1745; t3/packages/contracts/src/projectClone.ts:71","note":null}
+{"id":"D5b:action:project-clone-retry","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:project-clone-retry","kind":"action","upstream":"t3/apps/web/src/components/chat/useProjectCloneBanner.tsx:119","behavior":"Retry a failed or cancelled project clone from the banner","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"projectClone.retry","payloadShape":"{projectId} -> {applied}"},"upstreamTests":[],"priority":"P2","note":""},"evidence":"t3/packages/contracts/src/rpc.ts:773,1747-1751","note":null}
+{"id":"D5b:action:thread-relationships-detach","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-relationships-detach","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadRelationshipsControl.tsx:1190","behavior":"'Disconnect agent session' item in the More thread actions menu","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"orchestration.dispatchCommand","payloadShape":"one {type:\"provider-session.detach\",commandId,threadId,providerSessionId,reason:\"client-requested\"} per provider session (threadEnvironment.stopSession)"},"upstreamTests":[],"priority":"P2","note":"threadEnvironment.stopSession is not referenced in tui/src."},"evidence":"t3/packages/client-runtime/src/operations/commands.ts:1190-1204; t3/apps/web/src/components/chat/ThreadRelationshipsControl.tsx:816","note":null}
+{"id":"D5b:action:thread-servers-open-preview","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-servers-open-preview","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadServersPanel.tsx:205","behavior":"Click a discovered server row to open it in the preview panel (previewEnvironment.open)","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"TUI server rows are kind text (panel.ts:579-593). The browser preview is exemptable, but opening the URL externally is portable."},"evidence":"tui/src/ui/threadDetails/panel.ts:579-593","note":null}
+{"id":"D5b:action:thread-servers-forward-port","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-servers-forward-port","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadServersPanel.tsx:269","behavior":"Toggle forwarding of a remote server's port to this machine","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"Uses the client port-forward lib (forwardPort / stopPortForward, ThreadServersPanel.tsx:32-34), not an RPC; no TUI counterpart."},"evidence":"t3/apps/web/src/components/chat/ThreadServersPanel.tsx:32-34,269","note":null}
+{"id":"D5b:action:side-thread-add-to-chat","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:side-thread-add-to-chat","kind":"action","upstream":"t3/apps/web/src/components/chat/SideThreadPane.tsx:206","behavior":"Add this side chat to the main thread's next message as a thread context (local composer-draft write)","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"TUI Side Chat surface (rightPanel.ts:1689) has no such action."},"evidence":"t3/apps/web/src/components/chat/SideThreadPane.tsx:206-213; tui/src/diff/rightPanel.ts:1689","note":null}
+{"id":"D5b:action:thread-repositories-remove","verdict":"missing-row","field":null,"proposed":{"id":"D5b:action:thread-repositories-remove","kind":"action","upstream":"t3/apps/web/src/components/chat/ThreadRepositorySections.tsx:174","behavior":"Remove from this thread: unpins a task-folder repository section (client-side, no RPC)","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":null,"upstreamTests":[],"priority":"P2","note":"TUI repository rows are text-only (panel.ts:556-577)."},"evidence":"t3/apps/web/src/components/chat/ThreadRepositorySections.tsx:174,303; tui/src/ui/threadDetails/panel.ts:556-577","note":null}

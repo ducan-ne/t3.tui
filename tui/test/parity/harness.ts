@@ -5,6 +5,7 @@ import {
   type IntegratedRenderOptionsConfig,
 } from "../../src/app.ts";
 import { ComposerDraftStore, ComposerPromptHistory, ComposerStashStore } from "../../src/composer/index.ts";
+import { wireRequestAnswers } from "../ui/requestAnswersWiring.ts";
 import {
   renderT3App,
   type TuiAppActions,
@@ -253,6 +254,8 @@ export interface ParityHarness {
   readonly draftStore: ComposerDraftStore;
   readonly promptHistory: ComposerPromptHistory;
   readonly stashStore: ComposerStashStore;
+  /** The runtime's answering of an open question, over this harness's state (see ui/requestAnswersWiring.ts). */
+  readonly answers: ReturnType<typeof wireRequestAnswers>;
   setState(next: TuiAppState | ((state: TuiAppState) => TuiAppState)): void;
   subscribe(listener: () => void): () => void;
 }
@@ -367,12 +370,20 @@ export function createParityHarness(overrides: StateInput = {}): ParityHarness {
     },
   };
 
-  return {
+  const harness: ParityHarness = {
     get state() {
       return state;
     },
     actions,
     calls,
+    answers: wireRequestAnswers({
+      get state() {
+        return state;
+      },
+      actions,
+      calls,
+      update: (change) => setState(change),
+    }),
     draftStore: new ComposerDraftStore(),
     promptHistory: new ComposerPromptHistory(),
     stashStore: new ComposerStashStore(),
@@ -382,6 +393,7 @@ export function createParityHarness(overrides: StateInput = {}): ParityHarness {
       return () => listeners.delete(listener);
     },
   };
+  return harness;
 }
 
 export type ParityTestApp = ReturnType<typeof createTestApp> & {

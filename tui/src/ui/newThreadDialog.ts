@@ -147,11 +147,6 @@ function initialState(): NewThreadDialogState {
   };
 }
 
-function worktreePathFor(branch: string): string | null {
-  const clean = branch.trim().replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  return clean.length === 0 ? null : `.worktrees/${clean}`;
-}
-
 /** Indexes (into `projects`) of the projects whose title or workspace path match `query`. */
 export function filterNewThreadProjects(projects: readonly NewThreadProjectOption[], query: string): number[] {
   const needle = query.trim().toLowerCase();
@@ -236,7 +231,8 @@ export function createNewThreadDialogController(
       projectId: target?.projectId ?? "",
       environmentId: target?.environmentId ?? "",
       branch: branch.length === 0 ? null : branch,
-      worktreePath: state().envMode === "worktree" ? worktreePathFor(branch) : null,
+      // A New worktree draft carries only its base branch: a path here would make the send skip `prepareWorktree`.
+      worktreePath: null,
       envMode: state().envMode,
       startFromOrigin: state().envMode === "worktree" && newWorktreesStartFromOrigin,
       ...(selectedModel === undefined ? {} : { modelSelection: selectedModel.modelSelection }),

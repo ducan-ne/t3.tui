@@ -6,6 +6,7 @@ import type { OlderSettledShelfSnapshot } from "../../src/state/olderSettledShel
 import { renderOverlayBackdrop } from "../../src/ui/overlayBackdrop.ts";
 import { renderSidebar, type SidebarRenderIntegration } from "../../src/ui/sidebar.ts";
 import { createT3Styles } from "../../src/ui/theme.ts";
+import { settleTrapCover } from "../../src/ui/trapCover.ts";
 import type { TuiAppActions, TuiAppState } from "../../src/ui/types.ts";
 
 function createSidebarState(overrides: Partial<TuiAppState> = {}): TuiAppState {
@@ -210,7 +211,30 @@ describe("sidebar visual and controls", () => {
     expect(unusedShelfTypeCheck).toBeUndefined();
   });
 
-  test("gates sidebar row hover highlight when a modal/backdrop trap is active", () => {
+  test("the pointer moving onto a row draws its hover buttons at once, and leaving the list clears them (web's row :hover)", () => {
+    const current = { state: createSidebarState() };
+    const actions = createActions(current);
+    const app = createTestApp({
+      columns: 60,
+      rows: 20,
+      mouse: true,
+      view: (frame) => {
+        renderSidebar(frame, { x: 0, y: 0, columns: 36, rows: 20 }, current.state, actions, createT3Styles(frame));
+      },
+    });
+    const settleButton = `[${uiIcons().check}]`;
+    const buttonsShown = () => app.screen().filter((line) => line.includes(settleButton)).length;
+    expect(buttonsShown()).toBe(0);
+    const beta = app.find("Beta Working");
+    expect(beta).not.toBeNull();
+    // Only the pointer moves: nothing else asks for a draw.
+    moveMouse(app, beta!.x, beta!.y);
+    expect(buttonsShown()).toBe(1);
+    moveMouse(app, 50, beta!.y);
+    expect(buttonsShown()).toBe(0);
+  });
+
+  test("a dialog trap takes the hover from the rows beneath it, and they get it back when it closes (web's backdrop)", () => {
     const current = { state: createSidebarState() };
     const actions = createActions(current);
     let modalOpen = false;
@@ -220,28 +244,35 @@ describe("sidebar visual and controls", () => {
       mouse: true,
       view: (frame) => {
         renderSidebar(frame, { x: 0, y: 0, columns: 36, rows: 20 }, current.state, actions, createT3Styles(frame));
+        // A trap that is no app modal: only the trap itself tells the sidebar it is covered.
         if (modalOpen) {
           renderOverlayBackdrop(frame, "test-modal-trap", () => {
             modalOpen = false;
           });
         }
+        // The app's view ends this way.
+        settleTrapCover(frame);
       },
     });
 
     const beta = app.find("Beta Working");
     expect(beta).not.toBeNull();
-
-    // Without modal trap, moving pointer over Beta Working applies hover pill bg.
+    const restingBg = app.cell(beta!.x, beta!.y).bg;
     moveMouse(app, beta!.x, beta!.y);
     const hoveredBg = app.cell(beta!.x, beta!.y).bg;
+    expect(hoveredBg).not.toBe(restingBg);
 
-    // With modal trap open, moving pointer over Beta Working does NOT hover-highlight it.
+    // The dialog opens under the resting pointer: the row beneath loses its hover, and moving over it gives none.
     modalOpen = true;
     app.frame.redraw();
-    app.settle();
+    expect(app.cell(beta!.x, beta!.y).bg).toBe(restingBg);
     moveMouse(app, beta!.x, beta!.y);
-    const trappedBg = app.cell(beta!.x, beta!.y).bg;
-    expect(trappedBg).not.toBe(hoveredBg);
+    expect(app.cell(beta!.x, beta!.y).bg).toBe(restingBg);
+
+    // Closing it gives the row under the pointer its hover back without another move.
+    app.press("escape");
+    expect(modalOpen).toBe(false);
+    expect(app.cell(beta!.x, beta!.y).bg).toBe(hoveredBg);
   });
 
   test("renders bottom icon navigation bar and opens Projects Filter Combobox popover", () => {

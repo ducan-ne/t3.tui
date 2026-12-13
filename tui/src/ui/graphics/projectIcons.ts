@@ -3,7 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
 import { createImage, drawImage, text, type Color, type Frame, type Image, type Rect } from "tui";
 import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
-import { blendPixel, compositeOntoSurface, createPixels, hexChannels, isHexColor6, paintShape16, roundedRect, type Rgb } from "./brandAssets.ts";
+import { resolveTerminalPolarity } from "../../platform/terminalTheme.ts";
+import { blendPixel, compositeOntoSurface, createPixels, hexChannels, isHexColor6, paintShape16, roundedRect, surfaceBgCacheKey, type Rgb } from "./brandAssets.ts";
 import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 import type { ProjectSummary } from "../types.ts";
 
@@ -504,7 +505,7 @@ function getProjectIconImageForFrame(frame: Frame, input: ProjectIconInput, pola
   }
   const favicon = locateFor(input);
   const cellAspectRatio = resolveTerminalCellAspectRatio();
-  const key = `${cacheKey(input, polarity, favicon)}:${typeof surfaceBg === "string" ? surfaceBg : ""}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const key = `${cacheKey(input, polarity, favicon)}:${surfaceBgCacheKey(surfaceBg, polarity)}:${cellAspectCacheKey(cellAspectRatio)}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   const padded = padSquareRgbaForSlot(
@@ -514,7 +515,7 @@ function getProjectIconImageForFrame(frame: Frame, input: ProjectIconInput, pola
     ICON_COLUMNS,
     1,
   );
-  return cache.set(key, createImage(compositeOntoSurface(padded.rgba, surfaceBg), padded.width, padded.height));
+  return cache.set(key, createImage(compositeOntoSurface(padded.rgba, surfaceBg, polarity), padded.width, padded.height));
 }
 
 /**
@@ -537,12 +538,12 @@ export function drawProjectIcon(
     projectIcon: options.projectIcon,
     iconUrl: options.iconUrl,
   };
-  const polarity = options.polarity ?? "dark";
+  const polarity = options.polarity ?? resolveTerminalPolarity();
   const columns = options.preferPixelImage !== false && rect.columns >= ICON_COLUMNS ? ICON_COLUMNS : 1;
   const slot: Rect = { x: rect.x, y: rect.y, columns, rows: 1 };
   if (columns === ICON_COLUMNS && frame.graphics) {
     drawImage(frame, slot, getProjectIconImageForFrame(frame, input, polarity, options.surfaceBg));
-    applyImageSurfaceBg(frame, slot, options.surfaceBg);
+    applyImageSurfaceBg(frame, slot, options.surfaceBg, polarity);
     return columns;
   }
   const fallback = getProjectIconGlyph(projectTitle, polarity, sourceOf(input));

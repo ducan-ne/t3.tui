@@ -451,7 +451,7 @@ describe("web composer card and Kitty provider icons", () => {
     expect(screen).toContain("Sonnet 4");
     expect(lines.find((line) => line.includes("Sonnet 4")) ?? "").toContain("✓");
     expect(lines.find((line) => line.includes("Sonnet 4")) ?? "").toContain("★");
-    expect(screen).toContain("200k reasoning");
+    expect(screen).not.toContain("200k reasoning");
     expect(screen).toContain("Effort");
     expect(screen).toContain("Permissions");
     expect(screen).not.toContain("Plan mode");
@@ -678,7 +678,10 @@ describe("wave 6 mouse-first composer regressions", () => {
     const modelLine = lines[modelY] ?? "";
     const checkX = modelLine.indexOf("✓");
     const modelX = modelLine.indexOf("Sonnet 4");
-    expect(modelX - checkX).toBeGreaterThanOrEqual(4);
+    const separatorX = modelLine.lastIndexOf("│", modelX);
+    expect(separatorX).toBeGreaterThanOrEqual(0);
+    expect(modelX - separatorX).toBeGreaterThanOrEqual(5);
+    expect(checkX).toBeGreaterThan(modelX);
   });
 
   test("unavailable providers and models never commit a selection", () => {

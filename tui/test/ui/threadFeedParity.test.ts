@@ -115,7 +115,7 @@ describe("upstream thread feed parity", () => {
     expect(screen).toContain("42k/200k");
   });
 
-  test("queued run bar invokes promoteQueuedRun and cancelQueuedRun", () => {
+  test("queued run bar invokes sendQueuedRun and cancelQueuedRun", () => {
     const harness = createHarness({
       sidebarVisible: false,
       activeQueueWorkflow: {
@@ -127,7 +127,7 @@ describe("upstream thread feed parity", () => {
         canSendNow: false,
       } as never,
     });
-    harness.actions.promoteQueuedRun = (runId) => harness.calls.push(["promoteQueuedRun", runId]);
+    harness.actions.sendQueuedRun = (runId) => harness.calls.push(["sendQueuedRun", runId]);
     harness.actions.cancelQueuedRun = (runId) => harness.calls.push(["cancelQueuedRun", runId]);
     const app = createUiTestApp(harness, { columns: 130, rows: 24 });
     // Web parity: the queued prompt sits above the composer with [Send now] [Edit] [Cancel].
@@ -138,7 +138,7 @@ describe("upstream thread feed parity", () => {
     const cancel = app.find("[Cancel]");
     app.click(steer!.x + 1, steer!.y);
     app.click(cancel!.x + 1, cancel!.y);
-    expect(harness.calls).toContainEqual(["promoteQueuedRun", "queued-run-1"]);
+    expect(harness.calls).toContainEqual(["sendQueuedRun", "queued-run-1"]);
     expect(harness.calls).toContainEqual(["cancelQueuedRun", "queued-run-1"]);
   });
 

@@ -10,6 +10,7 @@ import {
 } from "tui";
 import { T3Features } from "../t3-bridge/index.ts";
 import { uiIcons } from "./icons.ts";
+import { trapCovers } from "./trapCover.ts";
 import {
   drawProjectIcon,
   getProjectIconGlyph,
@@ -913,7 +914,7 @@ export interface DrawSidebarThreadCardInput {
 function pointerInRect(frame: Frame, rect: Rect, rows: number, clip: Rect, disableHover = false): boolean {
   return Boolean(
     !disableHover &&
-      frame.traps.length === 0 &&
+      !trapCovers(frame) &&
       frame.mouse &&
       frame.pointer.x >= rect.x &&
       frame.pointer.x < rect.x + rect.columns &&
@@ -1311,4 +1312,18 @@ export function drawSidebarThreadCard(
   }
   drawActionTrigger(frame, rect, rect.y, showActionTrigger, surface, input.styles, clip);
   drawQuickActions(frame, rect, input, hovered || selected, surface, clip);
+}
+
+/** The row, counted from the first drawn row, that shows the thread's title (the inline rename editor goes there). */
+export function sidebarThreadTitleRowOffset(
+  thread: ThreadSummary,
+  layout: SidebarRowLayout,
+  columns: number,
+  context: SidebarThreadCardContext,
+  variant: SidebarThreadRowVariant,
+  graphics = false,
+): number {
+  if (variant !== "card") return 0;
+  const plan = planSidebarThreadCard(thread, layout, columns, context, graphics);
+  return Math.max(0, plan.visibleLines.indexOf(plan.titleLine));
 }

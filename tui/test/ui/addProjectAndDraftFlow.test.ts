@@ -893,15 +893,18 @@ describe("add project entry points", () => {
         rawProjectFixture({ id: "p-remote-git", workspaceRoot: remoteGitPath }),
         rawProjectFixture({ id: "p-remote-plain", workspaceRoot: remotePlainPath }),
       ]);
-      // Monorepo subfolder without local .git and unknown VCS status -> keeps prepareWorktree with HEAD + runSetupScript + attachments/context.
+      // Monorepo subfolder without local .git and unknown VCS status -> keeps prepareWorktree with the picked base + runSetupScript + attachments/context.
       store.actions.createThreadWithOptions?.({
         projectId: "p-sub",
         environmentId: "env-a",
         envMode: "worktree",
         startFromOrigin: true,
-        branch: null,
+        // Web sends the picked base: a Git (or not yet known) project never falls back to HEAD.
+        branch: "main",
         worktreePath: null,
         initialPrompt: "first prompt",
+        // Web blocks a send with no provider model, so the draft carries one.
+        modelSelection: { instanceId: "codex", model: "gpt-5" } as never,
         attachments: [{ type: "image", id: "att-1", name: "shot.png", mimeType: "image/png", sizeBytes: 4 }],
         context: { version: 1, records: [{ kind: "file", id: "src/app.ts", label: "app.ts" } as never] },
       });
@@ -911,22 +914,24 @@ describe("add project entry points", () => {
       };
       expect(subInput?.bootstrap?.prepareWorktree).toMatchObject({
         projectCwd: monorepoSubfolder,
-        baseBranch: "HEAD",
+        baseBranch: "main",
         startFromOrigin: true,
       });
       expect(subInput?.bootstrap?.runSetupScript).toBe(true);
       expect(subInput?.message?.attachments).toHaveLength(1);
       expect(subInput?.message?.context).toEqual({ version: 1, records: [{ kind: "file", id: "src/app.ts", label: "app.ts" }] });
 
-      // Connected VCS status { isRepo: true, refName: "feature/worktree" } uses refName as baseBranch.
+      // Connected VCS status { isRepo: true }: the draft's picked branch is the baseBranch.
       store.actions.createThreadWithOptions?.({
         projectId: "p-remote-git",
         environmentId: "env-a",
         envMode: "worktree",
         startFromOrigin: true,
-        branch: null,
+        branch: "feature/worktree",
         worktreePath: null,
         initialPrompt: "remote git prompt",
+        // Web blocks a send with no provider model, so the draft carries one.
+        modelSelection: { instanceId: "codex", model: "gpt-5" } as never,
       });
       const remoteGitInput = startTurnCalls[1]?.input as {
         readonly bootstrap?: { readonly prepareWorktree?: Record<string, unknown>; readonly runSetupScript?: boolean };
@@ -947,6 +952,8 @@ describe("add project entry points", () => {
         branch: null,
         worktreePath: null,
         initialPrompt: "remote plain prompt",
+        // Web blocks a send with no provider model, so the draft carries one.
+        modelSelection: { instanceId: "codex", model: "gpt-5" } as never,
       });
       const remotePlainInput = startTurnCalls[2]?.input as {
         readonly bootstrap?: { readonly prepareWorktree?: Record<string, unknown>; readonly runSetupScript?: boolean };

@@ -1,11 +1,9 @@
 import {
-  createFilter,
   createListNavigation,
   createTypeahead,
   definePrimitive,
   drawBox,
   drawMatches,
-  type Filter,
   type Frame,
   Input,
   type Key,
@@ -18,24 +16,61 @@ import {
   widthOf,
 } from "tui";
 import { T3Features, T3State, resolveEnvironmentMachineKind } from "../t3-bridge/index.ts";
-import { deriveSidebarModel, type SidebarModel, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
+import { createMemorySearchQueryHistory, type SearchQueryHistory } from "../platform/searchQueryHistory.ts";
+import { effectiveShortcutsForCommand, shortcutLabelForCommand, threadJumpCommandForIndex } from "../composer/keybindings.ts";
+import { liveKeyFocus } from "../platform/keyFocus.ts";
+import { effectiveTuiKeybindings } from "../platform/keybindings.ts";
+import type { SidebarDraft, SidebarDraftsHost } from "../state/sidebarDrafts.ts";
+import { createSidebarDraftList } from "../state/sidebarDrafts.ts";
+import { publishSidebarRowOrder, sidebarDraftRowKey, sidebarThreadRowKey, type SidebarRowRef } from "../state/sidebarOrder.ts";
+import { createSidebarSearch, type SidebarSearch, type SidebarSearchHost } from "./sidebarSearch.ts";
+import {
+  buildSidebarDraftMenuItems,
+  drawSidebarDraftRow,
+  drawSidebarJumpLabel,
+  SIDEBAR_DRAFT_ROW_HEIGHT,
+  sidebarDraftDiscardRect,
+} from "./sidebarDraftRow.ts";
+import type { ThreadSearchResultEntry, ThreadSearchRow, ThreadSearchView } from "./threadSearch.ts";
+import { shortcuts } from "../platform/shortcutDispatcher.ts";
+import { visibleCloneRows } from "../state/projectClones.ts";
+import { renderProjectCloneLines } from "./projectClonesList.ts";
+import { deriveSidebarModel, type SidebarModel, type SidebarRawThread, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
+import { projectThreadShellSummary } from "../state/projections/threadShells.ts";
 import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
+import type { ViewHistoryAvailability } from "../state/viewHistory.ts";
+import { findForMessageMatch, type PendingThreadFind } from "../state/threadFindStart.ts";
+import type { ProviderUpdateSidebarPillView } from "../state/providerUpdates.ts";
 import { drawPane } from "./layout.ts";
+import { selectSettingsCategory } from "./settings/twoPane.ts";
 import { drawProjectIcon } from "./graphics/projectIcons.ts";
 import { uiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
+import { trapCovers } from "./trapCover.ts";
 import {
   SidebarThreadMenu,
   sidebarMenuRowCount,
   sidebarThreadMenuRect,
+  type SidebarMenuItem,
   type SidebarThreadMenuApi,
 } from "./sidebarMenu.ts";
 import type { T3Styles } from "./theme.ts";
+import { renderThreadUndoNotice } from "./threadUndoNotice.ts";
+import { togglePinWithConfirm } from "../state/threadActionLogic.ts";
+import { groupHeadingDot, joinableGroups, scopedThreadKeyOf, shellThreadKey, threadGroupDestinations, threadGroupOutlines, toggleCollapsedGroup, type GroupSection, type ThreadGroupOutline } from "../state/threadGroups.ts";
+import { createThreadSelection, type ThreadSelection } from "../state/threadSelection.ts";
+import { createMemoryCollapsedGroups, type CollapsedGroups } from "../platform/collapsedGroups.ts";
+import { drawSidebarGroupHeading, groupTriggerHit, type SidebarGroupEntry } from "./sidebarGroupRow.ts";
+import { buildSidebarBulkMenuItems, buildSidebarGroupMenuItems } from "./sidebarGroupMenu.ts";
+import { getThreadKeysToDeselectAfterDelete } from "../state/threadSelection.ts";
+import { dragMarkFor, dragOver, pressQuickAction, pressThreadRow, releaseDrag, withDragBoundaries, type SidebarDragHolder } from "./sidebarDrag.ts";
+import { commitRenameOnBlur, createThreadRenameState, drawThreadRenameEditor, threadRenameHandle, type ThreadRenameState } from "./threadRename.ts";
 import {
   drawSidebarThreadRow,
   measureProjectIconWidth,
   resolveSidebarRowLayout as resolveSidebarThreadCardLayout,
   sidebarThreadQuickActionRects,
+  sidebarThreadTitleRowOffset,
   sidebarThreadVariantRows,
   type SidebarQuickActionAvailability,
   type SidebarQuickActionId,
@@ -49,6 +84,8 @@ import type {
   ThreadSummary,
   TuiAppActions,
   TuiAppState,
+  ThreadDropRequest,
+  ThreadSweepAction,
   TuiEnvironmentSummary,
   WorkspaceViewKind,
 } from "./types.ts";
@@ -93,6 +130,20 @@ export type SidebarEntry =
       readonly omitProjectName?: boolean;
       readonly rowVariant: SidebarThreadRowVariant;
       readonly legacyStatusPresentation?: boolean;
+      /** A row in a thread group lays out by what differs in the group, not by the row layout setting. */
+      readonly groupLayout?: SidebarRowLayout;
+      /** A search result listed for a message: the matching text, drawn under the row. */
+      readonly snippet?: string;
+      /** The find opening this result starts (web's `findForMessageMatch`), for a message-only result. */
+      readonly find?: PendingThreadFind;
+    }
+  | {
+      /** An unsent draft (web's `SidebarDraftBlock` row): its own click, `[x]` and menu. */
+      readonly kind: "draft";
+      readonly value: string;
+      readonly label: string;
+      readonly depth: 1;
+      readonly draft: SidebarDraft;
     }
   | {
       readonly kind: "show-more";
@@ -111,7 +162,9 @@ export type SidebarEntry =
       readonly depth: 0;
       /** Present on the message's button row (`[Add project]`, `[Show all projects]`). */
       readonly action?: SidebarEmptyAction;
-    };
+    }
+  /** A thread group's heading: its member threads follow it (web's `SidebarThreadGroup`). */
+  | SidebarGroupEntry;
 
 export type SidebarEffectiveThreadStatus =
   | NonNullable<ThreadSummary["listStatus"]>
@@ -311,6 +364,7 @@ function threadEntryFromRow(
     readonly inboxRow?: boolean;
     readonly omitProjectName?: boolean;
     readonly rowVariant?: SidebarThreadRowVariant;
+    readonly groupLayout?: SidebarRowLayout;
   } = {},
 ): Extract<SidebarEntry, { kind: "thread" }> {
   return {
@@ -327,6 +381,7 @@ function threadEntryFromRow(
     ...(options.inboxRow === true ? { projectPill: row.projectPill } : {}),
     ...(row.snoozeWakeLabel === undefined ? {} : { snoozeWakeHint: row.snoozeWakeLabel }),
     ...(options.omitProjectName === true ? { omitProjectName: true } : {}),
+    ...(options.groupLayout === undefined ? {} : { groupLayout: options.groupLayout }),
   };
 }
 
@@ -357,6 +412,9 @@ export interface FlattenSidebarModelOptions {
   readonly showAllFolderKeys?: ReadonlySet<string>;
   /** Ignore folder collapse and previews, so a search sees every thread. */
   readonly expandAll?: boolean;
+  /** Folded thread groups (`collapseKey`s). A search draws no headings, so it folds nothing either. */
+  readonly collapsedGroupKeys?: ReadonlySet<string>;
+  readonly now?: string;
 }
 
 export function flattenSidebarModelEntries(
@@ -400,10 +458,53 @@ export function flattenSidebarModelEntries(
     projectSummaryCache.set(key, summary);
     return summary;
   };
+  // Thread groups: one heading before each group's first row, and a folded group lists only the open thread.
+  const rawRowsOf = (kind: SidebarSectionKind) => model.inbox.sections[kind].rows.flatMap((row) => (row.raw === undefined ? [] : [row.raw]));
+  const activeShell = flattenOptions.activeThreadId == null
+    ? undefined
+    : model.threads.find((thread) => String(thread.id) === flattenOptions.activeThreadId);
+  const groupOutlines: ReadonlyMap<string, ThreadGroupOutline> | null = flattenOptions.expandAll === true
+    ? null
+    : threadGroupOutlines({
+        sections: [
+          ["pinned", rawRowsOf("pinned")],
+          ...(model.mode === "inbox"
+            ? ([["active", rawRowsOf("active")], ["working", model.inbox.workingShelfEnabled ? rawRowsOf("working") : []]] as const)
+            : []),
+          ["snoozed", rawRowsOf("snoozed")],
+          ["settled", rawRowsOf("settled")],
+        ],
+        collapsed: flattenOptions.collapsedGroupKeys ?? new Set<string>(),
+        activeKey: activeShell === undefined ? null : shellThreadKey(activeShell),
+        settledThreads: model.inbox.settledThreads,
+        projects: new Map(
+          model.projectGroups.flatMap((group) => group.members.map((project) => [`${project.environmentId}:${project.id}`, group.key] as const)),
+        ),
+      });
+  const pushThreadRow = (row: SidebarThreadRow, options: Parameters<typeof threadEntryFromRow>[2]) => {
+    const outline = row.raw === undefined ? undefined : groupOutlines?.get(shellThreadKey(row.raw));
+    if (outline !== undefined && outline.members[0] === row.raw) {
+      out.push({
+        kind: "group",
+        value: outline.id,
+        label: outline.group.name,
+        depth: 0,
+        outline,
+        dot: groupHeadingDot(outline),
+        wakeLabel: outline.sharedWakeAt === null
+          ? null
+          : T3State.ThreadSettledState.snoozeWakeLabel(outline.sharedWakeAt, { now: flattenOptions.now ?? new Date().toISOString() }),
+      });
+    }
+    // A folded group keeps the open thread's row, so the user can see where they are.
+    if (outline?.collapsed === true && row.id !== flattenOptions.activeThreadId) return;
+    // A grouped row shows only the traits that differ between the members (web's `outline.differences.layout`).
+    out.push(threadEntryFromRow(row, projectForRow(row), outline === undefined ? options : { ...options, groupLayout: outline.differences.layout }));
+  };
   /** Pinned and active threads are plain rows: the web draws no `Pinned` / `Active` header for them. */
   const pushRows = (kind: "pinned" | "active") => {
     for (const row of model.inbox.sections[kind].rows) {
-      out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
+      pushThreadRow(row, { inboxRow: true });
     }
   };
   /** `Working`, `Snoozed` and `Settled` shelves; the first two only exist while they hold threads. */
@@ -412,7 +513,7 @@ export function flattenSidebarModelEntries(
     if (section.count === 0 && options.force !== true) return;
     out.push(sectionEntry(section));
     for (const row of section.rows) {
-      out.push(threadEntryFromRow(row, projectForRow(row), { inboxRow: true }));
+      pushThreadRow(row, { inboxRow: true });
     }
     if (kind === "settled" && section.expanded) {
       const loading = flattenOptions.olderSettledShelf?.loading === true;
@@ -519,6 +620,7 @@ interface SidebarModelCache {
   readonly olderFailed: boolean | undefined;
   readonly olderListedCount: number | undefined;
   readonly nextSnoozeExpiryMs: number;
+  readonly pendingThreadOrder: TuiAppState["pendingThreadOrder"];
   readonly model: SidebarModel;
 }
 
@@ -562,15 +664,7 @@ interface SidebarEntriesCache {
   readonly entries: SidebarEntry[];
 }
 
-interface SidebarFilterCache {
-  readonly allEntries: readonly SidebarEntry[];
-  readonly query: string;
-  readonly entries: SidebarEntry[];
-}
-
 interface SidebarFilterMemory {
-  filter: Filter;
-  signature: string;
   collapsedProjectIds: Set<string>;
   collapsedSectionKinds: Set<SidebarSectionKind>;
   collapsedProjectVersion: number;
@@ -582,14 +676,57 @@ interface SidebarFilterMemory {
   showAllFolderKeys: Set<string>;
   modelCache: SidebarModelCache | null;
   entriesCache: SidebarEntriesCache | null;
-  filterCache: SidebarFilterCache | null;
+  /** Web's `useSidebarDrafts`: the open draft keeps the row it arrived with. */
+  drafts: ReturnType<typeof createSidebarDraftList>;
+  /** The entries with the draft rows on top, kept while neither the drafts nor the entries change. */
+  composedEntries: { readonly base: readonly SidebarEntry[]; readonly signature: string; readonly entries: SidebarEntry[] } | null;
+  /** The thread search, made for the host that serves it. */
+  search: SidebarSearch | null;
+  /** The host `search` was made for: the app draws with its offline options until the connection is up. */
+  searchHost: SidebarSearchHost | undefined;
+  /** The remembered search queries; in memory unless the host keeps them. */
+  searchHistory: SearchQueryHistory | null;
+  /** What the search field's keys reach, set on each draw. */
+  searchKeys: SearchFieldKeys | null;
+  /** When the jump modifier was first seen held, for the labels' show delay. */
+  jumpHeldSince: number | null;
+  olderScoped: { readonly source: readonly SidebarRawThread[]; readonly scope: ReadonlySet<string> | null; readonly result: readonly SidebarRawThread[] } | null;
+  /** The threads the search ranks, rebuilt when the sidebar's threads change. */
+  searchRows: {
+    readonly threads: TuiAppState["threads"];
+    readonly projects: TuiAppState["projects"];
+    readonly environments: readonly TuiEnvironmentSummary[];
+    readonly older: readonly SidebarRawThread[];
+    readonly rows: readonly ThreadSearchRow[];
+  } | null;
+  /** The inline thread rename (F2, double-click, menu > Rename thread). */
+  rename: ThreadRenameState;
+  /** The thread drag or action sweep under way (`sidebarDrag.ts`). */
+  drag: SidebarDragHolder;
+  hover: SidebarHoverHolder;
+  /** Where the folded thread groups (`collapseKey`s, oldest first) are kept. Toggling one bumps `collapsedProjectVersion`. */
+  collapsedGroups: CollapsedGroups | null;
+  /** The multi-selection (web's `threadSelectionStore`). */
+  readonly selection: ThreadSelection;
+  /** `state.sidebarNavigations` as the selection last saw it (null before the first draw): a new count ends the selection. */
+  navigationCount: number | null;
+}
+
+/**
+ * The row the pointer is on. A terminal draws only when a handler asks, and a plain pointer move asks for nothing, so the
+ * list asks for a draw when the pointer enters a row or leaves it: its hover buttons show as web's `:hover` shows them.
+ */
+interface SidebarHoverHolder {
+  current: { readonly value: string; readonly rect: Rect } | null;
+}
+
+function insideRect(rect: Rect, x: number, y: number): boolean {
+  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
 }
 
 const SidebarState = definePrimitive({
   name: "t3-sidebar-state",
   state: (_context: PrimitiveContext<RootProps>): SidebarFilterMemory => ({
-    filter: createFilter(),
-    signature: "",
     collapsedProjectIds: new Set<string>(),
     collapsedSectionKinds: new Set<SidebarSectionKind>(["settled"]),
     collapsedProjectVersion: 0,
@@ -600,19 +737,25 @@ const SidebarState = definePrimitive({
     showAllFolderKeys: new Set<string>(),
     modelCache: null,
     entriesCache: null,
-    filterCache: null,
+    drafts: createSidebarDraftList(),
+    composedEntries: null,
+    search: null,
+    searchHost: undefined,
+    searchHistory: null,
+    searchKeys: null,
+    searchRows: null,
+    olderScoped: null,
+    jumpHeldSince: null,
+    rename: createThreadRenameState(),
+    drag: { current: null },
+    hover: { current: null },
+    collapsedGroups: null,
+    selection: createThreadSelection(),
+    navigationCount: null,
   }),
   api: () => ({}),
   slots: (_slot, Root) => ({ Root }),
 });
-
-function entrySearchText(entry: SidebarEntry): string {
-  if (entry.kind === "project") {
-    return `${entry.project.title} ${entry.project.workspaceRoot ?? ""}`;
-  }
-  if (entry.kind === "section" || entry.kind === "show-more" || entry.kind === "empty") return entry.label;
-  return `${entry.project.title} ${entry.projectPill ?? ""} ${entry.thread.title} ${entry.thread.branch ?? ""} ${entry.snoozeWakeHint ?? ""}`;
-}
 
 export interface SidebarEmptyState {
   /** No project exists at all. */
@@ -652,90 +795,241 @@ export function sidebarEmptyEntries(empty: SidebarEmptyState): SidebarEntry[] {
   return [message("No threads yet")];
 }
 
-function withNoResults(entries: SidebarEntry[], searching: boolean): SidebarEntry[] {
-  return searching && entries.length === 0
-    ? [{ kind: "empty", value: "empty:no-results", label: "No threads found", depth: 0 }]
-    : entries;
-}
-
-export function filterSidebarEntries(
-  entries: readonly SidebarEntry[],
-  query: string,
+/** The draft rows above `base`, kept as long as neither the drafts nor `base` change. */
+function composeDraftEntries(
   memory: SidebarFilterMemory,
+  drafts: readonly SidebarDraft[],
+  base: readonly SidebarEntry[],
 ): SidebarEntry[] {
-  if (!query) return [...entries];
-  const labels = entries.map(entrySearchText);
-  const signature = entries.map((entry, index) => `${entry.value}\u0000${labels[index] ?? ""}`).join("\u0001");
-  if (memory.signature !== signature) {
-    memory.filter = createFilter();
-    memory.signature = signature;
-  }
-  memory.filter.update(labels, query);
-
-  const matched = new Set<number>();
-  for (let index = 0; index < memory.filter.count; index++) {
-    matched.add(memory.filter.at(index));
-  }
-
-  const includeParent = new Set<number>();
-  const includeChild = new Set<number>();
-  let parentIndex = -1;
-  let parentMatches = false;
-  let childMatches = false;
-  const children: number[] = [];
-  const flush = () => {
-    if (parentIndex >= 0 && (parentMatches || childMatches)) {
-      includeParent.add(parentIndex);
-      if (parentMatches) for (const child of children) includeChild.add(child);
-      else for (const child of children) if (matched.has(child)) includeChild.add(child);
-    }
-  };
-  entries.forEach((entry, index) => {
-    if (entry.kind === "project" || entry.kind === "section") {
-      flush();
-      parentIndex = index;
-      parentMatches = matched.has(index);
-      childMatches = false;
-      children.length = 0;
-      return;
-    }
-    if (entry.kind === "show-more" || entry.kind === "empty") return;
-    if (parentIndex < 0) {
-      if (matched.has(index)) includeChild.add(index);
-      return;
-    }
-    children.push(index);
-    if (matched.has(index)) childMatches = true;
-  });
-  flush();
-
-  const out: SidebarEntry[] = [];
-  entries.forEach((entry, index) => {
-    if (entry.kind === "project" || entry.kind === "section") {
-      if (includeParent.has(index)) out.push(entry);
-    } else if (includeChild.has(index)) {
-      out.push(entry);
-    }
-  });
-  return out;
+  if (drafts.length === 0) return base as SidebarEntry[];
+  const signature = drafts.map((draft) => `${draft.draftId}\u0000${draft.preview}\u0000${draft.projectTitle}\u0000${JSON.stringify(draft.view)}`).join("\u0001");
+  const cached = memory.composedEntries;
+  if (cached !== null && cached.base === base && cached.signature === signature) return cached.entries;
+  const entries: SidebarEntry[] = [
+    ...drafts.map((draft): SidebarEntry => ({ kind: "draft", value: sidebarDraftRowKey(draft.draftId), label: draft.preview, depth: 1, draft })),
+    ...base,
+  ];
+  memory.composedEntries = { base, signature, entries };
+  return entries;
 }
 
-const escapeClearsSearch = new WeakSet<object>();
+/** The rows the sidebar lists, in drawing order (web's `orderedRowKeys`): drafts, then every listed thread. */
+function sidebarRowRefs(entries: readonly SidebarEntry[]): SidebarRowRef[] {
+  return entries.flatMap((entry): SidebarRowRef[] => {
+    if (entry.kind === "draft") return [{ kind: "draft", key: entry.value, draftId: entry.draft.draftId, view: entry.draft.view }];
+    if (entry.kind !== "thread") return [];
+    return [{
+      kind: "thread",
+      key: sidebarThreadRowKey(entry.thread.id),
+      threadId: entry.thread.id,
+      projectId: entry.thread.projectId,
+      environmentId: entry.thread.environmentId,
+    }];
+  });
+}
+
+/** Web's `THREAD_JUMP_HINT_SHOW_DELAY_MS`: the jump modifier is held this long before the labels show. */
+const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
+
+const JUMP_MODIFIER_KEYS = ["ctrl", "alt", "shift"] as const;
 
 /**
- * `Esc` in the thread search clears it (the web's `clearThreadSearch`); with nothing typed it falls through,
- * as before. `Input` has no key hook, so the field's own `edit` is wrapped once.
+ * Web's `useThreadJumpHintsVisible`: the labels show once the jump chord's modifiers have been held for a
+ * moment, and hide when they are released. A terminal can only say so when it reports key releases (kitty's
+ * keyboard protocol); in others the chords work and the labels do not show.
  */
-function clearSearchOnEscape(api: { edit(key: Key): boolean; clear(): boolean }): void {
-  if (escapeClearsSearch.has(api)) return;
-  escapeClearsSearch.add(api);
+function threadJumpHintsVisible(
+  memory: SidebarFilterMemory,
+  frame: Frame,
+  keybindings: ReturnType<typeof effectiveTuiKeybindings>,
+): boolean {
+  const shortcut = effectiveShortcutsForCommand(keybindings, "thread.jump.1", { context: { isDesktop: true, modelPickerOpen: false } })[0];
+  const held = (name: (typeof JUMP_MODIFIER_KEYS)[number]) => frame.held?.(name) === true;
+  // `mod` is the terminal's Ctrl.
+  const wanted = shortcut === undefined
+    ? null
+    : { ctrl: shortcut.ctrlKey || shortcut.modKey, alt: shortcut.altKey, shift: shortcut.shiftKey };
+  if (wanted === null || liveKeyFocus.focused.startsWith("t3-terminal") || !JUMP_MODIFIER_KEYS.every((name) => held(name) === wanted[name])) {
+    memory.jumpHeldSince = null;
+    return false;
+  }
+  const now = Date.now();
+  memory.jumpHeldSince ??= now;
+  const remaining = THREAD_JUMP_HINT_SHOW_DELAY_MS - (now - memory.jumpHeldSince);
+  if (remaining <= 0) return true;
+  const timer = setTimeout(() => frame.redraw(), remaining);
+  timer.unref?.();
+  return false;
+}
+
+/** Web's `jumpLabelByKey`: the shortcut of `thread.jump.N` on the Nth row, while the binding exists. */
+function sidebarJumpLabels(
+  memory: SidebarFilterMemory,
+  frame: Frame,
+  state: TuiAppState,
+  rows: readonly SidebarRowRef[],
+): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>();
+  if (rows.length === 0) return labels;
+  const keybindings = effectiveTuiKeybindings(state.resolvedKeybindings);
+  if (!threadJumpHintsVisible(memory, frame, keybindings)) return labels;
+  for (const [index, row] of rows.entries()) {
+    const command = threadJumpCommandForIndex(index);
+    if (command === null) break;
+    const label = shortcutLabelForCommand(keybindings, command, { context: { isDesktop: true, modelPickerOpen: false } });
+    if (label !== null) labels.set(row.key, label);
+  }
+  return labels;
+}
+
+/** The threads the search ranks: the sidebar's own, with the project's title (and the environment's, when there are several). */
+const NO_OLDER_THREADS: readonly SidebarRawThread[] = [];
+
+/** The shelf's loaded threads inside the sidebar's scope, the same array while neither changes. */
+function scopedOlderThreads(
+  memory: SidebarFilterMemory,
+  threads: readonly SidebarRawThread[] | undefined,
+  scope: ReadonlySet<string> | null,
+): readonly SidebarRawThread[] {
+  if (threads === undefined) return NO_OLDER_THREADS;
+  const cached = memory.olderScoped;
+  if (cached !== null && cached.source === threads && cached.scope === scope) return cached.result;
+  const result = threads.filter(
+    (thread) => scope == null || scope.size === 0 || scope.has(`${String(thread.environmentId)}:${String(thread.projectId)}`),
+  );
+  memory.olderScoped = { source: threads, scope, result };
+  return result;
+}
+
+function sidebarSearchRows(
+  memory: SidebarFilterMemory,
+  state: TuiAppState,
+  environments: readonly TuiEnvironmentSummary[],
+  older: readonly SidebarRawThread[],
+): readonly ThreadSearchRow[] {
+  const cached = memory.searchRows;
+  if (
+    cached !== null &&
+    cached.threads === state.threads &&
+    cached.projects === state.projects &&
+    cached.environments === environments &&
+    cached.older === older
+  ) {
+    return cached.rows;
+  }
+  const multipleEnvironments = environments.length > 1;
+  const projectTitleOf = (environmentId: string, projectId: string) =>
+    state.projects.find((project) => project.id === projectId && project.environmentId === environmentId)?.title ??
+    state.rawProjects?.find((project) => String(project.id) === projectId && String(project.environmentId) === environmentId)?.title ??
+    null;
+  const environmentLabelOf = (environmentId: string) =>
+    multipleEnvironments ? (environments.find((environment) => environment.environmentId === environmentId)?.label ?? null) : null;
+  const listed = new Set(state.threads.map((thread) => `${thread.environmentId}:${thread.id}`));
+  // Web's `searchableThreads` hold Settled's older pages as far as the shelf has loaded them.
+  const olderRows = older
+    .filter((thread) => thread.archivedAt == null && !listed.has(`${String(thread.environmentId)}:${String(thread.id)}`))
+    .map((thread) => ({
+      ...thread,
+      projectTitle: projectTitleOf(String(thread.environmentId), String(thread.projectId)),
+      environmentLabel: environmentLabelOf(String(thread.environmentId)),
+    }));
+  const rows = [
+    ...state.threads
+      .filter((thread) => thread.archived !== true)
+      .map((thread) => ({
+        ...thread,
+        projectTitle: projectTitleOf(thread.environmentId, thread.projectId),
+        environmentLabel: environmentLabelOf(thread.environmentId),
+      })),
+    ...olderRows,
+  ] as unknown as readonly ThreadSearchRow[];
+  memory.searchRows = { threads: state.threads, projects: state.projects, environments, older, rows };
+  return rows;
+}
+
+/**
+ * What opening a result does besides opening the thread: a row listed for its messages opens find on the hit
+ * (web's `findForMessageMatch(match, threadSearch.query)`, the query the match was found for).
+ */
+function searchResultFind(result: ThreadSearchResultEntry, matchedQuery: string): PendingThreadFind | null {
+  return result.kind === "message" && result.message !== undefined ? findForMessageMatch(result.message, matchedQuery) : null;
+}
+
+/** Web's result rows: title matches first, then threads listed for their messages; or the line that says why there are none. */
+function searchResultEntries(
+  view: ThreadSearchView,
+  state: TuiAppState,
+  projects: readonly ProjectSummary[],
+  older: readonly SidebarRawThread[],
+): SidebarEntry[] {
+  if (view.entries.length === 0) {
+    const label = view.isPending
+      ? "Searching thread messages…"
+      : view.failed
+        ? "Couldn't search thread messages"
+        : "No threads found";
+    return [{ kind: "empty", value: "empty:no-results", label, depth: 0 }];
+  }
+  const threadById = new Map<string, ThreadSummary>(state.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const));
+  const olderById = new Map<string, SidebarRawThread>(older.map((thread) => [`${String(thread.environmentId)}:${String(thread.id)}`, thread] as const));
+  return view.entries.flatMap((result): SidebarEntry[] => {
+    const key: string = `${result.thread.environmentId}:${result.thread.id}`;
+    const olderThread = olderById.get(key);
+    const thread = threadById.get(key) ?? (olderThread === undefined ? undefined : projectThreadShellSummary(olderThread).summary);
+    if (thread === undefined) return [];
+    const project = projects.find((candidate) => candidate.id === thread.projectId && candidate.environmentId === thread.environmentId) ?? {
+      id: thread.projectId,
+      environmentId: thread.environmentId,
+      title: result.thread.projectTitle ?? thread.projectId,
+      threadIds: [thread.id],
+    };
+    const snippet = result.kind === "message" ? result.message?.snippet : undefined;
+    const find = searchResultFind(result, view.serverQuery);
+    return [{
+      kind: "thread",
+      value: `thread:${thread.id}`,
+      label: thread.title,
+      depth: 1,
+      project,
+      thread,
+      rowVariant: "card",
+      ...(snippet === undefined || snippet.length === 0 ? {} : { snippet }),
+      ...(find === null ? {} : { find }),
+    }];
+  });
+}
+
+/** What the search field's keys reach: set on each draw, read when the key arrives. */
+interface SearchFieldKeys {
+  /** Esc: forgets the query, remembering it first (web's `clearThreadSearch`). False when there is none. */
+  clear(): boolean;
+  /** ArrowUp / ArrowDown: over the results; up in an empty field opens the recent searches. */
+  move(direction: 1 | -1): boolean;
+}
+
+const searchFieldKeysInstalled = new WeakSet<object>();
+
+/** `Input` has no key hook, so the field's own `edit` is wrapped once. */
+function installSearchFieldKeys(api: { edit(key: Key): boolean }, keys: () => SearchFieldKeys | null): void {
+  if (searchFieldKeysInstalled.has(api)) return;
+  searchFieldKeysInstalled.add(api);
   const edit = api.edit;
-  api.edit = (key) => (key.name === "escape" && key.alone && api.clear()) || edit(key);
+  api.edit = (key) => {
+    if (key.alone && !key.ctrl && !key.alt) {
+      if (key.name === "escape" && keys()?.clear() === true) return true;
+      if ((key.name === "up" || key.name === "down") && keys()?.move(key.name === "down" ? 1 : -1) === true) return true;
+    }
+    return edit(key);
+  };
 }
 
 interface FooterNavItem {
-  readonly id: "settings" | "back" | WorkspaceViewKind;
+  readonly id: "settings" | "back" | "history-back" | "history-forward" | WorkspaceViewKind;
   readonly view?: WorkspaceViewKind;
+  /** Web's Go back / Go forward buttons: one step through the view history. */
+  readonly history?: "back" | "forward";
+  /** Nowhere to go: drawn dimmed, and a press does nothing. */
+  readonly disabled?: boolean;
   readonly label: string;
   readonly buttonText: string;
   readonly active: boolean;
@@ -746,6 +1040,7 @@ interface FooterNavItem {
 function footerNavItems(
   activeView: WorkspaceViewKind,
   canSwitchViews: boolean,
+  history: ViewHistoryAvailability | undefined,
 ): readonly FooterNavItem[] {
   const icons = uiIcons();
   const usageIcon = icons.style === "nerd" ? "\uEA7A" : "▤";
@@ -764,13 +1059,22 @@ function footerNavItems(
       { id: "usage", view: "usage", label: "Usage", buttonText: `[${usageIcon}]`, active: false },
     );
   }
+  if (history !== undefined) {
+    const forwardIcon = icons.style === "nerd" ? "\uF061" : "→";
+    items.push(
+      { id: "history-back", history: "back", label: "Go back", buttonText: `[${backIcon}]`, active: false, disabled: !history.canGoBack },
+      { id: "history-forward", history: "forward", label: "Go forward", buttonText: `[${forwardIcon}]`, active: false, disabled: !history.canGoForward },
+    );
+  }
   return items;
 }
 
 interface SidebarFooterNavProps extends RootProps {
   readonly activeView: WorkspaceViewKind;
   readonly canSwitchViews: boolean;
+  readonly history: ViewHistoryAvailability | undefined;
   readonly styles: T3Styles;
+  onNavigateHistory(direction: "back" | "forward"): void;
   onSelectView(view: WorkspaceViewKind): void;
   onOpenSettings(): void;
 }
@@ -785,14 +1089,16 @@ const SidebarFooterNav = definePrimitive({
     highlightedIndex: 0,
   }),
   api: (context, state) => ({
-    items: () => footerNavItems(context.props().activeView, context.props().canSwitchViews),
+    items: () => footerNavItems(context.props().activeView, context.props().canSwitchViews, context.props().history),
     active: () => context.props().activeView,
     highlightedIndex: () => state.highlightedIndex,
     setHighlightedIndex: (index: number) => {
       state.highlightedIndex = index;
     },
     activate: (item: FooterNavItem) => {
-      if (item.id === "settings") {
+      if (item.history !== undefined) {
+        if (item.disabled !== true) context.props().onNavigateHistory(item.history);
+      } else if (item.id === "settings") {
         context.props().onOpenSettings();
       } else if (item.view !== undefined) {
         context.props().onSelectView(item.view);
@@ -869,14 +1175,72 @@ const SidebarFooterNav = definePrimitive({
           }
           const style = item.active
             ? list.props.styles.sidebarSelected
-            : list.focused && highlighted === index
-              ? list.props.styles.sidebarActive
-              : list.props.styles.accent;
+            : item.disabled === true
+              ? list.props.styles.muted
+              : list.focused && highlighted === index
+                ? list.props.styles.sidebarActive
+                : list.props.styles.accent;
           column = text(list.frame, buttonX, y, item.buttonText, style, list.rect);
         }
       },
     });
     return { Root, List };
+  },
+});
+
+interface SidebarProviderUpdatePillProps extends RootProps {
+  readonly view: ProviderUpdateSidebarPillView;
+  readonly styles: T3Styles;
+  onOpen(): void;
+  onDismiss(): void;
+}
+
+const PROVIDER_UPDATE_PILL_GLYPHS = { loading: "◌", success: "✓", warning: "↓", error: "!" } as const;
+const PROVIDER_UPDATE_PILL_DISMISS = " ×";
+
+/** Web's SidebarProviderUpdatePill: one row above the footer, Enter or a click opens Providers, × dismisses. */
+const SidebarProviderUpdatePill = definePrimitive({
+  name: "t3-sidebar-provider-update-pill",
+  state: (_context: PrimitiveContext<SidebarProviderUpdatePillProps>) => ({}),
+  api: (context) => ({ view: () => context.props().view }),
+  slots: (slot, Root) => {
+    const Pill = slot("pill", {
+      focusable: true,
+      keys: (key, pill) => {
+        if (key.ctrl || key.alt || !key.alone) return false;
+        if (key.name === "enter" || (key.name === "char" && key.text === " ")) {
+          pill.props.onOpen();
+          return true;
+        }
+        if (pill.props.view.dismissible === true && (key.name === "delete" || key.name === "backspace" || (key.name === "char" && key.text === "x"))) {
+          pill.props.onDismiss();
+          return true;
+        }
+        return false;
+      },
+      mouse: (key, pill) => {
+        const mouse = key.mouse;
+        if (!mouse || mouse.action !== "press" || mouse.button !== "left" || mouse.y !== pill.rect.y) return false;
+        const dismissX = pill.rect.x + pill.rect.columns - widthOf(PROVIDER_UPDATE_PILL_DISMISS);
+        if (pill.props.view.dismissible === true && mouse.x >= dismissX) pill.props.onDismiss();
+        else pill.props.onOpen();
+        return true;
+      },
+      draw: (pill) => {
+        const { x, y, columns } = pill.rect;
+        const { view, styles } = pill.props;
+        const tone =
+          view.tone === "error" ? styles.connection.error
+          : view.tone === "warning" ? styles.approval
+          : view.tone === "success" ? styles.connection.connected
+          : styles.connection.pending;
+        const dismissWidth = view.dismissible === true ? widthOf(PROVIDER_UPDATE_PILL_DISMISS) : 0;
+        if (pill.focused) paint(pill.frame, pill.rect, styles.surfaces.pill.base);
+        text(pill.frame, x, y, truncate(`${PROVIDER_UPDATE_PILL_GLYPHS[view.tone]} ${view.title}`, Math.max(0, columns - dismissWidth)), tone, pill.rect);
+        if (dismissWidth > 0) text(pill.frame, x + columns - dismissWidth, y, PROVIDER_UPDATE_PILL_DISMISS, styles.muted, pill.rect);
+      },
+    });
+    return { Root, Pill };
   },
 });
 
@@ -939,7 +1303,7 @@ function entryHeightKey(
     ? `${entry.project.projectIcon.kind ?? ""}:${entry.project.projectIcon.value ?? ""}:${entry.project.projectIcon.color ?? ""}`
     : "";
   return [
-    entry.value, entry.rowVariant, layoutFingerprint, columns, graphics ? "g" : "t",
+    entry.value, entry.rowVariant, entry.groupLayout === undefined ? layoutFingerprint : sidebarLayoutFingerprint(entry.groupLayout), columns, graphics ? "g" : "t",
     thread.title, resolveSidebarThreadStatus(thread), thread.updatedAt,
     thread.completedAt ?? "", thread.latestUserMessageAt ?? "", thread.workingStartedAt ?? "",
     thread.branch ?? "", thread.provider ?? "", thread.providerStack?.join(",") ?? "", thread.modelLabel ?? "",
@@ -951,6 +1315,7 @@ function entryHeightKey(
     context.environmentLabel ?? "",
     entry.omitProjectName === true ? "omit" : "",
     entry.legacyStatusPresentation === true ? "legacy" : "",
+    entry.snippet === undefined ? "" : "snippet",
   ].join("\u0000");
 }
 
@@ -960,15 +1325,18 @@ function sidebarEntryRows(
   columns: number,
   graphics: boolean,
 ): number {
+  if (entry.kind === "draft") return SIDEBAR_DRAFT_ROW_HEIGHT;
   if (entry.kind !== "thread") return 1;
-  return sidebarThreadVariantRows(
+  const rows = sidebarThreadVariantRows(
     entry.thread,
     entry.rowVariant,
-    props.rowLayout,
+    entry.groupLayout ?? props.rowLayout,
     columns,
     sidebarCardContext(entry, props),
     graphics,
   );
+  // A result listed for a message shows the matching text on a line of its own.
+  return entry.snippet === undefined ? rows : rows + 1;
 }
 
 function sidebarMetricsFor(
@@ -1103,6 +1471,8 @@ interface SidebarListProps extends RootProps {
   query: string;
   activeProjectId: string | null;
   activeThreadId: string | null;
+  /** The open draft: its row is the open one, as the open thread's. */
+  activeDraftId: string | null;
   filterFocusId: string;
   styles: T3Styles;
   rowLayout: SidebarRowLayout;
@@ -1114,7 +1484,7 @@ interface SidebarListProps extends RootProps {
   /** Hover buttons on thread rows the host can run (`[◷]` snooze, `[✓]` settle, `[↶]` un-settle, `[◷✕]` wake). */
   quickActions: SidebarQuickActionAvailability;
   onSelectProject(projectId: string): void;
-  onSelectThread(threadId: string, projectId: string): void;
+  onSelectThread(threadId: string, projectId: string, find?: PendingThreadFind): void;
   onCreateThread(projectId: string): void;
   onToggleProject(projectId: string): void;
   onToggleSection(section: SidebarSectionKind): void;
@@ -1127,9 +1497,41 @@ interface SidebarListProps extends RootProps {
   onArchiveThread(thread: ThreadSummary): void;
   onSnoozeThread(thread: ThreadSummary): void;
   onWakeThread(thread: ThreadSummary): void;
+  /** Thread drag and the action sweep (`sidebarDrag.ts`). A drag reorders only in the inbox, with no search filtering the list. */
+  drag: SidebarDragHolder;
+  hover: SidebarHoverHolder;
+  dragEnabled: boolean;
+  /** Web's `sortableDisabled`, but for the rename: the row's environment is connected with its config loaded, and no drop is pending. */
+  canDrag(threadId: string): boolean;
+  onDropThread(drop: ThreadDropRequest): void;
+  onMoveThread(threadId: string, direction: "up" | "down"): void;
+  onSweepThreads(action: ThreadSweepAction, threadIds: readonly string[], section: string): void;
   onDismissWoke(thread: ThreadSummary): void;
   onOpenThreadMenu(threadId: string, anchor: Rect, frame: Frame): void;
   onOpenProjectMenu(projectId: string, anchor: Rect, frame: Frame): void;
+  /** Click, Enter or Space on a draft row: opens the draft. */
+  onOpenDraft(draft: SidebarDraft): void;
+  /** The row's `[x]` and the `delete` key. */
+  onDiscardDraft(draft: SidebarDraft): void;
+  onOpenDraftMenu(draftId: string, anchor: Rect, frame: Frame): void;
+  /** The row's jump label (web's `jumpLabel`), by entry value. */
+  jumpLabels: ReadonlyMap<string, string>;
+  /** The search result the arrows moved to, drawn highlighted while focus is in the search field. */
+  searchHighlight: string | null;
+  rename: ReturnType<typeof threadRenameHandle>;
+  /** `f`: opens the Projects scope popover, as clicking its button does. */
+  onOpenProjectScope(frame: Frame): void;
+  /** Folds or unfolds a thread group's heading. */
+  onToggleGroup(section: SidebarSectionKind, groupId: string): void;
+  onOpenGroupMenu(groupValue: string, anchor: Rect, frame: Frame): void;
+  /** The selected threads' scoped keys, to draw their marks. */
+  selectedThreadKeys: ReadonlySet<string>;
+  /** `v` or Ctrl+click: toggles the thread into the selection (the open thread starts a new one). */
+  onToggleSelect(threadKey: string, openThreadKey: string | null): void;
+  /** Shift+up/down or Shift+click: extends the selection from its anchor to `threadKey`. */
+  onRangeSelect(threadKey: string, orderedThreadKeys: readonly string[], openThreadKey: string | null): void;
+  /** Esc in the list: clears the selection. False when there was none. */
+  onClearSelection(): boolean;
 }
 
 interface ReorderTransition {
@@ -1160,6 +1562,13 @@ interface SidebarListState {
   readonly reorderTransitions: Map<string, ReorderTransition>;
   readonly activeVisualRows: Map<string, { readonly y: number; readonly pulse: boolean }>;
   animTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/** The key that opens a row's menu: `m` or `.`, and web's Shift+F10 (the terminal sends no ContextMenu key). */
+function isMenuKey(key: Key): boolean {
+  if (key.ctrl || key.alt) return false;
+  if (key.name === "f10") return key.shift && key.alone;
+  return key.name === "char" && key.alone && (key.text === "m" || key.text === ".");
 }
 
 function entryIndexMap(state: SidebarListState, entries: readonly SidebarEntry[]): Map<string, number> {
@@ -1207,6 +1616,8 @@ const SidebarList = definePrimitive({
     }
     function current() {
       const all = values();
+      const searchHighlight = context.props().searchHighlight;
+      if (searchHighlight !== null && all.includes(searchHighlight)) return searchHighlight;
       if (all.includes(state.highlighted)) return state.highlighted;
       const active = entries().find(
         (entry) => entry.kind === "thread" && entry.thread.id === context.props().activeThreadId,
@@ -1217,7 +1628,9 @@ const SidebarList = definePrimitive({
       const entry = entryOf(value);
       const props = context.props();
       if (!entry) return;
-      if (entry.kind === "section") {
+      if (entry.kind === "group") {
+        props.onToggleGroup(entry.outline.section, entry.outline.group.id);
+      } else if (entry.kind === "section") {
         props.onToggleSection(entry.section);
       } else if (entry.kind === "empty") {
         if (entry.action !== undefined) props.onEmptyAction(entry.action);
@@ -1268,9 +1681,11 @@ const SidebarList = definePrimitive({
           key.mouse.button === "left" &&
           (props.collapseOnProjectClick || (chevronX !== null && key.mouse.x === chevronX));
         if (mouseToggle) props.onToggleProject(entry.collapseKey ?? entry.project.id);
+      } else if (entry.kind === "draft") {
+        props.onOpenDraft(entry.draft);
       } else {
         props.onSelectProject(entry.project.id);
-        props.onSelectThread(entry.thread.id, entry.project.id);
+        props.onSelectThread(entry.thread.id, entry.project.id, entry.find);
       }
     }
     function toggleProject(value: string) {
@@ -1289,6 +1704,31 @@ const SidebarList = definePrimitive({
         props.activeProjectId ??
         entries().find((entry) => entry.kind === "project" || entry.kind === "thread")?.project.id;
       if (projectId) props.onCreateThread(projectId);
+    }
+    const threadKeyOf = (entry: Extract<SidebarEntry, { kind: "thread" }>) =>
+      scopedThreadKeyOf(entry.thread.environmentId, entry.thread.id);
+    /** The listed threads' keys in order: what a Shift range runs over. */
+    function orderedThreadKeys(): string[] {
+      return entries().flatMap((entry) => (entry.kind === "thread" ? [threadKeyOf(entry)] : []));
+    }
+    /** The open thread, when the list shows it: a new selection starts from it. */
+    function openThreadKey(): string | null {
+      const open = entries().find((entry) => entry.kind === "thread" && entry.thread.id === context.props().activeThreadId);
+      return open?.kind === "thread" ? threadKeyOf(open) : null;
+    }
+    /** `shift+up` / `shift+down`: selects from the anchor to the next listed thread and moves the cursor there. */
+    function extendSelection(direction: 1 | -1, from: string): boolean {
+      const all = entries();
+      const start = all.findIndex((entry) => entry.value === from);
+      for (let index = start + direction; index >= 0 && index < all.length; index += direction) {
+        const target = all[index];
+        if (target?.kind !== "thread") continue;
+        context.props().onRangeSelect(threadKeyOf(target), orderedThreadKeys(), openThreadKey());
+        state.highlighted = target.value;
+        state.follow = true;
+        return true;
+      }
+      return true;
     }
     function openThreadMenu(entry: Extract<SidebarEntry, { kind: "thread" }>, anchor: Rect, frame: Frame) {
       context.props().onOpenThreadMenu(entry.thread.id, anchor, frame);
@@ -1321,6 +1761,7 @@ const SidebarList = definePrimitive({
       activate,
       navigate(key: Key, part: { frame: Frame; rect: Rect; state: SidebarListState }) {
         const props = context.props();
+        props.rename.forgetPress();
         if (
           key.name === "char" &&
           key.text === "/" &&
@@ -1335,19 +1776,70 @@ const SidebarList = definePrimitive({
           createThread();
           return true;
         }
+        if (key.name === "escape" && props.drag.current !== null) {
+          props.drag.current = null;
+          return true;
+        }
         const at = current();
         const currentEntry = entryOf(at);
+        // One place up or down in Pinned or Active: the keyboard form of dragging a row.
+        if (
+          key.alt &&
+          !key.ctrl &&
+          !key.shift &&
+          (key.name === "up" || key.name === "down") &&
+          currentEntry?.kind === "thread" &&
+          props.dragEnabled &&
+          (currentEntry.section === "pinned" || currentEntry.section === "active")
+        ) {
+          props.onMoveThread(currentEntry.thread.id, key.name);
+          part.state.follow = true;
+          return true;
+        }
         const plainChar = key.name === "char" && key.alone && !key.ctrl && !key.alt;
+        // Selection: `v` toggles the row in, shift+up/down extend the range, Esc clears.
+        if (plainChar && key.text === "v" && currentEntry?.kind === "thread") {
+          props.onToggleSelect(threadKeyOf(currentEntry), openThreadKey());
+          return true;
+        }
+        if (key.shift && !key.ctrl && !key.alt && (key.name === "up" || key.name === "down") && currentEntry?.kind === "thread") {
+          return extendSelection(key.name === "down" ? 1 : -1, at);
+        }
+        if (key.name === "escape" && key.alone && props.onClearSelection()) return true;
+        if (isMenuKey(key) && currentEntry?.kind === "group") {
+          props.onOpenGroupMenu(currentEntry.value, currentAnchor(part, at), part.frame);
+          return true;
+        }
         if (plainChar && key.text === "g") {
           props.onToggleSidebarMode();
           return true;
         }
-        if (plainChar && currentEntry?.kind === "thread") {
-          if (runDirectThreadAction(key, currentEntry)) return true;
-          if (key.text === "m" || key.text === ".") {
-            openThreadMenu(currentEntry, currentAnchor(part, at), part.frame);
+        if (plainChar && key.text === "f") {
+          props.onOpenProjectScope(part.frame);
+          return true;
+        }
+        if (isMenuKey(key) && currentEntry?.kind === "project") {
+          props.onOpenProjectMenu(currentEntry.project.id, currentAnchor(part, at), part.frame);
+          return true;
+        }
+        if (currentEntry?.kind === "draft") {
+          if (isMenuKey(key)) {
+            props.onOpenDraftMenu(currentEntry.draft.draftId, currentAnchor(part, at), part.frame);
             return true;
           }
+          if (key.name === "delete" && key.alone) {
+            props.onDiscardDraft(currentEntry.draft);
+            return true;
+          }
+        }
+        if (key.name === "f2" && !key.ctrl && !key.alt && !key.shift && currentEntry?.kind === "thread") {
+          props.rename.start(currentEntry.thread, part.frame);
+          return true;
+        }
+        if (plainChar && currentEntry?.kind === "thread" && runDirectThreadAction(key, currentEntry)) return true;
+        if (isMenuKey(key) && currentEntry?.kind === "thread") {
+          openThreadMenu(currentEntry, currentAnchor(part, at), part.frame);
+          return true;
         }
         const moved = navigation.move(values(), at, key);
         if (moved !== null) {
@@ -1411,6 +1903,32 @@ const SidebarList = definePrimitive({
           );
           return true;
         }
+        if ((mouse.action === "drag" || mouse.action === "release") && item.props.drag.current !== null) {
+          if (mouse.action === "drag") return dragOver(item.props.drag, item.value);
+          const outcome = releaseDrag(item.props.drag, item.props.entries, item.value);
+          if (outcome.kind === "drop") item.props.onDropThread(outcome.request);
+          else if (outcome.kind === "sweep") item.props.onSweepThreads(outcome.action, outcome.threadIds, outcome.section);
+          else if (outcome.kind === "click" && outcome.drag.kind === "reorder") {
+            item.state.highlighted = item.value;
+            item.state.follow = true;
+            item.api.activate(item.value, key, logicalRectFor(item, item.value), item.frame);
+          } else if (outcome.kind === "click") {
+            const pressed = item.props.entries.find((candidate) => candidate.value === item.value);
+            if (pressed?.kind === "thread") {
+              if (outcome.drag.kind === "sweep" && outcome.drag.action === "unsnooze") item.props.onWakeThread(pressed.thread);
+              else item.props.onSettleThread(pressed.thread);
+            }
+          }
+          return true;
+        }
+        if (mouse.action === "move") {
+          const hover = item.props.hover;
+          if (hover.current?.value !== item.value) {
+            hover.current = { value: item.value, rect: item.rect };
+            item.frame.redraw();
+          }
+          return false;
+        }
         if (mouse.action !== "press") return false;
         const entryIndex = entryIndexMap(item.state, item.props.entries).get(item.value);
         const entry = entryIndex === undefined ? undefined : item.props.entries[entryIndex];
@@ -1423,7 +1941,7 @@ const SidebarList = definePrimitive({
         const selected = item.api.current() === item.value && item.focusWithin;
         const hovered =
           item.props.disableHover !== true &&
-          item.frame.traps.length === 0 &&
+          !trapCovers(item.frame) &&
           item.frame.mouse &&
           item.frame.pointer.x >= logical.x &&
           item.frame.pointer.x < logical.x + logical.columns &&
@@ -1439,8 +1957,8 @@ const SidebarList = definePrimitive({
             if (quick !== undefined) {
               item.state.highlighted = item.value;
               if (quick.id === "snooze") item.props.onSnoozeThread(entry.thread);
-              else if (quick.id === "wake") item.props.onWakeThread(entry.thread);
-              else item.props.onSettleThread(entry.thread);
+              // Settle, Un-settle and Wake start a sweep: released on the same row they are the plain click.
+              else pressQuickAction(item.props.drag, entry, quick.id === "wake" ? "unsnooze" : quick.id === "unsettle" ? "unsettle" : "settle");
               return true;
             }
           }
@@ -1464,9 +1982,65 @@ const SidebarList = definePrimitive({
             return true;
           }
         }
+        if (
+          entry.kind === "thread" &&
+          mouse.button === "left" &&
+          topVisible &&
+          mouse.y === logical.y + sidebarThreadTitleRowOffset(entry.thread, entry.groupLayout ?? item.props.rowLayout, logical.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics) &&
+          item.props.rename.pressTitle(entry.thread, item.frame)
+        ) {
+          return true;
+        }
         if (mouse.button === "right" && entry.kind === "thread") {
           item.state.highlighted = item.value;
           item.props.onOpenThreadMenu(entry.thread.id, logical, item.frame);
+          return true;
+        }
+        if (entry.kind === "draft" && topVisible) {
+          if (mouse.button === "right") {
+            item.state.highlighted = item.value;
+            item.props.onOpenDraftMenu(entry.draft.draftId, logical, item.frame);
+            return true;
+          }
+          const discard = sidebarDraftDiscardRect(logical);
+          if (
+            mouse.button === "left" &&
+            (hovered || selected || entry.draft.draftId === item.props.activeDraftId) &&
+            mouse.y === discard.y &&
+            mouse.x >= discard.x &&
+            mouse.x < discard.x + discard.columns
+          ) {
+            item.props.onDiscardDraft(entry.draft);
+            return true;
+          }
+        }
+        if (entry.kind === "group" && topVisible && (mouse.button === "right" || (mouse.button === "left" && (hovered || selected) && groupTriggerHit(logical, mouse.x)))) {
+          item.state.highlighted = item.value;
+          item.props.onOpenGroupMenu(entry.value, logical, item.frame);
+          return true;
+        }
+        // Ctrl+click toggles a thread into the selection and Shift+click extends it (web's `handleThreadClick`).
+        if (entry.kind === "thread" && mouse.button === "left" && topVisible && (key.ctrl || key.shift)) {
+          const keys = item.props.entries.flatMap((candidate) =>
+            candidate.kind === "thread" ? [scopedThreadKeyOf(candidate.thread.environmentId, candidate.thread.id)] : [],
+          );
+          const open = item.props.entries.find((candidate) => candidate.kind === "thread" && candidate.thread.id === item.props.activeThreadId);
+          const openKey = open?.kind === "thread" ? scopedThreadKeyOf(open.thread.environmentId, open.thread.id) : null;
+          const threadKey = scopedThreadKeyOf(entry.thread.environmentId, entry.thread.id);
+          item.state.highlighted = item.value;
+          if (key.ctrl) item.props.onToggleSelect(threadKey, openKey);
+          else item.props.onRangeSelect(threadKey, keys, openKey);
+          return true;
+        }
+        // The press is the start of a drag: opening the thread waits for the release, as web's click does.
+        if (
+          mouse.button === "left" &&
+          item.props.dragEnabled &&
+          entry.kind === "thread" &&
+          !item.props.rename.isRenaming(entry.thread.id) &&
+          item.props.canDrag(entry.thread.id) &&
+          pressThreadRow(item.props.drag, entry)
+        ) {
           return true;
         }
         if (mouse.button === "right" && entry.kind === "project") {
@@ -1490,10 +2064,11 @@ const SidebarList = definePrimitive({
         const highlighted = item.api.current() === item.value;
         const active =
           (entry.kind === "project" && entry.project.id === item.props.activeProjectId) ||
-          (entry.kind === "thread" && entry.thread.id === item.props.activeThreadId);
+          (entry.kind === "thread" && entry.thread.id === item.props.activeThreadId) ||
+          (entry.kind === "draft" && entry.draft.draftId === item.props.activeDraftId);
         const hovered =
           item.props.disableHover !== true &&
-          item.frame.traps.length === 0 &&
+          !trapCovers(item.frame) &&
           item.frame.mouse &&
           item.frame.pointer.x >= x &&
           item.frame.pointer.x < x + columns &&
@@ -1502,9 +2077,12 @@ const SidebarList = definePrimitive({
           item.frame.pointer.y >= item.props.viewport.y &&
           item.frame.pointer.y < item.props.viewport.y + item.props.viewport.rows;
         const pulsed = visual?.pulse === true;
-        const surface = highlighted && item.focusWithin
+        const dragMark = dragMarkFor(item.props.drag.current, item.props.entries, item.value);
+        // The arrows move the result's highlight while focus stays in the search field.
+        const focusedHighlight = highlighted && (item.focusWithin || item.props.searchHighlight !== null);
+        const surface = focusedHighlight
           ? styles.surfaces.popoverSelected
-          : active || hovered || pulsed
+          : active || hovered || pulsed || dragMark !== null
             ? styles.surfaces.pill
             : null;
         const surfaceBase = surface?.base ?? styles.pane;
@@ -1513,6 +2091,22 @@ const SidebarList = definePrimitive({
         const surfaceAccent = surface?.accent ?? styles.accent;
         const surfaceMatch = surface?.match ?? styles.sidebarMatch;
         const clip = item.props.viewport;
+        if (entry.kind === "group") {
+          drawSidebarGroupHeading(item.frame, drawRect, { entry, styles, selected: highlighted && item.focusWithin, hovered, clip });
+          return;
+        }
+        // A drop target takes a bar down its left edge and names the verb a drop applies; swept rows name theirs.
+        const drawDragMark = () => {
+          if (dragMark === null) return;
+          if (dragMark.target) {
+            for (let row = 0; row < drawRect.rows; row += 1) text(item.frame, x, y + row, "▌", styles.accent, clip);
+          }
+          if (dragMark.verb !== null) {
+            const label = ` ${dragMark.verb} `;
+            // A card's first line carries its status, time and buttons; the title's line has room at its right.
+            text(item.frame, x + columns - widthOf(label) - 1, drawRect.rows > 1 ? y + 1 : y, label, styles.accent, clip);
+          }
+        };
 
         if (entry.kind === "project") {
           paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
@@ -1604,9 +2198,11 @@ const SidebarList = definePrimitive({
           drawMatches(item.frame, x + 1, y, shown, item.props.query, style, clip, surfaceMatch);
           // The count trails the label as muted text, as the web's `CollapsibleSectionHeader` accessory.
           const countX = x + 1 + widthOf(shown) + 2;
-          if (countX < x + columns - 1) {
+          // The boundaries a drag shows name their section and count nothing.
+          if (countX < x + columns - 1 && !entry.value.startsWith("drag:")) {
             text(item.frame, countX, y, truncate(String(entry.count), x + columns - 1 - countX), surfaceMuted, clip);
           }
+          drawDragMark();
           return;
         }
         if (entry.kind === "show-more") {
@@ -1640,20 +2236,50 @@ const SidebarList = definePrimitive({
           return;
         }
 
+        if (entry.kind === "draft") {
+          drawSidebarDraftRow(item.frame, drawRect, {
+            draft: entry.draft,
+            styles,
+            surface,
+            showDiscard: active || hovered || focusedHighlight,
+            active,
+            clip,
+          });
+          const label = item.props.jumpLabels.get(entry.value);
+          if (label !== undefined) {
+            drawSidebarJumpLabel(item.frame, drawRect, label, { styles, surface, triggerShown: active || hovered || focusedHighlight, clip });
+          }
+          return;
+        }
         drawSidebarThreadRow(item.frame, drawRect, {
           thread: entry.thread,
-          layout: item.props.rowLayout,
+          layout: entry.groupLayout ?? item.props.rowLayout,
           context: sidebarCardContext(entry, item.props),
           styles,
           query: item.props.query,
           active: active || pulsed,
           highlighted,
-          focusWithin: item.focusWithin,
+          focusWithin: item.focusWithin || item.props.searchHighlight !== null,
           ...(item.props.disableHover === true ? { disableHover: true } : {}),
           clip,
           variant: entry.rowVariant,
           onStatusRect: (statusRect) => item.state.statusRects.set(entry.thread.id, statusRect),
         });
+        drawDragMark();
+        const jumpLabel = item.props.jumpLabels.get(entry.value);
+        if (jumpLabel !== undefined) {
+          drawSidebarJumpLabel(item.frame, drawRect, jumpLabel, { styles, surface, triggerShown: active || hovered || focusedHighlight, clip });
+        }
+        if (entry.snippet !== undefined && drawRect.rows >= 2) {
+          drawMatches(item.frame, x + 3, y + drawRect.rows - 1, truncate(entry.snippet, Math.max(0, columns - 4)), item.props.query, surfaceMuted, clip, surfaceMatch);
+        }
+        if (item.props.selectedThreadKeys.has(scopedThreadKeyOf(entry.thread.environmentId, entry.thread.id)) && y >= clip.y && y < clip.y + clip.rows) {
+          text(item.frame, x, y, "✓", surfaceAccent, clip);
+        }
+        if (item.props.rename.isRenaming(entry.thread.id)) {
+          const titleRow = sidebarThreadTitleRowOffset(entry.thread, entry.groupLayout ?? item.props.rowLayout, drawRect.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics);
+          drawThreadRenameEditor(item.frame, { ...drawRect, y: drawRect.y + titleRow }, item.props.rename, styles, clip);
+        }
       },
     });
     const Content = slot("content", {
@@ -1826,6 +2452,10 @@ interface ProjectScopeItem {
   readonly environmentId: string;
   readonly title: string;
   readonly projectIcon?: ProjectSummary["projectIcon"] | null;
+  /** Any checkout of the project's group is pinned. */
+  readonly pinned?: boolean;
+  /** Every checkout may be pinned: operate scope and `projectOrganization` (web's `canPinProjectGroup`). */
+  readonly canPin?: boolean;
 }
 
 interface ProjectScopePopoverProps extends RootProps {
@@ -1839,8 +2469,10 @@ interface ProjectScopePopoverProps extends RootProps {
   onSetMode(mode: "inbox" | "projects"): void;
   /** Upstream's pinned `Add project` row: always first, never filtered out by the search. */
   onAddProject?(): void;
-  /** Right-click on a project row: the project context menu, anchored at the row. */
-  onProjectMenu?(project: ProjectScopeItem, anchor: Rect, frame: Frame): void;
+  /** The row's pin button, and the `thread.pin` chord on the highlighted row (web's `toggleProjectGroupPin`). */
+  onTogglePin?(project: ProjectScopeItem): void;
+  /** The row's settings button and its right-click (web's `onOpenProjectSettings`). */
+  onProjectSettings?(project: ProjectScopeItem): void;
 }
 
 interface ProjectScopePopoverState {
@@ -2101,6 +2733,31 @@ const ProjectScopePopover = definePrimitive({
             };
             popover.state.lastTotalItems = totalItems;
             popover.state.executeHighlighted = () => executeAt(highlighted);
+            // Web's shift+click: the search field would take Shift+Enter as a plain Enter, so the chord is caught before it.
+            shortcuts.registerDrawn(
+              popover.frame,
+              {},
+              {
+                capture: true,
+                onKeyDown: (key) => {
+                  if (key.name !== "enter" || !key.shift || key.ctrl || key.alt) return false;
+                  const project = popover.state.addHighlighted ? undefined : filteredProjects[highlighted - 1];
+                  if (project === undefined) return false;
+                  props.onToggleScope(project.key);
+                  popover.frame.redraw();
+                  return true;
+                },
+              },
+            );
+            // Web's `isProjectPinShortcut`: the thread pin chord pins the highlighted project, even from the search field.
+            shortcuts.registerDrawn(popover.frame, {
+              "thread.pin": () => {
+                const highlightedProject = popover.state.addHighlighted ? undefined : filteredProjects[highlighted - 1];
+                if (highlightedProject === undefined || highlightedProject.canPin !== true || props.onTogglePin === undefined) return false;
+                props.onTogglePin(highlightedProject);
+                return true;
+              },
+            });
 
             const searchRowRect: Rect = { x: body.x, y: body.y, columns: body.columns, rows: 1 };
             paint(popover.frame, searchRowRect, styles.surfaces.popover.base);
@@ -2246,11 +2903,19 @@ const ProjectScopePopover = definePrimitive({
                   ...(project.projectIcon == null ? {} : { projectIcon: project.projectIcon }),
                 },
               );
+              // Web's `ProjectRowActions`: a pinned project always shows its pin, an unpinned one only when highlighted.
+              const showPin = project.canPin === true && props.onTogglePin !== undefined && (project.pinned === true || isHighlighted);
+              const showSettings = isHighlighted && props.onProjectSettings !== undefined;
+              const settingsX = body.x + body.columns - 2;
+              const pinX = showSettings ? settingsX - 2 : settingsX;
               const titleX = iconX + iconWidth + (iconWidth > 0 ? 1 : 0);
-              const titleWidth = Math.max(0, body.x + body.columns - titleX - 1);
+              const reserved = (showPin ? 2 : 0) + (showSettings ? 2 : 0);
+              const titleWidth = Math.max(0, body.x + body.columns - titleX - 1 - reserved);
               if (titleWidth > 0) {
                 text(popover.frame, titleX, rowY, truncate(project.title, titleWidth), rowSurface.text, rowRect);
               }
+              if (showPin) text(popover.frame, pinX, rowY, icons.pin, project.pinned === true ? rowSurface.accent : rowSurface.muted, rowRect);
+              if (showSettings) text(popover.frame, settingsX, rowY, icons.settings, rowSurface.muted, rowRect);
               SidebarMouseArea.Root(
                 popover.frame,
                 {
@@ -2259,14 +2924,24 @@ const ProjectScopePopover = definePrimitive({
                   onMouse: (key, _areaRect, areaFrame) => {
                     const mouse = key.mouse;
                     if (!mouse || mouse.action !== "press") return false;
-                    if (mouse.button === "right" && props.onProjectMenu !== undefined) {
+                    if (mouse.button === "right" && props.onProjectSettings !== undefined) {
                       popover.api.close(areaFrame);
-                      props.onProjectMenu(project, rowRect, areaFrame);
+                      props.onProjectSettings(project);
                       return true;
                     }
                     if (mouse.button !== "left") return false;
                     if (mouse.x < body.x + 4) {
                       props.onToggleScope(project.key);
+                      popover.frame.redraw();
+                      return true;
+                    }
+                    if (showSettings && mouse.x === settingsX) {
+                      popover.api.close(areaFrame);
+                      props.onProjectSettings?.(project);
+                      return true;
+                    }
+                    if (showPin && mouse.x === pinX) {
+                      props.onTogglePin?.(project);
                       popover.frame.redraw();
                       return true;
                     }
@@ -2362,6 +3037,14 @@ function scopedSidebarState(
 export interface SidebarRenderIntegration {
   readonly olderSettledShelf?: OlderSettledShelfSnapshot;
   readonly deferOverlays?: boolean;
+  /** The unsent drafts the host keeps; without it no draft row is listed. */
+  readonly drafts?: SidebarDraftsHost;
+  /** Serves the search's message matches; without it the search ranks titles only. */
+  readonly threadSearch?: SidebarSearchHost;
+  /** Where the search's remembered queries live; they are kept in memory when omitted. */
+  readonly searchHistory?: SearchQueryHistory;
+  /** Where the folded thread groups live; they are kept in memory when omitted. */
+  readonly collapsedGroups?: CollapsedGroups;
 }
 
 const deferredSidebarOverlays = new WeakMap<Frame, { readonly generation: number; readonly render: () => void }>();
@@ -2403,6 +3086,27 @@ export function renderSidebar(
 
   SidebarState.Root(frame, { id: "t3-sidebar-state", label: "Sidebar state" }, (sidebarState) => {
     const sidebarMemory = sidebarState.state;
+    sidebarMemory.searchHistory ??= integration.searchHistory ?? createMemorySearchQueryHistory();
+    sidebarMemory.collapsedGroups ??= integration.collapsedGroups ?? createMemoryCollapsedGroups();
+    const collapsedGroups = sidebarMemory.collapsedGroups;
+    const hovered = sidebarMemory.hover.current;
+    if (hovered !== null && !insideRect(hovered.rect, frame.pointer.x, frame.pointer.y)) sidebarMemory.hover.current = null;
+    // The jump and traversal keys open a row through the sidebar, as web's `navigateToThread` / `navigateToDraft`.
+    const navigations = state.sidebarNavigations ?? 0;
+    if (sidebarMemory.navigationCount !== navigations) {
+      if (sidebarMemory.navigationCount !== null) sidebarMemory.selection.clearSelection();
+      sidebarMemory.navigationCount = navigations;
+    }
+    if (sidebarMemory.search === null || sidebarMemory.searchHost !== integration.threadSearch) {
+      sidebarMemory.search?.dispose();
+      sidebarMemory.searchHost = integration.threadSearch;
+      sidebarMemory.search = createSidebarSearch({
+        ...(integration.threadSearch === undefined ? {} : { host: integration.threadSearch }),
+        onChange: () => frame.redraw(),
+      });
+    }
+    const searchHistory = sidebarMemory.searchHistory;
+    const sidebarSearch = sidebarMemory.search;
     const effectiveScope = actions.toggleProjectScope
       ? (state.activeProjectScope ?? null)
       : (sidebarMemory.localProjectScope ?? state.activeProjectScope ?? null);
@@ -2420,6 +3124,32 @@ export function renderSidebar(
     });
     if (inner.columns < 3 || inner.rows < 2) return;
 
+    // A drag goes on after the pointer leaves the rows: off the rows it has no target, and its release drops nothing.
+    // Drawn before the list, so the rows take their own events first.
+    SidebarMouseArea.Root(
+      frame,
+      {
+        id: "t3-sidebar-drag-capture",
+        label: "Sidebar drag",
+        onMouse: (key) => {
+          const mouse = key.mouse;
+          if (mouse?.action === "move") {
+            const hovered = sidebarMemory.hover.current;
+            if (hovered !== null && !insideRect(hovered.rect, mouse.x, mouse.y)) {
+              sidebarMemory.hover.current = null;
+              frame.redraw();
+            }
+            return false;
+          }
+          if (sidebarMemory.drag.current === null || (mouse?.action !== "drag" && mouse?.action !== "release")) return false;
+          if (mouse.action === "drag") return dragOver(sidebarMemory.drag, null);
+          sidebarMemory.drag.current = null;
+          return true;
+        },
+      },
+      (capture) => SidebarMouseArea.Area(capture, frame.rect, null, { value: "drag", label: "Sidebar drag" }),
+    );
+
     const projectItemsMap = new Map<string, ProjectScopeItem>();
     for (const rawProject of state.rawProjects ?? []) {
       const key = `${String(rawProject.environmentId)}:${String(rawProject.id)}`;
@@ -2431,6 +3161,8 @@ export function renderSidebar(
           environmentId: String(rawProject.environmentId),
           title: rawProject.title,
           projectIcon: summary?.projectIcon ?? projectIconMetadata((rawProject as { readonly icon?: unknown }).icon),
+          ...(summary?.pinned === undefined ? {} : { pinned: summary.pinned }),
+          ...(summary?.canPin === undefined ? {} : { canPin: summary.canPin }),
         });
       }
     }
@@ -2443,6 +3175,8 @@ export function renderSidebar(
           environmentId: String(project.environmentId),
           title: project.title,
           projectIcon: project.projectIcon,
+          ...(project.pinned === undefined ? {} : { pinned: project.pinned }),
+          ...(project.canPin === undefined ? {} : { canPin: project.canPin }),
         });
       }
     }
@@ -2463,17 +3197,28 @@ export function renderSidebar(
       },
       (paneMouseArea) => {
         SidebarMouseArea.Area(paneMouseArea, inner, null, { value: "pane", label: "Sidebar pane" });
-    let visibleEntries: SidebarEntry[] = [];
-    const activateFirstEntry = () => {
-      const entry = visibleEntries.find((candidate) => candidate.kind === "thread") ?? visibleEntries[0];
-      if (!entry) return;
-      if (entry.kind === "project" || entry.kind === "thread") {
-        actions.selectProject(entry.project.id);
-        if (entry.kind === "thread") actions.selectThread(entry.thread.id);
-      }
+    /** Web's `selectThreadSearchResult`: the query is remembered and the thread opens. */
+    const openSearchResult = (result: ThreadSearchResultEntry, searchQuery: string) => {
+      searchHistory.remember(searchQuery);
+      if (result.thread.projectId !== undefined) actions.selectProject(String(result.thread.projectId));
+      // A search result opens through the sidebar's `navigateToThread`: the selection ends.
+      sidebarMemory.selection.clearSelection();
+      actions.selectThread(result.thread.id);
+      const find = searchResultFind(result, sidebarSearch.view().serverQuery);
+      if (find !== null) actions.openThreadFindOnQuery?.(result.thread.id, find);
       frame.focused = "t3-sidebar-list/content";
     };
+    /** Enter in the field opens the highlighted result; with none, web only remembers the query. */
+    const submitSearch = (value: string) => {
+      const result = sidebarSearch.highlighted();
+      if (result === null) searchHistory.remember(value);
+      else openSearchResult(result, value);
+    };
+    let draftsListed: readonly SidebarDraft[] = [];
+    // A selection made under one scope can hold threads the next scope hides (web's `setProjectScopeKeys`).
+    const endSelection = () => sidebarMemory.selection.clearSelection();
     const clearScope = () => {
+      endSelection();
       if (actions.clearProjectScope) {
         actions.clearProjectScope();
       } else {
@@ -2482,6 +3227,7 @@ export function renderSidebar(
       }
     };
     const setSingleScope = (projectKey: string) => {
+      endSelection();
       if (actions.toggleProjectScope) {
         if (actions.clearProjectScope) {
           actions.clearProjectScope();
@@ -2522,8 +3268,14 @@ export function renderSidebar(
         styles,
         onClearScope: clearScope,
         onSetSingleScope: setSingleScope,
-        onProjectMenu: (project, anchor, menuFrame) => menuApi?.openProject(project.id, anchor, menuFrame),
+        ...(actions.pinProject === undefined
+          ? {}
+          : { onTogglePin: (project: ProjectScopeItem) => actions.pinProject?.(project.id, project.pinned !== true) }),
+        ...(actions.openProjectSettings === undefined
+          ? {}
+          : { onProjectSettings: (project: ProjectScopeItem) => actions.openProjectSettings?.(project.id) }),
         onToggleScope: (projectKey) => {
+          endSelection();
           if (actions.toggleProjectScope) {
             actions.toggleProjectScope(projectKey);
           } else {
@@ -2552,10 +3304,10 @@ export function renderSidebar(
         id: "t3-sidebar-filter",
         label: "Search threads",
         placeholder: "Search",
-        onSubmit: activateFirstEntry,
+        onSubmit: submitSearch,
       },
       (input) => {
-        clearSearchOnEscape(input.api);
+        installSearchFieldKeys(input.api, () => sidebarMemory.searchKeys);
         const query = input.state.value.get();
         const icons = uiIcons();
         const topRowY = inner.y;
@@ -2742,6 +3494,7 @@ export function renderSidebar(
           nowMs < cachedModel.nextSnoozeExpiryMs &&
           cachedModel.rawProjects === state.rawProjects &&
           cachedModel.rawThreadShells === state.rawThreadShells &&
+          cachedModel.pendingThreadOrder === state.pendingThreadOrder &&
           cachedModel.projects === state.projects &&
           cachedModel.threads === state.threads &&
           cachedModel.clientSettings === state.clientSettings &&
@@ -2790,14 +3543,15 @@ export function renderSidebar(
             olderFailed: olderSettledShelf?.failed,
             olderListedCount: olderSettledShelf?.listedCount,
             nextSnoozeExpiryMs: nextSnoozeExpiryMsFor(state, olderSettledShelf?.threads, nowMs),
+            pendingThreadOrder: state.pendingThreadOrder,
             model: sidebarModel,
           };
         }
         const useLegacyProjectTree =
           sidebarModel.mode === "projects" && sidebarModel.usesLegacyProjectRows;
         const folderMultiline = state.clientSettings?.boringSidebarMultilineRows === true;
-        // A search sees every thread: no collapsed folders and no `Show N more` previews.
-        const searching = query.length > 0;
+        // Web: a query that is not blank replaces the list with the search's results.
+        const searching = query.trim().length > 0;
         const settledTotal = sidebarModel.inbox.settledCount;
         const unsettledTotal =
           sidebarModel.inbox.pinnedThreads.length +
@@ -2842,14 +3596,14 @@ export function renderSidebar(
                 : []),
               ...(useLegacyProjectTree
                 ? flattenSidebarEntries(projectionState.projects, projectionState.threads, {
-                    collapsedProjectIds: searching ? new Set<string>() : sidebarMemory.collapsedProjectIds,
+                    collapsedProjectIds: sidebarMemory.collapsedProjectIds,
                   })
                 : flattenSidebarModelEntries(sidebarModel, {
                     collapsedProjectKeys: sidebarMemory.collapsedProjectIds,
                     showAllFolderKeys: sidebarMemory.showAllFolderKeys,
                     activeThreadId: state.activeThreadId,
-                    expandAll: searching,
                     folderMultiline,
+                    collapsedGroupKeys: new Set(collapsedGroups.ids()),
                     ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
                   })),
             ];
@@ -2871,22 +3625,80 @@ export function renderSidebar(
             entries: allEntries,
           };
         }
-        const cachedFilter = sidebarMemory.filterCache;
-        const filterCacheHit =
-          cachedFilter !== null &&
-          cachedFilter.allEntries === allEntries &&
-          cachedFilter.query === query;
-        const entries = filterCacheHit
-          ? cachedFilter.entries
-          : withNoResults(filterSidebarEntries(allEntries, query, sidebarMemory), searching);
-        if (!filterCacheHit) {
-          sidebarMemory.filterCache = {
-            allEntries,
-            query,
-            entries,
-          };
-        }
-        visibleEntries = entries;
+        // Draft rows sit above the threads (web's `SidebarDraftBlock`); a search hides them.
+        const draftsHost = integration.drafts;
+        const scopedProjectKeys = effectiveScope !== null && effectiveScope.size > 0 ? effectiveScope : null;
+        draftsListed = draftsHost === undefined || searching
+          ? []
+          : sidebarMemory.drafts.list({
+              source: draftsHost.source(state),
+              scopedProjectKeys,
+              routeDraftId: state.activeDraft?.draftId ?? null,
+            });
+        const listedEntries = composeDraftEntries(sidebarMemory, draftsListed, allEntries);
+        // The order the rows are drawn in is what the jump chords, `thread.previous` / `thread.next` and the labels follow.
+        const rowOrder = sidebarRowRefs(listedEntries);
+        publishSidebarRowOrder(actions, rowOrder);
+        const jumpLabels = sidebarJumpLabels(sidebarMemory, frame, state, searching ? [] : rowOrder);
+        // What the Settled shelf has loaded beyond the shell list's first page (web's older settled pages).
+        const loadedOlderThreads = scopedOlderThreads(sidebarMemory, olderSettledShelf?.threads, effectiveScope);
+        const searchRows = sidebarSearchRows(sidebarMemory, scopedState, state.environments ?? [], loadedOlderThreads);
+        sidebarSearch.sync({
+          query: searching ? query : "",
+          threads: searchRows,
+          environmentIds: [
+            ...new Set(
+              (scopedState.environments ?? []).length > 0
+                ? (scopedState.environments ?? []).map((environment) => environment.environmentId)
+                : scopedState.threads.map((thread) => thread.environmentId),
+            ),
+          ],
+          scopedProjectKeys,
+        });
+        const searchView = searching ? sidebarSearch.view() : null;
+        const entries = searchView === null
+          ? listedEntries
+          : searchResultEntries(searchView, scopedState, menuProjects, loadedOlderThreads);
+        const searchHighlight = searchView !== null && searchView.entries.length > 0
+          ? (entries[searchView.highlightedIndex]?.value ?? null)
+          : null;
+        sidebarMemory.searchKeys = {
+          clear: () => {
+            const had = input.api.clear();
+            if (had) searchHistory.remember(query);
+            return had;
+          },
+          move: (direction) => {
+            if (searching) return sidebarSearch.move(direction);
+            const remembered = searchHistory.queries();
+            // Up in an empty field opens the recent searches, which end with `Clear search history`.
+            if (direction !== -1 || query.length > 0 || remembered.length === 0) return false;
+            const icons = uiIcons();
+            menuApi?.openItems(
+              [
+                ...remembered.map((remembered): SidebarMenuItem => ({
+                  id: `search:${remembered}`,
+                  label: remembered,
+                  icon: icons.search,
+                  run: () => input.api.setValue(remembered),
+                })),
+                {
+                  id: "clear-search-history",
+                  label: "Clear search history",
+                  separatorBefore: true,
+                  run: () => {
+                    input.api.setValue("");
+                    searchHistory.clear();
+                  },
+                },
+              ],
+              { x: inner.x, y: topRowY, columns: inner.columns, rows: 1 },
+              frame,
+              `${input.core.id}/field`,
+            );
+            return true;
+          },
+        };
         const projectThreadsByKey = new Map<string, ThreadSummary[]>();
         if (useLegacyProjectTree) {
           for (const thread of projectionState.threads) {
@@ -2904,18 +3716,121 @@ export function renderSidebar(
             );
           }
         }
-        const listY = separatorY + 1;
-        const listRows = Math.max(0, (hasFooter ? footerRuleY : inner.y + inner.rows) - listY);
+        // Web's undo notice sits above the list, so the list starts a row lower while it shows.
+        const undoNotice = hasFooter ? (state.threadUndoNotice ?? null) : null;
+        const listY = separatorY + 1 + (undoNotice === null ? 0 : 1);
+        if (undoNotice !== null) {
+          renderThreadUndoNotice(frame, { x: inner.x, y: separatorY + 1, columns: inner.columns, rows: 1 }, undoNotice, styles, () => {
+            actions.undoThreadAction?.();
+          });
+        }
+        // Web's provider update pill sits above the footer; a short pane keeps the list instead.
+        const providerUpdatePill = hasFooter && inner.rows >= 8 ? (state.providerUpdates?.pill ?? null) : null;
+        const pillY = footerRuleY - 1;
+        // Web's clone progress toasts: one line per unfinished clone above the footer, and above the update pill.
+        const cloneRows = hasFooter && inner.rows >= 8 ? visibleCloneRows(state.projectClones ?? []).slice(0, 3) : [];
+        const cloneTopY = footerRuleY - (providerUpdatePill === null ? 0 : 1) - cloneRows.length;
+        const listRows = Math.max(0, (hasFooter ? cloneTopY : inner.y + inner.rows) - listY);
         const rowLayout = resolveSidebarThreadCardLayout(state.clientSettings?.sidebarRowLayout ?? {});
+        // Thread groups (the heading menu) and the multi-selection (the bulk menu).
+        const threadGroupMenuOption = (threadId: string) => {
+          const shell = (state.rawThreadShells ?? []).find((candidate) => String(candidate.id) === threadId);
+          const groups = shell === undefined
+            ? null
+            : joinableGroups([shell], state.rawThreadShells ?? [], (environmentId) => actions.threadGroupsEnabled?.(environmentId) === true);
+          return groups === null || shell === undefined ? {} : { groupMenu: { current: shell.group ?? null, groups } };
+        };
+        const selection = sidebarMemory.selection;
+        const rawShells = state.rawThreadShells ?? [];
+        const groupsEnabled = (environmentId: string) => actions.threadGroupsEnabled?.(environmentId) === true;
+        const listedThreadKeys = () =>
+          new Set(entries.flatMap((entry) => (entry.kind === "thread" ? [scopedThreadKeyOf(entry.thread.environmentId, entry.thread.id)] : [])));
+        /** The selected threads that are still listed: web's bulk menu acts on `threadByKey` rows only. */
+        const selectedShells = () => {
+          const selected = selection.state().selectedThreadKeys;
+          const listed = listedThreadKeys();
+          return rawShells.filter((shell) => {
+            const key = shellThreadKey(shell);
+            return selected.has(key) && listed.has(key) && shell.archivedAt === null;
+          });
+        };
+        const groupMenuItems = (value: string) => {
+          const entry = entries.find((candidate) => candidate.kind === "group" && candidate.value === value);
+          if (entry?.kind !== "group") return [];
+          const { outline } = entry;
+          const groupId = outline.group.id;
+          const memberIds = outline.members.map((member) => String(member.id));
+          const pinTargetIds = outline.section === "pinned"
+            ? rawShells.filter((t) => t.group?.id === groupId && t.archivedAt === null && t.pinnedAt != null).map((t) => String(t.id))
+            : memberIds;
+          const destinations = threadGroupDestinations({
+            members: rawShells.filter((t) => t.group?.id === groupId && t.archivedAt === null),
+            projectLabel: (ref) => {
+              const project = state.rawProjects?.find((p) => p.environmentId === ref.environmentId && p.id === ref.projectId);
+              const environment = state.environments?.find((candidate) => candidate.environmentId === ref.environmentId);
+              return project !== undefined &&
+                project.archivedAt == null &&
+                environment?.phase === "connected" &&
+                environment.orchestrationOperateAllowed === true &&
+                groupsEnabled(ref.environmentId)
+                ? project.title
+                : null;
+            },
+            environmentLabel: (environmentId) => state.environments?.find((candidate) => candidate.environmentId === environmentId)?.label ?? null,
+          });
+          return buildSidebarGroupMenuItems({ outline, memberIds, pinTargetIds, destinations, now: new Date().toISOString() }, actions);
+        };
+        const bulkMenuItems = () => {
+          const selected = selectedShells();
+          return buildSidebarBulkMenuItems(
+            {
+              selected,
+              groups: joinableGroups(selected, rawShells, groupsEnabled),
+              now: new Date().toISOString(),
+              clearSelection: () => {
+                selection.clearSelection();
+                frame.redraw();
+              },
+              afterDelete: (deleted) => {
+                const keys = [...selection.state().selectedThreadKeys];
+                selection.removeFromSelection(
+                  getThreadKeysToDeselectAfterDelete(keys, deleted, (key) => rawShells.some((shell) => shellThreadKey(shell) === key)),
+                );
+                frame.redraw();
+              },
+            },
+            actions,
+          );
+        };
+        const threadRename = threadRenameHandle(sidebarMemory.rename, {
+          rename: (threadId, title) => actions.renameThread?.(threadId, title),
+          listFocusId: "t3-sidebar-list/content",
+        });
+        // A drag shows the Pinned and Active boundaries as rows, and an empty section's placeholder.
+        const listEntries = withDragBoundaries(entries, sidebarMemory.drag.current);
         SidebarList.Root(
           frame,
           {
             id: "t3-sidebar-list",
             label: "Projects and threads",
-            entries,
+            entries: listEntries,
             query,
             activeProjectId: state.activeProjectId,
             activeThreadId: state.activeThreadId,
+            activeDraftId: state.activeDraft?.draftId ?? null,
+            jumpLabels,
+            searchHighlight,
+            onOpenDraft: (draft) => {
+              // A draft row opens through the sidebar's `navigateToDraft`: the selection ends.
+              sidebarMemory.selection.clearSelection();
+              actions.setActiveDraft?.(draft.view);
+            },
+            onDiscardDraft: (draft) => draftsHost?.discard(draft.draftId),
+            onOpenDraftMenu: (draftId, anchor, menuFrame) => {
+              const draft = draftsListed.find((candidate) => candidate.draftId === draftId);
+              if (draft === undefined || draftsHost === undefined) return;
+              menuApi?.openItems(buildSidebarDraftMenuItems(draft, actions, () => draftsHost.discard(draftId)), anchor, menuFrame);
+            },
             filterFocusId: `${input.core.id}/field`,
             styles,
             rowLayout,
@@ -2935,7 +3850,13 @@ export function renderSidebar(
               wake: actions.unsnoozeThread !== undefined,
             },
             onSelectProject: (projectId) => actions.selectProject(projectId),
-            onSelectThread: (threadId) => actions.selectThread(threadId),
+            onSelectThread: (threadId, _projectId, find) => {
+              // Opening a thread ends the selection, as web's `navigateToThread`.
+              selection.clearSelection();
+              if (searching) searchHistory.remember(query);
+              actions.selectThread(threadId);
+              if (find !== undefined) actions.openThreadFindOnQuery?.(threadId, find);
+            },
             onCreateThread: (projectId) => actions.createThread(projectId),
             onToggleProject: (projectId) => {
               if (sidebarMemory.collapsedProjectIds.has(projectId)) {
@@ -2984,35 +3905,67 @@ export function renderSidebar(
               }
               frame.redraw();
             },
-            onPinThread: (thread) => {
-              if (thread.pinned === true && state.clientSettings?.confirmThreadUnpin === true && actions.confirmThreadOperation) {
-                actions.confirmThreadOperation(thread.id, "unpin");
-              } else {
-                actions.pinThread?.(thread.id, thread.pinned !== true);
-              }
-            },
+            onPinThread: (thread) => togglePinWithConfirm(state.clientSettings, actions, thread),
             onSettleThread: (thread) => actions.settleThread?.(thread.id, thread.status !== "settled"),
             onArchiveThread: (thread) => {
-              if (thread.archived !== true && state.clientSettings?.confirmThreadArchive === true && actions.confirmThreadOperation) {
+              // A running thread cannot be archived: skip the question and let the action say why.
+              const running = actions.threadMenuContext?.(thread.id)?.isRunning === true;
+              if (!running && thread.archived !== true && state.clientSettings?.confirmThreadArchive === true && actions.confirmThreadOperation) {
                 actions.confirmThreadOperation(thread.id, "archive");
               } else {
                 actions.archiveThread?.(thread.id, thread.archived !== true);
               }
             },
-            onSnoozeThread: (thread) => {
-              if (actions.openSnoozeMenu) actions.openSnoozeMenu(thread.id);
-              else actions.snoozeThread?.(thread.id, T3State.ThreadSettledState.INDEFINITE_SNOOZE_UNTIL);
-            },
+            onSnoozeThread: (thread) => actions.openSnoozeMenu?.(thread.id),
             onWakeThread: (thread) => actions.unsnoozeThread?.(thread.id),
+            drag: sidebarMemory.drag,
+            hover: sidebarMemory.hover,
+            dragEnabled: actions.dropThread !== undefined && sidebarModel.mode === "inbox" && !useLegacyProjectTree && !searching,
+            canDrag: (threadId) => actions.isThreadDraggable?.(threadId) ?? true,
+            onDropThread: (drop) => actions.dropThread?.(drop),
+            onMoveThread: (threadId, direction) => actions.moveThread?.(threadId, direction),
+            onSweepThreads: (action, threadIds, section) => actions.sweepThreads?.(action, threadIds, section),
             onDismissWoke: (thread) => actions.dismissWoke?.(thread.id),
             onOpenThreadMenu: (threadId, anchor, menuFrame) => {
-              menuApi?.open(threadId, anchor, menuFrame);
+              // A selected row opens the bulk menu over the selection; any other row its own menu.
+              const shell = rawShells.find((candidate) => String(candidate.id) === threadId);
+              if (shell !== undefined && selection.hasSelection() && selection.state().selectedThreadKeys.has(shellThreadKey(shell))) {
+                menuApi?.openBulk(anchor, menuFrame);
+              } else {
+                menuApi?.open(threadId, anchor, menuFrame);
+              }
             },
             onOpenProjectMenu: (projectId, anchor, menuFrame) => {
               menuApi?.openProject(projectId, anchor, menuFrame);
             },
+            rename: threadRename,
+            onOpenProjectScope: (scopeFrame) => {
+              if (scopeRect !== null) scopePopoverApi?.open(scopeRect, scopeFrame);
+            },
+            onToggleGroup: (section, groupId) => {
+              collapsedGroups.save(toggleCollapsedGroup(collapsedGroups.ids(), section, groupId));
+              sidebarMemory.collapsedProjectVersion += 1;
+              frame.redraw();
+            },
+            onOpenGroupMenu: (groupValue, anchor, menuFrame) => menuApi?.openGroup(groupValue, anchor, menuFrame),
+            selectedThreadKeys: selection.state().selectedThreadKeys,
+            onToggleSelect: (threadKey, openThreadKey) => {
+              selection.toggleThread(threadKey, openThreadKey);
+              frame.redraw();
+            },
+            onRangeSelect: (threadKey, orderedThreadKeys, openThreadKey) => {
+              selection.rangeSelectTo(threadKey, orderedThreadKeys, openThreadKey);
+              frame.redraw();
+            },
+            onClearSelection: () => {
+              if (!selection.hasSelection()) return false;
+              selection.clearSelection();
+              frame.redraw();
+              return true;
+            },
           },
           (list) => {
+            commitRenameOnBlur(frame, sidebarMemory.rename, threadRename);
             SidebarList.Content(list, {
               x: inner.x,
               y: listY,
@@ -3022,7 +3975,7 @@ export function renderSidebar(
             scrollPaneWheel = (direction) => {
               scrollVariableWheel(
                 list.state,
-                entries,
+                listEntries,
                 list.props,
                 inner.columns,
                 listRows,
@@ -3042,7 +3995,9 @@ export function renderSidebar(
               label: "Sidebar navigation",
               activeView: state.activeView ?? "threads",
               canSwitchViews: Boolean(setActiveView),
+              history: actions.navigateBack === undefined ? undefined : state.viewHistory,
               styles,
+              onNavigateHistory: (direction) => (direction === "back" ? actions.navigateBack : actions.navigateForward)?.(),
               onSelectView: (view) => setActiveView?.(view),
               onOpenSettings: () => {
                 if (actions.openSettings) actions.openSettings();
@@ -3056,6 +4011,29 @@ export function renderSidebar(
                 columns: inner.columns,
                 rows: 1,
               }),
+          );
+        }
+
+        if (cloneRows.length > 0) {
+          renderProjectCloneLines(frame, { x: inner.x, y: cloneTopY, columns: inner.columns, rows: cloneRows.length }, cloneRows, actions, styles);
+        }
+
+        if (providerUpdatePill !== null) {
+          SidebarProviderUpdatePill.Root(
+            frame,
+            {
+              id: "t3-sidebar-provider-update-pill",
+              label: providerUpdatePill.title,
+              view: providerUpdatePill,
+              styles,
+              onOpen: () => {
+                selectSettingsCategory(actions, "providers");
+                if (actions.openSettings) actions.openSettings();
+                else actions.setModal({ kind: "settings" });
+              },
+              onDismiss: () => actions.providerUpdates?.dismissPill(),
+            },
+            (pill) => SidebarProviderUpdatePill.Pill(pill, { x: inner.x, y: pillY, columns: inner.columns, rows: 1 }),
           );
         }
 
@@ -3085,10 +4063,14 @@ export function renderSidebar(
                       run: () => (filterActive ? clearScope() : setSingleScope(scopeKey)),
                     },
                 autoSettleDisabled: autoSettleDisabledIds.has(thread.id),
+                ...threadGroupMenuOption(thread.id),
               };
             },
             styles,
             listFocusId: "t3-sidebar-list/content",
+            onStartRename: (thread, menuFrame) => threadRename.start(thread, menuFrame),
+            groupMenuItems,
+            bulkMenuItems,
           },
           (menu) => {
             menuApi = menu.api;

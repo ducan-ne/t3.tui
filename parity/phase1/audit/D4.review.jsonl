@@ -1,0 +1,186 @@
+{"id":"D4:route:/_chat/","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:route:/projects/$projectKey","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:setting:server.hiddenThreadTags","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:setting:server.hideTaggedThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.dispatchCommand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.getOlderSettledThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.getTurnItem","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.getWorktreeThreadIds","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.subscribeShell","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:orchestration.subscribeThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projectClone.cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projectClone.retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projects.createFromThread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projects.listIgnoredFiles","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projects.mutate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:projects.readFile","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:sourceControl.cloneRepository","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:subscribeProjectClones","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:subscribeServerLifecycle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:subscribeVcsBranch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:vcs.removeWorktree","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.active.reorder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.archive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.auto-settle.set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.create","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.group.set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.mark-unread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.pin.reorder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.snooze","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/hooks/useThreadActions.ts:1004 (canSnooze blocks the write); tui/src/ui/sidebarMenu.ts:132, tui/src/ui/sidebar.ts:2933, tui/src/state/runtime.ts:2333 (no canSnooze gate; nothing ever sets thread.canSnooze)","note":"Audit note says the menu hides the item; it does not. Only snoozeMenu.ts:230 reads an optional canSnooze that no caller supplies."}
+{"id":"D4:rpc:cmd.thread.tag.set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.unpin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.unsettle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.unsnooze","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:rpc:cmd.thread.visit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:new-thread-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:new-thread-local","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:start-without-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:sidebar-search-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:sidebar-search-history","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:sidebar-search-clear","verdict":"disagree","field":"tui","proposed":"tui/src/ui/sidebar.ts:2635","evidence":"tui/src/ui/sidebar.ts:2635 (t3-sidebar-filter-clear), :730 (Esc clears)","note":"Line 2579 is the [+] button label."}
+{"id":"D4:action:project-scope-filter","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/sidebar.ts:2682-2685 (scope trigger is an onMouse area only; no key opens the popover)","note":"No keyboard path to open the project scope filter; the web combobox is keyboard-operable."}
+{"id":"D4:action:project-scope-add-project","verdict":"disagree","field":"tui","proposed":"tui/src/ui/sidebar.ts:2538","evidence":"tui/src/ui/sidebar.ts:2538 (onAddProject), :2088 and :2163 (invocations)","note":"Line 2644 is unrelated."}
+{"id":"D4:action:project-scope-project-pin","verdict":"disagree","field":"tui","proposed":"tui/src/ui/sidebar.ts:2262","evidence":"tui/src/ui/sidebar.ts:2262-2264 and :2525 (right-click on a scope row opens the project menu)","note":"Line 2638 is the clear-button area."}
+{"id":"D4:action:sidebar-mode-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:inbox-shelves","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:settled-shelf-show-more","verdict":"disagree","field":"tui","proposed":"tui/src/ui/sidebar.ts:1237","evidence":"tui/src/ui/sidebar.ts:1237 props.onShowMoreSettled()","note":"Line 1213 is a stray paren."}
+{"id":"D4:layout:boring-project-folders","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-folder-new-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-copy-path","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-settings-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-archive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-rename-icon","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-project-local-folder","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-project-new","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:new-project-publish","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-project-clone","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-project-to-machine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-clone-toast","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:sidebar-folder-drop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-file-drop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-select-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:command:thread.jump.N","verdict":"disagree","field":"note","proposed":"Also wrong ordering: threadCandidates (tui/src/platform/keybindings.ts:441-445) indexes the active project raw state.threads (not the sidebar order, no drafts), while web jumps through orderedRowKeys of the visible sidebar across all projects (Sidebar.tsx:3386-3430). N does not match the row the user sees; and no jump label is drawn on rows.","evidence":"tui/src/platform/keybindings.ts:441-466; t3/apps/web/src/components/Sidebar.tsx:3386-3430","note":null}
+{"id":"D4:action:sidebar-keyboard-navigation","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/lib/sidebarTree.ts:108-132 (ArrowRight/ArrowLeft expand/collapse and parent/child jump; ContextMenu/Shift+F10 on any row); tui/src/ui/sidebar.ts:1342 (menu keys only on thread rows; no left/right fold)","note":"TUI lacks ArrowLeft/ArrowRight fold and a keyboard menu for project/section rows."}
+{"id":"D4:action:thread-multi-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-bulk-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-new-on-branch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-unpin-icon","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:settle-advance-next","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-snooze","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/sidebarMenu.ts:132; tui/src/ui/sidebar.ts:2933; tui/src/state/runtime.ts:2333","note":"Snooze is offered and written for running/pending-approval threads (upstream canSnooze blocks it) and there is no undo notice (row note)."}
+{"id":"D4:action:thread-custom-snooze","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-unsnooze","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-dismiss-woke","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-auto-settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-rename","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/components/sidebar/SidebarThreadRow.tsx:1066 (F2), :1078 (double-click); tui/src/ui/sidebarMenu.ts:414-417 (empty title silently dropped, unchanged title still dispatched)","note":"F2 and double-click entry points do not exist in tui/src/ui/sidebar.ts; the row note admits it."}
+{"id":"D4:action:thread-regenerate-title","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:command:thread.regenerateTitle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-mark-unread","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/components/threadActionMenu.logic.ts:169 canMarkLatestRunUnread excludes interrupted/cancelled; tui/src/ui/sidebarMenu.ts:77-79 counts settled or unseen threads as having a completed run","note":"Item can show for a thread whose latest run was interrupted or cancelled."}
+{"id":"D4:action:thread-filter-by-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-copy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-archive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-unarchive","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:delete-thread-worktree-cleanup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-undo-notice","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:command:thread.undo","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:command:thread.pin","verdict":"disagree","field":"status","proposed":"partial","evidence":"t3/apps/web/src/components/chat/useThreadLifecycle.tsx:746 uses confirmAndUnpinThread; useThreadActions.ts:821 sends topOfPinnedRunOrderKey; tui/src/platform/keybindings.ts:616-620 calls pinThread directly (no confirm, no orderKey)","note":"The row note already lists both differences."}
+{"id":"D4:command:thread.settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-join-existing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-ungroup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-header-actions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-rename-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-turn-into-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-find","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-share-move-handoff","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-popout","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:drag-reorder-pinned","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:drag-reorder-active","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:drag-between-sections","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-action-sweep","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/sidebar.ts:1425-1465 (mouse handler already receives press events; the audit itself says drag events can drive a sweep)","note":"Mouse drag works in a terminal, so terminal-alt (physically impossible) is wrong."}
+{"id":"D4:layout:thread-row-status-indicators","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:thread-row-card","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:subagent-nesting","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:sidebar-empty-states","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:sidebar-footer-nav","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:sidebar-toggle","verdict":"disagree","field":"tui","proposed":"tui/src/platform/keybindings.ts:79","evidence":"tui/src/platform/keybindings.ts:79 mod+b sidebar.toggle","note":"Line 80 is the mod+d diff.toggle rule."}
+{"id":"D4:action:sidebar-history-nav","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/components/sidebar/SidebarChrome.tsx:142 (navigation.back / navigation.forward with shortcut labels); inventory commands.static navigation.back mod+[ and navigation.forward mod+] [!terminalFocus]; no navigation.back anywhere in tui/src","note":"Back/forward are keybinding commands with default chords that move between threads and views; a TUI view history is portable."}
+{"id":"D4:action:sidebar-history-nav","verdict":"disagree","field":"keymap","proposed":{"command":"navigation.back / navigation.forward","upstreamChord":"mod+[ / mod+] [!terminalFocus]","terminalChord":null,"encodable":false},"evidence":"parity/inventory.json commands.static navigation.back, navigation.forward","note":"ctrl+[ is Escape in a terminal, so not encodable without the kitty keyboard protocol; alt+left/right are taken by sidebar width (tui/src/platform/keybindings.ts:664)."}
+{"id":"D4:action:thread-draft-block","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/sidebar.ts and tui/src/state/sidebarProjection.ts contain no draft entries; D4:action:draft-row-open and D4:action:draft-row-discard are missing for the same reason","note":"Drafts are never shown in the sidebar, so missing, not partial."}
+{"id":"D4:action:host-pressure-warning","verdict":"disagree","field":"writePath.rpc","proposed":"orchestration.forceStopThread","evidence":"t3/apps/web/src/components/chat/useForceStopThread.ts:19 orchestrationEnvironment.forceStopThread; SidebarHostPressureWarning.tsx:308","note":"Row D4:action:host-pressure-force-stop already states it is not thread.session.stop; the rows contradict."}
+{"id":"D4:action:app-update-pill","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/platform/selfUpdate.ts:118 logs Update available; tui/src/app.ts:1622 runs upgrade","note":"Update check and update exist as CLI; only the in-sidebar pill is absent, and that needs no Electron autoupdater."}
+{"id":"D4:action:update-release-notes","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx:51; tui/src/platform/selfUpdate.ts:118 prints only a version line","note":"Showing release notes or a link is possible in a terminal."}
+{"id":"D4:action:update-everything","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:provider-update-pill","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-scripts-run","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-scripts-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-scripts-import","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-link-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:hosted-empty-state","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:layout:folder-order-and-sort","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-target-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-protocol-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-folder-field","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-ignored-file-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-ignored-files-all-none","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-ignored-file-search","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:add-to-machine-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-mode-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-date-time-fields","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-duration-amount","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-duration-unit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-edit-options","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:custom-snooze-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-scope-pin-button","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/sidebar.ts:2262-2264, tui/src/ui/sidebarMenu.ts:289-296, tui/src/state/runtime.ts:2958","note":"Pin is reachable from a scope row via right-click > Pin project, and the sibling row D4:action:project-scope-project-pin is partial for the same behavior; only the inline button and chord are absent."}
+{"id":"D4:action:project-scope-pin-button","verdict":"disagree","field":"tui","proposed":"tui/src/ui/sidebar.ts:2262","evidence":"tui/src/ui/sidebar.ts:2262-2264","note":"Better anchor than runtime.ts:2958."}
+{"id":"D4:action:project-list-pin-shortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-edit-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-run-shortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-name-icon","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-keybinding","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-command","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-preview-url","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-worktree-switches","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-settle-switches","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:project-script-editor-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-row-pr-badge-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-row-pr-minilist-item","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-row-linked-items-overflow","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-row-issue-badge-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-row-terminal-indicator","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:draft-row-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:draft-row-discard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:draft-row-context-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:host-pressure-dismiss-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:host-pressure-dismiss-durations","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:host-pressure-open-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:host-pressure-force-stop","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:shelf-header-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-new-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-settle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-snooze","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-wake","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-rename","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-dissolve","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-menu-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:thread-group-drag","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:update-capsule-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:update-capsule-action","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:update-capsule-dismiss-failed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:action:update-capsule-restart-app","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D4:command:thread.traversal","verdict":"missing-row","field":null,"proposed":{"id":"D4:command:thread.traversal","kind":"command","upstream":"t3/apps/web/src/components/Sidebar.tsx:3386","behavior":"thread.previous / thread.next (mod+shift+[ / mod+shift+]) open the adjacent row of the visible sidebar order, drafts included, stopping at the ends; handled in a capture-phase window keydown so a focused editor cannot swallow it.","tui":"tui/src/platform/keybindings.ts:556","tuiTest":null,"status":"partial","keymap":{"command":"thread.previous / thread.next","upstreamChord":"mod+shift+[ / mod+shift+]","terminalChord":null,"encodable":false},"writePath":null,"upstreamTests":[],"priority":"P1","note":"TUI binds the commands (keybindings.ts:556-557) but selectRelativeThread walks threadCandidates (active project raw state.threads) and wraps around, where web follows sidebar order across projects (resolveAdjacentThreadId, Sidebar.logic.ts:1098, no wrap). No default terminal chord: ctrl+shift+[ / ] and ctrl+[ are not encodable without kitty. No test covers it."},"evidence":"t3/apps/web/src/components/Sidebar.tsx:3386-3430; t3/apps/web/src/components/Sidebar.logic.ts:1098; tui/src/platform/keybindings.ts:441-466,556-557","note":"Sidebar.tsx has two window keydown listeners; only the bubble (jump) one has a row."}
+{"id":"D4:action:open-local-workspace","verdict":"missing-row","field":null,"proposed":{"id":"D4:action:open-local-workspace","kind":"action","upstream":"t3/apps/web/src/hooks/useOpenLocalWorkspace.ts:34","behavior":"Opening a folder on this computer (t3 <dir> activation or a folder dropped on the sidebar) opens the existing project and unarchives it, or creates one with project.create (createWorkspaceRootIfMissing false, defaultModelSelection null) and starts a draft.","tui":null,"tuiTest":null,"status":"missing","keymap":null,"writePath":{"rpc":"projects.mutate","payloadShape":"{type:\"project.create\",commandId,projectId,title,workspaceRoot,createWorkspaceRootIfMissing:false,defaultModelSelection:null} | {type:\"project.update\",commandId,projectId,archived:false}"},"upstreamTests":[],"priority":"P2","note":"tui/src/app.ts:210-246 parseTuiCliFlags has no directory argument, so t3-tui <dir> cannot open a folder as a project. The add-project dialog (runtime.ts:2790-2850) covers the interactive path."},"evidence":"t3/apps/web/src/hooks/useOpenLocalWorkspace.ts:34-80; tui/src/app.ts:210-246","note":"File has 2 atom commands and no row."}

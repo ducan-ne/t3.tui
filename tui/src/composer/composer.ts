@@ -12,6 +12,7 @@ import {
   type T3ComposerProps,
 } from "./T3Composer.ts";
 import { DEFAULT_MAX_AUTOCOMPLETE_ROWS } from "./widget.ts";
+import { NO_USER_INPUT_ANSWERS, userInputProgress } from "../state/composerRequests.ts";
 import { DEFAULT_COMPOSER_PLACEHOLDER, projectPromptSuggestion } from "../state/composerProjection.ts";
 import {
   renderComposerControlsBar,
@@ -19,24 +20,23 @@ import {
 } from "./controlsBar.ts";
 import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
 import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
+import { effectiveKeymap } from "../platform/tuiKeymap.ts";
 import type { TuiAppActions, TuiAppState } from "../ui/types.ts";
 
 /** The composer placeholder for the current state, mirroring web's `ChatComposer` precedence. */
 export function composerPlaceholder(state: TuiAppState): string {
   const approval = state.pendingApproval;
   if (approval) {
-    return approval.responseCapability === "feedback"
+    return approval.supportsFeedback === true
       ? "Send feedback to decline this request"
       : "Send a message to decline and redirect the agent";
   }
   const input = state.pendingUserInput;
   if (input) {
-    const question = input.questions?.[0];
-    const options = question?.options ?? input.choices ?? [];
-    if (options.length === 0) return "Type your answer";
-    return (question?.allowCustomAnswer ?? input.allowCustomAnswer) === false
-      ? "Choose an option above"
-      : "Type your own answer, or leave this blank to use the selected option";
+    const question = userInputProgress(input, state.userInputAnswers ?? NO_USER_INPUT_ANSWERS).progress.activeQuestion;
+    if (question?.allowCustomAnswer === false) return "Choose an option above";
+    if ((question?.options.length ?? 0) === 0) return "Type your answer";
+    return "Type your own answer, or leave this blank to use the selected option";
   }
   if (state.activeThreadId === null && state.activeDraft == null && state.activeProjectId === null) {
     return "Choose a project above to start a thread";
@@ -164,8 +164,8 @@ export function renderT3ComposerCard(
       ...(composerProps.sendShortcut === undefined && options.state.clientSettings?.sendShortcut !== undefined
         ? { sendShortcut: options.state.clientSettings.sendShortcut }
         : {}),
-      ...(composerProps.keybindings === undefined && options.state.resolvedKeybindings !== undefined
-        ? { keybindings: options.state.resolvedKeybindings }
+      ...(composerProps.keybindings === undefined
+        ? { keybindings: effectiveKeymap(options.state.resolvedKeybindings) }
         : {}),
       isRunning: composerProps.isRunning ?? running,
       isDraftThread: composerProps.isDraftThread ?? (options.state.activeThreadId === null && options.state.activeDraft != null),

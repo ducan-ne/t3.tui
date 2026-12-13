@@ -1,0 +1,142 @@
+{"id":"D5a:route:/_chat/$environmentId/$threadId","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:route:/threads/$environmentId/$threadId","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:message-copy-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:user-edit-from-here","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:revert-confirm-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:cmd.checkpoint.rollback","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:orchestration.getThreadProjection","verdict":"disagree","field":"upstream","proposed":"t3/packages/client-runtime/src/operations/commands.ts:1158","evidence":"t3/packages/client-runtime/src/operations/commands.ts:1158 (revertThreadCheckpoint calls getProjection when checkpointId/scopeId are absent); useTimelineRewind.ts:90 is only the hook signature and makes no call","note":"The TUI shares this path through commands.revertCheckpoint (tui/src/state/runtime.ts:2683). The shared client-runtime fetches the projection only when the TUI action omits checkpointId/scopeId."}
+{"id":"D5a:action:assistant-fork-from-response","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:cmd.thread.fork","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:assistant-reply-to-response","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:copy-prompt-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:prompt-link-landing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:hosted-prompt-link-landing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:user-message-expand-collapse","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:user-message-steer-badge","verdict":"disagree","field":"tui","proposed":"tui/src/ui/threadFeed/render.ts:528","evidence":"tui/src/ui/threadFeed/render.ts:528-529 builds the Steer / Steer (promoted) badge; line 539 is the empty-response row. TimelineUserMessageRow.tsx:1203-1230 also has the unread state 'Steer · waiting to be read', which the TUI lacks.","note":"Status stays partial."}
+{"id":"D5a:action:folded-message-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:folded-message-open-sender-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:user-attachment-file-preview-download","verdict":"disagree","field":"tui","proposed":"tui/src/ui/threadFeed/render.ts:543","evidence":"tui/src/ui/threadFeed/render.ts:543-545 renders only the text '[N attachments]'. attachmentCount at line 145 is just a length helper. Status missing is correct; upstream is TimelineUserMessageRow.tsx:166-205 (Preview and Download buttons).","note":null}
+{"id":"D5a:action:user-attachment-image-thumbnail","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/threadFeed/render.ts:543-545 shows only an '[N attachments]' count for user messages, and nothing in tui/src/ui/threadFeed/ or tui/src/ui/graphics/ draws user-attachment images. The TUI already draws local images through Kitty overlays (render.ts:1329 appendViewedImages, markdownHighlight.ts:495), so showing them is possible.","note":"terminal-alt is not justified with no implementation. Propose: draw user image attachments as Kitty overlays, and fall back to '[image: name]' plus [open] through the existing open-url action when frame.graphics is false."}
+{"id":"D5a:action:snapshot-attachment-copy-details","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:user-video-attachment","verdict":"disagree","field":"status","proposed":"missing","evidence":"User-message video attachments appear in the TUI only as the count at tui/src/ui/threadFeed/render.ts:543. markdownHighlight.ts:521 handles markdown ![video](..) pills, a different path from TimelineUserMessageRow.tsx UserVideoAttachment (about line 200).","note":"The tui pointer should be render.ts:543. Propose terminal-alt only once there is a '[video: name] [open]' row with a real action."}
+{"id":"D5a:action:media-actions-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:expanded-image-viewer","verdict":"disagree","field":"status","proposed":"missing","evidence":"There is no TUI code for expanding or opening an image: grep of tui/src for an image viewer or expand action finds none. The TUI already has Kitty image rendering (tui/src/ui/threadFeed/render.ts:1329-1337), so a full-width view or an external opener is feasible.","note":"Propose terminal-alt with a concrete setting, e.g. client setting images.openTarget = 'inline' | 'system' that opens the attachment or file URL with the OS opener; this has no tui.* setting yet."}
+{"id":"D5a:action:zoomable-image-pan-zoom","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-overlay","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-image-inline","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:viewed-images-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:html-render-card","verdict":"disagree","field":"status","proposed":"missing","evidence":"HtmlRenderReference has only {attachmentId,title,height,heights?} (t3/packages/shared/src/htmlRender.ts:18-23). tui/src/ui/threadFeed/render.ts:1297-1310 reads render.html/url/href/path, none of which exist, so the [copy] and [open] buttons never appear and the card shows only the title. Upstream opens the page through the asset-URL query (HtmlRenderFrame.tsx:110-126).","note":"terminal-alt needs a working fallback. Propose: resolve the attachment URL with the assetEnvironment.createUrl query and open it with the OS opener on [open]. The behavior text and the Tab/[open]/[copy] chord are wrong today."}
+{"id":"D5a:action:html-render-dialog-zoom","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Terminal-alt agreed (iframe zoom). Close, reset-zoom and zoom-in are separate handlers; see the added rows."}
+{"id":"D5a:action:mcp-app-card","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/threadFeed/render.ts:1316-1327 only copies JSON.stringify({itemId,revision}) as '[copy app reference]', which has no use. Upstream mounts McpAppFrame via attachmentId (TimelineAssistantRows.tsx:407-420).","note":"Propose terminal-alt: open the app resource URL externally, as with the html-render fix."}
+{"id":"D5a:action:code-block-copy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:code-block-wrap-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:code-block-run-in-terminal","verdict":"disagree","field":"status","proposed":"partial","evidence":"The [Run] button calls actions.runShellCommandInTerminal (tui/src/ui/threadView.ts:1951), which at tui/src/state/runtime.ts:3047-3049 only sets terminalDrawerVisible and a status message and never runs the command. Upstream runs it as a project script via runProjectScript (t3/apps/web/src/components/chat/useChatTerminalActions.ts:325-336).","note":"tuiTest messageActionsParity only asserts that the [Run] button is present. Add a writePath once it is wired to the terminal open/write RPCs. Same RPC and payload shape as upstream is not met."}
+{"id":"D5a:action:code-block-language-badge-highlight","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:mermaid-diagram","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-details-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-file-link-open","verdict":"disagree","field":"status","proposed":"partial","evidence":"The TUI has a single action, opening the right-panel file preview (tui/src/ui/threadView.ts:1495-1520). Upstream MarkdownFileLink.tsx:350-366 also has open-in-editor (modifier click), open-in-browser, media preview, reveal, download and copy paths (lines 256-315). The TUI has none of these, and the app-level openFavorite/openIn editor is not wired.","note":"The menu row stays missing."}
+{"id":"D5a:action:markdown-file-link-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-file-link-existence","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:filesystem.getMetadata","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-thread-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:orchestration.getThreadTitles","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-external-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-artifact-template-use","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:markdown-copy-selection","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:selection-toolbar-cite","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:selection-ask-in-side-chat","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Payload matches forkSideChat (t3/packages/client-runtime/src/operations/commands.ts:1234-1243). useSideChat.ts:91-100 sends only commandId, sourceThreadId, targetThreadId and the title 'Side chat'."}
+{"id":"D5a:action:selection-read-from-here","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:selection-toolbar-keys","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-chip-navigate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-chip-view-and-comment","verdict":"disagree","field":"status","proposed":"missing","evidence":"state.composerCitations is only declared (tui/src/ui/types.ts:383, tui/src/state/composerProjection.ts:573,675). Nothing in tui/src ever sets it, so the composer citation chip in tui/src/ui/composerContext.ts:99 can never appear, and there is no view or edit UI.","note":null}
+{"id":"D5a:action:citation-quoted-source-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:find-in-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"chat.find is not a configurable TUI command. Ctrl+F is hardcoded at tui/src/ui/threadFind.ts:404-406, and inventory tuiReferences for chat.find is empty."}
+{"id":"D5a:action:find-next-previous","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:find-close-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:find-reveals-folded","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:read-aloud-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:read-aloud-bar-controls","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:read-aloud-click-jump","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:timeline-minimap","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:jump-to-latest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:load-earlier-turns","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:timeline-scroll-anchor","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-group-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:turn-fold-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:attempt-fold-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-entry-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-entry-copy-output","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:tool-diff-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-entry-thread-read-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-entry-open-created-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"The TUI thread_created case is at render.ts:1147; the cited 1145 is the handoff divider."}
+{"id":"D5a:action:work-entry-verify-account-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:work-entry-retry-preparation","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Confirmed missing: no retryWorkspacePreparation or prepared-run.retry anywhere in tui/src. Upstream is client-runtime commands.ts:1300-1306."}
+{"id":"D5a:rpc:cmd.prepared-run.retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:interrupt-retry","verdict":"disagree","field":"writePath","proposed":"{\"rpc\":\"orchestration.dispatchCommand\",\"payloadShape\":\"TUI: {type:\\\"thread.turn.start\\\", message:{text: last user prompt}} via actions.submitComposer; upstream: {type:\\\"prepared-run.retry\\\", commandId, threadId, runId}\"}","evidence":"tui/src/ui/threadView.ts:1407-1410 maps retry-prompt to actions.submitComposer(prompt) (a new thread.turn.start). Upstream shows Retry only for retryable workspace-preparation failures (V2LifecycleRow.tsx:101-110; TimelineV2EventRow.tsx:78-79) and dispatches prepared-run.retry (client-runtime commands.ts:1303).","note":"The TUI shows [Retry] on every run_interrupt_result, and it resends the last prompt as a new message, which is a different write path. Status partial stays."}
+{"id":"D5a:action:fork-row-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:system-divider-action","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:subagent-open-and-stop","verdict":"disagree","field":"behavior","proposed":"Subagent card opens the child thread. The TUI additionally offers a stop button (orchestration.stopWorkflow {threadId, subagentId}); upstream's V2LifecycleRow subagent card has no stop action.","evidence":"t3/apps/web/src/components/chat/V2LifecycleRow.tsx has no stop handler (only onOpenThread at lines 129, 152, 177, 201, 430, 487). The TUI stop is tui/src/state/runtime.ts:2571-2578, which also uses defaultEnvironmentId() instead of the thread's environment.","note":"The stop half is a TUI-only addition, not parity. The open half is ported."}
+{"id":"D5a:action:subagent-group-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:workflow-opening-block","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:plan-card-actions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:thread-status-line","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Upstream (useThreadLifecycle.tsx:673-710) has three in-thread actions: Wake now, Un-settle and Dismiss woke. The TUI has the commands (runtime.ts:2292, 2325 dismissWoke) but no in-thread status line."}
+{"id":"D5a:action:worktree-setup-card","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:background-worktree-setup-chip","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:subscribeWorktreeSetup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:worktreeSetup.cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:thread-handoff-adopt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:threadHandoff.adopt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:rpc:cmd.thread.runtime-mode.set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"The TUI never dispatches thread.runtime-mode.set: setRuntimeMode (runtime.ts:2327) only updates composer controls, and runtimeMode rides on thread.turn.start. Upstream sends the separate command before the send (ChatView.tsx:2498-2511)."}
+{"id":"D5a:rpc:cmd.thread.interaction-mode.set","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"Same as runtime-mode: the TUI sends the mode only inside thread.turn.start (runtime.ts:2324, 2141); the standalone command is never dispatched."}
+{"id":"D5a:rpc:cmd.thread.user-input.dismiss","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:pending-user-input-dismiss","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"The cited test covers masked secret input and Esc cancel in the prompt UI. Nothing in tui/src references dismissThreadUserInput or thread.user-input.dismiss, so the test does not exercise a dismiss command.","note":"Status missing is correct."}
+{"id":"D5a:action:chat-header-breadcrumb","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:chat-header-rename","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:chat-header-thread-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:chat-header-find-button","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:chat-header-guest-share","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:chat-header-link-origin-badge","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:open-in-editor-picker","verdict":"disagree","field":"status","proposed":"partial","evidence":"The TUI has an 'Open in editor' action in the thread details panel (tui/src/ui/threadDetails/panel.ts:408-424), backed by actions.openEditor (tui/src/state/runtime.ts:2995-3008), which runs the local macOS `open` or `xdg-open` on the cwd. There is no editor picker, no preferred editor and no shell.openInEditor RPC (contracts/src/rpc.ts:532; client-runtime/src/state/shellCommands.ts:11).","note":"Local OS-open only, so it only partly matches OpenInPicker.tsx:255-300. Propose a writePath of shell.openInEditor {editor, cwd}."}
+{"id":"D5a:action:open-in-editor-shortcut","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":"isOpenFavoriteEditorShortcut (tui/src/composer/keybindings.ts:508) is defined but never called, so it is correctly missing."}
+{"id":"D5a:action:copy-thread-reference-command","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:devreplay-host","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:preview-attach","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:layout:page-translation-guard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:layout:text-direction","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:layout:message-timestamp","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:layout:timeline-row-kinds","verdict":"disagree","field":"status","proposed":"partial","evidence":"The tui/src/ui/threadFeed/render.ts:1144-1146 handoff item renders only a 'Context handoff' divider, where upstream has EnvironmentHandoffRow (V2LifecycleRow.tsx:110-118). WorkflowOpeningBlock, the worktree-setup card, the retry-preparation button and the goal/run-stop/background 'now' items have no TUI rows (see the missing rows D5a:action:workflow-opening-block, worktree-setup-card, work-entry-retry-preparation). html-render and mcp-app rows render only a title (render.ts:1295-1327).","note":"A P0 'ported' claim is contradicted by the auditor's own missing rows. The existing test asserts only that each feed entry kind produces some output."}
+{"id":"D5a:action:citation-comment-text-edit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-comment-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-comment-save-and-send","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-comment-cancel-discard-confirm","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:citation-comment-dictation","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:expanded-image-add-to-chat","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:expanded-image-navigate-guard-while-drawing","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-draw-stroke","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-tool-and-color-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-text-label","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-undo","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:image-annotation-done-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:mermaid-find-reveals-source","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-as-markdown","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-as-csv","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-as-html","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-for-chat-apps","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:table-copy-as-png","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:setting:client.readAloud.speed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:read-aloud-jump-to-current","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:find-query-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:find-shortcut-refocus-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:minimap-previous-next-turn","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:minimap-wheel-passthrough","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:linked-prompt-replace-draft","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:linked-prompt-hidden-characters-warning","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:prompt-link-clone-repository","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:prompt-link-use-without-project","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:prompt-link-open-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:prompt-link-pull-request-checkout","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D5a:action:html-render-dialog-close","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D5a:action:html-render-dialog-close\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:57\",\"behavior\":\"Close button, Esc or an unhandled Escape inside the frame closes the full-screen HTML render dialog.\",\"tui\":null,\"tuiTest\":null,\"status\":\"terminal-alt\",\"keymap\":{\"command\":\"tui.thread.html.closeDialog\",\"upstreamChord\":\"escape\",\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[\"t3/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx\"],\"priority\":\"P2\",\"note\":\"Only needed if the full-screen dialog gets a terminal-alt (such as opening the page externally); until then there is nothing to close.\"}","evidence":"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:41,57","note":null}
+{"id":"D5a:action:html-render-dialog-zoom-reset","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D5a:action:html-render-dialog-zoom-reset\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:92\",\"behavior\":\"The percentage button resets the dialog zoom to 100%.\",\"tui\":null,\"tuiTest\":null,\"status\":\"terminal-alt\",\"keymap\":{\"command\":\"tui.thread.html.zoomReset\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[],\"priority\":\"P2\",\"note\":\"Same terminal-alt as html-render-dialog-zoom, which covers zoom out at line 84.\"}","evidence":"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:92","note":null}
+{"id":"D5a:action:html-render-dialog-zoom-in","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D5a:action:html-render-dialog-zoom-in\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:101\",\"behavior\":\"The zoom-in button adds 25% up to a maximum of 200%.\",\"tui\":null,\"tuiTest\":null,\"status\":\"terminal-alt\",\"keymap\":{\"command\":\"tui.thread.html.zoomIn\",\"upstreamChord\":null,\"terminalChord\":null,\"encodable\":true},\"writePath\":null,\"upstreamTests\":[],\"priority\":\"P2\",\"note\":\"Same terminal-alt as html-render-dialog-zoom.\"}","evidence":"t3/apps/web/src/components/chat/HtmlRenderDialog.tsx:101","note":null}
+{"id":"D5a:action:work-log-details-follow-live","verdict":"missing-row","field":null,"proposed":"{\"id\":\"D5a:action:work-log-details-follow-live\",\"kind\":\"action\",\"upstream\":\"t3/apps/web/src/components/chat/WorkLog.tsx:178\",\"behavior\":\"Expanded work-log detail panes (command output) auto-scroll to the bottom while the work is live. The scroller drops follow mode once the user scrolls up (4px live-edge threshold) and clicks inside the details do not toggle the row.\",\"tui\":\"tui/src/ui/threadFeed/render.ts:990\",\"tuiTest\":null,\"status\":\"missing\",\"keymap\":null,\"writePath\":null,\"upstreamTests\":[],\"priority\":\"P2\",\"note\":\"The TUI renders bounded command output in the expanded card, with no live-follow or per-card scroll state.\"}","evidence":"t3/apps/web/src/components/chat/WorkLog.tsx:155-189","note":null}

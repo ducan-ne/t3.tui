@@ -277,17 +277,17 @@ describe("pending approval and user input prompts", () => {
       pendingUserInput: {
         id: "input-1",
         prompt: "Choose a direction",
-        choices: [
+        questions: [{ id: "q", question: "Choose a direction", options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
-    expect(app.focused()).toBe("t3-user-input-choices/content");
+    expect(app.focused()).toBe("t3-user-input/content");
     app.press("down");
     app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-1", { q: "Beta" }]);
   });
 
   test("submits a pending user-input choice through its number hotkey", () => {
@@ -296,27 +296,29 @@ describe("pending approval and user input prompts", () => {
       pendingUserInput: {
         id: "input-hotkey",
         prompt: "Choose a direction",
-        choices: [
+        questions: [{ id: "q", question: "Choose a direction", options: [
           { id: "alpha", label: "Alpha" },
           { id: "beta", label: "Beta" },
-        ],
+        ] }],
       },
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     app.press("2");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-hotkey", "Beta"]);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-hotkey", { q: "Beta" }]);
   });
 
-  test("submits freeform pending user input", () => {
+  test("submits freeform pending user input typed in the composer", () => {
     const harness = createHarness({
       sidebarVisible: false,
-      pendingUserInput: { id: "input-2", prompt: "What should happen next?" },
+      pendingUserInput: { id: "input-2", prompt: "What should happen next?", questions: [{ id: "q", question: "What should happen next?" }] },
     });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
-    expect(app.focused()).toBe("t3-user-input-field/field");
+    // The answer is typed in the composer, whose own submit is the question's Submit.
+    const composer = app.find("Ask anything...");
+    app.click(composer!.x, composer!.y);
     app.type("ship it");
-    app.press("enter");
-    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", "ship it"]);
+    app.click(app.find("[Submit]")!.x, app.find("[Submit]")!.y);
+    expect(harness.calls).toContainEqual(["respondUserInput", "input-2", { q: "ship it" }]);
   });
 });
 
@@ -334,7 +336,7 @@ describe("command palette, settings, connect, and diff overlays", () => {
     expect(harness.state.modal.kind).toBe("none");
   });
 
-  test("changes settings tabs and selects a model", () => {
+  test("changes settings tabs, and Providers never selects a model", () => {
     const harness = createHarness({ modal: { kind: "settings" } });
     const app = createUiTestApp(harness, { columns: 100, rows: 26 });
     expect(app.focused()).toBe("t3-settings-tabs/list");
@@ -348,10 +350,10 @@ describe("command palette, settings, connect, and diff overlays", () => {
     expect(initial).not.toContain("Scope: device + env");
     for (let index = 0; index < 5; index += 1) app.press("down");
     expect(screenText(app)).toContain("Settings / Providers");
-    expect(screenText(app)).toContain("Models (3)");
+    // As web's page, Providers edits a connected environment's instances; with none it says so.
+    expect(screenText(app)).toContain("Connect an environment to set up its providers.");
     app.press("right");
     expect(app.focused()).toBe("t3-settings-model-list/content");
-    // Web parity: model rows are informational (no invented [Set default] action).
     expect(screenText(app)).not.toContain("Set default");
     app.press("down");
     app.press("enter");

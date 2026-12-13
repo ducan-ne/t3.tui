@@ -10,6 +10,7 @@
     "build:porf:dev": "bun scripts/build-porf.ts --dev",
     "typecheck": "bun run --cwd tui typecheck",
     "test": "bun test tui/src tui/test",
+    "check:parity": "bun scripts/check-test-parity.ts",
     "perf:test": "T3_PERF_REPORT=1 bun test tui/test/perf",
     "perf:bench": "bun scripts/bench-tui.ts",
     "sync:t3": "bun scripts/sync-t3-workspace.ts",
@@ -73,7 +74,7 @@
       "remark-parse": "11.0.0",
       "remark-rehype": "11.1.2",
       "unified": "11.0.5",
-      "vite-plus": "1.8.0",
+      "vite-plus": "1.9.0",
       "yaml": "^2.9.0"
     }
   },
@@ -81,7 +82,7 @@
     "mdast-util-to-hast@13.2.1": "t3/patches/mdast-util-to-hast@13.2.1.patch",
     "@pierre/diffs@1.7.0-beta.4": "t3/patches/@pierre__diffs@1.7.0-beta.4.patch",
     "@muse-code/sdk@1.4.6": "t3/patches/@muse-code__sdk@1.4.6.patch",
-    "@cursor/sdk@1.5.4": "t3/patches/@cursor__sdk@1.5.4.patch",
+    "@cursor/sdk@1.5.5": "t3/patches/@cursor__sdk@1.5.5.patch",
     "effect@4.2.0": "t3/patches/effect@4.2.0.patch",
     "@zip.js/zip.js@2.25.0": "t3/patches/@zip.js__zip.js@2.25.0.patch",
     "@opencode-ai/sdk@1.15.13": "t3/patches/@opencode-ai__sdk@1.15.13.patch"

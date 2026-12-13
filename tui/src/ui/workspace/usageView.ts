@@ -23,15 +23,16 @@ import {
   type NormalizedUsageSummary,
   type UsageRateLimitWindow,
 } from "../../state/workspaceProjection.ts";
+import { shortcuts } from "../../platform/shortcutDispatcher.ts";
 import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 
 /** Same windows as the Web usage page: Past 24h, 7 days, 30 days, 90 days. */
-type UsageRange = "1d" | "7d" | "30d" | "90d";
+export type UsageRange = "1d" | "7d" | "30d" | "90d";
 const RANGE_PRESETS: readonly UsageRange[] = ["1d", "7d", "30d", "90d"];
 const RANGE_LABELS: Readonly<Record<UsageRange, string>> = { "1d": "24h", "7d": "7d", "30d": "30d", "90d": "90d" };
 
-type UsageMetric = "limits" | "cost" | "tokens";
+export type UsageMetric = "limits" | "cost" | "tokens";
 const METRICS: readonly { readonly value: UsageMetric; readonly label: string }[] = [
   { value: "limits", label: "Limits" },
   { value: "cost", label: "Cost" },
@@ -59,6 +60,38 @@ function selectUsageRange(actions: TuiAppActions, range: UsageRange): void {
   }
   actions.updateClientSettings?.({ usageRange: range });
 }
+
+/** `usage.cost`, `usage.tokens` and `usage.limits`: the metric the usage page shows for these actions. */
+export function selectUsageMetric(actions: TuiAppActions, metric: UsageMetric): void {
+  usageMetrics.set(actions, metric);
+}
+
+/** `usage.period.*`: sets the window; the limits view has none, so there it does nothing (as on web). */
+export function selectUsageWindow(actions: TuiAppActions, range: UsageRange): boolean {
+  if ((usageMetrics.get(actions) ?? "cost") === "limits") return false;
+  selectUsageRange(actions, range);
+  return true;
+}
+
+/** What each `usage.*` command does; the usage page registers them as it draws, and the palette runs them. */
+export const USAGE_COMMAND_ACTIONS = {
+  "usage.cost": (actions: TuiAppActions) => {
+    selectUsageMetric(actions, "cost");
+    return true;
+  },
+  "usage.tokens": (actions: TuiAppActions) => {
+    selectUsageMetric(actions, "tokens");
+    return true;
+  },
+  "usage.limits": (actions: TuiAppActions) => {
+    selectUsageMetric(actions, "limits");
+    return true;
+  },
+  "usage.period.day": (actions: TuiAppActions) => selectUsageWindow(actions, "1d"),
+  "usage.period.week": (actions: TuiAppActions) => selectUsageWindow(actions, "7d"),
+  "usage.period.month": (actions: TuiAppActions) => selectUsageWindow(actions, "30d"),
+  "usage.period.quarter": (actions: TuiAppActions) => selectUsageWindow(actions, "90d"),
+} as const satisfies Record<string, (actions: TuiAppActions) => boolean>;
 
 function formatTokens(value: number): string {
   if (Math.abs(value) < 1000) return String(Math.round(value));
@@ -445,6 +478,10 @@ export function renderUsageDashboard(
   styles: T3Styles,
 ): void {
   if (rect.columns < 12 || rect.rows < 6) return;
+  shortcuts.registerDrawn(
+    frame,
+    Object.fromEntries(Object.entries(USAGE_COMMAND_ACTIONS).map(([command, run]) => [command, () => run(actions)])),
+  );
   const filterSelection = selectedUsageModelFilter(state, actions);
   const filterValue = filterSelection.value;
   const filteredUsageSummary = filterSelection.local

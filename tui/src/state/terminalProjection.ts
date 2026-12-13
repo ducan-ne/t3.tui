@@ -99,6 +99,18 @@ export interface TerminalSelectionContext {
   readonly text: string;
 }
 
+export interface RunScriptOptions {
+  readonly target: LiveTerminalTarget;
+  /** An idle tab to run in; null opens a new one of `cols` x `rows`. */
+  readonly terminalId: string | null;
+  readonly cols: number;
+  readonly rows: number;
+  /** What is typed into the shell: the command and its carriage return. */
+  readonly data: string;
+}
+
+export type RunScriptResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
+
 export interface LiveTerminalController {
   readonly kind: "live" | "offline";
   readonly state: TerminalDrawerState;
@@ -110,6 +122,12 @@ export interface LiveTerminalController {
   selectTab(tabId: string): void;
   clearTab(tabId: string): void;
   inputTab(tabId: string, data: string): void;
+  /**
+   * Runs a project action in a tab, as web's `runProjectScript` does: opens a new sized tab (or reopens the idle
+   * one `terminalId` names) with the action's location and environment, then writes `data` to it. The tab is
+   * placed before the first await, so the drawer shows it at once.
+   */
+  runScript(options: RunScriptOptions): Promise<RunScriptResult>;
   keyInputTab(tabId: string, key: Key): boolean;
   resizeTab(tabId: string, cols: number, rows: number): void;
   restartTab(tabId: string): void;
@@ -119,7 +137,7 @@ export interface LiveTerminalController {
 
 interface LiveTabRecord {
   readonly id: string;
-  readonly target: LiveTerminalTarget;
+  target: LiveTerminalTarget;
   readonly customTitle: string | undefined;
   readonly emulator: TerminalEmulator;
   readonly scope: Scope.Closeable;
@@ -140,6 +158,8 @@ interface LiveTabRecord {
   commandError: { readonly operation: string; readonly message: string } | null;
   openFailed: boolean;
   opened: boolean;
+  /** Settles when the open the tab started has: true when the server accepted it. */
+  opening: Promise<boolean>;
   resizeDeferred: boolean;
   pendingStart: boolean;
   canRestart: boolean;
@@ -367,17 +387,19 @@ export function createLiveTerminalController(
     input: Input,
     operation: string,
     onSuccess?: () => void,
-  ) => {
+  ): Promise<boolean> => {
     const epoch = record.epoch;
-    void executeCommand(record, command, input, operation, epoch).then(
+    return executeCommand(record, command, input, operation, epoch).then(
       (success) => {
-        if (!success || !recordCurrent(record, epoch)) return;
+        if (!success || !recordCurrent(record, epoch)) return false;
         onSuccess?.();
         record.outputVersion += 1;
         syncRecord(record);
+        return true;
       },
       (defect) => {
         surfaceCommandFailure(record, operation, `${operation} failed: ${errorMessage(defect)}`, epoch);
+        return false;
       },
     );
   };
@@ -487,22 +509,22 @@ export function createLiveTerminalController(
     ...(record.target.stopOnSettle !== undefined ? { stopOnSettle: record.target.stopOnSettle } : {}),
   });
 
-  const openRecord = (record: LiveTabRecord) => {
+  const openRecord = (record: LiveTabRecord): Promise<boolean> => {
     if (record.readOnly) {
       record.lifecycle = T3State.TerminalState.transitionTerminalLifecycle(record.lifecycle, { type: "observed" }).state;
       subscribeOutput(record, "observe");
       syncRecord(record);
-      return;
+      return Promise.resolve(false);
     }
     record.pendingStart = true;
     record.openFailed = false;
     syncRecord(record);
-    runCommand(record, terminalAtoms.open, openInput(record), "open", () => {
+    return runCommand(record, terminalAtoms.open, openInput(record), "open", () => {
       record.opened = true;
       subscribeOutput(record, "attach");
       if (record.resizeDeferred) {
         record.resizeDeferred = false;
-        runCommand(record, terminalAtoms.resize, {
+        void runCommand(record, terminalAtoms.resize, {
           threadId: record.target.threadId,
           terminalId: record.id,
           cols: record.cols,
@@ -583,6 +605,23 @@ export function createLiveTerminalController(
     });
   };
 
+  /** Writes `data` after what is already queued for the tab; true when every chunk was accepted. */
+  const queueInput = (record: LiveTabRecord, data: string): Promise<boolean> => {
+    const epoch = record.epoch;
+    const chunks = inputChunks(record, data);
+    let written = chunks.length > 0;
+    const send = async () => {
+      for (const input of chunks) {
+        if (!(await executeCommand(record, terminalAtoms.write, input, "write", epoch))) {
+          written = false;
+          return;
+        }
+      }
+    };
+    record.writeQueue = record.writeQueue.then(send, send);
+    return record.writeQueue.then(() => written);
+  };
+
   const controller: LiveTerminalController = {
     kind: "live",
     state,
@@ -655,6 +694,7 @@ export function createLiveTerminalController(
         commandError: null,
         openFailed: false,
         opened: false,
+        opening: Promise.resolve(false),
         resizeDeferred: false,
         pendingStart: !readOnly,
         canRestart: false,
@@ -686,7 +726,7 @@ export function createLiveTerminalController(
       state.activeTabId = terminalId;
       emitState();
       syncRecord(record);
-      openRecord(record);
+      record.opening = openRecord(record);
       return tab;
     },
 
@@ -735,7 +775,7 @@ export function createLiveTerminalController(
     clearTab(tabId) {
       const record = records.get(tabId);
       if (!record || record.readOnly || !canOperateNow()) return;
-      runCommand(record, terminalAtoms.clear, {
+      void runCommand(record, terminalAtoms.clear, {
         threadId: record.target.threadId,
         terminalId: record.id,
       }, "clear", () => {
@@ -746,16 +786,43 @@ export function createLiveTerminalController(
     inputTab(tabId, data) {
       const record = records.get(tabId);
       if (!record || record.readOnly || !canOperateNow() || data.length === 0) return;
-      const epoch = record.epoch;
-      const chunks = inputChunks(record, data);
-      if (chunks.length === 0) return;
-      const send = async () => {
-        for (const input of chunks) {
-          const written = await executeCommand(record, terminalAtoms.write, input, "write", epoch);
-          if (!written) return;
-        }
-      };
-      record.writeQueue = record.writeQueue.then(send, send);
+      void queueInput(record, data);
+    },
+
+    async runScript({ target, terminalId, cols, rows, data }) {
+      if (!canOperateNow()) return { ok: false, message: "This connection cannot run terminal commands." };
+      const reused = terminalId === null ? undefined : records.get(terminalId);
+      let record: LiveTabRecord;
+      let opened: Promise<boolean>;
+      if (reused !== undefined && !reused.readOnly) {
+        // The idle tab is opened again with the action's location, without a size: it already has one.
+        record = reused;
+        record.target = target;
+        state.activeTabId = record.id;
+        emitState();
+        const input: TerminalOpenInput = {
+          threadId: target.threadId,
+          terminalId: record.id,
+          cwd: target.cwd,
+          ...(target.worktreePath !== undefined ? { worktreePath: target.worktreePath } : {}),
+          ...(target.env !== undefined ? { env: target.env } : {}),
+          ...(target.stopOnSettle !== undefined ? { stopOnSettle: target.stopOnSettle } : {}),
+        };
+        opened = runCommand(record, terminalAtoms.open, input, "open", () => {
+          record.opened = true;
+        });
+      } else {
+        const tab = controller.createTab(cols, rows, { target, ...(terminalId === null ? {} : { terminalId }) });
+        record = records.get(tab.id)!;
+        opened = record.opening;
+      }
+      if (!(await opened)) {
+        return { ok: false, message: record.commandError?.message ?? record.streamError ?? "open failed" };
+      }
+      if (!(await queueInput(record, data))) {
+        return { ok: false, message: record.commandError?.message ?? "write failed" };
+      }
+      return { ok: true };
     },
 
     keyInputTab(tabId, key) {
@@ -785,7 +852,7 @@ export function createLiveTerminalController(
         record.resizeDeferred = true;
         return;
       }
-      runCommand(record, terminalAtoms.resize, {
+      void runCommand(record, terminalAtoms.resize, {
         threadId: record.target.threadId,
         terminalId: record.id,
         cols: width,
@@ -811,7 +878,7 @@ export function createLiveTerminalController(
       record.emulator.write(RESET_EMULATOR);
       record.outputVersion += 1;
       syncRecord(record);
-      openRecord(record);
+      record.opening = openRecord(record);
     },
 
     extractTerminalSelectionContext(tabId) {
@@ -944,6 +1011,9 @@ export function createOfflineTerminalController(
       emit();
     },
     inputTab() {
+    },
+    async runScript() {
+      return { ok: false, message: "offline (no server): terminal sessions are unavailable." };
     },
     keyInputTab(tabId, key) {
       void tabId;

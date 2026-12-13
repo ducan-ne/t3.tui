@@ -1,0 +1,173 @@
+{"id":"D7c:route:/_chat/issues","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:route:/_chat/usage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:route:/_chat/workflows","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:setting:server.usageModelAliases","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:setting:server.usageModelFilter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:setting:server.usagePriceOverrides","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-open-detail","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-filter-state","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-filter-involvement","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-filter-hidden-projects","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-filter-labels","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-filter-assignee","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-search","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/workspaceViews.ts:851-880","note":"TUI list view has a / filter input applied to the fetched 100 rows (same treatment as the filter-state row, which is partial)"}
+{"id":"D7c:action:issues-search","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspaceViews.ts:851","evidence":"tui/src/ui/workspaceViews.ts:851-880","note":null}
+{"id":"D7c:action:issues-order","verdict":"disagree","field":"note","proposed":"Upstream input field is `sort` (updated|created), not `order`.","evidence":"t3/packages/contracts/src/issue.ts:338","note":null}
+{"id":"D7c:action:issues-tracker-host-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-load-more","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-right-panel-shortcuts","verdict":"disagree","field":"tui","proposed":"tui/src/platform/keybindings.ts:523 (rightPanel.toggle), :611 (rightPanel.close)","evidence":"tui/src/platform/keybindings.ts:523,611","note":"Both commands are handled in the TUI keybinding dispatcher; rightPanelStore.ts:411 is just openIssue."}
+{"id":"D7c:action:issues-right-panel-shortcuts","verdict":"disagree","field":"keymap.upstreamChord","proposed":"mod+alt+b (rightPanel.toggle); mod+w when !terminalFocus (rightPanel.close)","evidence":"t3/packages/shared/src/keybindings.ts:71,82","note":"encodable false"}
+{"id":"D7c:action:issue-detail-open-external","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-set-state","verdict":"disagree","field":"writePath.payloadShape","proposed":"{projectId,tracker,host?,scope,key,state}","evidence":"t3/packages/contracts/src/issue.ts:88-96,424-428","note":"IssueRef carries projectId; host is optional."}
+{"id":"D7c:action:issue-detail-edit-title","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-edit-body","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-labels-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-assignees-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-react","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-load-older-comments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-detail-open-linked-pr-or-issue","verdict":"disagree","field":"tui","proposed":"tui/src/diff/rightPanel.ts:1637-1662,3701-3707","evidence":"tui/src/diff/rightPanel.ts:1637-1662","note":"Linked PRs (button:issue-open-pr) and a linked thread (button:issue-open-thread) render as selectable buttons when the entry raw carries them; the note saying they are non-selectable text is wrong. issues.list rows do not carry linkedPullRequests (only detail does) and cross-referenced issues are unsupported, so partial still holds."}
+{"id":"D7c:action:issue-comment-post","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-comment-audience","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issue-link-thread","verdict":"disagree","field":"writePath.payloadShape","proposed":"link: {type:\"thread.issue.link\",commandId,threadId,tracker,host,scope,key,projectId,url,displayKey,title,source:\"manual\"}; unlink: {type:\"thread.issue.unlink\",commandId,threadId,tracker,host,scope,key} (flat fields, no nested issue object)","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3917-3935; t3/apps/web/src/components/issue/IssueThreadLinks.tsx:81-102","note":"Web also opens a ThreadLinkPicker dialog when no thread is active (IssueThreadLinks.tsx:232-247)."}
+{"id":"D7c:action:issue-linked-threads-count","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:issues-start-thread","verdict":"disagree","field":"upstream","proposed":"none: web has no start-thread-from-issue action; IssueRow.tsx:59 only calls onSelect","evidence":"t3/apps/web/src/components/issue/IssueRow.tsx:59","note":"Upstream equivalent is Link to thread (IssueThreadLinks.tsx:161), already row D7c:action:issue-link-thread."}
+{"id":"D7c:action:issues-start-thread","verdict":"disagree","field":"status","proposed":"n/a","evidence":"t3/apps/web/src/components/issue/IssueRow.tsx:59","note":"TUI-only affordance (runtime.ts:3059 seeds a draft); nothing upstream to port."}
+{"id":"D7c:action:issue-link-preview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.detail","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.comments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.candidates","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.comment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.setState","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.react","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.linkedThreads","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.create","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:issues.templates","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:cmd.thread.issue.link","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.issue.link\",commandId,threadId,tracker,host,scope,key,projectId,url,displayKey,title,source:\"manual\"}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3917-3927","note":null}
+{"id":"D7c:rpc:cmd.thread.issue.unlink","verdict":"disagree","field":"writePath.payloadShape","proposed":"{type:\"thread.issue.unlink\",commandId,threadId,tracker,host,scope,key}","evidence":"t3/packages/contracts/src/orchestrationV2.ts:3929-3935","note":null}
+{"id":"D7c:action:workflows-environment-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-scope-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-open-definitions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-pick-run","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspaceViews.ts:416-424","evidence":"tui/src/ui/workspaceViews.ts:416-424","note":"Enter on a run with a threadId and project selects that thread (kind:thread); the dock summary only opens when there is no project."}
+{"id":"D7c:action:workflows-pick-run","verdict":"disagree","field":"tuiTest","proposed":"","evidence":"tui/test/ui/workspaceLiveParity.test.ts:245","note":"Cited test only clicks the [stop] row; it does not exercise opening a run."}
+{"id":"D7c:action:workflows-filter-text","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/workspaceViews.ts:851-880","note":"renderListWorkspaceView is used for workflows too, so the / filter input narrows workflow rows by title, status and script path locally."}
+{"id":"D7c:action:workflows-filter-workflow-kind-order","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-show-skipped","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-answer-question","verdict":"disagree","field":"priority","proposed":"P1","evidence":"t3/apps/web/src/components/settings/LabsSettingsPanel.tsx:265","note":"Workflows are behind the workflowsEnabled Labs setting, so not core to replacing the desktop app."}
+{"id":"D7c:action:workflows-answer-question","verdict":"disagree","field":"note","proposed":"Also: web digit keys only ARM a choice and Enter sends it (WorkflowInbox.tsx:746-755,819), whereas the TUI answers immediately on a digit or chip press. tui/test/ui/modalsAndViewsV2.test.ts:915-952 only asserts the mocked action fires, not any runtime write.","evidence":"t3/apps/web/src/components/workflows/WorkflowInbox.tsx:739-755","note":null}
+{"id":"D7c:action:workflows-reason-textarea","verdict":"disagree","field":"keymap.upstreamChord","proposed":"r","evidence":"t3/apps/web/src/components/workflows/WorkflowInbox.tsx:865-869","note":null}
+{"id":"D7c:action:workflows-open-linked-item","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflows-open-run-feed","verdict":"disagree","field":"keymap.upstreamChord","proposed":"o","evidence":"t3/apps/web/src/components/workflows/WorkflowInbox.tsx:870-875","note":"o toggles the run detail; r focuses the reason input."}
+{"id":"D7c:action:workflows-open-step-thread","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-run-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-run-resume","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-run-inline-answer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-run-expand-steps","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-definition-new-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-definition-open-file","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-definition-save","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-definition-delete","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-stop-subagent-run","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.get","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.answer","verdict":"disagree","field":"priority","proposed":"P1","evidence":"t3/apps/web/src/components/settings/LabsSettingsPanel.tsx:265","note":"Labs-gated"}
+{"id":"D7c:rpc:workflows.cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.resume","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.getDefinition","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.saveDefinition","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.deleteDefinition","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.about","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:workflows.counts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:orchestration.getWorkflowScript","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-period","verdict":"disagree","field":"note","proposed":"Runtime request window is wrong too: usageDaysBack (runtime.ts:715-720,1335-1357) gives a UTC since=now-N days window (7d => 8 days) with no hourly resolution/sinceTime/untilTime for Past 24h, whereas web uses makeWindow(days,..,hour for 1d) (UsagePage.tsx:201-207). The exact-window helper usageWindowForRange (workspaceProjection.ts:1343) is only used by the unused projection.","evidence":"tui/src/state/runtime.ts:715-720,1335-1357","note":null}
+{"id":"D7c:action:usage-metric","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-refresh","verdict":"disagree","field":"keymap.terminalChord","proposed":null,"evidence":"tui/src/ui/workspace/usageView.ts:224","note":"Usage view has no key handler; r is bound only in list views (workspaceViews.ts:782). Refresh is mouse-only."}
+{"id":"D7c:action:usage-refresh","verdict":"disagree","field":"note","proposed":"Web refreshUsage sends refreshUsageRates then refreshes and re-executes the usageSummary query (client-runtime state/usage.ts:106-120); TUI sends only refreshUsageRates (runtime.ts:2558-2562) and never refreshes the summary query. On Limits web calls refreshProviders.","evidence":"t3/packages/client-runtime/src/state/usage.ts:76-126","note":null}
+{"id":"D7c:action:usage-environment-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-provider-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-model-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-limits-show-used","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-limits-reset-credit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-limits-account-links","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:usage-access-dialog","verdict":"disagree","field":"note","proposed":"Not blocked: tui/src/state/runtime.ts:2503-2509 already sends server.updateSettings {patch:{},providerInstanceMutation:{operation:\"upsert\",instanceId,instance}} (server.mutateProviderInstance). TUI only counts accessRequests (workspaceProjection.ts:1330) and never shows or answers them.","evidence":"tui/src/state/runtime.ts:2503-2509","note":null}
+{"id":"D7c:action:usage-price-edit-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:server.getUsageSummary","verdict":"disagree","field":"note","proposed":"TUI runtime input is {sinceDay,untilDay,timeZone} from usageDaysBack (UTC, days+1 window); web input adds resolution/sinceTime/untilTime and modelFilter (state/usage.ts:72-80, UsagePage.tsx:201-207).","evidence":"tui/src/state/runtime.ts:1335-1352","note":null}
+{"id":"D7c:rpc:server.refreshUsageRates","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:provider.consumeResetCredit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-open-url","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/components/preview/PreviewView.tsx:222; t3/apps/web/src/browser/useOpenLink.ts:29","note":"The write is preview.open (server runtime); viewing the page is impossible but opening a server-runtime session from a terminal is not."}
+{"id":"D7c:action:preview-open-url","verdict":"disagree","field":"writePath","proposed":"{rpc:\"preview.open\",payloadShape:\"{threadId,url?,viewport?,profileId?,runtime?:\\\"server\\\"|\\\"desktop\\\",colorScheme?,zoomFactor?,reveal?}\"}","evidence":"t3/packages/contracts/src/preview.ts:199-209","note":null}
+{"id":"D7c:action:preview-open-url","verdict":"disagree","field":"keymap","proposed":"{command:\"preview.focusUrl\",upstreamChord:\"mod+l\",terminalChord:null,encodable:false}","evidence":"t3/packages/shared/src/keybindings.ts:87","note":"when previewFocus"}
+{"id":"D7c:action:preview-navigation","verdict":"disagree","field":"keymap","proposed":"{command:\"preview.refresh\",upstreamChord:\"mod+r\",terminalChord:null,encodable:false}","evidence":"t3/packages/shared/src/keybindings.ts:86; t3/apps/web/src/components/preview/PreviewView.tsx:366,915","note":"Refresh (soft reload) is bound to preview.refresh when previewFocus."}
+{"id":"D7c:action:preview-open-system-browser","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-annotate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-annotation-speech","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-capture","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-find-in-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-more-menu","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/components/preview/PreviewView.tsx:539-548","note":"Hard reload, appearance, zoom, clear cookies and clear cache are preview.adjust RPC writes for server tabs; only find/devtools/native PiP are desktop-only. The coverage rows already list the portable items as missing."}
+{"id":"D7c:action:preview-more-menu","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,colorScheme?,zoomFactor?,hardReload?,clear?:\"cookies\"|\"cache\"}","evidence":"t3/packages/contracts/src/preview.ts:228-235","note":null}
+{"id":"D7c:action:preview-local-server-card","verdict":"disagree","field":"status","proposed":"missing","evidence":"rg discoveredServers|subscribeDiscoveredLocalServers in tui/src: no hits","note":"tui is null and the row note says the TUI has no port list, so partial is wrong."}
+{"id":"D7c:action:preview-recent-url","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-unreachable","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-pip-miniplayer","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId}","evidence":"t3/apps/web/src/components/preview/closePreviewSession.ts:41-44","note":null}
+{"id":"D7c:action:preview-close-session","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId?}","evidence":"t3/apps/web/src/components/preview/closePreviewSession.ts:41-44; t3/packages/contracts/src/preview.ts:238-241","note":null}
+{"id":"D7c:layout:preview-panel","verdict":"disagree","field":"keymap","proposed":"{command:\"preview.toggle\",upstreamChord:\"mod+shift+j\",terminalChord:null,encodable:false}","evidence":"t3/packages/shared/src/keybindings.ts:85","note":null}
+{"id":"D7c:layout:server-browser-surface","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:layout:hosted-webview","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:browser-device-toolbar","verdict":"disagree","field":"status","proposed":"missing","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:202-321","note":"Preset, size, rotate and close are preview.resize RPC writes (see the browser-device-* rows marked missing); only pixel rendering is impossible."}
+{"id":"D7c:action:browser-device-toolbar","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,viewport:{_tag:\"fill\"}|{_tag:\"freeform\",width,height}|{_tag:\"preset\",width,height,presetId}}","evidence":"t3/packages/contracts/src/preview.ts:220-224","note":null}
+{"id":"D7c:action:browser-viewport-resize-handles","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,viewport:{_tag:\"freeform\",width,height}}","evidence":"t3/packages/contracts/src/preview.ts:220-224","note":null}
+{"id":"D7c:action:browser-open-link","verdict":"disagree","field":"tui","proposed":"tui/src/ui/workspaceViews.ts:477-483","evidence":"tui/src/ui/workspaceViews.ts:477-483","note":"openExternalUrl is the existing partial; tui is null."}
+{"id":"D7c:rpc:subscribePreviewEvents","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:subscribeDiscoveredLocalServers","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:preview.list","verdict":"disagree","field":"upstream","proposed":"t3/packages/contracts/src/rpc.ts:607","evidence":"t3/packages/contracts/src/rpc.ts:607","note":"client.ts:1 is an import line."}
+{"id":"D7c:rpc:preview.close","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId?}","evidence":"t3/packages/contracts/src/preview.ts:238-241","note":null}
+{"id":"D7c:rpc:preview.close","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/closePreviewSession.ts:41","evidence":"t3/apps/web/src/components/preview/closePreviewSession.ts:41","note":"ChatView.tsx:2453 is a closeSurface callback, not the RPC call."}
+{"id":"D7c:rpc:preview.adjust","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,colorScheme?,zoomFactor?,hardReload?,clear?}","evidence":"t3/packages/contracts/src/preview.ts:228-235","note":null}
+{"id":"D7c:rpc:preview.resize","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,viewport:{_tag:\"fill\"}|{_tag:\"freeform\",width,height}|{_tag:\"preset\",width,height,presetId}}","evidence":"t3/packages/contracts/src/preview.ts:220-224","note":null}
+{"id":"D7c:rpc:preview.reportStatus","verdict":"disagree","field":"writePath.payloadShape","proposed":"{threadId,tabId,navStatus,canGoBack,canGoForward}","evidence":"t3/packages/contracts/src/preview.ts:211-217","note":null}
+{"id":"D7c:rpc:preview.reportProfiles","verdict":"disagree","field":"writePath.payloadShape","proposed":"{profiles,defaultProfileId,recordingFrameRate?}","evidence":"t3/packages/contracts/src/preview.ts:249-254","note":null}
+{"id":"D7c:action:browser-device-preset-select","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:202","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:202,213","note":"Line 262 is an Input prop."}
+{"id":"D7c:action:browser-device-dimension-inputs","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:240","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:238-275","note":"Line 299 is JSX punctuation."}
+{"id":"D7c:action:browser-device-aspect-lock","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:284","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:280-296","note":null}
+{"id":"D7c:action:browser-device-rotate","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:309","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:305-312","note":"file has 330 lines; :342 is out of range."}
+{"id":"D7c:action:browser-device-close","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:321","evidence":"t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:316-323","note":"file has 330 lines; :353 is out of range."}
+{"id":"D7c:action:browser-viewport-resize-pointer-drag","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:browser-viewport-resize-keyboard","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-take-release-control","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-canvas-pointer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-keyboard-input","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-history-thumb-buttons","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-select-menu","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-file-chooser","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-js-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-http-auth-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:server-browser-host-setup-retry","verdict":"disagree","field":"status","proposed":"terminal-alt","evidence":"t3/apps/web/src/browser/ServerBrowserSurface.tsx:1199","note":"Only reachable when a stream is attached (hostSetup arrives on the preview stream socket); with no stream there is nothing to retry, consistent with the other stream-socket rows."}
+{"id":"D7c:action:server-browser-unavailable-retry","verdict":"disagree","field":"status","proposed":"terminal-alt","evidence":"t3/apps/web/src/browser/ServerBrowserSurface.tsx:1209","note":"Same: the unavailable message and close code 4500 only occur on the stream socket."}
+{"id":"D7c:action:server-browser-reconnect","verdict":"disagree","field":"status","proposed":"terminal-alt","evidence":"t3/apps/web/src/browser/ServerBrowserSurface.tsx:1223","note":"Same: reconnect refreshes the stream access token for a stream the TUI would not hold."}
+{"id":"D7c:action:server-browser-copy-download-toasts","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-find-type-query","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-find-step-keys","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-find-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-menu-find","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:101","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:100-105","note":null}
+{"id":"D7c:action:preview-menu-hard-reload","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:106","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:106","note":null}
+{"id":"D7c:action:preview-menu-hard-reload","verdict":"disagree","field":"keymap","proposed":"{command:\"tui.preview.hardReload\",upstreamChord:null,terminalChord:null,encodable:true}","evidence":"t3/apps/web/src/components/preview/PreviewView.tsx:365-368,915-917","note":"mod+r preview.refresh is the soft refresh (handleRefresh); the hard-reload menu item has no shortcut."}
+{"id":"D7c:action:preview-menu-devtools","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:110","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:109-113","note":null}
+{"id":"D7c:action:preview-menu-native-pip","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:115","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:114-119","note":null}
+{"id":"D7c:action:preview-menu-move-surface","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:121","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:121","note":null}
+{"id":"D7c:action:preview-menu-device-toolbar-toggle","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:122","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:122-124","note":null}
+{"id":"D7c:action:preview-menu-appearance","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:132","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:125-139","note":"Line 139 is a closing tag."}
+{"id":"D7c:action:preview-menu-zoom","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:preview-menu-clear-cookies","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:199","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:199","note":null}
+{"id":"D7c:action:preview-menu-clear-cache","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:202","evidence":"t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:202","note":null}
+{"id":"D7c:action:preview-unreachable-open-in-browser","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewUnreachable.tsx:45","evidence":"t3/apps/web/src/components/preview/PreviewUnreachable.tsx:45","note":null}
+{"id":"D7c:action:preview-unreachable-download","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/preview/PreviewUnreachable.tsx:49","evidence":"t3/apps/web/src/components/preview/PreviewUnreachable.tsx:49","note":null}
+{"id":"D7c:action:preview-minipill-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-reference-chip-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-reference-open-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:action:workflow-reference-unknown-open-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D7c:rpc:preview.open","verdict":"missing-row","field":null,"proposed":{"id":"D7c:rpc:preview.open","kind":"rpc","upstream":"t3/apps/web/src/components/preview/PreviewView.tsx:222","behavior":"Open a preview session (URL, viewport, runtime server|desktop) on the server; also used by link opening and move-to-other-runtime.","tui":null,"status":"missing","writePath":{"rpc":"preview.open","payloadShape":"{threadId,url?,viewport?,profileId?,runtime?,colorScheme?,zoomFactor?,reveal?}"},"priority":"P2","note":"Zero preview.* call sites in tui/src. Also called from useOpenLink.ts:29.","upstreamTests":[],"keymap":null,"tuiTest":""},"evidence":"t3/packages/contracts/src/preview.ts:199-209","note":"In the D7c files but missing from the rpc rows."}
+{"id":"D7c:action:usage-breakdown-toggle","verdict":"missing-row","field":null,"proposed":{"id":"D7c:action:usage-breakdown-toggle","kind":"action","upstream":"t3/apps/web/src/components/usage/UsagePage.tsx:925","behavior":"Breakdown toggle switches the usage breakdown between Model and Time (Day or Hour).","tui":"tui/src/ui/workspace/usageView.ts:458-520","status":"partial","writePath":null,"priority":"P2","note":"TUI renders the model table and daily chart together with no toggle and no hourly breakdown.","upstreamTests":[],"keymap":null,"tuiTest":""},"evidence":"t3/apps/web/src/components/usage/UsagePage.tsx:654,925-935","note":"UsagePage has 15 handlers vs 6 rows."}
+{"id":"D7c:action:issue-comment-open-url","verdict":"missing-row","field":null,"proposed":{"id":"D7c:action:issue-comment-open-url","kind":"action","upstream":"t3/apps/web/src/components/issue/IssueDetailPanel.tsx:1014","behavior":"Clicking a comment timestamp opens the comment permalink via openLink.","tui":null,"status":"missing","writePath":null,"priority":"P2","note":"Feasible with the existing openExternalUrl (workspaceViews.ts:477); the TUI comment rows show author and createdAt only.","upstreamTests":[],"keymap":null,"tuiTest":""},"evidence":"t3/apps/web/src/components/issue/IssueDetailPanel.tsx:1010-1016","note":""}
+{"id":"D7c:action:preview-chrome-pip","verdict":"missing-row","field":null,"proposed":{"id":"D7c:action:preview-chrome-pip","kind":"action","upstream":"t3/apps/web/src/components/preview/PreviewChromeRow.tsx:283","behavior":"Chrome-row button moves the preview into the floating mini player and closes the panel.","tui":null,"status":"n/a","writePath":null,"priority":"P2","note":"Floating pixel overlay over a live page; PreviewChromeRow has 10 handlers vs 5 rows.","upstreamTests":[],"keymap":null,"tuiTest":""},"evidence":"t3/apps/web/src/components/preview/PreviewChromeRow.tsx:283; PreviewView.tsx:529-532","note":""}

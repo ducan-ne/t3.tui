@@ -6,6 +6,8 @@ import { T3Composer, type T3ComposerAutocompleteInput } from "../../src/composer
 import { composerPlaceholder } from "../../src/composer/composer.ts";
 import {
   composerModelOptionControls,
+  composerModelRowDisplayName,
+  composerModelTriggerDisplayName,
   composerModelTriggerSuffix,
   splitLegacyComposerModels,
   stepComposerModelOptionControl,
@@ -228,9 +230,17 @@ describe("composer placeholders", () => {
         ...base,
         activeThreadId: "t1",
         activeProjectId: "p1",
-        pendingApproval: { responseCapability: "feedback" },
+        pendingApproval: { supportsFeedback: true },
       } as never),
     ).toBe("Send feedback to decline this request");
+    expect(
+      composerPlaceholder({
+        ...base,
+        activeThreadId: "t1",
+        activeProjectId: "p1",
+        pendingApproval: { responseCapability: "live" },
+      } as never),
+    ).toBe("Send a message to decline and redirect the agent");
     expect(
       composerPlaceholder({
         ...base,
@@ -265,7 +275,7 @@ describe("keybinding commands", () => {
       const key = capture(`alt+${index + 1}`);
       const command = resolveTuiKeybindingCommand(key, null, { treatCtrlAsModOnMac: true } as never);
       expect(command).toBe(
-        ["view.threads", "view.pullRequests", "view.issues", "view.usage", "view.workflows"][index] as never,
+        ["tui.view.threads", "tui.view.pullRequests", "tui.view.issues", "usage.open", "tui.view.workflows"][index] as never,
       );
       const harness = createHarness();
       const seen: string[] = [];
@@ -315,18 +325,18 @@ describe("keybinding commands", () => {
     expect(set.every(([, value]) => value !== "max")).toBe(true);
   });
 
-  test("queued-message commands steer or edit the matching queued run", () => {
+  test("queued-message commands steer the next queued run or edit the latest", () => {
     const harness = createHarness();
     const calls: string[] = [];
     harness.state = {
       ...harness.state,
       activeQueueWorkflow: { queuedRuns: [{ run: { id: "r1" } }, { run: { id: "r2" } }] } as never,
     };
-    harness.actions.promoteQueuedRun = ((id: string) => calls.push(`promote:${id}`)) as never;
-    harness.actions.editQueuedRun = ((id: string) => calls.push(`edit:${id}`)) as never;
+    harness.actions.steerNextQueuedRun = ((repeat: boolean) => calls.push(`steer:${repeat}`) > 0) as never;
+    harness.actions.editLatestQueuedRun = ((repeat: boolean) => calls.push(`edit:${repeat}`) > 0) as never;
     expect(invokeTuiKeybindingCommand("thread.steerQueuedMessage", harness.state, harness.actions)).toBe(true);
     expect(invokeTuiKeybindingCommand("thread.editQueuedMessage", harness.state, harness.actions)).toBe(true);
-    expect(calls).toEqual(["promote:r1", "edit:r2"]);
+    expect(calls).toEqual(["steer:false", "edit:false"]);
   });
 });
 
@@ -363,6 +373,20 @@ describe("dynamic model option controls", () => {
     expect(stepComposerModelOptionControl(effort, 1, true)).toBe("low");
     const fast = controls.find((control) => control.id === "fastMode")!;
     expect(stepComposerModelOptionControl(fast, 1)).toBe("on");
+  });
+
+  test("web display names keep rows full while the trigger uses the derivable short name", () => {
+    const opus = { provider: "claudeAgent", providerLabel: "Claude", driver: "claudeAgent", model: "claude-opus-5-5", label: "Claude Opus 5.5" };
+    expect(composerModelRowDisplayName(opus)).toBe("Claude Opus 5.5");
+    expect(composerModelTriggerDisplayName(opus)).toBe("Opus 5.5");
+
+    const neon = { provider: "antigravity", providerLabel: "Antigravity", driver: "antigravity", model: "gemini-4-neon", label: "Gemini 4 Neon" };
+    expect(composerModelRowDisplayName(neon)).toBe("Gemini 4 Neon");
+    expect(composerModelTriggerDisplayName(neon)).toBe("4 Neon");
+
+    const subProvided = { ...neon, label: "OpenAI GPT-5", subProvider: "OpenAI" };
+    expect(composerModelRowDisplayName(subProvided)).toBe("GPT-5");
+    expect(composerModelTriggerDisplayName(subProvided)).toBe("GPT-5");
   });
 
   test("legacy models are split from current ones", () => {
@@ -516,14 +540,14 @@ describe("model picker polish", () => {
     app.click(point!.x, point!.y);
   }
 
-  test("the trigger prefers shortName; rows show badge and instanceBadge; legacy models hide behind Show more", () => {
+  test("the trigger prefers shortName; rows show only web's compact badges; legacy models hide behind Show more", () => {
     const { app } = pickerApp();
     expect(app.screen()[30]).toContain("Sonnet 4");
     expect(app.screen()[30]).not.toContain("Long Name");
     open(app);
     const screen = app.screen().join("\n");
     expect(screen).toContain("New");
-    expect(screen).toContain("Team");
+    expect(screen).not.toContain("Team");
     expect(screen).not.toContain("Provider / Model");
     expect(screen).not.toContain("Old One");
     expect(screen).toContain("Show more");

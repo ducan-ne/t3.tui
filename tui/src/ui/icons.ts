@@ -39,6 +39,7 @@ export interface UiIcons {
   readonly categoryLabs: string;
   readonly categoryDiagnostics: string;
   readonly categoryAbout: string;
+  readonly categoryArchive: string;
   readonly categoryTui: string;
 }
 
@@ -85,6 +86,7 @@ export const UNICODE_UI_ICONS: UiIcons = Object.freeze({
   categoryLabs: "✦",
   categoryDiagnostics: "◎",
   categoryAbout: "ℹ",
+  categoryArchive: "▤",
   categoryTui: "❯",
 });
 
@@ -127,6 +129,7 @@ export const NERD_UI_ICONS: UiIcons = Object.freeze({
   categoryLabs: "\uEA79",
   categoryDiagnostics: "\uEB95",
   categoryAbout: "\uEA74",
+  categoryArchive: "\uEA98",
   categoryTui: "\uEA85",
 });
 

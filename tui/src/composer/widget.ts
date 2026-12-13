@@ -28,11 +28,13 @@ import {
 } from "./logic.ts";
 import { defaultShortcutPlatform, shortcutEventFromTuiKey } from "./keybindings.ts";
 import type { ComposerPromptHistory } from "./promptHistory.ts";
+import { effectiveKeymap } from "../platform/tuiKeymap.ts";
 import { T3Shared, type ClientSettings, type ResolvedKeybindingsConfig } from "../t3-bridge/index.ts";
 import { collectComposerPromptInlineTokens } from "./mentions.ts";
 import { ComposerUndoHistory, type ComposerEditCause } from "./undo.ts";
 import { createSurfacePalette, createT3ElevatedSurfaceInputs } from "../ui/theme.ts";
 import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
+import { shortcuts } from "../platform/shortcutDispatcher.ts";
 import { drawProviderIcon, type ProviderIconIdentity } from "../ui/graphics/providerIcons.ts";
 import { drawIconWithGap } from "../ui/graphics/iconSlot.ts";
 import { deferComposerPopover } from "./controlsBar.ts";
@@ -84,6 +86,11 @@ export interface T3ComposerProps extends RootProps {
    * programmatic submission.
    */
   onSubmit?: (value: string, key: Key | null, intent?: ComposerSubmissionIntent | null) => void;
+  /**
+   * Sees a bracketed paste before it is inserted (the raw text). True when the host took it, as a terminal's
+   * drag-and-drop of a file path becomes an attachment, and nothing is inserted.
+   */
+  onPasteIntercept?: (pasted: string) => boolean;
   /** The client `sendShortcut` setting. `"enter"` (default) sends on Enter; the `mod-enter` forms need Ctrl/Cmd+Enter. */
   sendShortcut?: ClientSettings["sendShortcut"];
   /**
@@ -400,6 +407,8 @@ const T3Composer = definePrimitive({
         (props, value, details) => props.onValueChange?.(value, details),
       ),
       cursor: initial.length,
+      /** The text the field last saw, so a text set from outside (a thread switch, a queued message) is told from typing. */
+      knownValue: initial,
       selectionAnchor: null as number | null,
       offset: 0,
       columns: 80,
@@ -450,6 +459,7 @@ const T3Composer = definePrimitive({
       };
       if (before.text !== after.text) {
         if (!state.value.set(after.text, reason, key)) return false;
+        state.knownValue = after.text;
         state.history.recordEdit(before, after, { cause });
       }
       state.cursor = after.cursor;
@@ -618,6 +628,7 @@ const T3Composer = definePrimitive({
 
     function restoreSnapshot(restored: { text: string; cursor: number; selectionAnchor: number | null }, reason: "undo" | "redo") {
       if (!state.value.set(restored.text, reason, null)) return false;
+      state.knownValue = restored.text;
       state.cursor = clampIndex(restored.text, restored.cursor);
       state.selectionAnchor =
         restored.selectionAnchor === null ? null : clampIndex(restored.text, restored.selectionAnchor);
@@ -647,7 +658,7 @@ const T3Composer = definePrimitive({
       const platform = props.platform ?? defaultShortcutPlatform();
       return composerSubmissionIntentForKey({
         event: shortcutEventFromTuiKey(key, { platform, treatCtrlAsModOnMac: true }),
-        keybindings: props.keybindings ?? T3Shared.Keybindings.DEFAULT_RESOLVED_KEYBINDINGS,
+        keybindings: props.keybindings ?? effectiveKeymap(),
         context: {},
         platform,
         isSoftwareKeyboardOpen: false,
@@ -690,10 +701,38 @@ const T3Composer = definePrimitive({
       return commit(suggestion, suggestion.length, null, "suggestion", key, "autocomplete");
     }
 
+    /** Sends the draft when `key` resolves to a send chord (or plain Enter that sends); false when it does not. */
+    function sendFromKey(key: Key): boolean {
+      const submit = context.props().onSubmit;
+      if (!submit) return false;
+      const value = currentValue();
+      const intent = submissionIntent(key, value);
+      if (intent === null) return false;
+      submit(value, key, intent);
+      return true;
+    }
+
+    let latestFrame: Frame | null = null;
+    /**
+     * The send chords as this composer's own scope, live while it draws: a chord pressed with focus on
+     * another part of the composer (its controls) still sends, and `hasCommandForKey` sees what the field
+     * must leave to the app.
+     */
+    function registerShortcuts(frame: Frame): void {
+      latestFrame = frame;
+      const send = (key: Key) => sendFromKey(key);
+      shortcuts.registerDrawn(frame, {
+        "composer.sendAlternate": send,
+        "composer.sendBackground": send,
+        "composer.sendAndNewThread": send,
+        "composer.sendAndNextThread": send,
+      });
+    }
+
     function edit(key: Key): boolean {
       if (key.event === "release") return false;
-      // Alt+1..5 switch workspace views globally: the field never swallows them as text.
-      if (key.alt && !key.ctrl && key.name === "char" && /^[1-5]$/.test(key.text)) return false;
+      // An Alt chord a global command is bound to (Alt+1..5 switch workspace views) is the app's, never the field's.
+      if (key.alt && !key.ctrl && latestFrame !== null && shortcuts.hasCommandForKey(key, latestFrame)) return false;
       const ghost = context.props().promptSuggestion;
       if (ghost && currentValue() === "" && !key.ctrl && !key.alt) {
         if (key.name === "tab" && !key.shift) return acceptPromptSuggestion(key);
@@ -747,16 +786,10 @@ const T3Composer = definePrimitive({
 
       const value = currentValue();
       const cursor = clampIndex(value, state.cursor);
-      const submit = context.props().onSubmit;
-      if (key.name === "enter" && key.alone && submit) {
-        const intent = submissionIntent(key, value);
-        if (intent !== null) {
-          submit(value, key, intent);
-          return true;
-        }
-      }
+      if (key.name === "enter" && key.alone && sendFromKey(key)) return true;
 
       if (key.name === "paste") {
+        if (context.props().onPasteIntercept?.(key.text) === true) return true;
         const pasted = key.text.replace(/\r\n|\r/g, "\n").replace(/\t/g, "  ");
         return replaceSelectionOrInsert(pasted, "paste", key, "paste");
       }
@@ -872,6 +905,7 @@ const T3Composer = definePrimitive({
         state.history.restore(serialized);
       },
       bindFrameCopy,
+      registerShortcuts,
       observeTabTraversal,
     };
   },
@@ -1079,9 +1113,17 @@ const T3Composer = definePrimitive({
       },
       draw: (field) => {
         field.api.bindFrameCopy(field.frame.copy);
+        field.api.registerShortcuts(field.frame);
         const tabAccepted = field.api.observeTabTraversal(field.frame, `${field.core.id}/field`, field.focused);
         const { x, y, columns } = field.rect;
         const value = field.state.value.get();
+        if (value !== field.state.knownValue) {
+          // The host set the text: the caret follows it to the end, as in a textarea whose value is set.
+          field.state.knownValue = value;
+          field.state.cursor = value.length;
+          field.state.selectionAnchor = null;
+          field.props.onCursorChange?.(value.length);
+        }
         const cursor = clampIndex(value, field.state.cursor);
         if (!tabAccepted) {
           if (cursor !== field.state.cursor) {

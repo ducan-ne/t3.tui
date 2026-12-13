@@ -10,11 +10,18 @@ import {
 } from "tui";
 import { uiIcons } from "./icons.ts";
 import { resolveTerminalPolarity } from "../platform/terminalTheme.ts";
-import type {
-  AssistantCitation,
-  ChatAttachment,
-  ComposerContextRecord,
-} from "../t3-bridge/index.ts";
+import type { AttachmentUploadView } from "../state/composerAttachments.ts";
+import { T3State, type AssistantCitation, type ChatAttachment, type ComposerContextRecord } from "../t3-bridge/index.ts";
+
+/** An attachment chip's source: a `ChatAttachment`, or a draft attachment with its upload state. */
+export interface ChipAttachment {
+  readonly id: string;
+  readonly type: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly upload?: AttachmentUploadView;
+}
 
 export interface ComposerContextChip {
   readonly id: string;
@@ -22,8 +29,12 @@ export interface ComposerContextChip {
   readonly label: string;
   readonly icon: string;
   readonly removable: boolean;
+  /** After the label: size and upload state of an attachment that has one. */
+  readonly detail?: string;
+  /** A failed upload: the chip offers a retry. */
+  readonly retryable?: boolean;
   readonly record?: ComposerContextRecord;
-  readonly attachment?: ChatAttachment;
+  readonly attachment?: ChipAttachment;
   readonly citation?: AssistantCitation;
 }
 
@@ -85,12 +96,31 @@ function chipForRecord(record: ComposerContextRecord): ComposerContextChip {
   }
 }
 
-function chipForAttachment(attachment: ChatAttachment): ComposerContextChip {
+/** Size and upload state after an attachment's name: `1.2 MB · 45%`, `preparing…`, `⚠ retry`. Nothing for a plain `ChatAttachment`. */
+export function attachmentChipDetail(attachment: ChipAttachment): string {
+  const upload = attachment.upload;
+  if (upload === undefined) return "";
+  const size = attachment.sizeBytes > 0 ? T3State.AttachmentsState.formatAttachmentSize(attachment.sizeBytes, undefined, undefined) : "";
+  const status =
+    upload.status === "preparing"
+      ? "preparing…"
+      : upload.status === "uploading"
+        ? `${upload.retrying === true ? "↻ " : ""}${Math.round(upload.progress * 100)}%`
+        : upload.status === "failed"
+          ? "⚠ retry"
+          : "";
+  const parts = [size, status].filter((part) => part.length > 0);
+  return parts.length === 0 ? "" : ` · ${parts.join(" · ")}`;
+}
+
+function chipForAttachment(attachment: ChipAttachment): ComposerContextChip {
   return {
     id: `attachment:${attachment.id}`,
     kind: attachment.type,
     icon: attachment.type === "image" ? "🖼" : uiIcons().file,
     label: basename(attachment.name),
+    detail: attachmentChipDetail(attachment),
+    retryable: attachment.upload?.status === "failed",
     removable: true,
     attachment,
   };
@@ -109,7 +139,7 @@ function chipForCitation(citation: AssistantCitation, index: number): ComposerCo
 
 export function buildComposerContextChips(input: {
   readonly pendingContextReferences?: readonly ComposerContextRecord[];
-  readonly attachments?: readonly ChatAttachment[];
+  readonly attachments?: readonly (ChatAttachment | ChipAttachment)[];
   readonly citations?: readonly AssistantCitation[];
 }): ComposerContextChip[] {
   const chips: ComposerContextChip[] = [];
@@ -188,7 +218,12 @@ export function composerContextChipStyle(kind: string): StyleInput {
 }
 
 function chipText(chip: ComposerContextChip, maxLabel = MAX_CHIP_LABEL_COLUMNS): string {
-  return `[${chip.icon} ${truncateMiddle(chip.label, maxLabel)}${chip.removable ? " ×" : ""}]`;
+  return `[${chip.icon} ${truncateMiddle(chip.label, maxLabel)}${chip.detail ?? ""}${chip.removable ? " ×" : ""}]`;
+}
+
+/** The columns a chip takes on a row. */
+export function composerContextChipWidth(chip: ComposerContextChip): number {
+  return widthOf(chipText(chip));
 }
 
 function overflowText(count: number): string {
@@ -254,8 +289,21 @@ export interface ComposerContextStripProps {
   readonly id?: string;
   readonly chips: readonly ComposerContextChip[];
   readonly onRemove?: (chip: ComposerContextChip) => void;
+  /** An attachment chip's name was pressed (Enter on the focused chip): web opens its preview. */
+  readonly onOpen?: (chip: ComposerContextChip) => void;
+  /** A failed attachment's retry was pressed (`r` on the focused chip). */
+  readonly onRetry?: (chip: ComposerContextChip) => void;
   readonly chipStyle?: StyleInput;
   readonly focusedChipStyle?: StyleInput;
+}
+
+/** Keys of a focused attachment chip: Backspace or Delete removes it, Enter or Space opens it, `r` retries a failed upload. */
+function attachmentChipKeyAction(key: Key, chip: ComposerContextChip): "remove" | "open" | "retry" | null {
+  if (key.event === "release" || !key.alone || key.ctrl || key.alt) return null;
+  if (key.name === "backspace" || key.name === "delete") return "remove";
+  if (key.name === "enter" || ((key.name === "char" || key.base === "space") && key.text === " ")) return "open";
+  if (chip.retryable === true && key.name === "char" && key.text.toLowerCase() === "r") return "retry";
+  return null;
 }
 
 function activationKey(key: Key): boolean {
@@ -281,17 +329,44 @@ export const ComposerContextStrip = definePrimitive({
       const chip = (context.props() as ComposerContextStripProps).chips.find((candidate) => candidate.id === id);
       if (chip?.removable) (context.props() as ComposerContextStripProps).onRemove?.(chip);
     },
+    open: (id: string) => {
+      const chip = (context.props() as ComposerContextStripProps).chips.find((candidate) => candidate.id === id);
+      if (chip?.attachment !== undefined) (context.props() as ComposerContextStripProps).onOpen?.(chip);
+    },
+    retry: (id: string) => {
+      const chip = (context.props() as ComposerContextStripProps).chips.find((candidate) => candidate.id === id);
+      if (chip?.retryable === true) (context.props() as ComposerContextStripProps).onRetry?.(chip);
+    },
   }),
   slots: (slot, Root) => {
     const Chip = slot("chip", {
       focusable: true,
       keys: (key, part) => {
+        const chip = part.api.chip(part.value);
+        // A context chip removes on every activation key; an attachment chip also opens and retries.
+        if (chip?.attachment !== undefined) {
+          const action = attachmentChipKeyAction(key, chip);
+          if (action === null) return false;
+          part.api[action](part.value);
+          return true;
+        }
         if (!activationKey(key)) return false;
         part.api.remove(part.value);
         return true;
       },
       press: (part) => {
-        part.api.remove(part.value);
+        const chip = part.api.chip(part.value);
+        if (chip?.attachment === undefined) {
+          part.api.remove(part.value);
+          return;
+        }
+        // The × at the end removes, a failed chip's "retry" retries, anywhere else opens the preview.
+        const column = part.frame.pointer.x - part.rect.x;
+        const text = chipText(chip);
+        const retryAt = chip.retryable === true ? widthOf(text.slice(0, text.indexOf("retry"))) : -1;
+        if (column >= part.rect.columns - 3) part.api.remove(part.value);
+        else if (retryAt >= 0 && column >= retryAt) part.api.retry(part.value);
+        else part.api.open(part.value);
       },
       draw: (part) => {
         const chip = part.api.chip(part.value);
@@ -326,6 +401,8 @@ export function renderComposerContextStrip(
       label: "Composer context",
       chips: props.chips,
       ...(props.onRemove === undefined ? {} : { onRemove: props.onRemove }),
+      ...(props.onOpen === undefined ? {} : { onOpen: props.onOpen }),
+      ...(props.onRetry === undefined ? {} : { onRetry: props.onRetry }),
       ...(props.chipStyle === undefined ? {} : { chipStyle: props.chipStyle }),
       ...(props.focusedChipStyle === undefined ? {} : { focusedChipStyle: props.focusedChipStyle }),
     } as never,

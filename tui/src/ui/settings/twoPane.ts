@@ -10,13 +10,14 @@ import {
   type Rect,
   type RootProps,
 } from "tui";
-import type { TuiKeybindingTableRow } from "../../platform/keybindings.ts";
+import { formatTuiShortcutLabel, shortcutInputFromKey as shortcutFromKey, type TuiKeybindingTableRow } from "../../platform/keybindings.ts";
+import { resetTuiKeybinding, setTuiKeybinding } from "../../platform/tuiKeymap.ts";
+import { T3Shared } from "../../t3-bridge/index.ts";
 import { drawProviderIcon } from "../graphics/providerIcons.ts";
 import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import {
-  PROVIDERS_FILTER_ROW_ID,
-  PROVIDERS_SECTION_ID,
+  MIXED_VALUE,
   SETTINGS_CATEGORIES,
   SETTINGS_CATEGORY_GROUPS,
   buildSettingsRows,
@@ -29,11 +30,15 @@ import {
   type SettingsSearchResult,
 } from "./catalog.ts";
 import {
-  SERVER_SETTINGS_OFFLINE_NOTICE,
-  serverSettingsReadOnly,
-  settingsEnvironmentId,
-  settingsErrorLines,
-} from "./shared.ts";
+  FRESH_PROVIDERS_PAGE_STATE,
+  PROVIDERS_FILTER_ROW_ID,
+  providersPageKey,
+  type ProvidersPageState,
+  type ProvidersPageView,
+} from "./providers.ts";
+import { archivedClockDelayMs } from "./archived.ts";
+import { KEYBINDINGS_FILTER_ROW_ID } from "./keybindings.ts";
+import { settingsNoticeLines } from "./shared.ts";
 
 export const SETTINGS_NAV_FOCUS_ID = "t3-settings-tabs/list";
 
@@ -45,8 +50,11 @@ interface EditingState {
   value: string;
   cursor: number;
   error?: string;
+  /** A save that resolves later is in flight; the draft stays until it settles. */
+  saving?: boolean;
 }
 
+/** A terminal chord being recorded into the TUI's `keybindings.json` (the server chord is edited in the keybinding editor dialog). */
 interface CaptureState {
   readonly row: TuiKeybindingTableRow;
   readonly shortcut?: string;
@@ -69,10 +77,19 @@ type RowHitAction =
   | "cancel"
   | "favorite"
   | "hidden"
-  | "expand"
+  | "open"
+  | "move-up"
+  | "move-down"
+  | "edit-model"
+  | "remove-model"
+  | "secondary"
+  | "reset-row"
   | "clear-filter"
   | "rebind"
-  | "reset";
+  | "rebind-terminal"
+  | "reset"
+  | "unassign"
+  | "remove";
 
 interface RowHit {
   readonly rowIndex: number;
@@ -86,7 +103,7 @@ interface InlineHit {
   readonly y: number;
   readonly x0: number;
   readonly x1: number;
-  readonly action: "overwrite" | "cancel-capture" | "search-result" | "toggle-all-providers";
+  readonly action: "overwrite" | "cancel-capture" | "search-result";
   readonly resultIndex?: number;
 }
 
@@ -95,20 +112,33 @@ interface RowsMemo {
   readonly state: TuiAppState;
   readonly key: string;
   readonly allRows: readonly SettingRow[];
-  /** Displayed rows only: model rows of collapsed providers are left out. */
   readonly rowsByCategory: ReadonlyMap<SettingsCategoryValue, readonly SettingRow[]>;
 }
 
 interface SettingsUiState {
   lastGeneration: number;
   category: SettingsCategoryValue;
+  /** The `state.settingsCategory` the pane last saw: a different one is a request from outside to select that page. */
+  seenCategory?: string;
+  /** Bumped when the Archive page's relative times change, so its rows rebuild. */
+  archivedTick?: number;
+  archivedTimer?: ReturnType<typeof setTimeout>;
+  /** The `state.archivedThreads` the timer was scheduled for. */
+  archivedTimerFor?: unknown;
   rowsFocusId: string;
   allRows: readonly SettingRow[];
   categoryRows: readonly SettingRow[];
   rowsMemo?: RowsMemo;
   searchMemo?: { readonly rows: readonly SettingRow[]; readonly query: string; readonly results: readonly SettingsSearchResult[] };
-  unfilteredSearchRowsMemo?: { readonly state: TuiAppState; readonly key: string; readonly rows: readonly SettingRow[] };
-  providerExpansion: Map<string, boolean>;
+  /** The Keybindings page's search text; kept across a reopened pane. */
+  keybindingsQuery: string;
+  /** The Providers page's selection, filter, confirm and held placements; kept across a reopened pane. */
+  providersPage: ProvidersPageState;
+  providersView?: ProvidersPageView;
+  /** The pending rebuild of the Providers page for its "Checked …" label. */
+  providersRefreshTimer?: ReturnType<typeof setTimeout>;
+  /** Redraws the frame the pane last rendered into, for work that finishes between frames. */
+  redraw?: () => void;
   pendingRowFocus?: { readonly category: SettingsCategoryValue; readonly rowId: string };
   searchResults: readonly SettingsSearchResult[];
   searchMode: boolean;
@@ -121,12 +151,12 @@ interface SettingsUiState {
   navManual: boolean;
   navHits: NavHit[];
   rowHighlights: Partial<Record<SettingsCategoryValue, number>>;
+  /** The row each pane's highlight is on: a rebuilt list (a saved row, a provider probe) moves rows under an index. */
+  rowHighlightIds: Partial<Record<SettingsCategoryValue, string>>;
   rowOffsets: Partial<Record<SettingsCategoryValue, number>>;
   rowManual: Partial<Record<SettingsCategoryValue, boolean>>;
   rowHits: RowHit[];
   inlineHits: InlineHit[];
-  modelFilter: string;
-  environmentId?: string;
   editing?: EditingState;
   capture?: CaptureState;
 }
@@ -138,7 +168,8 @@ function freshSettingsUiState(): SettingsUiState {
     rowsFocusId: `${rootIdForCategory("general")}/content`,
     allRows: [],
     categoryRows: [],
-    providerExpansion: new Map(),
+    keybindingsQuery: "",
+    providersPage: FRESH_PROVIDERS_PAGE_STATE,
     searchResults: [],
     searchMode: false,
     searchQuery: "",
@@ -150,11 +181,11 @@ function freshSettingsUiState(): SettingsUiState {
     navManual: false,
     navHits: [],
     rowHighlights: {},
+    rowHighlightIds: {},
     rowOffsets: {},
     rowManual: {},
     rowHits: [],
     inlineHits: [],
-    modelFilter: "",
   };
 }
 
@@ -167,12 +198,14 @@ function settingsUiState(actions: TuiAppActions, frame?: Frame): SettingsUiState
     settingsUiStates.set(actions, ui);
   }
   if (frame) {
+    // Settings opened again starts afresh, on the page it showed; a dialog opened from it holds it (holdSettingsPane).
     if (ui.lastGeneration >= 0 && frame.generation > ui.lastGeneration + 1) {
-      const { category, modelFilter, providerExpansion } = ui;
+      const { category, providersPage, seenCategory, keybindingsQuery } = ui;
       Object.assign(ui, freshSettingsUiState());
       ui.category = category;
-      ui.modelFilter = modelFilter;
-      ui.providerExpansion = providerExpansion;
+      ui.providersPage = providersPage;
+      ui.keybindingsQuery = keybindingsQuery;
+      if (seenCategory !== undefined) ui.seenCategory = seenCategory;
     }
     ui.lastGeneration = frame.generation;
   }
@@ -242,22 +275,6 @@ function printable(key: Key): boolean {
   return key.name === "char" && key.text.length > 0 && !key.ctrl && !key.alt;
 }
 
-function shortcutFromKey(key: Key): string | null {
-  const modifiers = [key.ctrl ? "ctrl" : "", key.alt ? "alt" : "", key.shift ? "shift" : ""].filter(Boolean);
-  const finish = (base: string) => [...modifiers, base].filter(Boolean).join("+");
-  if (key.name === "char") {
-    if (key.text === " " || key.base === "space") return finish("space");
-    if (!key.text) return null;
-    return finish(key.text.toLowerCase());
-  }
-  if ((key.name as string) === "space") return finish("space");
-  if (/^f(?:[1-9]|1[0-2])$/.test(key.name)) return finish(key.name);
-  if (["escape", "tab", "backspace", "delete", "enter", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"].includes(key.name)) {
-    return finish(key.name === "escape" ? "esc" : key.name);
-  }
-  return null;
-}
-
 function isActionable(row: SettingRow | undefined): boolean {
   return row !== undefined && row.kind !== "section" && row.kind !== "info";
 }
@@ -266,17 +283,43 @@ function firstActionableRowIndex(rows: readonly SettingRow[]): number {
   return rows.findIndex((row) => isActionable(row));
 }
 
+/**
+ * A dialog opened from Settings (its modal's `returnTo`) shows instead of the pane, as web's dialogs show over
+ * the settings route: the pane keeps its page, highlight, scroll and drafts for the dialog's return.
+ */
+export function holdSettingsPane(actions: TuiAppActions, frame: Frame): void {
+  const ui = settingsUiStates.get(actions);
+  if (ui !== undefined && ui.lastGeneration >= 0) ui.lastGeneration = frame.generation;
+}
+
 function highlightedRowIndex(ui: SettingsUiState, category: SettingsCategoryValue, rows: readonly SettingRow[]): number {
   if (rows.length === 0) return -1;
   const stored = ui.rowHighlights[category];
+  const storedId = ui.rowHighlightIds[category];
+  if (stored !== undefined && storedId !== undefined && rows[stored]?.id !== storedId) {
+    // The list was rebuilt under the highlight: it stays on its row, or takes the row now in its place.
+    const moved = rows.findIndex((row) => row.id === storedId);
+    const next = moved >= 0 ? moved : actionableIndexFrom(rows, Math.max(0, Math.min(stored, rows.length - 1)));
+    if (isActionable(rows[next])) {
+      setRowHighlight(ui, category, rows, next);
+      return next;
+    }
+  }
   if (stored !== undefined && stored >= 0 && stored < rows.length && isActionable(rows[stored])) return stored;
-  // Opening a pane lands on its first setting (the first provider in Providers, so Enter folds it
-  // instead of changing the default model); the providers filter stays one Up (or click, or `/`) away.
-  const provider = rows.findIndex((row) => row.kind === "provider");
-  const preferred = provider >= 0 ? provider : rows.findIndex((row) => isActionable(row) && row.id !== PROVIDERS_FILTER_ROW_ID);
+  // Opening a pane lands on its first setting; in Providers, on the instance the editor shows.
+  const provider = rows.findIndex((row) => row.provider?.selected === true);
+  const preferred = provider >= 0 ? provider : firstActionableRowIndex(rows);
   const initial = preferred >= 0 ? preferred : firstActionableRowIndex(rows);
-  ui.rowHighlights[category] = initial;
+  setRowHighlight(ui, category, rows, initial);
   return initial;
+}
+
+/** Puts a pane's highlight on `rows[index]`, remembering the row so a rebuilt list keeps it there. */
+function setRowHighlight(ui: SettingsUiState, category: SettingsCategoryValue, rows: readonly SettingRow[], index: number): void {
+  ui.rowHighlights[category] = index;
+  const id = rows[index]?.id;
+  if (id === undefined) delete ui.rowHighlightIds[category];
+  else ui.rowHighlightIds[category] = id;
 }
 
 function rootIdForCategory(category: SettingsCategoryValue): string {
@@ -289,16 +332,10 @@ function rowIsEditableText(row: SettingRow | undefined): row is SettingRow {
   return row?.kind === "text" && row.saveText !== undefined && row.readOnly !== true;
 }
 
+/** Reset covers web's Reset to default (a custom server rule with a default) and a custom terminal chord. */
 function canResetKeybinding(row: SettingRow | undefined): boolean {
-  return row?.kind === "keybinding" && row.keybinding?.source === "Custom";
-}
-
-function keybindingTarget(row: TuiKeybindingTableRow): { readonly key: string; readonly command: string; readonly when?: string } {
-  return {
-    key: row.key,
-    command: String(row.command),
-    ...(row.when.length > 0 ? { when: row.when } : {}),
-  };
+  const view = row?.keybinding;
+  return row?.kind === "keybinding" && view !== undefined && (view.reset !== undefined || view.terminalRow.terminalSource === "Custom");
 }
 
 type NavEntry =
@@ -318,19 +355,31 @@ function categoryIndex(category: SettingsCategoryValue): number {
   return Math.max(0, CATEGORY_VALUES.indexOf(category));
 }
 
-function selectCategory(ui: SettingsUiState, category: SettingsCategoryValue): void {
+/** The one place the pane's category changes by its own navigation; the app state follows through `openSettingsCategory`. */
+function selectCategory(ui: SettingsUiState, category: SettingsCategoryValue, actions: TuiAppActions): void {
   if (ui.category !== category) {
     ui.category = category;
     cancelEditing(ui);
     ui.capture = undefined;
+    actions.openSettingsCategory?.(category);
   }
   ui.rowsFocusId = `${rootIdForCategory(category)}/content`;
 }
 
-function moveCategory(ui: SettingsUiState, direction: 1 | -1): void {
+/** A page requested from outside (the palette's "Settings: TUI") selects once; the pane's own navigation is never reverted. */
+function adoptRequestedCategory(ui: SettingsUiState, requested: string | undefined): void {
+  if (requested === undefined || requested === ui.seenCategory) return;
+  ui.seenCategory = requested;
+  if (!CATEGORY_VALUES.includes(requested as SettingsCategoryValue) || requested === ui.category) return;
+  ui.category = requested as SettingsCategoryValue;
+  cancelEditing(ui);
+  ui.capture = undefined;
+}
+
+function moveCategory(ui: SettingsUiState, direction: 1 | -1, actions: TuiAppActions): void {
   const count = CATEGORY_VALUES.length;
   const next = CATEGORY_VALUES[(categoryIndex(ui.category) + direction + count) % count] ?? ui.category;
-  selectCategory(ui, next);
+  selectCategory(ui, next, actions);
   ui.navManual = false;
 }
 
@@ -341,22 +390,34 @@ function startEditing(ui: SettingsUiState, row: SettingRow | undefined): void {
   ui.editing = { rowId: row.id, original: initial, value: initial, cursor: initial.length };
 }
 
+function setModelFilter(ui: SettingsUiState, modelFilter: string): void {
+  ui.providersPage = { ...ui.providersPage, modelFilter };
+}
+
+/** A filter row filters as it is typed: its draft is the page's query. */
+function syncFilterDraft(ui: SettingsUiState, rowId: string, value: string): void {
+  if (rowId === PROVIDERS_FILTER_ROW_ID) setModelFilter(ui, value);
+  else if (rowId === KEYBINDINGS_FILTER_ROW_ID) ui.keybindingsQuery = value;
+}
+
+/** Esc in a filter clears it, as web's does; elsewhere it drops the draft. */
 function cancelEditing(ui: SettingsUiState): void {
-  const editing = ui.editing;
-  if (editing?.rowId === PROVIDERS_FILTER_ROW_ID) ui.modelFilter = editing.original;
+  if (ui.editing !== undefined) syncFilterDraft(ui, ui.editing.rowId, "");
   ui.editing = undefined;
 }
 
 function startCapture(ui: SettingsUiState, row: SettingRow | undefined): void {
   if (row?.kind !== "keybinding" || !row.keybinding) return;
   ui.editing = undefined;
-  ui.capture = { row: row.keybinding };
+  ui.capture = { row: row.keybinding.terminalRow };
 }
 
 function activateRow(ui: SettingsUiState, row: SettingRow | undefined, direction: 1 | -1 = 1): void {
   if (row === undefined || !isActionable(row) || row.readOnly === true) return;
   if (row.kind === "keybinding") {
-    startCapture(ui, row);
+    // A rule or a bindable command opens the row editor; a TUI-only command has just its terminal chord.
+    if (row.keybinding?.edit !== undefined) row.keybinding.edit();
+    else startCapture(ui, row);
     return;
   }
   if (rowIsEditableText(row) && direction === 1) {
@@ -368,14 +429,25 @@ function activateRow(ui: SettingsUiState, row: SettingRow | undefined, direction
 
 function validateEditing(ui: SettingsUiState): boolean {
   const editing = ui.editing;
-  if (!editing) return false;
+  if (!editing || editing.saving === true) return false;
   const row = ui.allRows.find((candidate) => candidate.id === editing.rowId);
   const error = row?.validateText?.(editing.value) ?? null;
   if (error !== null) {
     editing.error = error;
     return false;
   }
-  row?.saveText?.(editing.value);
+  // As web's draft inputs, an unchanged value is not written again.
+  const saved = editing.value === editing.original ? undefined : row?.saveText?.(editing.value);
+  if (saved instanceof Promise) {
+    editing.saving = true;
+    void saved.then((ok) => {
+      editing.saving = false;
+      // A cancelled or replaced draft is not closed by a late save.
+      if (ok && ui.editing === editing) ui.editing = undefined;
+    });
+    return true;
+  }
+  if (saved === false) return false;
   ui.editing = undefined;
   return true;
 }
@@ -384,10 +456,13 @@ function editKey(ui: SettingsUiState, key: Key): boolean {
   const editing = ui.editing;
   if (!editing) return false;
   const insert = (textValue: string) => {
-    editing.value = editing.value.slice(0, editing.cursor) + textValue + editing.value.slice(editing.cursor);
-    editing.cursor += textValue.length;
+    const next = editing.value.slice(0, editing.cursor) + textValue + editing.value.slice(editing.cursor);
+    const normalizeDraft = ui.allRows.find((row) => row.id === editing.rowId)?.normalizeDraft;
+    const value = normalizeDraft ? normalizeDraft(editing.value, next) : next;
+    editing.cursor = value === next ? editing.cursor + textValue.length : value.length;
+    editing.value = value;
     editing.error = undefined;
-    if (editing.rowId === PROVIDERS_FILTER_ROW_ID) ui.modelFilter = editing.value;
+    syncFilterDraft(ui, editing.rowId, editing.value);
   };
   if (key.name === "escape") {
     cancelEditing(ui);
@@ -418,21 +493,21 @@ function editKey(ui: SettingsUiState, key: Key): boolean {
       editing.value = editing.value.slice(0, editing.cursor - 1) + editing.value.slice(editing.cursor);
       editing.cursor -= 1;
       editing.error = undefined;
-      if (editing.rowId === PROVIDERS_FILTER_ROW_ID) ui.modelFilter = editing.value;
+      syncFilterDraft(ui, editing.rowId, editing.value);
     }
     return true;
   }
   if (key.name === "delete") {
     editing.value = editing.value.slice(0, editing.cursor) + editing.value.slice(editing.cursor + 1);
     editing.error = undefined;
-    if (editing.rowId === PROVIDERS_FILTER_ROW_ID) ui.modelFilter = editing.value;
+    syncFilterDraft(ui, editing.rowId, editing.value);
     return true;
   }
   if (key.ctrl && key.name === "char" && key.text.toLowerCase() === "u") {
     editing.value = editing.value.slice(editing.cursor);
     editing.cursor = 0;
     editing.error = undefined;
-    if (editing.rowId === PROVIDERS_FILTER_ROW_ID) ui.modelFilter = editing.value;
+    syncFilterDraft(ui, editing.rowId, editing.value);
     return true;
   }
   if (key.name === "paste") {
@@ -447,29 +522,28 @@ function editKey(ui: SettingsUiState, key: Key): boolean {
 }
 
 function shortcutConflicts(ui: SettingsUiState, row: TuiKeybindingTableRow, shortcut: string): string | null {
+  // A terminal has no Cmd, so `mod+b` and `ctrl+b` are one terminal chord.
+  const parsed = T3Shared.Keybindings.parseKeybindingShortcut(shortcut);
+  const wanted = parsed === null ? shortcut : formatTuiShortcutLabel(parsed);
+  const ownWhen = row.terminal?.when ?? "";
   for (const candidate of ui.allRows) {
-    const binding = candidate.keybinding;
+    const binding = candidate.keybinding?.terminalRow;
     if (!binding || binding.id === row.id) continue;
-    if (binding.key !== shortcut) continue;
-    const sameWhen = binding.when === row.when;
-    const overlappingWhen = binding.when.length === 0 || row.when.length === 0;
-    if (sameWhen || overlappingWhen) return String(binding.command);
+    if (binding.terminal?.label !== wanted) continue;
+    const otherWhen = binding.terminal.when;
+    if (otherWhen === ownWhen || otherWhen.length === 0 || ownWhen.length === 0) return String(binding.command);
   }
   return null;
 }
 
-function commitCapture(ui: SettingsUiState, actions: TuiAppActions, capture: CaptureState, shortcut: string): void {
+function commitCapture(ui: SettingsUiState, capture: CaptureState, shortcut: string): void {
   const row = capture.row;
   ui.capture = undefined;
-  actions.upsertKeybinding?.({
-    key: shortcut,
-    command: row.command,
-    ...(row.when.length > 0 ? { when: row.when } : {}),
-    replace: keybindingTarget(row),
-  }, ui.environmentId);
+  const when = row.terminal?.when ?? row.when;
+  setTuiKeybinding({ key: shortcut, command: row.command, ...(when.length > 0 ? { when } : {}) });
 }
 
-function captureKey(ui: SettingsUiState, actions: TuiAppActions, key: Key): boolean {
+function captureKey(ui: SettingsUiState, key: Key): boolean {
   const capture = ui.capture;
   if (!capture) return false;
   if (key.name === "escape") {
@@ -477,7 +551,7 @@ function captureKey(ui: SettingsUiState, actions: TuiAppActions, key: Key): bool
     return true;
   }
   if (capture.shortcut && capture.conflictCommand) {
-    if (key.name === "enter") commitCapture(ui, actions, capture, capture.shortcut);
+    if (key.name === "enter") commitCapture(ui, capture, capture.shortcut);
     return true;
   }
   const shortcut = shortcutFromKey(key);
@@ -486,57 +560,20 @@ function captureKey(ui: SettingsUiState, actions: TuiAppActions, key: Key): bool
     if (conflict !== null) {
       ui.capture = { row: capture.row, shortcut, conflictCommand: conflict };
     } else {
-      commitCapture(ui, actions, capture, shortcut);
+      commitCapture(ui, capture, shortcut);
     }
   }
   return true;
 }
 
-function providerExpanded(ui: SettingsUiState, row: SettingRow): boolean {
-  const provider = row.provider;
-  if (!provider) return false;
-  return ui.providerExpansion.get(provider.instanceId) ?? provider.expanded;
-}
-
-function toggleProviderExpanded(ui: SettingsUiState, row: SettingRow | undefined): void {
-  if (row?.provider === undefined) return;
-  ui.providerExpansion.set(row.provider.instanceId, !providerExpanded(ui, row));
-}
-
-function providerRows(ui: SettingsUiState): readonly SettingRow[] {
-  return ui.allRows.filter((row) => row.kind === "provider" && row.provider !== undefined);
-}
-
-function allProvidersExpanded(ui: SettingsUiState): boolean {
-  const providers = providerRows(ui);
-  return providers.length > 0 && providers.every((row) => providerExpanded(ui, row));
-}
-
-function setAllProvidersExpanded(ui: SettingsUiState, expanded: boolean): void {
-  for (const row of providerRows(ui)) {
-    if (row.provider) ui.providerExpansion.set(row.provider.instanceId, expanded);
-  }
-}
-
-function jumpToSearchResult(frame: Frame, ui: SettingsUiState, result: SettingsSearchResult | undefined): void {
+function jumpToSearchResult(frame: Frame, actions: TuiAppActions, ui: SettingsUiState, result: SettingsSearchResult | undefined): void {
   if (!result) return;
-  selectCategory(ui, result.category);
+  selectCategory(ui, result.category, actions);
   if (result.rowId) {
-    if (result.category === "providers" && ui.modelFilter.trim().length > 0) {
-      ui.modelFilter = "";
-    }
-    const lookupRows = ui.unfilteredSearchRowsMemo?.rows ?? ui.allRows;
-    const target = ui.allRows.find((row) => row.id === result.rowId) ?? lookupRows.find((row) => row.id === result.rowId);
-    if (target?.collapsed && target.model) {
-      // The model lives under a collapsed provider: expand it, then focus the row once it has been rebuilt.
-      ui.providerExpansion.set(target.model.provider, true);
-      ui.pendingRowFocus = { category: result.category, rowId: result.rowId };
-    } else {
-      const rows = ui.rowsMemo?.rowsByCategory.get(result.category) ?? [];
-      const index = rows.findIndex((row) => row.id === result.rowId);
-      if (index >= 0) ui.rowHighlights[result.category] = actionableIndexFrom(rows, index);
-      else ui.pendingRowFocus = { category: result.category, rowId: result.rowId };
-    }
+    const rows = ui.rowsMemo?.rowsByCategory.get(result.category) ?? [];
+    const index = rows.findIndex((row) => row.id === result.rowId);
+    if (index >= 0) setRowHighlight(ui, result.category, rows, actionableIndexFrom(rows, index));
+    else ui.pendingRowFocus = { category: result.category, rowId: result.rowId };
     ui.rowManual[result.category] = false;
   }
   ui.searchQuery = "";
@@ -574,18 +611,21 @@ function moveRowHighlight(ui: SettingsUiState, direction: 1 | -1, page = 1): voi
       guard -= 1;
     } while (!isActionable(rows[next]) && guard > 0);
   }
-  ui.rowHighlights[ui.category] = next;
+  setRowHighlight(ui, ui.category, rows, next);
   ui.rowManual[ui.category] = false;
 }
 
-function resetKeybinding(ui: SettingsUiState, actions: TuiAppActions, row: SettingRow | undefined): void {
-  if (row === undefined || !canResetKeybinding(row) || !row.keybinding) return;
-  actions.removeKeybinding?.(keybindingTarget(row.keybinding), ui.environmentId);
+/** Reset to default: web's re-upsert of the default over the custom server rule, and the `keybindings.json` rules of the command. */
+function resetKeybinding(row: SettingRow | undefined): void {
+  const view = row?.keybinding;
+  if (row === undefined || view === undefined || !canResetKeybinding(row)) return;
+  view.reset?.();
+  if (view.terminalRow.terminalSource === "Custom") resetTuiKeybinding(view.command);
 }
 
 function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
-  if (captureKey(ui, actions, key)) return true;
+  if (captureKey(ui, key)) return true;
   if (editKey(ui, key)) return true;
   if (key.name === "tab") {
     frame.focused = SETTINGS_NAV_FOCUS_ID;
@@ -612,14 +652,14 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   }
   if (key.name === "home") {
     const first = firstActionableRowIndex(rows);
-    if (first >= 0) ui.rowHighlights[ui.category] = first;
+    if (first >= 0) setRowHighlight(ui, ui.category, rows, first);
     ui.rowManual[ui.category] = false;
     return true;
   }
   if (key.name === "end") {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       if (isActionable(rows[index])) {
-        ui.rowHighlights[ui.category] = index;
+        setRowHighlight(ui, ui.category, rows, index);
         break;
       }
     }
@@ -628,10 +668,14 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   }
   const isSpace = key.name === "char" && key.text === " " && !key.ctrl && !key.alt;
   if (key.name === "enter" || isSpace) {
-    // Providers: Enter folds/unfolds the model list, Space flips On/Off.
     if (row?.kind === "provider") {
+      // Enter shows the instance in the editor, Space flips its switch.
       if (isSpace) row.run?.(1);
-      else toggleProviderExpanded(ui, row);
+      else row.open?.();
+    } else if (row?.kind === "model") {
+      // Enter or Space shows or hides a built-in model; a custom model, always shown, opens its editor.
+      if (row.model?.toggleHidden) row.model.toggleHidden();
+      else if (key.name === "enter") row.model?.edit?.();
     } else {
       activateRow(ui, row, 1);
     }
@@ -639,45 +683,51 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   }
   if (key.name === "left" || key.name === "right") {
     const direction = key.name === "right" ? 1 : -1;
-    if (row?.kind === "choice") {
-      activateRow(ui, row, direction);
-    } else if (row?.kind === "provider") {
-      if (key.name === "right" && !providerExpanded(ui, row)) toggleProviderExpanded(ui, row);
-      else if (key.name === "left" && providerExpanded(ui, row)) toggleProviderExpanded(ui, row);
-      else if (key.name === "left") frame.focused = SETTINGS_NAV_FOCUS_ID;
-    } else if (key.name === "left" && row?.kind === "model" && row.model) {
-      const parentIndex = rows.findIndex((candidate) => candidate.provider?.instanceId === row.model?.provider);
-      const parent = rows[parentIndex];
-      if (parent && providerExpanded(ui, parent)) {
-        toggleProviderExpanded(ui, parent);
-        ui.rowHighlights[ui.category] = parentIndex;
-        ui.rowManual[ui.category] = false;
-      } else {
-        frame.focused = SETTINGS_NAV_FOCUS_ID;
-      }
-    } else if (key.name === "left") {
-      frame.focused = SETTINGS_NAV_FOCUS_ID;
-    }
+    if (row?.kind === "choice") activateRow(ui, row, direction);
+    else if (row?.kind === "provider" && key.name === "right") row.open?.();
+    else if (key.name === "left") frame.focused = SETTINGS_NAV_FOCUS_ID;
     return true;
   }
-  if (printable(key) && key.text.toLowerCase() === "t" && row?.kind === "provider") {
+  const letter = printable(key) ? key.text.toLowerCase() : null;
+  if (letter === "t" && row?.kind === "provider") {
     row.run?.(1);
     return true;
   }
-  if (printable(key) && key.text.toLowerCase() === "f" && row?.model?.toggleFavorite) {
-    row.model.toggleFavorite();
+  if (letter === "t" && row?.kind === "keybinding") {
+    startCapture(ui, row);
     return true;
   }
-  if (printable(key) && key.text.toLowerCase() === "h" && row?.model?.toggleHidden) {
-    row.model.toggleHidden();
+  const model = row?.model;
+  if (model !== undefined) {
+    const command =
+      letter === "f" ? model.toggleFavorite
+      : letter === "h" ? model.toggleHidden
+      : letter === "[" ? model.moveUp
+      : letter === "]" ? model.moveDown
+      : letter === "e" ? model.edit
+      : letter === "x" || key.name === "delete" ? model.remove
+      : undefined;
+    if (command !== undefined) {
+      command();
+      return true;
+    }
+  }
+  if (letter !== null && row?.secondary !== undefined && row.readOnly !== true && letter === row.secondary.key) {
+    row.secondary.run();
     return true;
   }
   if (key.name === "backspace" && row?.kind === "keybinding") {
-    resetKeybinding(ui, actions, row);
+    resetKeybinding(row);
+    return true;
+  }
+  if (row?.kind === "keybinding" && (letter === "u" || letter === "x" || key.name === "delete" || letter === "e")) {
+    if (letter === "u") row.keybinding?.unassign?.();
+    else if (letter === "e") activateRow(ui, row);
+    else row.keybinding?.remove?.();
     return true;
   }
   if (printable(key) && key.text.toLowerCase() === "r") {
-    if (row?.kind === "keybinding") resetKeybinding(ui, actions, row);
+    if (row?.kind === "keybinding") resetKeybinding(row);
     else if (row?.readOnly !== true) row?.reset?.();
     return true;
   }
@@ -686,7 +736,7 @@ function handleRowKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
 
 function handleNavKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
-  if (captureKey(ui, actions, key)) return true;
+  if (captureKey(ui, key)) return true;
   if (editKey(ui, key)) return true;
   if (key.name === "tab") {
     frame.focused = ui.rowsFocusId;
@@ -703,12 +753,12 @@ function handleNavKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
       if (ui.searchResults.length > 0) ui.searchIndex = (ui.searchIndex + direction + ui.searchResults.length) % ui.searchResults.length;
       ui.searchManual = false;
     } else {
-      moveCategory(ui, direction);
+      moveCategory(ui, direction, actions);
     }
     return true;
   }
   if (key.name === "enter") {
-    if (ui.searchQuery.length > 0) jumpToSearchResult(frame, ui, ui.searchResults[ui.searchIndex]);
+    if (ui.searchQuery.length > 0) jumpToSearchResult(frame, actions, ui, ui.searchResults[ui.searchIndex]);
     else frame.focused = ui.rowsFocusId;
     return true;
   }
@@ -738,6 +788,11 @@ export function debugSettingsUiState(actions: TuiAppActions): SettingsUiState {
   return settingsUiState(actions);
 }
 
+/** Shows `category` when the settings pane draws next (the sidebar's provider update pill opens Providers). */
+export function selectSettingsCategory(actions: TuiAppActions, category: SettingsCategoryValue): void {
+  settingsUiState(actions).category = category;
+}
+
 export function handleSettingsEscape(actions: TuiAppActions): boolean {
   const ui = settingsUiState(actions);
   if (ui.capture) {
@@ -765,7 +820,7 @@ export function handleSettingsEscape(actions: TuiAppActions): boolean {
 
 export function handleSettingsPaneKey(frame: Frame, actions: TuiAppActions, key: Key): boolean {
   const ui = settingsUiState(actions);
-  if (captureKey(ui, actions, key)) {
+  if (captureKey(ui, key)) {
     if (!ui.capture) frame.focused = ui.rowsFocusId;
     return true;
   }
@@ -864,15 +919,26 @@ function drawScrollbar(
   }
 }
 
-function controlTextFor(row: SettingRow, editing: boolean): string {
+function isFilterRow(row: SettingRow): boolean {
+  return row.id === PROVIDERS_FILTER_ROW_ID || row.id === KEYBINDINGS_FILTER_ROW_ID;
+}
+
+/** A text row's value, or its placeholder while the value is empty. */
+function shownTextValue(row: SettingRow): string | undefined {
+  return (row.valueText ?? "").length === 0 && row.placeholder !== undefined ? row.placeholder : row.valueText;
+}
+
+function controlTextFor(row: SettingRow, editing: EditingState | undefined): string {
+  if (editing?.saving === true) return "Saving…";
   if (editing) return "[Save] [Cancel]";
-  if (row.kind === "boolean") return row.valueText === "On" ? "● On" : "○ Off";
+  if (row.kind === "boolean") return row.valueText === "On" ? "● On" : row.valueText === MIXED_VALUE ? "◐ Mixed" : "○ Off";
   if (row.kind === "provider") return row.provider?.enabled ? "[● On]" : "[○ Off]";
-  if (row.id === PROVIDERS_FILTER_ROW_ID) return (row.textValue ?? "").length > 0 ? "[×]" : "";
+  if (isFilterRow(row)) return (row.textValue ?? "").length > 0 ? "[×]" : "";
   if (row.kind === "choice") return `‹ ${row.valueText ?? ""} ›`;
-  if (row.kind === "text") return `${row.valueText ?? "empty"} [Edit]`;
-  if (row.keybinding) return row.kind === "keybinding" ? (row.keybinding.source === "Custom" ? "[Rebind] [Reset]" : "[Rebind]") : "[Fixed]";
-  if (row.kind === "project") return `[${row.valueText ?? "Open"}]`;
+  if (row.kind === "text") return `${shownTextValue(row) ?? "empty"} [Edit]`;
+  if (row.keybinding) {
+    return row.keybinding.editsServer ? "[Rebind] [TUI]" : "[Rebind]";
+  }
   if (row.kind === "environment") return `[${row.valueText ?? "select"}]`;
   if (row.kind === "action") {
     const label = row.valueText ?? row.label.replace(/^Reorder /, "");
@@ -881,16 +947,29 @@ function controlTextFor(row: SettingRow, editing: boolean): string {
   return row.valueText ?? "";
 }
 
-function keybindingColumnWidths(columns: number): { readonly command: number; readonly shortcut: number; readonly source: number } {
-  const available = Math.max(30, columns - 22);
-  const command = Math.max(18, Math.min(32, Math.floor(available * 0.52)));
-  const shortcut = Math.max(11, Math.min(17, Math.floor(available * 0.3)));
-  const source = Math.max(6, available - command - shortcut - 2);
-  return { command, shortcut, source };
+function keybindingColumnWidths(columns: number): { readonly command: number; readonly server: number; readonly terminal: number } {
+  const available = Math.max(30, columns - 26);
+  const command = Math.max(16, Math.min(40, Math.floor(available * 0.45)));
+  const server = Math.max(9, Math.floor((available - command - 2) / 2));
+  const terminal = Math.max(9, available - command - server - 2);
+  return { command, server, terminal };
+}
+
+/** A chord column: the label, `✗` after a server chord no terminal can type, `—` when there is none. */
+function keybindingChordText(chord: TuiKeybindingTableRow["terminal"], marker: boolean): string {
+  if (chord === null) return "—";
+  return marker && !chord.typeable ? `${chord.label} ✗` : chord.label;
 }
 
 type RowPalette = T3Styles["surfaces"]["modal"];
 
+function statusStyle(statusKey: string, palette: RowPalette): number {
+  if (statusKey === "error") return palette.danger;
+  if (statusKey === "warning") return palette.warning;
+  return statusKey === "disabled" ? palette.muted : palette.success;
+}
+
+/** An instance in the Providers list: icon, status, name and version, summary, then its switch. */
 function renderProviderRow(
   frame: Frame,
   rect: Rect,
@@ -904,11 +983,11 @@ function renderProviderRow(
   const y = rect.y;
   const control = provider.enabled ? "[● On]" : "[○ Off]";
   const controlX = rect.x + rect.columns - widthOf(control) - 1;
-  const chevronX = rect.x + 1;
-  const dotX = rect.x + 6;
-  // Body first, dot and switch last: the last matching hit wins, so each control keeps its exact rect.
-  hits.push(hit(chevronX, controlX - 2, y, rowIndex, "expand"));
-  text(frame, chevronX, y, provider.expanded ? "▾" : "▸", palette.accent, rect);
+  const resetLabel = provider.projectOverride !== undefined && row.reset !== undefined ? "[↺]" : "";
+  const resetX = controlX - (resetLabel.length > 0 ? widthOf(resetLabel) + 1 : 0);
+  // Body first, controls last: the last matching hit wins, so each control keeps its exact rect.
+  hits.push(hit(rect.x + 1, resetX - 2, y, rowIndex, "open"));
+  text(frame, rect.x + 1, y, provider.selected ? "▸" : " ", palette.accent, rect);
   drawProviderIcon(frame, { x: rect.x + 3, y, columns: 2, rows: 1 }, {
     provider: provider.instanceId,
     driver: provider.driver,
@@ -918,17 +997,24 @@ function renderProviderRow(
     polarity: styles.polarity,
     surfaceBg: palette.bg,
   });
-  const dotEnd = text(frame, dotX, y, provider.enabled ? "●" : "○", provider.enabled ? palette.success : palette.muted, rect);
-  hits.push(hit(dotX, dotX + 1, y, rowIndex, "toggle"));
-  const nameX = dotEnd + 1;
-  const nameEnd = text(frame, nameX, y, truncate(row.label, Math.max(1, controlX - nameX - 2)), provider.enabled ? palette.bold : palette.muted, rect);
-  const summaryX = nameEnd + 3;
-  const summaryRoom = controlX - 2 - summaryX;
-  if (summaryRoom >= 8) text(frame, summaryX, y, truncate(provider.summary, summaryRoom), palette.muted, rect);
-  text(frame, controlX, y, control, provider.enabled ? palette.success : palette.muted, rect);
-  hits.push(hit(controlX, controlX + widthOf(control) - 1, y, rowIndex, "toggle"));
+  const dotEnd = text(frame, rect.x + 6, y, provider.enabled ? "●" : "○", statusStyle(provider.statusKey, palette), rect);
+  const limit = resetX - 2;
+  let cursor = text(frame, dotEnd + 1, y, truncate(row.label, Math.max(1, limit - dotEnd - 1)), provider.enabled ? palette.bold : palette.muted, rect);
+  if (provider.versionLabel !== undefined && cursor + 2 + widthOf(provider.versionLabel) <= limit) {
+    cursor = text(frame, cursor + 1, y, provider.versionLabel, palette.muted, rect);
+  }
+  const summaryRoom = limit - (cursor + 3);
+  if (summaryRoom >= 8) text(frame, cursor + 3, y, truncate(provider.summary, summaryRoom), statusStyle(provider.statusKey === "ready" ? "disabled" : provider.statusKey, palette), rect);
+  if (resetLabel.length > 0) {
+    text(frame, resetX, y, resetLabel, palette.accent, rect);
+    hits.push(hit(resetX, resetX + widthOf(resetLabel) - 1, y, rowIndex, "reset-row"));
+  }
+  const switchable = row.run !== undefined;
+  text(frame, controlX, y, control, switchable ? (provider.enabled ? palette.success : palette.muted) : palette.subtle, rect);
+  if (switchable) hits.push(hit(controlX, controlX + widthOf(control) - 1, y, rowIndex, "toggle"));
 }
 
+/** A model in the selected instance's Models section, with its picker controls as pills. */
 function renderModelRow(
   frame: Frame,
   rect: Rect,
@@ -939,12 +1025,13 @@ function renderModelRow(
   hits: RowHit[],
 ): void {
   const y = rect.y;
-  const compact = rect.columns < 64;
-  // The default model is changed from Threads → Default model, which persists defaultModelSelection.
-  const pills: Array<{ readonly label: string; readonly action: RowHitAction | null; readonly style: number }> = [];
-  if (model.isDefault) pills.push({ label: compact ? "✓" : "✓ Default", action: null, style: palette.success });
-  if (model.toggleFavorite) pills.push({ label: model.favorite ? "[★]" : "[☆]", action: "favorite", style: palette.accent });
-  if (model.toggleHidden) pills.push({ label: model.hidden ? "[Show]" : "[Hide]", action: "hidden", style: palette.accent });
+  const pills: Array<{ readonly label: string; readonly action: RowHitAction }> = [];
+  if (model.moveUp) pills.push({ label: "[↑]", action: "move-up" });
+  if (model.moveDown) pills.push({ label: "[↓]", action: "move-down" });
+  if (model.toggleFavorite) pills.push({ label: model.favorite ? "[★]" : "[☆]", action: "favorite" });
+  if (model.toggleHidden) pills.push({ label: model.hidden ? "[Show]" : "[Hide]", action: "hidden" });
+  if (model.edit) pills.push({ label: "[Edit]", action: "edit-model" });
+  if (model.remove) pills.push({ label: "[×]", action: "remove-model" });
   // Every pill keeps its own exact hit rect, laid out right to left.
   const pillHits: RowHit[] = [];
   let x = rect.x + rect.columns - 1;
@@ -953,24 +1040,20 @@ function renderModelRow(
     if (!pill) continue;
     const width = widthOf(pill.label);
     x -= width;
-    text(frame, x, y, pill.label, pill.style, rect);
-    if (pill.action !== null) pillHits.push(hit(x, x + width - 1, y, rowIndex, pill.action));
+    text(frame, x, y, pill.label, pill.action === "remove-model" ? palette.danger : palette.accent, rect);
+    pillHits.push(hit(x, x + width - 1, y, rowIndex, pill.action));
     x -= 1;
   }
   const controlsX = x + 1;
   const limit = controlsX - 2;
-  let cursor = row.dense ? rect.x + 4 : rect.x + 1;
   hits.push(hit(rect.x + 1, controlsX - 1, y, rowIndex, "select"), ...pillHits);
-  cursor = text(frame, cursor, y, truncate(row.label, Math.max(1, limit - cursor)), model.hidden ? palette.muted : palette.bold, rect);
+  let cursor = text(frame, rect.x + 4, y, truncate(row.label, Math.max(1, limit - rect.x - 4)), model.hidden ? palette.muted : palette.bold, rect);
   if (model.favorite && cursor + 2 <= limit) cursor = text(frame, cursor + 1, y, "★", palette.accent, rect);
-  if (model.isDefault && cursor + 10 <= limit) cursor = text(frame, cursor + 1, y, "[Default]", palette.accent, rect);
-  const detail = model.showProvider ? `${row.valueText ?? model.model} · ${model.providerLabel}` : (row.valueText ?? model.model);
+  const detail = [model.slug === model.name ? undefined : model.slug, model.isCustom ? "custom" : undefined, ...model.capabilities]
+    .filter(Boolean)
+    .join(" · ");
   const room = limit - (cursor + 2);
-  if (row.dense) {
-    if (room >= 6) text(frame, cursor + 2, y, truncate(detail, room), palette.muted, rect);
-  } else if (rect.rows > 1 && row.description) {
-    text(frame, rect.x + 2, y + 1, truncate(row.description, Math.max(1, rect.columns - 4)), palette.muted, rect);
-  }
+  if (detail.length > 0 && room >= 6) text(frame, cursor + 2, y, truncate(detail, room), palette.muted, rect);
 }
 
 function renderStandardRow(
@@ -985,7 +1068,7 @@ function renderStandardRow(
 ): void {
   const y = rect.y;
   const isEditing = editing?.rowId === row.id;
-  const control = controlTextFor(row, isEditing);
+  const control = controlTextFor(row, isEditing ? editing : undefined);
   const controlWidth = Math.min(Math.max(6, widthOf(control)), Math.max(8, Math.floor(rect.columns * 0.42)));
   const labelX = rect.x + 1;
   const controlX = rect.x + rect.columns - controlWidth - 1;
@@ -1016,13 +1099,13 @@ function renderStandardRow(
     return;
   }
 
-  if (row.id === PROVIDERS_FILTER_ROW_ID) {
+  if (isFilterRow(row)) {
     const value = row.textValue ?? "";
     text(
       frame,
       labelX,
       y,
-      truncate(`/ ${value.length > 0 ? value : "Filter models…"}`, Math.max(1, controlX - labelX - 1)),
+      truncate(`/ ${value.length > 0 ? value : row.id === PROVIDERS_FILTER_ROW_ID ? "Filter models…" : "Search keybindings…"}`, Math.max(1, controlX - labelX - 1)),
       value.length > 0 ? rowPalette.bold : rowPalette.muted,
       rect,
     );
@@ -1030,13 +1113,14 @@ function renderStandardRow(
   } else if (row.keybinding) {
     const columns = keybindingColumnWidths(rect.columns);
     text(frame, labelX, y, fitWidth(row.label, columns.command), rowPalette.bold, rect);
-    text(frame, labelX + columns.command + 1, y, fitWidth(row.keybinding.shortcutLabel, columns.shortcut), rowPalette.accent, rect);
-    text(frame, labelX + columns.command + columns.shortcut + 2, y, fitWidth(row.keybinding.source, columns.source), rowPalette.muted, rect);
+    const view = row.keybinding;
+    text(frame, labelX + columns.command + 1, y, fitWidth(view.serverLabel, columns.server), view.serverTypeable && view.rule?.isUnassigned !== true ? rowPalette.accent : rowPalette.muted, rect);
+    text(frame, labelX + columns.command + columns.server + 2, y, fitWidth(keybindingChordText(view.terminalRow.terminal, false), columns.terminal), rowPalette.accent, rect);
     if (actionable) hits.push(hit(labelX, controlX - 1, y, rowIndex, "select"));
   } else {
     text(frame, labelX, y, truncate(row.label, titleColumns), rowPalette.bold, rect);
     // The whole row is the click target: booleans toggle, choices cycle forward, text rows start editing.
-    if (row.kind === "project" || row.kind === "environment" || row.kind === "action") {
+    if (row.kind === "environment" || row.kind === "action") {
       hits.push(hit(labelX, controlX - 1, y, rowIndex, "activate"));
     } else if (row.kind === "boolean") {
       hits.push(hit(labelX, controlX - 1, y, rowIndex, "toggle"));
@@ -1050,8 +1134,10 @@ function renderStandardRow(
   }
 
   if (isEditing && editing) {
-    const before = editing.value.slice(0, editing.cursor).replace(/\r?\n/g, "⏎");
-    const after = editing.value.slice(editing.cursor).replace(/\r?\n/g, "⏎");
+    // A secret's draft shows one dot per character, as a password input does.
+    const shown = (value: string) => (row.secretInput === true ? "•".repeat([...value].length) : value.replace(/\r?\n/g, "⏎"));
+    const before = shown(editing.value.slice(0, editing.cursor));
+    const after = shown(editing.value.slice(editing.cursor));
     const saveX = controlX;
     const cancelX = controlX + 7;
     text(frame, controlX, y, fitWidth(control, controlWidth), rowPalette.accent, rect);
@@ -1061,13 +1147,16 @@ function renderStandardRow(
     const inputX = labelX + 1;
     let x = text(frame, inputX, y + 1, "› ", rowPalette.accent, rect);
     x = text(frame, x, y + 1, truncate(`${before}▏${after}`, Math.max(1, inputMax - 2)), rowPalette.bold, rect);
-    const note = editing.error ?? "Enter saves · Esc cancels";
+    if (editing.value.length === 0 && row.placeholder !== undefined) {
+      x = text(frame, x, y + 1, truncate(row.placeholder, Math.max(1, rect.x + rect.columns - 1 - x)), rowPalette.muted, rect);
+    }
+    const note = editing.error ?? (editing.saving === true ? "Saving…" : isFilterRow(row) ? "Esc clears" : "Enter saves · Esc cancels");
     const room = rect.x + rect.columns - 1 - (x + 2);
     if (room > 3) text(frame, x + 2, y + 1, truncate(note, room), editing.error ? rowPalette.danger : rowPalette.muted, rect);
     return;
   }
 
-  if (row.id === PROVIDERS_FILTER_ROW_ID) {
+  if (isFilterRow(row)) {
     if (control.length > 0) {
       const x = rect.x + rect.columns - widthOf(control) - 1;
       text(frame, x, y, control, rowPalette.accent, rect);
@@ -1075,13 +1164,21 @@ function renderStandardRow(
     }
   } else if ((row.kind !== "info" || row.keybinding) && control.length > 0) {
     const x = rect.x + rect.columns - widthOf(control) - 1;
+    if (row.secondary !== undefined) {
+      const pill = `[${row.secondary.label}]`;
+      const pillX = x - widthOf(pill) - 1;
+      if (pillX > labelX + 8) {
+        text(frame, pillX, y, pill, rowPalette.accent, rect);
+        hits.push(hit(pillX, pillX + widthOf(pill) - 1, y, rowIndex, "secondary"));
+      }
+    }
     const style = row.kind === "boolean"
       ? row.valueText === "On" ? rowPalette.success : rowPalette.muted
       : row.kind === "info" ? rowPalette.muted : rowPalette.accent;
     if (row.kind === "text") {
       const edit = "[Edit]";
       const value = control.slice(0, control.length - edit.length);
-      text(frame, x, y, value, rowPalette.text, rect);
+      text(frame, x, y, value, (row.valueText ?? "").length === 0 ? rowPalette.muted : rowPalette.text, rect);
       text(frame, x + widthOf(value), y, edit, rowPalette.accent, rect);
     } else {
       text(frame, x, y, control, style, rect);
@@ -1095,10 +1192,9 @@ function renderStandardRow(
       const editX = x + Math.max(0, widthOf(control) - 6);
       hits.push(hit(editX, x + widthOf(control) - 1, y, rowIndex, "edit"));
     } else if (row.kind === "keybinding" && row.keybinding) {
-      const resetX = x + widthOf("[Rebind] ");
       hits.push(hit(x, x + 7, y, rowIndex, "rebind"));
-      if (row.keybinding.source === "Custom") hits.push(hit(resetX, resetX + 6, y, rowIndex, "reset"));
-    } else if (row.kind === "action" || row.kind === "project" || row.kind === "environment") {
+      if (row.keybinding.editsServer) hits.push(hit(x + widthOf("[Rebind] "), x + widthOf("[Rebind] ") + 4, y, rowIndex, "rebind-terminal"));
+    } else if (row.kind === "action" || row.kind === "environment") {
       hits.push(hit(x, x + widthOf(control) - 1, y, rowIndex, "activate"));
     }
   } else if (row.kind === "info" && row.valueText) {
@@ -1108,29 +1204,32 @@ function renderStandardRow(
 
   if (rect.rows > 1) {
     const description = row.description ?? "";
-    const prefix = row.kind === "keybinding" && row.keybinding ? `${String(row.keybinding.command)}${row.keybinding.when ? ` when ${row.keybinding.when}` : ""}` : description;
-    if (prefix.length > 0) text(frame, labelX + 1, y + 1, truncate(prefix, Math.max(1, rect.columns - 4)), rowPalette.muted, rect);
+    let room = Math.max(1, rect.columns - 4);
+    if (row.kind === "keybinding" && row.keybinding) {
+      // Web's row menu as keyed pills on the second line: Reset (`r`), Unassign (`u`), Remove (`x`).
+      const pills: Array<{ readonly label: string; readonly action: RowHitAction }> = [];
+      if (canResetKeybinding(row)) pills.push({ label: "[Reset]", action: "reset" });
+      if (row.keybinding.unassign !== undefined) pills.push({ label: "[Unassign]", action: "unassign" });
+      if (row.keybinding.remove !== undefined) pills.push({ label: "[Remove]", action: "remove" });
+      let pillX = rect.x + rect.columns - 1;
+      for (let index = pills.length - 1; index >= 0; index -= 1) {
+        const pill = pills[index];
+        if (!pill) continue;
+        pillX -= widthOf(pill.label);
+        text(frame, pillX, y + 1, pill.label, pill.action === "reset" ? rowPalette.accent : rowPalette.danger, rect);
+        hits.push(hit(pillX, pillX + widthOf(pill.label) - 1, y + 1, rowIndex, pill.action));
+        pillX -= 1;
+      }
+      if (pills.length > 0) room = Math.max(1, pillX - labelX - 2);
+    }
+    if (description.length > 0) text(frame, labelX + 1, y + 1, truncate(description, room), rowPalette.muted, rect);
   }
 }
 
-function renderSection(
-  frame: Frame,
-  rect: Rect,
-  row: SettingRow,
-  styles: T3Styles,
-  expandAllLabel: string | null,
-  inlineHits: InlineHit[],
-): void {
+function renderSection(frame: Frame, rect: Rect, row: SettingRow, styles: T3Styles): void {
   paint(frame, rect, styles.surfaces.modal.base);
-  // Accent + rule + count make every section start unmistakable while scrolling a long list.
-  let labelColumns = Math.max(1, rect.columns - 2);
-  if (expandAllLabel !== null && row.id === PROVIDERS_SECTION_ID) {
-    const pillX = rect.x + rect.columns - widthOf(expandAllLabel) - 1;
-    text(frame, pillX, rect.y, expandAllLabel, styles.surfaces.modal.accent, rect);
-    inlineHits.push({ y: rect.y, x0: pillX, x1: pillX + widthOf(expandAllLabel) - 1, action: "toggle-all-providers" });
-    labelColumns = Math.max(1, pillX - rect.x - 2);
-  }
-  text(frame, rect.x + 1, rect.y, truncate(row.label, labelColumns), styles.surfaces.modal.accent, rect);
+  // Accent + rule make every section start unmistakable while scrolling a long list.
+  text(frame, rect.x + 1, rect.y, truncate(row.label, Math.max(1, rect.columns - 2)), styles.surfaces.modal.accent, rect);
   if (rect.rows <= 1) return;
   const description = row.description ?? "";
   const ruleY = rect.y + (description ? 2 : 1);
@@ -1143,7 +1242,7 @@ function renderSection(
       const columns = keybindingColumnWidths(rect.columns);
       const action = "Action";
       const actionX = rect.x + rect.columns - widthOf(action) - 1;
-      const left = `${fitWidth("Command", columns.command)} ${fitWidth("Shortcut", columns.shortcut)} ${fitWidth("Source", columns.source)}`;
+      const left = `${fitWidth("Command", columns.command)} ${fitWidth("Server", columns.server)} ${fitWidth("Terminal", columns.terminal)}`;
       text(frame, rect.x + 1, ruleY, truncate(left, Math.max(1, actionX - rect.x - 2)), styles.surfaces.modal.rule, rect);
       text(frame, actionX, ruleY, action, styles.surfaces.modal.rule, rect);
     } else {
@@ -1156,7 +1255,7 @@ function applyRowHit(ui: SettingsUiState, frame: Frame, actions: TuiAppActions, 
   const row = ui.categoryRows[hit.rowIndex];
   if (!row || !isActionable(row)) return;
   if (ui.editing && ui.editing.rowId !== row.id) cancelEditing(ui);
-  ui.rowHighlights[ui.category] = hit.rowIndex;
+  setRowHighlight(ui, ui.category, ui.categoryRows, hit.rowIndex);
   frame.focused = ui.rowsFocusId;
   if (hit.action === "select") return;
   if (hit.action === "save") {
@@ -1175,20 +1274,52 @@ function applyRowHit(ui: SettingsUiState, frame: Frame, actions: TuiAppActions, 
     row.model?.toggleHidden?.();
     return;
   }
-  if (hit.action === "expand") {
-    toggleProviderExpanded(ui, row);
+  if (hit.action === "move-up" || hit.action === "move-down") {
+    (hit.action === "move-up" ? row.model?.moveUp : row.model?.moveDown)?.();
+    return;
+  }
+  if (hit.action === "edit-model") {
+    row.model?.edit?.();
+    return;
+  }
+  if (hit.action === "remove-model") {
+    row.model?.remove?.();
+    return;
+  }
+  if (hit.action === "open") {
+    row.open?.();
+    return;
+  }
+  if (hit.action === "secondary") {
+    row.secondary?.run();
+    return;
+  }
+  if (hit.action === "reset-row") {
+    row.reset?.();
     return;
   }
   if (hit.action === "clear-filter") {
-    ui.modelFilter = "";
+    syncFilterDraft(ui, row.id, "");
     return;
   }
   if (hit.action === "rebind") {
+    activateRow(ui, row);
+    return;
+  }
+  if (hit.action === "rebind-terminal") {
     startCapture(ui, row);
     return;
   }
   if (hit.action === "reset") {
-    resetKeybinding(ui, actions, row);
+    resetKeybinding(row);
+    return;
+  }
+  if (hit.action === "unassign") {
+    row.keybinding?.unassign?.();
+    return;
+  }
+  if (hit.action === "remove") {
+    row.keybinding?.remove?.();
     return;
   }
   if (hit.action === "edit") {
@@ -1213,17 +1344,10 @@ function passiveMouse(key: Key): boolean {
   return action === "move" || action === "drag" || action === "release";
 }
 
-function expansionKey(expansion: ReadonlyMap<string, boolean>): string {
-  let key = "";
-  for (const [instanceId, expanded] of expansion) key += `${instanceId}${expanded ? "+" : "-"},`;
-  return key;
-}
-
-/** One O(N) pass: displayed rows grouped by category, built once per memoized row build. */
+/** One O(N) pass: rows grouped by category, built once per memoized row build. */
 function partitionRows(allRows: readonly SettingRow[]): Pick<RowsMemo, "rowsByCategory"> {
   const rowsByCategory = new Map<SettingsCategoryValue, SettingRow[]>();
   for (const row of allRows) {
-    if (row.collapsed) continue;
     let bucket = rowsByCategory.get(row.category);
     if (!bucket) {
       bucket = [];
@@ -1234,39 +1358,71 @@ function partitionRows(allRows: readonly SettingRow[]): Pick<RowsMemo, "rowsByCa
   return { rowsByCategory };
 }
 
-/** Rebuilds the 200+ settings rows only when state, filter, provider folds, or icon style actually change. */
+/** The Providers page's view of the pane state: always the current page state, focus applied after a rebuild. */
+function providersView(ui: SettingsUiState): ProvidersPageView {
+  ui.providersView ??= {
+    get state() {
+      return ui.providersPage;
+    },
+    update: (patch) => {
+      ui.providersPage = { ...ui.providersPage, ...patch };
+    },
+    focusRow: (rowId) => {
+      ui.pendingRowFocus = { category: "providers", rowId };
+    },
+    refreshIn: (delayMs) => {
+      clearTimeout(ui.providersRefreshTimer);
+      ui.providersRefreshTimer = setTimeout(() => {
+        ui.providersRefreshTimer = undefined;
+        ui.providersPage = { ...ui.providersPage, tick: ui.providersPage.tick + 1 };
+        ui.redraw?.();
+      }, delayMs);
+      ui.providersRefreshTimer.unref?.();
+    },
+  };
+  return ui.providersView;
+}
+
+/** Rebuilds the 200+ settings rows only when state, the Providers page, or icon style actually change. */
 function settingsRowsMemo(ui: SettingsUiState, state: TuiAppState, actions: TuiAppActions): RowsMemo {
-  const key = `${ui.modelFilter}\u0000${expansionKey(ui.providerExpansion)}\u0000${settingsRowsVolatileKey(actions)}`;
+  const key = `${providersPageKey(ui.providersPage, actions)}\u0000${settingsRowsVolatileKey(actions)}\u0000${ui.archivedTick ?? 0}\u0000${ui.keybindingsQuery}`;
   const memo = ui.rowsMemo;
   if (memo && memo.state === state && memo.key === key) return memo;
-  const allRows = buildSettingsRows(state, actions, { modelFilter: ui.modelFilter, providerExpansion: ui.providerExpansion });
+  const allRows = buildSettingsRows(state, actions, { providers: providersView(ui), keybindingsQuery: ui.keybindingsQuery });
   const next: RowsMemo = { state, key, allRows, ...partitionRows(allRows) };
   ui.rowsMemo = next;
   return next;
 }
 
-function settingsSearchResults(
-  ui: SettingsUiState,
-  state: TuiAppState,
-  actions: TuiAppActions,
-  allRows: readonly SettingRow[],
-): readonly SettingsSearchResult[] {
+function settingsSearchResults(ui: SettingsUiState, allRows: readonly SettingRow[]): readonly SettingsSearchResult[] {
   if (ui.searchQuery.length === 0) return [];
-  const searchSource = ui.modelFilter.trim().length === 0
-    ? allRows
-    : (() => {
-        const key = `\u0000${expansionKey(ui.providerExpansion)}\u0000${settingsRowsVolatileKey(actions)}`;
-        const cached = ui.unfilteredSearchRowsMemo;
-        if (cached && cached.state === state && cached.key === key) return cached.rows;
-        const rows = buildSettingsRows(state, actions, { modelFilter: "", providerExpansion: ui.providerExpansion });
-        ui.unfilteredSearchRowsMemo = { state, key, rows };
-        return rows;
-      })();
   const memo = ui.searchMemo;
-  if (memo && memo.rows === searchSource && memo.query === ui.searchQuery) return memo.results;
-  const results = searchSettingsRows(ui.searchQuery, searchSource);
-  ui.searchMemo = { rows: searchSource, query: ui.searchQuery, results };
+  if (memo && memo.rows === allRows && memo.query === ui.searchQuery) return memo.results;
+  const results = searchSettingsRows(ui.searchQuery, allRows);
+  ui.searchMemo = { rows: allRows, query: ui.searchQuery, results };
   return results;
+}
+
+/** Redraws the Archive page when one of its relative times changes, as web's `RelativeTime` does. */
+function scheduleArchivedClock(ui: SettingsUiState, state: TuiAppState): void {
+  if (ui.category !== "archived") {
+    clearTimeout(ui.archivedTimer);
+    ui.archivedTimer = undefined;
+    ui.archivedTimerFor = undefined;
+    return;
+  }
+  if (ui.archivedTimer !== undefined && ui.archivedTimerFor === state.archivedThreads) return;
+  clearTimeout(ui.archivedTimer);
+  ui.archivedTimer = undefined;
+  ui.archivedTimerFor = state.archivedThreads;
+  const delay = archivedClockDelayMs(state);
+  if (delay === null) return;
+  ui.archivedTimer = setTimeout(() => {
+    ui.archivedTimer = undefined;
+    ui.archivedTick = (ui.archivedTick ?? 0) + 1;
+    ui.redraw?.();
+  }, delay);
+  ui.archivedTimer.unref?.();
 }
 
 export function renderSettingsTwoPane(
@@ -1277,21 +1433,24 @@ export function renderSettingsTwoPane(
   styles: T3Styles,
 ): void {
   const ui = settingsUiState(actions, frame);
+  ui.redraw = () => frame.redraw();
+  adoptRequestedCategory(ui, state.settingsCategory);
+  scheduleArchivedClock(ui, state);
   const { allRows, rowsByCategory } = settingsRowsMemo(ui, state, actions);
   const searching = ui.searchQuery.length > 0;
-  const searchResults = settingsSearchResults(ui, state, actions, allRows);
+  const searchResults = settingsSearchResults(ui, allRows);
   ui.allRows = allRows;
   const pending = ui.pendingRowFocus;
   if (pending && rowsByCategory.get(pending.category)?.some((candidate) => candidate.id === pending.rowId)) {
     ui.pendingRowFocus = undefined;
     const pendingRows = rowsByCategory.get(pending.category) ?? [];
-    ui.rowHighlights[pending.category] = actionableIndexFrom(pendingRows, pendingRows.findIndex((candidate) => candidate.id === pending.rowId));
+    setRowHighlight(ui, pending.category, pendingRows, actionableIndexFrom(pendingRows, pendingRows.findIndex((candidate) => candidate.id === pending.rowId)));
+    ui.rowManual[pending.category] = false;
   }
   const categoryRows = rowsByCategory.get(ui.category) ?? [];
   ui.categoryRows = categoryRows;
   ui.searchResults = searchResults;
   ui.rowsFocusId = `${rootIdForCategory(ui.category)}/content`;
-  ui.environmentId = settingsEnvironmentId(state);
   if (ui.searchIndex >= searchResults.length) ui.searchIndex = Math.max(0, searchResults.length - 1);
   ui.rowHits = [];
   ui.inlineHits = [];
@@ -1336,7 +1495,7 @@ export function renderSettingsTwoPane(
     );
     frame.focused = SETTINGS_NAV_FOCUS_ID;
     if (hit?.kind === "category") {
-      selectCategory(ui, hit.category);
+      selectCategory(ui, hit.category, actions);
       ui.searchQuery = "";
       ui.searchMode = false;
     } else if (hit?.kind === "clear") {
@@ -1397,20 +1556,20 @@ export function renderSettingsTwoPane(
   if (ui.capture?.conflictCommand) {
     statusLines.push({ text: "Shortcut conflict — review the overwrite warning below", style: styles.surfaces.modal.accent });
   } else if (ui.capture) {
-    statusLines.push({ text: `Press new shortcut for ${ui.capture.row.description}… (Esc cancels)`, style: styles.surfaces.modal.accent });
+    statusLines.push({ text: `Press new shortcut for ${ui.capture.row.label} (terminal chord)… (Esc cancels)`, style: styles.surfaces.modal.accent });
   } else if (ui.editing?.error) {
     statusLines.push({ text: `Editing inline — ${ui.editing.error}`, style: styles.surfaces.modal.accent });
   } else if (ui.editing) {
     statusLines.push({ text: "Editing inline — Enter saves · Esc cancels", style: styles.surfaces.modal.accent });
   } else {
-    for (const line of settingsErrorLines(state, actions)) statusLines.push({ text: line, style: styles.surfaces.modal.danger });
+    for (const line of settingsNoticeLines(state)) {
+      statusLines.push({ text: line.text, style: line.success ? styles.surfaces.modal.accent : styles.surfaces.modal.danger });
+    }
     if (searching) {
       statusLines.push({
         text: `${searchResults.length} result${searchResults.length === 1 ? "" : "s"} · Enter opens · Esc clears`,
         style: styles.surfaces.modal.muted,
       });
-    } else if (serverSettingsReadOnly(state) && categoryRows.some((candidate) => candidate.readOnly === true)) {
-      statusLines.push({ text: SERVER_SETTINGS_OFFLINE_NOTICE, style: styles.surfaces.modal.warning });
     }
   }
   statusLines.forEach((line, index) => {
@@ -1450,10 +1609,9 @@ export function renderSettingsTwoPane(
     frame.focused = ui.rowsFocusId;
     const inline = [...ui.inlineHits].reverse().find((candidate) => candidate.y === mouse.y && mouse.x >= candidate.x0 && mouse.x <= candidate.x1);
     if (inline) {
-      if (inline.action === "overwrite" && ui.capture?.shortcut) commitCapture(ui, actions, ui.capture, ui.capture.shortcut);
+      if (inline.action === "overwrite" && ui.capture?.shortcut) commitCapture(ui, ui.capture, ui.capture.shortcut);
       else if (inline.action === "cancel-capture") ui.capture = undefined;
-      else if (inline.action === "search-result") jumpToSearchResult(frame, ui, searchResults[inline.resultIndex ?? -1]);
-      else if (inline.action === "toggle-all-providers") setAllProvidersExpanded(ui, !allProvidersExpanded(ui));
+      else if (inline.action === "search-result") jumpToSearchResult(frame, actions, ui, searchResults[inline.resultIndex ?? -1]);
       return true;
     }
     const rowHit = [...ui.rowHits].reverse().find((candidate) => candidate.y === mouse.y && mouse.x >= candidate.x0 && mouse.x <= candidate.x1);
@@ -1501,9 +1659,6 @@ export function renderSettingsTwoPane(
         return;
       }
       const entries = visualEntries(categoryRows);
-      const expandAllLabel = ui.category === "providers" && providerRows(ui).length > 0
-        ? (allProvidersExpanded(ui) ? "[Collapse all]" : "[Expand all]")
-        : null;
       let contentY = rowsRect.y;
       let availableRows = rowsRect.rows;
       if (ui.capture?.conflictCommand) {
@@ -1536,7 +1691,7 @@ export function renderSettingsTwoPane(
         visibleCount += 1;
         const itemRect = { x: viewport.x, y, columns: viewport.columns - 1, rows: entry.height };
         if (entry.row.kind === "section") {
-          renderSection(frame, itemRect, entry.row, styles, expandAllLabel, ui.inlineHits);
+          renderSection(frame, itemRect, entry.row, styles);
         } else {
           renderStandardRow(frame, itemRect, entry.row, entry.index, entry.index === highlightIndex, ui.editing, styles, ui.rowHits);
         }

@@ -19,7 +19,11 @@ function makeThread(id: string, title: string, overrides: Partial<ThreadSummary>
 }
 
 function harnessWith(initial: Partial<TuiAppState> = {}): UiHarness {
-  const harness = createHarness({ sidebarWidth: 44, ...initial });
+  const harness = createHarness({
+    sidebarWidth: 44,
+    projects: createBaseState().projects.map((project) => ({ ...project, canPin: true })),
+    ...initial,
+  });
   const record = (name: string) => (...args: unknown[]) => {
     harness.calls.push([name, ...args]);
   };

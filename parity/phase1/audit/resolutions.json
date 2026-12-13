@@ -1,0 +1,3488 @@
+{
+  "D2c:action:about-check-for-updates": {
+    "set": {
+      "tui": "tui/src/app.ts:1622",
+      "tuiTest": "tui/test/platform/selfUpdate.test.ts::parses and compares versions",
+      "note": "`t3-tui upgrade [--check]` checks GitHub releases and installs from the CLI; Settings > About has no update row or notice.",
+      "status": "partial"
+    },
+    "reason": "verified: selfUpdate.ts:77 and its test; reviewer's note adopted | reclassified: an update check is possible in a terminal and exists as a CLI subcommand; consistent with D4:action:app-update-pill (partial)"
+  },
+  "D2c:action:about-update-track-select": {
+    "set": {
+      "status": "n/a"
+    },
+    "reason": "verified: Latest/Nightly belongs to the desktop updater or hosted channel (SettingsPanels.tsx:210, :2558); the TUI ships one release channel via t3-tui upgrade"
+  },
+  "D2c:action:diag-open-logs-folder": {
+    "set": {
+      "writePath": {
+        "rpc": "shell.openInEditor",
+        "payloadShape": "{cwd:logsDirectoryPath,editor,projectRoot?}"
+      }
+    },
+    "reason": "verified: openLogsDirectory calls openInEditor(logsDirectoryPath) (DiagnosticsSettings.tsx:813-827)"
+  },
+  "D2c:action:scheduled-task-editor-destination": {
+    "accept": true,
+    "reason": "reviewer-added row: ScheduledTasksSettings.tsx:1396 onValueChange verified"
+  },
+  "D2c:action:webhook-deliveries-refresh-back": {
+    "accept": true,
+    "reason": "reviewer-added row: Back at ScheduledTasksSettings.tsx:1119 verified"
+  },
+  "D2c:layout:settings-breadcrumb-close": {
+    "set": {
+      "tui": "tui/src/ui/settings/twoPane.ts:1391"
+    },
+    "reason": "verified: breadcrumb at twoPane.ts:1391"
+  },
+  "D2c:layout:settings-scope-project-checkout-axes": {
+    "accept": true,
+    "reason": "reviewer-added row: selectCheckoutAxis at SettingsScopeSentence.tsx:585 verified"
+  },
+  "D2c:layout:settings-scope-sentence": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsTwoPaneEditable.test.ts::server scalar writes pass the selected multi-environment id"
+    },
+    "reason": "verified: test exists (settingsTwoPaneEditable.test.ts:335)"
+  },
+  "D2c:layout:settings-search-clear": {
+    "set": {
+      "tui": "tui/src/ui/settings/twoPane.ts:741"
+    },
+    "reason": "verified: handleSettingsEscape (twoPane.ts:741)"
+  },
+  "D2c:layout:settings-search-open": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/ui/settings/twoPane.ts:773",
+      "keymap.upstreamChord": "mod+f | /",
+      "keymap.terminalChord": "ctrl+f | /",
+      "keymap.encodable": true
+    },
+    "reason": "verified: handleSettingsPaneKey opens search on ctrl+f and / (twoPane.ts:773-782), as SettingsSidebarNav.tsx:170"
+  },
+  "D2c:route:/_chat/settings": {
+    "set": {
+      "keymap.command": "tui.settings.toggle",
+      "keymap.upstreamChord": "mod+, [desktop application menu]"
+    },
+    "reason": "verified: the TUI binds mod+, to its own settings.toggle (keybindings.ts:87); upstream has no keybinding command, only the desktop menu accelerator (DesktopApplicationMenu.ts:258); TUI-only ids are tui.*"
+  },
+  "D2c:rpc:server.getSettings": {
+    "set": {
+      "status": "n/a",
+      "tui": "tui/src/state/runtime.ts:1838",
+      "note": "Web never calls server.getSettings (inventory webCallSites empty): it reads settingsValueAtom derived from the config stream, and the TUI reads the same atom (runtime.ts:1838)."
+    },
+    "reason": "reviewer's facts verified (no web call site); classified n/a like other RPCs web never calls, not ported"
+  },
+  "D2c:setting:server.observability": {
+    "set": {
+      "upstreamTests": [
+        "t3/apps/web/src/components/settings/TelemetryExportSettings.browser.test.tsx",
+        "t3/apps/web/src/observability/browserTraceExporter.test.ts"
+      ]
+    },
+    "reason": "unmapped test: the browser trace exporter uploads client spans under observability.browserTraceUpload (browserTraceExporter.ts), part of honoring this setting"
+  },
+  "D3:action:action:new-project": {
+    "set": {
+      "tuiTest": "tui/test/ui/addProjectAndDraftFlow.test.ts::createNewProject needs a new-projects folder and uses the createNew command"
+    },
+    "reason": "reviewer found the real test (addProjectAndDraftFlow.test.ts:574)"
+  },
+  "D5a:action:open-in-editor-shortcut": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "site fix: tuiTest had no test name and no editor-shortcut test exists in that file"
+  },
+  "D5b:layout:thread-find-and-timeline": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "site fix: tuiTest named a nonexistent file"
+  },
+  "D5b:rpc:cmd.delegated_task.completion-delivery.acknowledge": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4213"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.delegated_task.completion-delivery.dispose": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4220"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.delegated_task.request": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4189"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.delegated_task.wake-policy": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4206"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.notification.delivery.accept": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4062"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.prepared-run.fail": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4075"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.prepared-run.progress": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4068"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.prepared-run.release": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4056"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.thread.auto-settle": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:3782"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.thread.created.record": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:4226"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.thread.pull-request-link.sync": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:3908"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.thread.pull-request.sync": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:3958"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D5b:rpc:cmd.thread.title.regeneration.complete": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/orchestrationV2.ts:3974"
+    },
+    "reason": "site fix: auditor gave a directory, anchored to the command's Schema.Literal in contracts"
+  },
+  "D7a:action:diff-hunk-navigation": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/diffs/useCodeViewFileReveal.ts:50"
+    },
+    "reason": "site fix: file without line; anchored to the hunk expand call"
+  },
+  "D7a:action:file-metadata-thread": {
+    "set": {
+      "upstream": "t3/apps/web/src/hooks/FileMetadataThreadProvider.tsx:15"
+    },
+    "reason": "site fix: file without line"
+  },
+  "D7a:action:reopen-closed-tab": {
+    "set": {
+      "upstream": "t3/apps/web/src/reopenClosedView.ts:90",
+      "keymap.upstreamChord": "mod+shift+t",
+      "keymap.terminalChord": "mod+shift+t (upstream default via effectiveTuiKeybindings, keybindings.ts:601) plus ctrl+shift+t inside the panel (rightPanel.ts:3295)"
+    },
+    "reason": "site fix: file without line; anchored to reopenClosedView | Verified keybindings.ts:99-122 adds uncovered upstream defaults; view.reopenClosed handled at keybindings.ts:601."
+  },
+  "D7b:action:thread-pr-row-open": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "site fix: tuiTest had no test name and the file has no PR-row-open test"
+  },
+  "D7c:action:browser-device-aspect-lock": {
+    "set": {
+      "upstream": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:292"
+    },
+    "reason": "site fix: coverage pass line numbers were off by ~35 lines"
+  },
+  "D7c:action:browser-device-close": {
+    "set": {
+      "upstream": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:320"
+    },
+    "reason": "site fix: coverage pass line numbers were off by ~35 lines"
+  },
+  "D7c:action:browser-device-dimension-inputs": {
+    "set": {
+      "upstream": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:240"
+    },
+    "reason": "site fix: coverage pass line numbers were off by ~35 lines"
+  },
+  "D7c:action:browser-device-preset-select": {
+    "set": {
+      "upstream": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:205"
+    },
+    "reason": "site fix: coverage pass line numbers were off by ~35 lines"
+  },
+  "D7c:action:browser-device-rotate": {
+    "set": {
+      "upstream": "t3/apps/web/src/browser/BrowserDeviceToolbar.tsx:309"
+    },
+    "reason": "site fix: coverage pass line numbers were off by ~35 lines"
+  },
+  "D8:action:terminal-clear-screen": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "reviewer right: the chord arrives over legacy xterm input (ctrl+l is 0x0c; only cmd+k is lost)"
+  },
+  "D8:action:terminal-close-tab-inline": {
+    "accept": true,
+    "set": {
+      "tui": "tui/src/terminal/drawer.ts:263"
+    },
+    "reason": "verified: drawer hit 'close' calls onCloseTab (drawer.ts:263)"
+  },
+  "D8:action:terminal-escape-and-ctrl-j-intercepted": {
+    "accept": true,
+    "set": {
+      "behavior": "While a terminal has focus, Escape goes to the PTY; only mapped terminalFocus app chords (terminal toggle/new/split/cycle, diff toggle, thread navigation) bubble out.",
+      "tui": "tui/src/terminal/drawer.ts:182",
+      "keymap": {
+        "command": "terminal.toggle",
+        "upstreamChord": null,
+        "terminalChord": "ctrl+j",
+        "encodable": true
+      },
+      "note": "The TUI drawer closes on Escape before encodeKeyToVt (drawer.ts:182), so vim, less and fzf never receive Escape; upstream handleBeforeKey (ThreadTerminalDrawer.tsx:1137) only lets mapped shortcuts out. Ctrl+J closing is consistent: it is terminal.toggle (mod+j read as ctrl)."
+    },
+    "reason": "verified at drawer.ts:182 and ThreadTerminalDrawer.tsx:1137; reviewer's claim about ctrl+j corrected"
+  },
+  "D8:action:terminal-file-link": {
+    "set": {
+      "writePath.payloadShape": "{cwd,editor,position?:{line?,column?},projectRoot?,reveal?}"
+    },
+    "reason": "reviewer right: shell.openInEditor takes LaunchEditorInput (t3/packages/contracts/src/editor.ts:158)"
+  },
+  "D8:action:terminal-input-keyboard": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "reviewer right: the chord arrives over legacy xterm input (plain typing)"
+  },
+  "D8:action:terminal-jump-latest-scrollback": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "reviewer right: the chord arrives over legacy xterm input (shift+pageup/end are CSI sequences)"
+  },
+  "D8:action:terminal-prompt-navigation": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "reviewer right: the chord arrives over legacy xterm input (alt+left/right are CSI 1;3 sequences; cmd chords are not)"
+  },
+  "D8:action:terminal-readonly-observe": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reviewer right: readOnly tabs observe and block writes (terminalProjection.ts:491, :634); only the scope source is wrong (app.ts:1802 uses connection.phase)"
+  },
+  "D8:action:terminal-right-panel-open": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:2477"
+    },
+    "reason": "reviewer right: the add-surface path is panelStore.openTerminal (rightPanel.ts:2477)"
+  },
+  "D8:action:terminal-select": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "reviewer right: the chord arrives over legacy xterm input (alt+digit is ESC-prefixed)"
+  },
+  "D8:action:terminal-selection": {
+    "set": {
+      "keymap.command": "tui.terminal.textSelect"
+    },
+    "reason": "reviewer right: tui.terminal.select is the tab-select row's id"
+  },
+  "D8:action:terminal-shell-command-run": {
+    "set": {
+      "writePath.payloadShape": "terminal.open, then {threadId,terminalId,data:command+'\\r'} (shellHistory:'preserve', no leading space)"
+    },
+    "reason": "reviewer right: runShellCommand passes shellHistory:'preserve' (useChatTerminalActions.ts:285, :335)"
+  },
+  "D8:action:terminal-thread-scoped-persistence": {
+    "set": {
+      "note": "One global flat controller: targetKey is recomputed only while no tabs exist (tui/src/app.ts:1116), one controller per connection (app.ts:1798), a single flat tabs array (terminalProjection.ts:222). No per-thread UI state, snapshotId reconciliation, suppression, or stale-session import."
+    },
+    "reason": "reviewer right: the original cite was draft-thread code"
+  },
+  "D8:action:terminal-url-link": {
+    "set": {
+      "writePath.payloadShape": "{threadId,url?,viewport?,profileId?,runtime?,colorScheme?,zoomFactor?,reveal?}"
+    },
+    "reason": "reviewer right: PreviewOpenInput (t3/packages/contracts/src/preview.ts:199)"
+  },
+  "D9a:layout:primary-environment-bootstrap": {
+    "set": {
+      "upstream": "t3/apps/web/src/environments/primary/auth.ts:180"
+    },
+    "reason": "site fix: bootstrap.ts does not exist; anchored to fetchSessionState"
+  },
+  "D9a:setting:client.timestampFormat": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/settings/SettingsPanels.tsx:1259",
+      "status": "partial",
+      "tuiTest": "tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts::shows upstream presets plus Custom, with Wake kept out of the snooze menu"
+    },
+    "keep": [
+      "upstream"
+    ],
+    "reason": "site fix: GeneralSettingsPanel.tsx does not exist; anchored to the updateSettings call | Verified the TUI applies the format only in feed, snooze menu and thread view while web uses it widely; SettingsPanels.tsx:1259 is the updateSettings call (kept). The snooze test applies the 24-hour format (line 637)."
+  },
+  "D9b:setting:server.enableDeviceSupport": {
+    "set": {
+      "upstreamTests": []
+    },
+    "reason": "verified: device.test.ts only feeds enableDeviceSupport into needsDeviceSetup gating; nothing exercises the hub switch write"
+  },
+  "D9b:rpc:device.close": {
+    "set": {
+      "upstreamTests": []
+    },
+    "reason": "verified: DevicePanel.browser.test.tsx clicks Stop/Stop all (device.shutdown) only; Power off and mocks.close are never exercised"
+  },
+  "D9b:rpc:device.configure": {
+    "set": {
+      "upstreamTests": []
+    },
+    "reason": "verified: DeviceSetup.test.ts tests pure deviceHubReadiness/platformSetupStatus only"
+  },
+  "D9b:action:setup-wizard-navigation": {
+    "set": {
+      "upstreamTests": []
+    },
+    "reason": "verified: DeviceSetup.test.ts never mounts the wizard"
+  },
+  "D9b:action:power-off-device": {
+    "set": {
+      "upstreamTests": []
+    },
+    "reason": "verified: no test clicks Power off"
+  },
+  "D9b:action:device-keyboard-and-paste": {
+    "set": {
+      "status": "missing",
+      "note": "Not pixel-bound: keys and paste go over the hub input socket (client.sendKey/sendText, DeviceStreamView.tsx:333-357), same socket as device-hardware-buttons. Port as a device input-focus mode: key up/down need the kitty keyboard protocol (tap synthesis without it), paste uses bracketed paste."
+    },
+    "reason": "reclassified: reviewer correct, input forwarding over the hub socket is not physically impossible in a terminal"
+  },
+  "D9b:action:device-fold-controls": {
+    "set": {
+      "note": "Not RPC. Android fold/unfold calls setAndroidFold over the hub HTTP API (DeviceAndroidFoldControls). iPhone Duo fold shape and stance are DuoCommands sent with client.controlDuo over the hub input socket, rendered by DeviceDuoControls in the stream controls slot and gated only by inputState.connected (DeviceStreamView.tsx:284-293), so both are portable without pixels. Shown only when the fold state is supported."
+    },
+    "reason": "reviewer correct that Duo controls are non-visual; corrected the reviewer claim that they render only in the 3D view"
+  },
+  "D1:action:host-connection-checks": {
+    "drop": true,
+    "reason": "misplaced: the hook is consumed only by device settings; covered by D9b:action:ssh-editor-test-connection and D9b:action:ssh-host-test-connection; file moved to D9b in parity-domains.ts"
+  },
+  "D3:action:action:change-theme": {
+    "set": {
+      "status": "missing",
+      "note": "Not physically impossible: built-in themes are data in @t3tools/shared/themePalettes (BUILT_IN_THEMES) and render in truecolor; selection is client-local (useTheme.ts localStorage), so writePath null. The TUI palette row only opens the polarity setting (modals.ts:258)."
+    },
+    "reason": "reclassified: exemption proposal contradicts the rule that only physically impossible features are exempt"
+  },
+  "D3:action:action:theme-editor": {
+    "set": {
+      "status": "missing",
+      "note": "Not physically impossible: the custom theme editor edits color tokens, which a terminal form with hex inputs can do. Port with the theme picker (D3:action:action:change-theme)."
+    },
+    "reason": "reclassified: exemption proposal contradicts the rule that only physically impossible features are exempt"
+  },
+  "D3:command:themeEditor.toggle": {
+    "set": {
+      "status": "missing",
+      "note": "Not physically impossible; see D3:action:action:theme-editor. Upstream chord mod+alt+shift+t needs the kitty keyboard protocol."
+    },
+    "reason": "reclassified: exemption proposal contradicts the rule that only physically impossible features are exempt"
+  },
+  "D2c:setting:server.migrateModelPreferences": {
+    "set": {
+      "note": "Nothing to port: modelPreferencesMigrationPatch (@t3tools/shared/serverSettings.ts:778) copies legacy browser-local favorites/providerModelPreferences into server settings when the server values are null. The TUI keeps no client-local model preferences (favorites come from server settings, composer/modelPicker.ts), so it has nothing to migrate."
+    },
+    "reason": "corrected the misleading risk note after reading the helper"
+  },
+  "D5b:action:proposed-plan-implement": {
+    "set": {
+      "note": "TUI-only affordance (keep or remove is the user's call): web has no implement control at 7e2d295; TimelineAssistantRows.tsx:352-380 renders only ProposedPlanCard (copy/download/save/expand), and PLAN_IMPLEMENTATION_PROMPT_PREFIX is used only by composerPromptHistory.ts:148.",
+      "tuiTest": "tui/test/ui/messageActionsParity.test.ts::[Copy] copies the raw plan and [Implement Plan] submits"
+    },
+    "reason": "verified web has no implement action | Verified TimelineAssistantRows.tsx:352 and the test at :561."
+  },
+  "D1:action:model-hidden-toggle": {
+    "set": {
+      "keymap.terminalChord": "h (or click [Hide]/[Show])"
+    },
+    "reason": "verified: twoPane.ts:671 toggles hidden on h"
+  },
+  "D1:setting:server.providerModelPreferences": {
+    "set": {
+      "keymap.terminalChord": "h"
+    },
+    "reason": "verified: twoPane.ts:671"
+  },
+  "D1:setting:server.setModelsHidden": {
+    "set": {
+      "keymap.terminalChord": "h"
+    },
+    "reason": "verified: twoPane.ts:671"
+  },
+  "D1:layout:acp-registry-icon": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reclassified: remote registry icons can be drawn with kitty graphics like the built-in brand icons (providerIcons.ts:252); only the generic fallback exists today"
+  },
+  "D1:route:/_chat/settings/providers": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: ctrl+, has no legacy encoding (kitty only)"
+  },
+  "D1:setting:server.usageLimitSources": {
+    "set": {
+      "tui": null
+    },
+    "reason": "verified: workspaceProjection.ts:1035 only reads usage summary data; no settings edit path"
+  },
+  "D1:action:settings-form-textarea-field": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:settings-form-secret-clear": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:provider-accent-color-edit": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:wizard-acp-search-registry": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:wizard-identity-enter-key": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:custom-model-add-slug": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:custom-model-editor-custom-option-id": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:custom-model-editor-keys": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:text-generator-remove-confirm": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:text-generator-models-search": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:text-generator-models-refresh": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D1:action:add-chatgpt-account-finish-later": {
+    "accept": true,
+    "reason": "verified: the cited upstream handler exists at the given line"
+  },
+  "D3:command:terminal.new": {
+    "set": {
+      "tui": "tui/src/terminal/drawer.ts:187"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:terminal.close": {
+    "set": {
+      "tui": "tui/src/state/terminalProjection.ts:693"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:terminal.previous": {
+    "set": {
+      "tui": "tui/src/terminal/drawer.ts:196"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:terminal.next": {
+    "set": {
+      "tui": "tui/src/terminal/drawer.ts:196"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:threadPanel.toggle": {
+    "set": {
+      "tui": "tui/src/app.ts:1318"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:chat.find": {
+    "set": {
+      "tui": "tui/src/ui/threadFind.ts:404"
+    },
+    "reason": "verified: hardcoded ctrlF handler (threadFind.ts:404, used at :441); reviewer line 447 was inside it"
+  },
+  "D3:command:usage.cost": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:246"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.tokens": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:246"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.limits": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:246"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.period.day": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:235"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.period.week": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:235"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.period.month": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:235"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:usage.period.quarter": {
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:235"
+    },
+    "reason": "verified: pointer to the partial TUI behavior"
+  },
+  "D3:command:modelPicker.previousProvider": {
+    "set": {
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand resolves with modelPickerOpen:true; keybindings.ts:591 is a stub"
+  },
+  "D3:command:modelPicker.nextProvider": {
+    "set": {
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand resolves with modelPickerOpen:true; keybindings.ts:591 is a stub"
+  },
+  "D3:action:action:project-pin": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/state/runtime.ts:2958",
+      "writePath.payloadShape": "{type:\"project.update\", commandId, projectId, pinned:boolean}, once per member project of the group in every environment (useProjectGroupUpdate.ts:121)",
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "verified: web uses project.update {pinned} per group member; TUI pinProject sends it for one project only | Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D3:action:new-project-publish-host-select": {
+    "set": {
+      "writePath": {
+        "rpc": "sourceControl.publishRepository",
+        "payloadShape": "after projects.createNew {name}: {cwd:<workspaceRoot>, provider:<definition.kind>, repository:getNewProjectRepository(target, workspaceRoot), visibility:\"private\"}"
+      }
+    },
+    "reason": "verified: useNewProject.ts:34-48 publishes with a second RPC after createNew"
+  },
+  "D3:action:new-project-publish-toggle-row": {
+    "set": {
+      "writePath": {
+        "rpc": "sourceControl.publishRepository",
+        "payloadShape": "after projects.createNew {name}: {cwd:<workspaceRoot>, provider:<definition.kind>, repository:getNewProjectRepository(target, workspaceRoot), visibility:\"private\"}"
+      }
+    },
+    "reason": "verified: useNewProject.ts:34-48"
+  },
+  "D3:rpc:workflows.subscribe": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "verified: no workflows.subscribe call site in tui/src"
+  },
+  "D3:setting:client.sendShortcut": {
+    "set": {
+      "status": "ported",
+      "note": "Control at ui/settings/catalog.ts:1262 with the same three values (enter, mod-enter-multiline, mod-enter), persisted client-locally via updateClientSettings like web client settings; consumed by the composer send logic."
+    },
+    "reason": "verified: catalog.ts:1262 and SEND_SHORTCUTS at :420"
+  },
+  "D3:rpc:sourceControl.publishRepository": {
+    "accept": true,
+    "reason": "verified: useNewProject.ts:40 publishRepository; no TUI call site"
+  },
+  "D3:command:modelPicker.jump.1": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.2": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.3": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.4": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.5": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.6": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.7": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.8": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D3:command:modelPicker.jump.9": {
+    "set": {
+      "status": "ported",
+      "tui": "tui/src/composer/controlsBar.ts:1291"
+    },
+    "reason": "verified: handlePickerCommand maps modelPicker.jump.N to visibleOptions()[N] with modelPickerOpen:true, as web does; chord needs kitty"
+  },
+  "D5a:action:citation-chip-view-and-comment": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "verified: composerCitations is declared and read (composerProjection.ts:573,675) but never set, so the chip can never appear"
+  },
+  "D5a:action:code-block-run-in-terminal": {
+    "set": {
+      "status": "partial",
+      "writePath": {
+        "rpc": "terminal.open + terminal.write (runProjectScript)",
+        "payloadShape": "runProjectScript({id:\"chat-code-block\", command, runOnWorktreeCreate:false}, {rememberAsLastInvoked:false, shellHistory:\"preserve\"}) → terminal.open, then {threadId, terminalId, data: command + \"\\r\"}"
+      },
+      "note": "TUI [Run] only opens the drawer and sets a status message (runtime.ts:3047-3049); the command never runs. Upstream runs it as a project script (useChatTerminalActions.ts:325-336). Same payload as D8:action:shell-command-run."
+    },
+    "reason": "verified: runShellCommandInTerminal never writes to a terminal"
+  },
+  "D5a:action:expanded-image-viewer": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: the TUI already draws images with kitty graphics, so a full-view image with previous/next is possible"
+  },
+  "D5a:action:user-attachment-image-thumbnail": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: user image attachments can be drawn as kitty overlays like viewed images (render.ts:1329); today only a count is shown"
+  },
+  "D5a:action:html-render-card": {
+    "keep": [
+      "status"
+    ],
+    "set": {
+      "note": "The frame itself is impossible in a terminal (terminal-alt), but the TUI fallback is broken: render.ts:1297-1310 reads html/url/href/path, which HtmlRenderReference (shared/htmlRender.ts:18-23: attachmentId,title,height,heights) does not have, so [copy]/[open] never appear. The alternative must resolve the attachment URL via assetEnvironment.createUrl (HtmlRenderFrame.tsx:110-126) and open it externally."
+    },
+    "reason": "kept terminal-alt (HTML rendering is impossible); recorded the broken fallback"
+  },
+  "D5a:action:mcp-app-card": {
+    "keep": [
+      "status"
+    ],
+    "set": {
+      "note": "The app iframe is impossible in a terminal (terminal-alt), but today the TUI only copies JSON {itemId,revision} as [copy app reference] (render.ts:1316-1327), which is useless. The alternative must open the app resource URL externally, as for html-render-card."
+    },
+    "reason": "kept terminal-alt (iframe is impossible); recorded the useless fallback"
+  },
+  "D5a:action:user-video-attachment": {
+    "keep": [
+      "status"
+    ],
+    "set": {
+      "tui": "tui/src/ui/threadFeed/render.ts:543",
+      "note": "Playback is impossible in a terminal (terminal-alt): show a [video: name] row with poster where kitty graphics allow and an [open] action. Today user-message video attachments only count toward [N attachments] (render.ts:543); markdownHighlight.ts:521 is the separate markdown video pill path."
+    },
+    "reason": "kept terminal-alt (video playback is impossible); fixed the tui pointer"
+  },
+  "D5a:action:interrupt-retry": {
+    "set": {
+      "writePath": {
+        "rpc": "orchestration.dispatchCommand",
+        "payloadShape": "{type:\"prepared-run.retry\", commandId, threadId, runId} (client-runtime commands.ts:1300)"
+      },
+      "note": "Upstream shows Retry only for retryable workspace-preparation failures (V2LifecycleRow.tsx:103). The TUI shows [Retry] on every run_interrupt_result and resends the last prompt as a new thread.turn.start (threadView.ts:1407-1408), a different write path."
+    },
+    "reason": "verified: different write path"
+  },
+  "D5a:action:markdown-file-link-open": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: TUI only opens the right-panel preview (threadView.ts:1495); upstream also has editor/browser/reveal/download/copy paths (MarkdownFileLink.tsx:256-366)"
+  },
+  "D5a:action:open-in-editor-picker": {
+    "set": {
+      "status": "partial",
+      "writePath": {
+        "rpc": "shell.openInEditor",
+        "payloadShape": "{cwd, editor}"
+      }
+    },
+    "reason": "verified: TUI opens the cwd with local open/xdg-open (runtime.ts:2995-3008); no editor picker and not the server RPC, so it fails for remote environments"
+  },
+  "D5a:action:pending-user-input-dismiss": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "verified: the cited test covers masked input and Esc cancel, not thread.user-input.dismiss"
+  },
+  "D5a:action:subagent-open-and-stop": {
+    "set": {
+      "behavior": "Subagent card opens the child thread. The TUI additionally offers a stop button (orchestration.stopWorkflow {threadId, subagentId}); upstream subagent cards have no stop action.",
+      "note": "Open half ported. The stop button is a TUI-only extra (V2LifecycleRow.tsx has no stop handler) and uses defaultEnvironmentId() instead of the thread environment (runtime.ts:2571-2578), a bug if kept."
+    },
+    "reason": "verified: V2LifecycleRow has no subagent stop"
+  },
+  "D5a:action:user-attachment-file-preview-download": {
+    "set": {
+      "tui": "tui/src/ui/threadFeed/render.ts:543"
+    },
+    "reason": "verified pointer"
+  },
+  "D5a:action:user-message-steer-badge": {
+    "set": {
+      "tui": "tui/src/ui/threadFeed/render.ts:528"
+    },
+    "reason": "verified pointer"
+  },
+  "D5a:layout:timeline-row-kinds": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reviewer evidence: handoff, workflow opening, worktree-setup, retry-preparation, html/mcp rows are incomplete"
+  },
+  "D5a:rpc:orchestration.getThreadProjection": {
+    "set": {
+      "upstream": "t3/packages/client-runtime/src/operations/commands.ts:1158"
+    },
+    "reason": "verified: revertThreadCheckpoint fetches the projection there; useTimelineRewind.ts:90 makes no call"
+  },
+  "D5a:action:html-render-dialog-close": {
+    "accept": true,
+    "reason": "verified handler; same terminal-alt as html-render-dialog-zoom"
+  },
+  "D5a:action:html-render-dialog-zoom-in": {
+    "accept": true,
+    "reason": "verified handler; same terminal-alt as html-render-dialog-zoom"
+  },
+  "D5a:action:html-render-dialog-zoom-reset": {
+    "accept": true,
+    "reason": "verified handler; same terminal-alt as html-render-dialog-zoom"
+  },
+  "D5a:action:work-log-details-follow-live": {
+    "accept": true,
+    "reason": "verified handler WorkLog.tsx:155-189"
+  },
+  "D2a:action:thread-details-items": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsParity.test.ts::canonical visibility defaults, hairline bars, collapsible tasks & PRs, [ / ] reorder, and draft hiding"
+    },
+    "reason": "tuiTest named only the file; the visibility/order test is threadDetailsParity.test.ts:361."
+  },
+  "D2a:setting:client.confirmThreadArchive": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadOperations.test.ts::confirmation settings gate delete/archive/unpin and cancellation does not run commands"
+    },
+    "reason": "tuiTest named only the file; threadOperations.test.ts:96 covers the confirm gates."
+  },
+  "D2a:setting:client.confirmThreadDelete": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadOperations.test.ts::confirmation settings gate delete/archive/unpin and cancellation does not run commands"
+    },
+    "reason": "tuiTest named only the file; threadOperations.test.ts:96 covers the confirm gates."
+  },
+  "D2a:setting:client.confirmThreadUnpin": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadOperations.test.ts::confirmation settings gate delete/archive/unpin and cancellation does not run commands"
+    },
+    "reason": "tuiTest named only the file; threadOperations.test.ts:96 covers the confirm gates."
+  },
+  "D4:rpc:cmd.thread.visit": {
+    "set": {
+      "tuiTest": "tui/test/state/liveFoundation.test.ts::thread visit dispatcher delegates selection to the upstream tracker seam"
+    },
+    "reason": "tuiTest named only the file; liveFoundation.test.ts:63 is the visit dispatcher test."
+  },
+  "D4:rpc:orchestration.subscribeShell": {
+    "set": {
+      "tuiTest": "tui/test/state/liveFoundation.test.ts::keeps the raw EnvironmentThreadShell untouched while deriving the terminal row"
+    },
+    "reason": "tuiTest named only the file; liveFoundation.test.ts:33 covers the shell projection the subscription feeds."
+  },
+  "D6:action:draft-hero-project-picker": {
+    "set": {
+      "tuiTest": "tui/test/ui/addProjectAndDraftFlow.test.ts::the New thread picker with no projects shows an interactive Add project",
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "The test exists in addProjectAndDraftFlow.test.ts:816, not newThreadPickerParity.test.ts. | Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand. | verified: test name exists in addProjectAndDraftFlow.test.ts"
+  },
+  "D6:action:draft-move-to-project": {
+    "set": {
+      "tuiTest": "tui/test/state/wave9RuntimeParity.test.ts::retargeting a draft updates the store-side session so first submit creates thread in the NEW project"
+    },
+    "reason": "The cited test name does not exist; wave9RuntimeParity.test.ts:10 exercises retargetDraftProject. | verified: test name exists; the cited one does not"
+  },
+  "D6:action:env-mode-workspace": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "The test exists in addProjectAndDraftFlow.test.ts:316, not newThreadPickerParity.test.ts. | verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D10:layout:sidebar-expanded-inline": {
+    "set": {
+      "tuiTest": "tui/test/oracles/screenGeometry.oracle.test.ts::Law 1 — rendered rows never overflow and pane-mode layout rectangles stay contained and non-overlapping"
+    },
+    "reason": "Verified: shell.test.ts:50 only renders the hidden sidebar; screenGeometry.oracle.test.ts:377 checks the sidebar pane rect."
+  },
+  "D10:layout:right-panel-inline": {
+    "set": {
+      "tuiTest": "tui/test/oracles/screenGeometry.oracle.test.ts::Law 1 — rendered rows never overflow and pane-mode layout rectangles stay contained and non-overlapping"
+    },
+    "reason": "Verified: the cited threadDetailsParity test is about the details card; the geometry oracle covers the diff pane rect."
+  },
+  "D10:layout:right-panel-maximized": {
+    "set": {
+      "tuiTest": "tui/test/diff/rightPanelDock.test.ts::dock presentation mode cycles inline, sheet, and maximized per thread"
+    },
+    "reason": "Verified rightPanelDock.test.ts:146 cycles through maximized; the cited wave9 test only checks visibility."
+  },
+  "D10:layout:terminal-drawer": {
+    "set": {
+      "tuiTest": "tui/test/ui/modalsAndViewsV2.test.ts::height controls call the height hook and [⤢] maximizes then restores"
+    },
+    "reason": "Verified modalsAndViewsV2.test.ts:1055; the cited test closes an empty drawer."
+  },
+  "D10:action:thread-popout-bring-back": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/ThreadPopoutHost.tsx:140"
+    },
+    "reason": "Read ThreadPopoutHost.tsx: the Bring back here button with closeThreadPopout is :140."
+  },
+  "D10:action:thread-popout-show-window": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/ThreadPopoutHost.tsx:143"
+    },
+    "reason": "Read ThreadPopoutHost.tsx: Show window / revealThreadPopout is :143."
+  },
+  "D10:action:thread-popout-return-to-main": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/ThreadPopoutHost.tsx:68"
+    },
+    "reason": "Read ThreadPopoutHost.tsx: returnToMainWindow is declared at :68."
+  },
+  "D10:action:route-modal-close-button": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsTwoPaneEditable.test.ts::renders desktop-aligned grouped navigation, right-pane search, breadcrumb, and mouse close"
+    },
+    "reason": "Verified settingsTwoPaneEditable.test.ts:191 clicks [×] and asserts the modal closes."
+  },
+  "D10:action:route-modal-backdrop-dismiss": {
+    "set": {
+      "tuiTest": "tui/test/ui/mouseFirstAndFreezeRegression.test.ts::%s: a left click on the backdrop dismisses it without clicking the sidebar underneath"
+    },
+    "reason": "Verified the test.each at mouseFirstAndFreezeRegression.test.ts:1111."
+  },
+  "D10:route:/_chat": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "shell.test.ts:50 does not exercise the chat route behaviors."
+  },
+  "D10:action:workspace-focus-previous-chord": {
+    "set": {
+      "keymap": null
+    },
+    "reason": "The row describes focus-restoration machinery, not a chord; shift+f6 belongs to D10:action:workspace-focus-next-previous."
+  },
+  "D10:action:app-menu-open-settings": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified keybindings.ts:511 toggles settings closed when open; upstream only navigates (idempotent)."
+  },
+  "D10:action:sidebar-trigger-button": {
+    "set": {
+      "tui": "tui/src/ui/shell.ts:792"
+    },
+    "reason": "Verified the sidebar button is shell.ts:792."
+  },
+  "D10:action:terminal-drawer-resize": {
+    "set": {
+      "tuiTest": "tui/test/ui/modalsAndViewsV2.test.ts::height controls call the height hook and [⤢] maximizes then restores",
+      "note": "[⤢] asks for 60 rows (drawer.ts:61,253) but setTerminalDrawerHeight clamps to 5..28 (state/runtime.ts:2955), so the real maximum is 28 rows; the test only checks that the hook got a value above 30. No drag-resize handle and no keyboard resize."
+    },
+    "reason": "Verified drawer.ts:61/253 and runtime.ts:2955."
+  },
+  "D10:action:toast-copy-error": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: copying an error to the clipboard works in a terminal (OSC 52 / pbcopy; the TUI already copies elsewhere, runtime.ts:3042); not physically impossible."
+  },
+  "D10:action:toast-expand-details": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: expandable error details are plain text and render fine in a terminal; the TUI shows one truncated status line (shell.ts:842)."
+  },
+  "D10:action:toast-stack-actions": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a toast stack with timers and action buttons (Undo, etc.) is drawable in a terminal; only hover-pause lacks an exact analogue. client.inAppNotificationsEnabled has no consumer in tui/src."
+  },
+  "D10:action:color-picker": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a color picker is buildable in a terminal (swatches with truecolor cells plus hex/step keys); no theme or color editor exists in tui/src."
+  },
+  "D10:action:toast-dismiss": {
+    "set": {
+      "tui": "tui/src/ui/threadView.ts:2185"
+    },
+    "reason": "Verified the thread error banner has a [Dismiss] hit area (threadView.ts:2185-2195, id t3-thread-error-dismiss); status partial stands (no Escape dismiss, no dismiss for general status messages)."
+  },
+  "D10:action:middle-truncate": {
+    "set": {
+      "tui": "tui/src/ui/composerContext.ts:140"
+    },
+    "reason": "Verified truncateMiddle exists at composerContext.ts:140 but is used only for composer chips; status partial stands."
+  },
+  "D10:action:sidebar-reset-width": {
+    "accept": true,
+    "reason": "Verified: AppSidebarLayout.tsx double-click resets width; TUI resizeSidebar (runtime.ts:2235) only sets a clamped width."
+  },
+  "D10:action:tooltips": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: hover/focus tooltips are drawable in a terminal (mouse any-motion tracking, overlay text); the TUI has none. Reviewer agreed with terminal-alt, overruled under the physical-impossibility rule."
+  },
+  "D10:action:root-error-reload-app": {
+    "set": {
+      "status": "missing",
+      "tui": null
+    },
+    "reason": "reclassified: the TUI can rebuild its client runtime in-process (or re-exec), so a reload is not physically impossible; ctrl+r only reconnects the server link and there is no root error view (D10:route:__root__). Reviewer agreed with terminal-alt, overruled."
+  },
+  "D9a:action:access-environment-picker": {
+    "accept": true,
+    "reason": "Verified ConnectionsSettings.tsx:213-217 Select switches the access environment; no Access category in tui/src."
+  },
+  "D9a:action:connect-device-revoke-trusted": {
+    "accept": true,
+    "reason": "Verified ConnectDeviceApprovalSettings.tsx:157 revoke via requestRevoke; nothing in tui/src."
+  },
+  "D9a:action:environment-route-add": {
+    "accept": true,
+    "reason": "Verified EnvironmentRoutesList.tsx:168 Add route button."
+  },
+  "D9a:action:environment-route-pair-directly": {
+    "accept": true,
+    "reason": "Verified EnvironmentRoutesList.tsx:266 onPairDirectly."
+  },
+  "D9a:action:desktop-update-toast": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reclassified: an update notice for this client (check the release, show it, offer install) is fully doable in a terminal; the TUI has the mechanism (t3-tui upgrade, selfUpdate.ts) but only from the shell, with no in-app notice."
+  },
+  "D9a:action:environment-retry-now": {
+    "set": {
+      "note": "TUI reconnect() (state/runtime.ts:3075) calls the same catalog.retryNow atom as web, but always with the environment of the first project or thread (runtime.ts:3076), not the active or a chosen environment; ctrl+r (keybindings.ts:86). Write path matches; environment targeting is missing."
+    },
+    "reason": "Verified runtime.ts:3075-3079."
+  },
+  "D9a:action:map-find-machine": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: filtering the machines list needs no pointer; the TUI environment list has no find or filter."
+  },
+  "D9a:action:map-tick-machines": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: Space-to-tick is keyboard-native upstream (EnvironmentsMap.tsx); only the marquee drag is pointer-specific."
+  },
+  "D9a:action:pairing-link-share": {
+    "set": {
+      "status": "missing",
+      "upstreamTests": [
+        "t3/apps/web/src/components/settings/AuthorizedClientsSettings.browser.test.tsx",
+        "t3/apps/web/src/components/settings/pairingUrls.test.ts"
+      ]
+    },
+    "reason": "reclassified: a pairing link/code as copyable text plus a half-block or kitty-graphics QR is possible in a terminal; the TUI creates no pairing credentials at all. | Unreferenced web test attached: resolveDesktopPairingUrl / resolveHostedPairingUrl build the shared link."
+  },
+  "D9a:action:pairing-link-share-toggle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: expanding a share panel is plain UI; no Access category exists in the TUI."
+  },
+  "D9a:action:welcome-phone-collapsible": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a QR (half-block/kitty) plus the store link is feasible in a terminal; no welcome page exists."
+  },
+  "D9a:action:pairing-route-token-form": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "The cited storage test does not exercise the token exchange or the prompt."
+  },
+  "D9a:action:report-client-activity": {
+    "set": {
+      "upstream": "t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512"
+    },
+    "reason": "Verified the request is sent at backgroundActivity.ts:512; appInit.tsx:293 is unrelated."
+  },
+  "D9a:rpc:server.reportClientActivity": {
+    "set": {
+      "upstream": "t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512"
+    },
+    "reason": "Verified backgroundActivity.ts:512."
+  },
+  "D9a:rpc:cloud.getRelayClientStatus": {
+    "set": {
+      "upstream": "t3/apps/web/src/cloud/linkEnvironment.ts:64"
+    },
+    "reason": "Verified linkEnvironment.ts:64 sends cloudGetRelayClientStatus."
+  },
+  "D9a:route:/_chat/settings/connections": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "Same as D1 routes: ctrl+, has no legacy encoding (kitty only)."
+  },
+  "D7b:action:git-commit-file-selection": {
+    "drop": true,
+    "reason": "Duplicate of D7b:action:git-commit-dialog (file selection and message are part of that row)."
+  },
+  "D7b:action:pr-acting-environment-select": {
+    "accept": true,
+    "reason": "Verified PullRequestDetailActions.tsx:56 onValueChange; no PR action UI in tui/src."
+  },
+  "D7b:action:pr-code-tab-commit-filter": {
+    "accept": true,
+    "reason": "Verified PullRequestCodeTab.tsx:1546."
+  },
+  "D7b:action:pr-code-tab-diff-options": {
+    "accept": true,
+    "reason": "Verified PullRequestCodeTab.tsx:1747 (ignore whitespace and other diff options)."
+  },
+  "D7b:action:pr-code-tab-load-retry": {
+    "accept": true,
+    "reason": "Verified PullRequestCodeTab.tsx:2179 retry / load next slice."
+  },
+  "D7b:action:pr-link-preview-hover": {
+    "accept": true,
+    "reason": "Verified PullRequestLinkPreview.tsx:134 PreviewCard; a preview card is drawable in a terminal (on focus/hover)."
+  },
+  "D7b:action:pr-review-verdict-select": {
+    "accept": true,
+    "set": {
+      "writePath": null
+    },
+    "reason": "Verified PullRequestReviewForm.tsx:207; the verdict is draft state, the write is D7b:action:pr-review-submit."
+  },
+  "D7b:action:git-menu-items": {
+    "set": {
+      "writePath.payloadShape": "runStackedAction: see D7b:action:git-quick-action; vcs.init: {cwd, kind?}"
+    },
+    "reason": "Verified VcsInitInput {cwd, kind?} at contracts git.ts:212."
+  },
+  "D7b:rpc:vcs.init": {
+    "set": {
+      "writePath.payloadShape": "{cwd, kind?}"
+    },
+    "reason": "Verified contracts git.ts:212."
+  },
+  "D7b:action:link-pr-dialog-input-enter": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}"
+    },
+    "reason": "Verified orchestrationV2.ts:3892 (ThreadPullRequestKey fields + url + source)."
+  },
+  "D7b:action:pr-link-to-thread-dialog": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}"
+    },
+    "reason": "Verified orchestrationV2.ts:3892."
+  },
+  "D7b:action:pr-thread-link-picker-select": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}"
+    },
+    "reason": "Verified orchestrationV2.ts:3892."
+  },
+  "D7b:rpc:cmd.thread.pull-request.link": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}"
+    },
+    "reason": "Verified orchestrationV2.ts:3892."
+  },
+  "D7b:action:pr-thread-link-menu-toggle": {
+    "set": {
+      "writePath.payloadShape": "link: {type:\"thread.pull-request.link\", commandId, threadId, host, repository, number, url, source, repositoryWebUrl?}; unlink: {type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}"
+    },
+    "reason": "Verified orchestrationV2.ts:3892/3902."
+  },
+  "D7b:action:thread-pr-row-unlink": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}"
+    },
+    "reason": "Verified orchestrationV2.ts:3902: unlink has no url."
+  },
+  "D7b:rpc:cmd.thread.pull-request.unlink": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.unlink\", commandId, threadId, host, repository, number}"
+    },
+    "reason": "Verified orchestrationV2.ts:3902."
+  },
+  "D7b:action:thread-pr-row-watch-toggle": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.watch\", commandId, threadId, host, repository, number, watching:boolean, until?, checksPending?, expectedEndedWatch?, link?}"
+    },
+    "reason": "Verified orchestrationV2.ts:3934: one command with a watching boolean, no unwatch type."
+  },
+  "D7b:action:pr-speed-quick-action": {
+    "set": {
+      "writePath.payloadShape": "{...PullRequestRef, action:\"merge\"|\"close\"|\"reopen\"|\"ready\", mergeMethod?, expectedHeadSha?}"
+    },
+    "reason": "Verified PullRequestActionInput uses expectedHeadSha (contracts pullRequest.ts:854)."
+  },
+  "D7b:action:pr-summary-comment-edit": {
+    "set": {
+      "writePath.payloadShape": "{...PullRequestRef, commentId, kind:\"issue-comment\", body}"
+    },
+    "reason": "Verified PullRequestCommentUpdateInput kind literals (pullRequest.ts:886)."
+  },
+  "D7b:action:pr-thread-comment-edit": {
+    "set": {
+      "writePath.payloadShape": "{...PullRequestRef, commentId, kind:\"review-comment\", body}"
+    },
+    "reason": "Verified pullRequest.ts:886."
+  },
+  "D7b:action:pr-code-tab-diff": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3689"
+    },
+    "reason": "Verified [View Diff] at rightPanel.ts:3689; it only switches to the local diff tab."
+  },
+  "D7b:action:pr-column-refresh": {
+    "set": {
+      "tuiTest": "tui/test/ui/modalsAndViewsV2.test.ts::pull requests: filter header, glyph, review decision, checks, diff size, labels, and Refresh"
+    },
+    "reason": "Verified modalsAndViewsV2.test.ts:854; the cited test is Usage refresh."
+  },
+  "D7b:action:pr-copy-link-number": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3661"
+    },
+    "reason": "Verified the copy handler at rightPanel.ts:3661."
+  },
+  "D7b:command:pullRequest.copyNumber": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3661"
+    },
+    "reason": "Verified rightPanel.ts:3661; no command or chord in keybindings.ts."
+  },
+  "D7b:action:pr-detail-back-close": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:2529"
+    },
+    "reason": "Verified closeSurface at rightPanel.ts:2529; 3671 is pr-start-thread."
+  },
+  "D7b:action:pr-ghost-back": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:2529"
+    },
+    "reason": "Verified; only tab close exists."
+  },
+  "D7b:action:pr-ghost-close-panel": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3548"
+    },
+    "reason": "Verified button:panel-close at rightPanel.ts:3548."
+  },
+  "D7b:action:pr-open-url": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3657"
+    },
+    "reason": "Verified rightPanel.ts:3657."
+  },
+  "D7b:action:pr-thread-add-to-chat": {
+    "set": {
+      "tui": null
+    },
+    "reason": "Verified rightPanel.ts:3689 is pr-view-diff; no add-to-chat for PR threads."
+  },
+  "D7b:action:pr-list-search": {
+    "set": {
+      "keymap.terminalChord": "type in the auto-focused filter field (no / binding)"
+    },
+    "reason": "Verified workspaceViews.ts:870 only draws a / glyph; the filter field is focused by default."
+  },
+  "D7b:setting:client.pullRequestMergeMethodOverrides": {
+    "set": {
+      "status": "n/a",
+      "writePath": null
+    },
+    "reason": "Verified usePullRequestActions.ts:65 only reads the legacy value as a fallback; nothing in web writes it. The live setting is server pullRequestMergeMethod."
+  },
+  "D7a:action:add-browser-profile-menu": {
+    "accept": true,
+    "reason": "Verified RightPanelTabs.tsx:619; depends on the in-panel browser (browser-preview exemption group)."
+  },
+  "D7a:action:browser-tab-mute-duplicate": {
+    "accept": true,
+    "reason": "Verified RightPanelTabs.tsx:1168; belongs to the browser-preview exemption group."
+  },
+  "D7a:action:device-tab-rename": {
+    "accept": true,
+    "reason": "Verified RightPanelTabs.tsx:1195; belongs to the device exemption group (the device surface itself is the exemption)."
+  },
+  "D7a:action:diff-file-collapse-toggle": {
+    "accept": true,
+    "reason": "Verified DiffPanel.tsx per-file collapse; the TUI only has collapse-all plus per-file expand in the collapsed list."
+  },
+  "D7a:action:tab-double-click-keep-open": {
+    "accept": true,
+    "reason": "Verified RightPanelTabs.tsx:1210; the TUI has no transient preview tab."
+  },
+  "D7a:action:tool-call-diff-open": {
+    "accept": true,
+    "reason": "Verified useRightPanelActions.ts:343 selectToolCall; TUI open-diff (threadView.ts:1400) has no tool-call scope."
+  },
+  "D7a:rpc:projects.readFile": {
+    "accept": true,
+    "reason": "Verified projectFilesQueryState.ts:76 calls projectEnvironment.readFile; the TUI reads the local disk (fileViewer.ts:217), which breaks remote environments. P0."
+  },
+  "D7a:action:close-tab": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:2529"
+    },
+    "reason": "Verified line: closeSurface."
+  },
+  "D7a:action:diff-copy-file-path": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3610"
+    },
+    "reason": "Verified line: button:diff-copy-path."
+  },
+  "D7a:action:diff-hide-test-files": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3566"
+    },
+    "reason": "Verified line: button:diff-hide-tests."
+  },
+  "D7a:action:diff-open-file": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:3614"
+    },
+    "reason": "Verified line: button:diff-open-file."
+  },
+  "D7a:action:files-open-file": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:2456"
+    },
+    "reason": "Verified line: openWorkspaceFile."
+  },
+  "D7a:action:diff-collapse-all-files": {
+    "set": {
+      "writePath": null
+    },
+    "reason": "Verified DiffPanel.tsx:1221 toggles the session store; diffFilesCollapsed only seeds the default (:989-990). No persistent write."
+  },
+  "D7a:action:diff-comment-draft-submit": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "insertComposerText is not a test name."
+  },
+  "D7a:action:diff-ignore-whitespace": {
+    "set": {
+      "behavior": "Toggle hiding of whitespace-only changes. Upstream keeps the toggle in the session-only diff panel store (setIgnoreWhitespace, DiffPanel.tsx:1804), defaulting to the diffIgnoreWhitespace client setting (:297-298), and re-fetches the diff with ignoreWhitespace; it is not persisted.",
+      "tui": "tui/src/diff/rightPanel.ts:3555",
+      "note": "The TUI toggle (rightPanel.ts:3555, key at 3217) starts hard-coded false (rightPanel.ts:2300) instead of from diffIgnoreWhitespace, and the fetch (state/runtime.ts:1130) uses the client setting, so the panel toggle and the fetched diff disagree; the toggle never re-queries."
+    },
+    "reason": "Verified DiffPanel.tsx:297-298,1803-1804 and rightPanel.ts:2300,3555, runtime.ts:1130."
+  },
+  "D7a:action:diff-layout-toggle": {
+    "set": {
+      "status": "partial"
+    },
+    "keep": [
+      "writePath"
+    ],
+    "reason": "Verified runtime.ts:2202 updateDiffLayout only changes ui state; upstream DiffPanel.tsx:1766 writes updateClientSettings({diffLayout}). writePath describes the upstream write the TUI must match, so it is kept."
+  },
+  "D7a:action:diff-word-wrap": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/diff/rightPanel.ts:3551"
+    },
+    "reason": "Verified rightPanel.ts:2299 hard-codes diffWordWrap false; upstream seeds from the wordWrap client setting (DiffPanel.tsx:295-296)."
+  },
+  "D7a:action:diff-file-tree-toggle": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reclassified: a side file tree is drawable in a terminal (the Files tab already renders a tree); the dropdown is a partial substitute."
+  },
+  "D7a:action:diff-image-preview": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: the TUI already decodes and draws PNGs with kitty graphics; image diffs are feasible."
+  },
+  "D7a:action:epub-media-open": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: opening the file externally (openExternalUrl) or rendering its text is feasible."
+  },
+  "D7a:action:epub-reading-size": {
+    "set": {
+      "status": "n/a"
+    },
+    "reason": "The terminal's font size belongs to the terminal emulator and text already reflows to width; nothing to port."
+  },
+  "D7a:action:explorer-resize-keyboard": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: keyboard resizing of a side explorer is feasible; the TUI has no side explorer yet."
+  },
+  "D7a:action:file-binary-office-viewers": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: archive listings, sqlite tables, notebook cells and spreadsheets render as text."
+  },
+  "D7a:action:file-explorer-toggle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a tree beside the file is a feasible split layout; [← Tree] swaps the whole body."
+  },
+  "D7a:action:file-media-open": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reclassified: images (kitty graphics) and PDF text are feasible in a terminal; only audio/video playback is not. The TUI shows a card only."
+  },
+  "D7a:action:file-save-download": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: writing the file bytes to a chosen local path is feasible; only the browser download UI is web-specific."
+  },
+  "D7a:action:office-pages-scroll-sync": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: page stacks render as text or kitty rasters."
+  },
+  "D7a:action:pdf-link-click": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a per-page link list opened with openExternalUrl is feasible."
+  },
+  "D7a:action:pdf-page-nav": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: page text extraction or kitty raster pages are feasible."
+  },
+  "D7a:action:pdf-zoom": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: kitty raster scaling is feasible."
+  },
+  "D7a:action:presentation-slide-nav": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: slides render as kitty rasters or outline text."
+  },
+  "D7a:action:tab-reorder-drag": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "reclassified: the TUI parses SGR mouse drag (ui/index.ts:130), so tab drag is implementable; keyboard moveTab exists (rightPanel.ts:2545)."
+  },
+  "D7a:action:tab-strip-scroll": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified rightPanel.ts:3560-3561 tabs-prev/next call cycleTab (changes the active tab); upstream scrollTabs only scrolls the strip."
+  },
+  "D7a:action:surface-launcher-empty-state": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:1767",
+      "tuiTest": null
+    },
+    "reason": "Verified the empty state is static text at rightPanel.ts:1767; the cited test covers the tab menu."
+  },
+  "D7a:command:diff.toggle": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified runtime.ts:2196 toggleDiffDrawer only flips visibility; upstream opens the panel on the diff tab."
+  },
+  "D7a:command:rightPanel.close": {
+    "set": {
+      "keymap.terminalChord": "mod+w (upstream default via effectiveTuiKeybindings; closes the whole drawer, keybindings.ts:611)"
+    },
+    "reason": "Verified keybindings.ts:99-122 and :611."
+  },
+  "D7a:command:rightPanel.new": {
+    "set": {
+      "keymap.terminalChord": "mod+t is bound by effectiveTuiKeybindings but has no handler (no-op); + inside the focused panel"
+    },
+    "reason": "Verified no rightPanel.new branch in keybindings.ts."
+  },
+  "D7a:command:rightPanel.toggle": {
+    "set": {
+      "keymap.terminalChord": "mod+alt+b"
+    },
+    "reason": "Verified the upstream default is bound via effectiveTuiKeybindings."
+  },
+  "D7a:layout:dock-modes": {
+    "set": {
+      "keymap.terminalChord": "mod+alt+e"
+    },
+    "reason": "Verified rightPanel.toggleMaximized handler at keybindings.ts:606 with the upstream default bound."
+  },
+  "D7a:layout:right-panel-shell": {
+    "set": {
+      "keymap.terminalChord": "mod+alt+b (rightPanel.toggle); mod+d (diff.toggle) is a second route"
+    },
+    "reason": "Verified keybindings.ts:99-122,523."
+  },
+  "D7a:rpc:orchestration.getFullThreadDiff": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified runtime.ts:1122-1131 always sends the latest turn count and the client-setting ignoreWhitespace; web queries a selected turn range with the session toggle."
+  },
+  "D5b:action:project-clone-cancel": {
+    "accept": true,
+    "reason": "Verified anchor: useProjectCloneBanner.tsx:89; no projectClone use in tui/src."
+  },
+  "D5b:action:project-clone-retry": {
+    "accept": true,
+    "reason": "Verified anchor: useProjectCloneBanner.tsx:119."
+  },
+  "D5b:action:side-thread-add-to-chat": {
+    "accept": true,
+    "reason": "Verified anchor: SideThreadPane.tsx:206 addToChat."
+  },
+  "D5b:action:thread-details-usage-access-setup": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadDetailsUsage.tsx:159 Set up button."
+  },
+  "D5b:action:thread-error-copy-admin-request": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadErrorBanner.tsx:125."
+  },
+  "D5b:action:thread-relationships-detach": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadRelationshipsControl.tsx:1190 detach."
+  },
+  "D5b:action:thread-repositories-remove": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadRepositorySections.tsx:174 onRemove (client-side)."
+  },
+  "D5b:action:thread-servers-forward-port": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadServersPanel.tsx:269 toggleForward; a local port forward is feasible from a terminal client."
+  },
+  "D5b:action:thread-servers-open-preview": {
+    "accept": true,
+    "reason": "Verified anchor: ThreadServersPanel.tsx:205 open; opening the URL externally is portable."
+  },
+  "D5b:action:usage-limit-copy-admin-request": {
+    "accept": true,
+    "reason": "Verified anchor: UsageLimitRecoveryBanner.tsx:141."
+  },
+  "D5b:action:approval-respond": {
+    "set": {
+      "note": "Same shared respondToApproval (threadId/requestId/decision match). Real gaps: no feedback text for feedback-capable approvals, no responding guard, failures not surfaced as a thread error (web setThreadError), no operate-scope gate. Web also shows only pendingApprovals[0] (usePendingThreadRequests.ts:360), so that is not a gap."
+    },
+    "reason": "Verified usePendingThreadRequests.ts:360-399."
+  },
+  "D5b:action:confirm-dialog": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadOperations.test.ts::confirmation settings gate delete/archive/unpin and cancellation does not run commands"
+    },
+    "reason": "Verified threadOperations.test.ts:96."
+  },
+  "D5b:action:force-stop-thread": {
+    "set": {
+      "writePath.payloadShape": "{threadId, runId?} (runId pins the run that ignored Stop); offered only with the permission and capabilities.threadForceStop"
+    },
+    "reason": "Verified contract: useForceStopThread.ts:20-36."
+  },
+  "D5b:rpc:orchestration.forceStopThread": {
+    "set": {
+      "writePath.payloadShape": "{threadId, runId?}"
+    },
+    "reason": "Verified contract: useForceStopThread.ts:30-33."
+  },
+  "D5b:action:guest-message-resolve": {
+    "set": {
+      "writePath.payloadShape": "dismiss: {type:\"thread.guest-message.dismiss\",commandId,threadId,guestMessageId}; send: {type:\"message.dispatch\",commandId,threadId,messageId,...} (server supplies the text)"
+    },
+    "reason": "Verified contract: client-runtime commands.ts:620-640."
+  },
+  "D5b:rpc:cmd.thread.guest-message.dismiss": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.guest-message.dismiss\",commandId,threadId,guestMessageId}"
+    },
+    "reason": "Verified contract: commands.ts:625-629."
+  },
+  "D5b:action:link-request-answer": {
+    "set": {
+      "writePath.payloadShape": "{threadId,turnItemId,answer:{type:\"link\",environmentId?,label?,urls:[string,...],access,pairingCode}|{type:\"use-existing\",environmentId}|{type:\"decline\"}}"
+    },
+    "reason": "Verified contract: peerLink.ts:247-267."
+  },
+  "D5b:action:link-request-decline": {
+    "set": {
+      "writePath.payloadShape": "{threadId,turnItemId,answer:{type:\"decline\"}}"
+    },
+    "reason": "Verified contract: peerLink.ts:264."
+  },
+  "D5b:action:link-request-submit-link": {
+    "set": {
+      "writePath.payloadShape": "{threadId,turnItemId,answer:{type:\"link\",environmentId?,label?,urls:[...],access,pairingCode}|{type:\"use-existing\",environmentId}}"
+    },
+    "reason": "Verified contract: peerLink.ts:247-267; a typed address becomes urls[]."
+  },
+  "D5b:action:secret-request-answer": {
+    "set": {
+      "writePath.payloadShape": "{threadId,turnItemId,answer:{type:\"save\",secret}|{type:\"save\",values:{[field]:string}}|{type:\"decline\"}|{type:\"reference\",reference}}"
+    },
+    "reason": "Verified contract: secretRequest.ts:18-33."
+  },
+  "D5b:action:thread-details-automations": {
+    "set": {
+      "writePath.rpc": "scheduledTasks.runNow | scheduledTasks.setEnabled",
+      "writePath.payloadShape": "runNow {id}; setEnabled {id, enabled}"
+    },
+    "reason": "Verified contracts rpc.ts:697-699 and scheduledTask.ts (key is id)."
+  },
+  "D5b:action:thread-details-repositories": {
+    "set": {
+      "writePath.payloadShape": "{threadId, repositoryPath}"
+    },
+    "reason": "Verified contract: workspaceFolders.ts:99-103; remove-from-thread is a client-side unpin."
+  },
+  "D5b:rpc:workspace.addTaskFolderRepository": {
+    "set": {
+      "writePath.payloadShape": "{threadId, repositoryPath}"
+    },
+    "reason": "Verified contract: workspaceFolders.ts:99-103."
+  },
+  "D5b:rpc:workspace.taskFolder": {
+    "set": {
+      "writePath.payloadShape": "{worktreePath} -> {taskFolder|null}",
+      "writePath": {
+        "rpc": "workspace.taskFolder",
+        "payloadShape": "{worktreePath} -> {taskFolder|null}"
+      }
+    },
+    "reason": "Verified contract: workspaceFolders.ts:87-96. | writePath was absent; contract verified at workspaceFolders.ts:87-96 (read RPC)."
+  },
+  "D5b:action:thread-details-servers": {
+    "set": {
+      "writePath.payloadShape": "stop {pid,port}; forward / stop-forward through the client port-forward lib (no RPC); open through previewEnvironment.open"
+    },
+    "reason": "Verified contract: preview.ts:354-357; ThreadServersPanel.tsx:205-304."
+  },
+  "D5b:rpc:preview.stopLocalServer": {
+    "set": {
+      "writePath.payloadShape": "{pid, port}"
+    },
+    "reason": "Verified contract: preview.ts:354-357."
+  },
+  "D5b:action:thread-workspace-dialog": {
+    "set": {
+      "writePath.rpc": "threads.moveWorkspace",
+      "writePath.payloadShape": "{threadId,target:{type:\"project\",projectId}|{type:\"scratch\"}|{type:\"directory\",path}|{type:\"project-directory\",path}} -> {projectId,cwd}"
+    },
+    "reason": "Verified contracts rpc.ts:530 and :1827-1841."
+  },
+  "D5b:action:workspace-dialog-submit": {
+    "set": {
+      "writePath.payloadShape": "{threadId,target:{type:\"project\",projectId}|{type:\"scratch\"}|{type:\"directory\",path}|{type:\"project-directory\",path}}"
+    },
+    "reason": "Verified contract: rpc.ts:1827-1841."
+  },
+  "D5b:action:user-input-dismiss": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.user-input.dismiss\",commandId,threadId,requestId}"
+    },
+    "reason": "Verified contract: commands.ts:1135-1143."
+  },
+  "D5b:action:thread-relationships-merge-back": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.merge_back\",commandId,createdBy:\"user\",creationSource,sourceThreadId,targetThreadId,sourcePoint:{type:\"run\",runId}}"
+    },
+    "reason": "Verified contract: commands.ts:1248-1258."
+  },
+  "D5b:rpc:cmd.thread.merge_back": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.merge_back\",commandId,createdBy:\"user\",creationSource,sourceThreadId,targetThreadId,sourcePoint:{type:\"run\",runId}}"
+    },
+    "reason": "Verified contract: commands.ts:1248-1258."
+  },
+  "D5b:action:thread-relationships-stop": {
+    "set": {
+      "writePath.payloadShape": "workflow member: orchestration.stopWorkflow {threadId,subagentId}; subagent: threadEnvironment.interruptTurn {threadId:agent.threadId,subagentId:agent.id}"
+    },
+    "reason": "Verified contract: ThreadRelationshipsControl.tsx:835-857; Disconnect is the separate detach row."
+  },
+  "D5b:action:thread-pr-stop-watching": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.watch\",commandId,threadId,host,repository,number,watching:false}"
+    },
+    "reason": "Verified contract: commands.ts:1085-1092."
+  },
+  "D5b:rpc:cmd.thread.pull-request.watch": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.pull-request.watch\",commandId,threadId,host,repository,number,watching:boolean}"
+    },
+    "reason": "Verified contract: commands.ts:1085-1092."
+  },
+  "D5b:rpc:threadHandoff.cancel": {
+    "set": {
+      "writePath.payloadShape": "{threadId, turnItemId?, handoffId?}: with turnItemId it declines the agent request; without it cancels a waiting move or clears a failed one"
+    },
+    "reason": "Verified contract: rpc.ts:1064-1078."
+  },
+  "D5b:rpc:threadHandoff.options": {
+    "set": {
+      "writePath": {
+        "rpc": "threadHandoff.options",
+        "payloadShape": "{threadId} -> {options:ThreadHandoffOption[]}"
+      }
+    },
+    "reason": "Verified rpc.ts:1046-1050 (read RPC; payload recorded for the implementer)."
+  },
+  "D5b:action:proposed-plan-copy": {
+    "set": {
+      "tuiTest": "tui/test/ui/messageActionsParity.test.ts::[Copy] copies the raw plan and [Implement Plan] submits"
+    },
+    "reason": "Verified messageActionsParity.test.ts:561."
+  },
+  "D5b:action:proposed-plan-expand": {
+    "set": {
+      "tuiTest": "tui/test/ui/messageActionsParity.test.ts::shows the heading as the title and collapses long plans behind [Expand plan]"
+    },
+    "reason": "Verified messageActionsParity.test.ts:549; thresholds differ (web 900 chars/20 lines with a 10-line preview vs TUI 20 rendered rows), recorded in the note."
+  },
+  "D5b:action:provider-subagent-bar": {
+    "set": {
+      "status": "partial",
+      "tuiTest": null
+    },
+    "reason": "Verified: no read-only provider-subagent bar in tui/src (rg 'Runs on its own|isProviderSubagent' finds nothing); the cited test is breadcrumb overflow."
+  },
+  "D5b:action:side-chat-create": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "Verified: /side and /btw exist only in the slash menu (T3Composer.ts:87-88); composerProjection.ts:212 has a sideChat flag nobody sets, so the text goes out as an ordinary message."
+  },
+  "D5b:action:side-thread-pane": {
+    "set": {
+      "tuiTest": "tui/test/diff/rightPanelFullParity.test.ts::Pull Request 4 sub-tabs, Issue details, Turns actions, and Side Chat [Open in main view]"
+    },
+    "reason": "Verified rightPanelFullParity.test.ts:266."
+  },
+  "D5b:action:subagent-stop": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "The cited test covers workflow stop rows (workspaceViews.ts:497), not the feed-card [Stop]."
+  },
+  "D5b:action:thread-completion-notifications": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: in-app toasts for another thread finishing/failing/needing input are portable, and OS notifications are reachable through OSC 9/777 or the bell; nothing consumes inAppNotificationsEnabled or notificationMode (catalog.ts:1237)."
+  },
+  "D5b:action:thread-details-toggle": {
+    "set": {
+      "keymap.terminalChord": "ctrl+i (kitty only; Tab in legacy input, app.ts:1318) or alt+i in the thread view (threadView.ts:1216)"
+    },
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "Verified app.ts:1318 and threadView.ts:1216-1221: alt+i is an encodable path, so encodable stays true."
+  },
+  "D5b:action:thread-lifecycle": {
+    "set": {
+      "status": "partial",
+      "tuiTest": "tui/test/ui/sidebarV2.test.ts::uses direct hotkeys p/e/x for pin, settle, and archive"
+    },
+    "reason": "Verified useThreadLifecycle covers unsettle/unsnooze, vcs.switchRef, stop background work, open related thread and /goal; the TUI has settle/unsnooze only (runtime.ts:2279-2337)."
+  },
+  "D5b:rpc:cmd.thread.delete": {
+    "set": {
+      "tuiTest": "tui/test/ui/sidebarV2.test.ts::opens the action menu with m (web order, no hotkeys) and executes items by click or keyboard"
+    },
+    "reason": "Verified sidebarV2.test.ts:305; the cited canSnooze test never deletes."
+  },
+  "D5b:rpc:orchestration.stopWorkflow": {
+    "set": {
+      "note": "Same payload shape. defaultEnvironmentId() resolves explicit ?? activeEnvironmentId ?? active thread's env ?? first env (state/runtime.ts:1824-1832), so it is wrong only for rows of non-active environments (workspaceViews.ts:497). stopSubagent always uses stopWorkflow instead of interruptTurn {threadId, subagentId} for plain subagents."
+    },
+    "reason": "Verified runtime.ts:1824-1832 and 2563-2576."
+  },
+  "D7c:action:issue-comment-open-url": {
+    "accept": true,
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "Verified IssueDetailPanel.tsx:1014; feasible with openExternalUrl."
+  },
+  "D7c:action:preview-chrome-pip": {
+    "accept": true,
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "Verified PreviewChromeRow.tsx:283. Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:usage-breakdown-toggle": {
+    "accept": true,
+    "set": {
+      "tui": "tui/src/ui/workspace/usageView.ts:440",
+      "tuiTest": null
+    },
+    "reason": "Verified UsagePage.tsx:925; the TUI dashboard (usageView.ts:440) has no Model/Time toggle and no hourly breakdown."
+  },
+  "D7c:rpc:preview.open": {
+    "accept": true,
+    "set": {
+      "tuiTest": null,
+      "status": "terminal-alt",
+      "note": "Zero preview.* call sites in tui/src. Web also calls it from useOpenLink.ts:29 to open links in the in-app preview; the TUI alternative opens URLs externally (openExternalUrl). A frames mode would call it with runtime:\"server\"."
+    },
+    "reason": "Verified PreviewView.tsx:222 and preview.ts:199-209. Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:browser-device-toolbar": {
+    "set": {
+      "writePath.payloadShape": "{threadId,tabId,viewport:{_tag:\"fill\"}|{_tag:\"freeform\",width,height}|{_tag:\"preset\",width,height,presetId}}",
+      "note": "Preset, size, rotate and close are preview.resize writes for the preview tab; only meaningful with a displayed preview. A frames mode (server-runtime stream drawn with kitty graphics) would make them portable as-is."
+    },
+    "keep": [
+      "status"
+    ],
+    "reason": "Verified preview.ts:220-224. Status kept n/a: Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:preview-more-menu": {
+    "set": {
+      "writePath.payloadShape": "{threadId,tabId,colorScheme?,zoomFactor?,hardReload?,clear?:\"cookies\"|\"cache\"}",
+      "note": "Hard reload, appearance, zoom and clearing cookies/cache are preview.adjust writes for server tabs; find, devtools and native PiP are desktop-only. All follow the preview mode decision."
+    },
+    "keep": [
+      "status"
+    ],
+    "reason": "Verified preview.ts:228-235 and PreviewView.tsx:539-548. Status kept n/a: Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:browser-viewport-resize-handles": {
+    "set": {
+      "writePath.payloadShape": "{threadId,tabId,viewport:{_tag:\"freeform\",width,height}}"
+    },
+    "reason": "Verified contract: preview.ts:220-224."
+  },
+  "D7c:rpc:preview.resize": {
+    "set": {
+      "writePath.payloadShape": "{threadId,tabId,viewport:{_tag:\"fill\"}|{_tag:\"freeform\",width,height}|{_tag:\"preset\",width,height,presetId}}"
+    },
+    "reason": "Verified contract: preview.ts:220-224."
+  },
+  "D7c:rpc:preview.adjust": {
+    "set": {
+      "writePath.payloadShape": "{threadId,tabId,colorScheme?,zoomFactor?,hardReload?,clear?:\"cookies\"|\"cache\"}"
+    },
+    "reason": "Verified contract: preview.ts:228-235."
+  },
+  "D7c:action:preview-close-session": {
+    "set": {
+      "writePath.payloadShape": "{threadId, tabId?}"
+    },
+    "reason": "Verified contract: preview.ts:238-241; closePreviewSession.ts:41-44."
+  },
+  "D7c:action:preview-pip-miniplayer": {
+    "set": {
+      "writePath.payloadShape": "{threadId, tabId}"
+    },
+    "reason": "Verified contract: closePreviewSession.ts:41-44."
+  },
+  "D7c:rpc:preview.close": {
+    "set": {
+      "writePath.payloadShape": "{threadId, tabId?}",
+      "upstream": "t3/apps/web/src/components/preview/closePreviewSession.ts:41"
+    },
+    "reason": "Verified preview.ts:238-241; ChatView.tsx:2453 is a closeSurface callback."
+  },
+  "D7c:rpc:preview.list": {
+    "set": {
+      "upstream": "t3/packages/contracts/src/rpc.ts:607"
+    },
+    "reason": "Verified upstream line: client.ts:1 is an import."
+  },
+  "D7c:rpc:preview.reportProfiles": {
+    "set": {
+      "writePath.payloadShape": "{profiles, defaultProfileId, recordingFrameRate?}"
+    },
+    "reason": "Verified contract: preview.ts:249-254."
+  },
+  "D7c:rpc:preview.reportStatus": {
+    "set": {
+      "writePath.payloadShape": "{threadId, tabId, navStatus, canGoBack, canGoForward}"
+    },
+    "reason": "Verified contract: preview.ts:211-217."
+  },
+  "D7c:action:browser-open-link": {
+    "set": {
+      "tui": "tui/src/ui/workspaceViews.ts:473"
+    },
+    "reason": "Verified openExternalUrl at workspaceViews.ts:473 (o on a row, :781)."
+  },
+  "D7c:action:issue-detail-open-linked-pr-or-issue": {
+    "set": {
+      "tui": "tui/src/diff/rightPanel.ts:1649"
+    },
+    "reason": "Verified linked PR / thread buttons at rightPanel.ts:1649-1659, handled at :3701."
+  },
+  "D7c:action:issue-detail-set-state": {
+    "set": {
+      "writePath.payloadShape": "{projectId, tracker, host?, scope, key, state}"
+    },
+    "reason": "Verified contract: IssueRef + state (issue.ts:88-96, 424-428)."
+  },
+  "D7c:action:issue-link-thread": {
+    "set": {
+      "writePath.payloadShape": "link: {type:\"thread.issue.link\",commandId,threadId,tracker,host,scope,key,projectId,url,displayKey,title,source:\"manual\"}; unlink: {type:\"thread.issue.unlink\",commandId,threadId,tracker,host,scope,key}"
+    },
+    "reason": "Verified contract: orchestrationV2.ts:3917-3935 (flat fields)."
+  },
+  "D7c:rpc:cmd.thread.issue.link": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.issue.link\",commandId,threadId,tracker,host,scope,key,projectId,url,displayKey,title,source}"
+    },
+    "reason": "Verified contract: orchestrationV2.ts:3917-3928."
+  },
+  "D7c:rpc:cmd.thread.issue.unlink": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.issue.unlink\",commandId,threadId,tracker,host,scope,key}"
+    },
+    "reason": "Verified contract: orchestrationV2.ts:3929-3934."
+  },
+  "D7c:action:issues-order": {
+    "set": {
+      "note": "Upstream issues.list input field is sort (updated|created; absent = updated), issue.ts:338."
+    },
+    "reason": "Verified issue.ts:336-338."
+  },
+  "D7c:action:issues-right-panel-shortcuts": {
+    "set": {
+      "tui": "tui/src/platform/keybindings.ts:523",
+      "keymap.upstreamChord": "mod+alt+b (rightPanel.toggle); mod+w when !terminalFocus (rightPanel.close)"
+    },
+    "reason": "Verified both commands are handled in the TUI dispatcher (keybindings.ts:523, :611)."
+  },
+  "D7c:action:issues-search": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/ui/workspaceViews.ts:871"
+    },
+    "reason": "Verified the list view filter input (workspaceViews.ts:871) narrows the fetched rows locally; no server-side search."
+  },
+  "D7c:action:workflows-filter-text": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/ui/workspaceViews.ts:871"
+    },
+    "reason": "Verified renderListWorkspaceView (workspaceViews.ts:842) serves workflows too."
+  },
+  "D7c:action:issues-start-thread": {
+    "set": {
+      "status": "n/a",
+      "note": "TUI-only extra (keep or remove is the user's call): web has no start-thread-from-issue action (IssueRow.tsx:59 only selects); the closest upstream action is Link to thread (D7c:action:issue-link-thread). The TUI seeds a draft (runtime.ts:3059)."
+    },
+    "keep": [
+      "upstream"
+    ],
+    "reason": "Verified IssueRow.tsx:59. | Upstream pointer kept as the closest related code (IssueRow.tsx:59 selects the issue); the row is a TUI-only extra."
+  },
+  "D7c:action:preview-local-server-card": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "Verified: no discoveredServers/subscribeDiscoveredLocalServers in tui/src; a list of local servers is plain text, so it is portable."
+  },
+  "D7c:action:preview-menu-appearance": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:132"
+    },
+    "reason": "Verified upstream line: onValueChange setColorScheme."
+  },
+  "D7c:action:preview-menu-clear-cache": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:202"
+    },
+    "reason": "Verified upstream line: clearCache."
+  },
+  "D7c:action:preview-menu-clear-cookies": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:199"
+    },
+    "reason": "Verified upstream line: clearCookies."
+  },
+  "D7c:action:preview-menu-device-toolbar-toggle": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:122"
+    },
+    "reason": "Verified upstream line: onToggleDeviceToolbar."
+  },
+  "D7c:action:preview-menu-devtools": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:110"
+    },
+    "reason": "Verified upstream line: openDevTools."
+  },
+  "D7c:action:preview-menu-find": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:101"
+    },
+    "reason": "Verified upstream line: find."
+  },
+  "D7c:action:preview-menu-move-surface": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:121"
+    },
+    "reason": "Verified upstream line: move.onMove."
+  },
+  "D7c:action:preview-menu-native-pip": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:115"
+    },
+    "reason": "Verified upstream line: toggleNativePictureInPicture."
+  },
+  "D7c:action:preview-menu-hard-reload": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewMoreMenu.tsx:106",
+      "keymap": {
+        "command": "tui.preview.hardReload",
+        "upstreamChord": null,
+        "terminalChord": null,
+        "encodable": true
+      }
+    },
+    "reason": "Verified PreviewMoreMenu.tsx:106; mod+r preview.refresh is the soft refresh (PreviewView.tsx:366)."
+  },
+  "D7c:action:preview-unreachable-download": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewUnreachable.tsx:49"
+    },
+    "reason": "Verified upstream line: download link."
+  },
+  "D7c:action:preview-unreachable-open-in-browser": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/preview/PreviewUnreachable.tsx:45"
+    },
+    "reason": "Verified upstream line: onOpen."
+  },
+  "D7c:action:preview-navigation": {
+    "set": {
+      "keymap": {
+        "command": "preview.refresh",
+        "upstreamChord": "mod+r",
+        "terminalChord": null,
+        "encodable": false
+      }
+    },
+    "reason": "Verified shared keybindings.ts:86 and PreviewView.tsx:366."
+  },
+  "D7c:action:preview-open-url": {
+    "set": {
+      "writePath": {
+        "rpc": "preview.open",
+        "payloadShape": "{threadId,url?,viewport?,profileId?,runtime?:\"server\"|\"desktop\",colorScheme?,zoomFactor?,reveal?}"
+      },
+      "keymap": {
+        "command": "preview.focusUrl",
+        "upstreamChord": "mod+l",
+        "terminalChord": null,
+        "encodable": false
+      }
+    },
+    "keep": [
+      "status"
+    ],
+    "reason": "Verified preview.ts:199-209 and shared keybindings.ts:87. Status kept terminal-alt (alternative: open externally). Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:layout:preview-panel": {
+    "set": {
+      "keymap": {
+        "command": "preview.toggle",
+        "upstreamChord": "mod+shift+j",
+        "terminalChord": null,
+        "encodable": false
+      }
+    },
+    "reason": "Verified shared keybindings.ts:85."
+  },
+  "D7c:action:server-browser-host-setup-retry": {
+    "set": {
+      "status": "terminal-alt"
+    },
+    "reason": "Verified ServerBrowserSurface.tsx:1199: only reachable on the preview stream socket. Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:server-browser-reconnect": {
+    "set": {
+      "status": "terminal-alt"
+    },
+    "reason": "Verified ServerBrowserSurface.tsx:1223. Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:server-browser-unavailable-retry": {
+    "set": {
+      "status": "terminal-alt"
+    },
+    "reason": "Verified ServerBrowserSurface.tsx:1209. Part of the browser-preview exemption (the user's own example of a physically impossible surface); decided by tui.preview.mode in the checkpoint."
+  },
+  "D7c:action:usage-access-dialog": {
+    "set": {
+      "note": "Not blocked by the guard: state/runtime.ts:2503-2509 already sends server.updateSettings {patch:{}, providerInstanceMutation:{operation:\"upsert\", instanceId, instance}}. The TUI only counts accessRequests (workspaceProjection.ts:1330) and never shows or answers them, so providers' usage stays hidden. Web builds the answer from the latest server config (UsageAccessDialog.tsx:65-90)."
+    },
+    "reason": "Verified runtime.ts:2503-2509."
+  },
+  "D7c:action:usage-period": {
+    "set": {
+      "note": "Four mouse-only pills (1d/7d/30d/90d); no keyboard path or usage.period.* handling. The request window is also wrong: usageDaysBack (state/runtime.ts:715-720, 1335-1357) sends a UTC since=now-N-days window (7d becomes 8 days) with no hourly resolution or sinceTime/untilTime for Past 24h, while web uses makeWindow (UsagePage.tsx:201-207). Range persists in TUI client settings (runtime.ts:2129); web keeps it in usage page preferences."
+    },
+    "reason": "Verified runtime.ts:715-720 and 1335-1357."
+  },
+  "D7c:rpc:server.getUsageSummary": {
+    "set": {
+      "note": "TUI input is {sinceDay, untilDay, timeZone} from usageDaysBack (UTC, days+1 window); web adds resolution/sinceTime/untilTime and modelFilter (client-runtime state/usage.ts:72-80, UsagePage.tsx:201-207). No multi-environment merge."
+    },
+    "reason": "Verified runtime.ts:1335-1352."
+  },
+  "D7c:action:usage-refresh": {
+    "set": {
+      "keymap.terminalChord": null,
+      "note": "Web refreshUsage sends refreshUsageRates and then refreshes and re-runs the usageSummary query (client-runtime state/usage.ts:106-120); the TUI sends only refreshUsageRates (runtime.ts:2558-2562) and never refreshes the summary. On Limits web calls refreshProviders. The usage view has no key handler (r is bound only in list views), so refresh is mouse-only."
+    },
+    "reason": "Verified usageView.ts:224 and runtime.ts:2558-2562."
+  },
+  "D7c:action:workflows-answer-question": {
+    "set": {
+      "priority": "P1",
+      "note": "BROKEN: TUI keys and chips call actions.answerWorkflowQuestion?.() (workspaceViews.ts:786, :896), but that action is only declared (ui/types.ts:575) and never implemented in state/runtime.ts. Web digits only arm a choice and Enter sends it (WorkflowInbox.tsx:746-755, 819); the TUI would answer immediately. tui/test/ui/modalsAndViewsV2.test.ts:915-952 only asserts the mocked action fires."
+    },
+    "reason": "Verified Labs gating (LabsSettingsPanel.tsx:265) and WorkflowInbox.tsx:739-755."
+  },
+  "D7c:rpc:workflows.answer": {
+    "set": {
+      "priority": "P1"
+    },
+    "reason": "Workflows are Labs-gated (LabsSettingsPanel.tsx:265)."
+  },
+  "D7c:action:workflows-open-run-feed": {
+    "set": {
+      "keymap.upstreamChord": "o"
+    },
+    "reason": "Verified WorkflowInbox.tsx:870 (o toggles run detail; r focuses the reason input)."
+  },
+  "D7c:action:workflows-reason-textarea": {
+    "set": {
+      "keymap.upstreamChord": "r"
+    },
+    "reason": "Verified WorkflowInbox.tsx:865."
+  },
+  "D7c:action:workflows-pick-run": {
+    "set": {
+      "tui": "tui/src/ui/workspaceViews.ts:421",
+      "tuiTest": null
+    },
+    "reason": "Verified Enter on a run selects its thread (workspaceViews.ts:421); the cited test only clicks [stop]."
+  },
+  "D2d:setting:client.snapShotAnimations": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotEnabled": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotFlash": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotIncludeAccessibility": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotPlaySound": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotShortcut": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:setting:client.snapShotSound": {
+    "keep": [
+      "status"
+    ],
+    "reason": "Kept n/a against the reviewer: SnapShot is a desktop capture subsystem and client settings are local to each client, so a snapShot* value edited in the TUI would change nothing anywhere. Grouped under the snapshot exemption for the user's decision."
+  },
+  "D2d:action:in-app-notifications-toggle": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsFullParity.test.ts::general exposes notifications, sidebar, confirmations, and display preferences with client patches"
+    },
+    "reason": "Verified settingsFullParity.test.ts:97 toggles the row and asserts the client patch."
+  },
+  "D2d:action:keep-awake-toggle": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/settings/SettingsPanels.tsx:2492",
+      "tuiTest": "tui/test/ui/settingsWave10Parity.test.ts::Worktrees, Maintenance, and Labs use the exact web labels"
+    },
+    "reason": "Verified SettingsPanels.tsx:2489-2493 and settingsWave10Parity.test.ts:243 (label/kind only)."
+  },
+  "D2d:action:voice-cleanup-toggle": {
+    "set": {
+      "writePath": null
+    },
+    "reason": "Verified voiceConsent.ts:125-127: the toggle writes a local-storage consent grant; voice.postProcess runs only at dictation time."
+  },
+  "D2d:action:snapshot-open-setup": {
+    "accept": true,
+    "reason": "Verified SnapShotSettings.tsx:388 openSetup; snapshot exemption group."
+  },
+  "D2d:action:microphone-test-discard": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:microphone-test-playback-toggle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:microphone-test-record": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:microphone-test-scrub": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:microphone-test-stop": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:read-aloud-preview": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:read-aloud-preview-play-stop": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:voice-dictation-shortcut": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host. Hold-to-talk needs key-release events (kitty protocol); toggle mode works everywhere."
+  },
+  "D2d:action:voice-microphone-order": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host. The TUI would order system input devices instead of browser device ids."
+  },
+  "D2d:action:voice-microphone-refresh": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host. Re-listing system input devices is portable."
+  },
+  "D2d:action:voice-microphone-test": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D2d:action:voice-model-test": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D3:command:composer.dictation": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D7a:action:diff-comment-dictation": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: capturing microphone audio and playing audio are possible from a terminal process (CoreAudio/ALSA/PulseAudio through FFI, or sox/ffmpeg/afplay), so voice is a port, not an exemption; the auditor's own proposal is that port. Caveat: not available when the TUI runs over SSH on a remote host."
+  },
+  "D1:action:custom-model-editor-save": {
+    "set": {
+      "upstreamTests": [
+        "t3/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx",
+        "t3/apps/web/src/components/settings/customModelSaves.logic.test.ts"
+      ]
+    },
+    "reason": "Unreferenced web test attached: pending custom model saves are what the editor's Save commits."
+  },
+  "D1:layout:provider-status-summary": {
+    "set": {
+      "upstreamTests": [
+        "t3/apps/web/src/components/settings/ProviderInstanceCard.test.ts",
+        "t3/apps/web/src/components/settings/providerStatus.test.ts"
+      ]
+    },
+    "reason": "Unreferenced web test attached: getProviderSummary / getProviderVersionAdvisoryPresentation build the status summary."
+  },
+  "D9a:action:environments-map": {
+    "set": {
+      "upstreamTests": [
+        "t3/apps/web/src/components/settings/EnvironmentsMap.browser.test.tsx",
+        "t3/apps/web/src/components/settings/environmentsMap.logic.test.ts"
+      ],
+      "status": "missing"
+    },
+    "reason": "Unreferenced web test attached: buildFleetGraph / fleetStacks build the map's graph. | reclassified: a cell-resolution graph with mouse click/drag/wheel and +/-/0 keys is possible in a terminal; consistent with D9a map-find and map-tick (missing). The list/graph proposal in the note stays as an implementation hint"
+  },
+  "D2a:action:theme-appearance-mode": {
+    "set": {
+      "upstreamTests": [
+        "t3/apps/web/src/hooks/useDefaultTheme.test.ts",
+        "t3/apps/web/src/lib/readableSyntaxTheme.test.ts"
+      ]
+    },
+    "reason": "Unreferenced web test attached: readableOnLightCode adjusts code/diff syntax colors for light appearance (used by lib/diffRendering.ts)."
+  },
+  "D2b:action:project-archive": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-checkout-remove": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-favicon-picker-external": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-favicon-picker-select": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-icon-choose-file": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-icon-choose-icon": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-icon-picker-save": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-icon-reset": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-remove": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-rename": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-repositories-add-folder": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-repositories-add-suggested": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-repositories-remove-folder": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:rpc:cmd.project.delete": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:rpc:cmd.project.update": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D3:action:action:add-project": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D3:action:add-project-submit-button": {
+    "set": {
+      "writePath.rpc": "projects.mutate"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:action:project-pin": {
+    "set": {
+      "writePath.rpc": "projects.mutate",
+      "status": "partial"
+    },
+    "reason": "Verified useProjectGroupUpdate.ts:45-101 pins every member of the project group (gated on capabilities.projectOrganization) through projects.mutate; the TUI pins one project id (runtime.ts:2958)."
+  },
+  "D9a:action:welcome-start": {
+    "set": {
+      "writePath.rpc": "projects.mutate (project.create) then agentSessions.import then client settings"
+    },
+    "reason": "Verified: project create/update/delete go through the projects.mutate RPC (client-runtime commands.ts:468-500 mutateProject -> request(WS_METHODS.projectsMutate); contracts rpc.ts:526,1802), not orchestration.dispatchCommand."
+  },
+  "D2b:setting:server.pullRequestMergeMethod": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified pullRequestMergeMethod is in PROJECT_SCOPED_SERVER_SETTING_KEYS (contracts settings.ts:1249); the TUI writes only the global value (catalog.ts:1163)."
+  },
+  "D2b:setting:server.removeAgentCreditsOnMerge": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "Verified project-scoped key (settings.ts:1249); the TUI has only the global toggle (catalog.ts:1336)."
+  },
+  "D2b:action:browser-recording-frame-rate": {
+    "set": {
+      "status": "n/a"
+    },
+    "reason": "Verified IntegrationsSettings.tsx:640: frame rate of embedded-browser recordings (browserRecordingFrameRate client setting); the TUI has no browser panel. Browser-preview group."
+  },
+  "D2b:action:source-control-app-sign-in-copy-open": {
+    "accept": true,
+    "reason": "Verified SourceControlAppSignInSettings.tsx:243,255 (device-flow code copy and open)."
+  },
+  "D2b:action:setting-inheritance-open-overriding-project": {
+    "accept": true,
+    "reason": "Verified SettingInheritance.tsx:526 project.open."
+  },
+  "D2b:action:project-repositories-folder-browser": {
+    "accept": true,
+    "set": {
+      "writePath.payloadShape": "workspace.listFolders {path/query} for browsing, then projects.mutate {type:'project.update',commandId,projectId,trackFolders:[{path,name}]}"
+    },
+    "reason": "Verified ProjectRepositoriesSettings.tsx:307-377."
+  },
+  "D2b:action:tools-load-retry": {
+    "accept": true,
+    "reason": "Verified ToolsSettingsPanel.tsx:224 query.refresh."
+  },
+  "D2a:route:/_chat/settings/appearance": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/general": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/maintenance": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/threads": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/worktrees": {
+    "set": {
+      "keymap.encodable": false
+    },
+    "reason": "verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/chat": {
+    "set": {
+      "status": "partial",
+      "keymap.encodable": false
+    },
+    "reason": "verified: composerRichTextEnabled, sideThreadOpenTarget, screenReaderAnnouncements and screenReaderWindowTitle have no reader outside tui/src/ui/settings/catalog.ts (rg), so the page's own rows are partial | verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:route:/_chat/settings/diffs": {
+    "set": {
+      "status": "partial",
+      "keymap.encodable": false
+    },
+    "reason": "verified: tui/src/diff/rightPanel.ts:2300 starts diffIgnoreWhitespace at false regardless of the client setting; proactivePanelsEnabled and pullRequestLinksOpenInApp have no reader outside catalog.ts | verified: mod+, is ctrl+, in a terminal, kitty-only (tui/src/platform/keybindings.ts:87); the palette entry action:settings is the encodable path"
+  },
+  "D2a:setting:client.confirmTerminalClose": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsFullParity.test.ts::general exposes notifications, sidebar, confirmations, and display preferences with client patches"
+    },
+    "reason": "verified: settingsParityV3 'general confirmation and sidebar rows' does not list the row; settingsFullParity renders its label (render-only coverage)"
+  },
+  "D2a:setting:client.inAppNotificationsEnabled": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsFullParity.test.ts::general exposes notifications, sidebar, confirmations, and display preferences with client patches"
+    },
+    "reason": "verified: settingsFullParity.test.ts:108-110 asserts the inAppNotificationsEnabled patch; the V3 test omits it"
+  },
+  "D2a:setting:client.screenReaderAnnouncements": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsFullParity.test.ts::chat exposes composer, follow-ups, activity, and screen reader controls"
+    },
+    "reason": "verified: settingsParityV3 chat test omits the row; settingsFullParity renders its label (render-only coverage)"
+  },
+  "D2a:setting:client.screenReaderWindowTitle": {
+    "set": {
+      "tuiTest": "tui/test/ui/settingsFullParity.test.ts::chat exposes composer, follow-ups, activity, and screen reader controls"
+    },
+    "reason": "verified: settingsParityV3 chat test omits the row; settingsFullParity renders its label (render-only coverage)"
+  },
+  "D2a:setting:server.ghqCloneLayout": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "verified: settingsTwoPaneEditable.test.ts:865-886 never activates Clone into host folders"
+  },
+  "D2a:setting:server.addProjectBaseDirectory": {
+    "set": {
+      "tuiTest": null,
+      "status": "partial"
+    },
+    "reason": "verified: settingsTwoPaneEditable.test.ts:335-353 only edits branchNamePrefix | status: the row's own note says the TUI only trims while web runs resolvePastedPath from @t3tools/shared/path (t3/packages/shared/src/path.ts:231), so a pasted quoted path is written differently"
+  },
+  "D2a:setting:server.reviewGuidesEnabled": {
+    "set": {
+      "tuiTest": null
+    },
+    "reason": "verified: settingsWave10Parity.test.ts:221-241 only checks merge method and writing style"
+  },
+  "D2a:setting:server.reviewGuideInstructions": {
+    "set": {
+      "tuiTest": null,
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:47). Row appears only when review guides are enabled. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "verified: settingsWave10Parity.test.ts:221-241 only checks merge method and writing style | project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.sidebarAutoSettleKeepPullRequests": {
+    "set": {
+      "tuiTest": null,
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:29). Web also hides the row unless every connected environment reports threadAutoSettlementScope; TUI does not check. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "verified: settingsTwoPaneEditable.test.ts:865-873 never activates Keep threads with a PR | project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.sidebarAutoSettleOnMerge": {
+    "set": {
+      "tuiTest": null,
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:30). Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "verified: settingsTwoPaneEditable.test.ts:865-873 only activates auto-resume, snooze and inactive threads | project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.threadTitleInstructions": {
+    "set": {
+      "tuiTest": null,
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:43). Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "verified: settingsTwoPaneEditable.test.ts:405-423 edits branchNameInstructions | project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.branchNameInstructions": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:46). Row only shown in custom mode, as in web. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.branchNamePrefix": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:45). Web validates/normalizes the prefix before saving (BranchNamingSettings.tsx:117); TUI only trims, no validation. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.branchNamingMode": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:44). Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.newWorktreesStartFromOrigin": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:31). Also consumed in tui/src/state/draftThreads.ts:473. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.responseStreamingMode": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:40). Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.sidebarAutoSettleAfterDays": {
+    "set": {
+      "status": "partial",
+      "note": "Guard allows (serverSettingsSafety.ts:58). TUI validates 1-90 (catalog.ts:1429); web uses MIN/MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS. Environment-level write only: web also writes this key per project or checkout through projectSettingsOverrides (PROJECT_SCOPED_SERVER_SETTING_KEYS, t3/packages/contracts/src/settings.ts:1249); the TUI guard forbids projectSettingsOverrides (see D2a:action:settings-scope-picker)."
+    },
+    "reason": "project-scoped key (contracts settings.ts:1249) and the TUI writes only the environment value, so partial, consistent with D2b defaultAutoPull/defaultRuntimeMode/worktreeSubmodules"
+  },
+  "D2a:setting:server.compactIdleThreads": {
+    "set": {
+      "behavior": "Legacy boolean/mode key for idle compaction. Web reads it as the fallback and, for servers without idleCompaction, writes it through idleCompactionPatch. The TUI has no need to write it."
+    },
+    "reason": "verified: t3/packages/contracts/src/settings.ts:2068-2081 idleCompactionPatch and scopedSettings.ts:128-132,306-307; status n/a kept (no control of its own; legacy-server path)"
+  },
+  "D2a:setting:server.defaultAppearance": {
+    "set": {
+      "status": "missing",
+      "note": "Web adopts the environment's default appearance once per defaultAppearanceSetAt generation (t3/apps/web/src/hooks/useDefaultTheme.ts:93-103); the TUI could seed its theme polarity (catalog.ts:474) the same way. Read-only for clients."
+    },
+    "reason": "reclassified: web consumes it (useDefaultTheme.ts:93-103,110), so n/a was wrong; reviewer's missing accepted"
+  },
+  "D2a:setting:server.defaultAppearanceSetAt": {
+    "set": {
+      "status": "missing",
+      "note": "Web adopts the environment's default appearance once per defaultAppearanceSetAt generation (t3/apps/web/src/hooks/useDefaultTheme.ts:93-103); the TUI could seed its theme polarity (catalog.ts:474) the same way. Read-only for clients."
+    },
+    "reason": "reclassified: web consumes it (useDefaultTheme.ts:93-103,110), so n/a was wrong; reviewer's missing accepted"
+  },
+  "D2a:setting:server.defaultTheme": {
+    "set": {
+      "status": "missing",
+      "note": "Web adopts the environment's default theme once per defaultThemeSetAt generation (t3/apps/web/src/hooks/useDefaultTheme.ts:57-90). Depends on a TUI theme model (D2a:action:theme-select). Read-only for clients."
+    },
+    "reason": "reclassified: web consumes it (useDefaultTheme.ts:57-90); the reviewer's terminal-alt is not taken because themes are buildable in a terminal (same decision as D3:action:action:change-theme and D10:action:color-picker)"
+  },
+  "D2a:setting:server.defaultThemeSetAt": {
+    "set": {
+      "status": "missing",
+      "note": "Web adopts the environment's default theme once per defaultThemeSetAt generation (t3/apps/web/src/hooks/useDefaultTheme.ts:57-90). Depends on a TUI theme model (D2a:action:theme-select). Read-only for clients."
+    },
+    "reason": "reclassified: web consumes it (useDefaultTheme.ts:57-90); the reviewer's terminal-alt is not taken because themes are buildable in a terminal (same decision as D3:action:action:change-theme and D10:action:color-picker)"
+  },
+  "D2a:action:storage-cleanup-run": {
+    "accept": true,
+    "reason": "verified: StorageSettings.tsx:445 runs serverEnvironment.runStorageCleanup; no runStorageCleanup in tui/src"
+  },
+  "D2a:setting:server.sourceControlWriterModelSelection": {
+    "drop": true,
+    "reason": "duplicate: parity/domains.json assigns the key to D1, which has D1:setting:server.sourceControlWriterModelSelection (missing)"
+  },
+  "D2a:action:theme-select": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-variant-halves": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-edit": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-advanced-switch": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-appearance-toggle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-close-cancel": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-inspect": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-merge-by-name": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-name": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-role-filter": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-save": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-color-area-and-hue": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-color-picker": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-color-popover-escape-revert": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-color-popover-hex": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-color-popover-rgb": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-role-hex-input": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-import-json-editor": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: theme selection, editing and colour input are buildable in a terminal (truecolor cells, text inputs, mouse); same decision as D3:action:action:change-theme, D3:action:action:theme-editor and D10:action:color-picker"
+  },
+  "D2a:action:theme-editor-drag-resize": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: a floating editor panel can be moved, resized and minimized with the mouse or keys in a terminal; it matters for live preview while editing"
+  },
+  "D2a:action:theme-editor-minimize": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: a floating editor panel can be moved, resized and minimized with the mouse or keys in a terminal; it matters for live preview while editing"
+  },
+  "D2a:action:theme-preview-widgets": {
+    "set": {
+      "status": "missing",
+      "priority": "P2",
+      "note": "Font previews (SettingsFontPreviews) stay n/a with the font settings; theme swatches (ThemePreviewCircles) and the panel animation preview are buildable."
+    },
+    "reason": "reclassified: only the font part is impossible in a terminal"
+  },
+  "D2a:action:sidebar-rows-drag-move-item": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: mouse drag works in a terminal (mouse.action 'drag' is already handled in tui/src/ui/index.ts:130 and terminal/drawer.ts:225)"
+  },
+  "D2a:action:sidebar-rows-drag-cancel-escape": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: mouse drag works in a terminal (mouse.action 'drag' is already handled in tui/src/ui/index.ts:130 and terminal/drawer.ts:225)"
+  },
+  "D2a:action:sidebar-rows-preview-environments": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: the preview can render the real row renderer (ui/sidebarRow.ts) at a chosen column width with sample environments; nothing here is impossible in a terminal"
+  },
+  "D2a:action:sidebar-rows-preview-randomize": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: the preview can render the real row renderer (ui/sidebarRow.ts) at a chosen column width with sample environments; nothing here is impossible in a terminal"
+  },
+  "D2a:action:sidebar-rows-preview-select-row": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: the preview can render the real row renderer (ui/sidebarRow.ts) at a chosen column width with sample environments; nothing here is impossible in a terminal"
+  },
+  "D2a:action:sidebar-rows-preview-width": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: the preview can render the real row renderer (ui/sidebarRow.ts) at a chosen column width with sample environments; nothing here is impossible in a terminal"
+  },
+  "D2a:setting:client.panelAnimationDurationMs": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: panel open/close can be animated at cell granularity by redrawing frames; possible, low value"
+  },
+  "D2a:action:panel-animation-replay": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: panel open/close can be animated at cell granularity by redrawing frames; possible, low value"
+  },
+  "D2a:setting:client.appearanceContrast": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: contrast can be applied to a truecolor palette; not impossible"
+  },
+  "D2a:setting:client.confirmQuit": {
+    "set": {
+      "status": "missing",
+      "note": "Electron shows it, but a quit guard (direct or double-press) works in any terminal; the hold mode needs key-release events, which only the kitty keyboard protocol reports."
+    },
+    "reason": "reclassified: a quit confirmation is possible in a terminal"
+  },
+  "D2a:setting:client.environmentIdentificationMode": {
+    "set": {
+      "status": "missing",
+      "note": "pill and none are plain text; the artwork modes go through the TUI image renderer (see the media exemption group)."
+    },
+    "reason": "reclassified: pill/none are text and artwork can use the image renderer; not impossible"
+  },
+  "D4:action:app-update-pill": {
+    "set": {
+      "status": "partial",
+      "note": "`t3-tui upgrade [--check]` covers check and install from the CLI (tui/src/app.ts:1622, platform/selfUpdate.ts:118); the in-app pill or notice is absent. The TUI updates itself, so the Electron autoupdater is not the target."
+    },
+    "reason": "reclassified: an update notice and in-app upgrade are possible in a terminal; reviewer's partial accepted (verified selfUpdate.ts:118 logs only under --check)"
+  },
+  "D4:action:update-release-notes": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: release notes text or an OSC 8 link can be shown in a terminal (SidebarUpdateReleaseNotes.tsx:51); selfUpdate.ts prints only a version line"
+  },
+  "D4:action:host-pressure-warning": {
+    "set": {
+      "writePath": {
+        "rpc": "orchestration.forceStopThread",
+        "payloadShape": "{threadId, runId?}"
+      }
+    },
+    "reason": "verified: t3/apps/web/src/components/chat/useForceStopThread.ts:19 uses orchestrationEnvironment.forceStopThread (contracts orchestrationV2.ts:4576 'orchestration.forceStopThread'), consistent with D4:action:host-pressure-force-stop"
+  },
+  "D4:action:open-local-workspace": {
+    "accept": true,
+    "reason": "verified: t3/apps/web/src/hooks/useOpenLocalWorkspace.ts exists; parseTuiCliFlags (tui/src/app.ts:210) takes no directory argument"
+  },
+  "D4:action:project-scope-add-project": {
+    "set": {
+      "tui": "tui/src/ui/sidebar.ts:2538"
+    },
+    "reason": "verified: sidebar.ts:2538 wires onAddProject"
+  },
+  "D4:action:project-scope-filter": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: the scope trigger is an onMouse area only (sidebar.ts:2680-2686); no key opens the popover"
+  },
+  "D4:action:project-scope-pin-button": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/ui/sidebar.ts:2262"
+    },
+    "reason": "verified: right-click on a scope row opens the project menu with Pin (sidebar.ts:2262-2264, 2525); only the inline pin control is absent"
+  },
+  "D4:action:project-scope-project-pin": {
+    "set": {
+      "tui": "tui/src/ui/sidebar.ts:2262"
+    },
+    "reason": "verified: sidebar.ts:2262-2264 handles the right-click on a scope row"
+  },
+  "D4:action:settled-shelf-show-more": {
+    "set": {
+      "tui": "tui/src/ui/sidebar.ts:1237"
+    },
+    "reason": "verified: sidebar.ts:1237 props.onShowMoreSettled()"
+  },
+  "D4:action:sidebar-search-clear": {
+    "set": {
+      "tui": "tui/src/ui/sidebar.ts:2635"
+    },
+    "reason": "verified: sidebar.ts:2635 t3-sidebar-filter-clear"
+  },
+  "D4:action:sidebar-toggle": {
+    "set": {
+      "tui": "tui/src/platform/keybindings.ts:79"
+    },
+    "reason": "verified: keybindings.ts:79 mod+b sidebar.toggle"
+  },
+  "D4:action:sidebar-history-nav": {
+    "set": {
+      "status": "missing",
+      "keymap": {
+        "command": "navigation.back",
+        "upstreamChord": null,
+        "terminalChord": null,
+        "encodable": false
+      },
+      "note": "Back/forward are upstream keybinding commands (navigation.back mod+[, navigation.forward mod+], both !terminalFocus) with chrome buttons (SidebarChrome.tsx:142); a TUI view history is portable. Forward is D3:command:navigation.forward. ctrl+[ is Escape in a legacy terminal; alt+left/right are taken by sidebar width (keybindings.ts:664)."
+    },
+    "reason": "reclassified: view back/forward is possible in a terminal; reviewer's missing and upstream command mapping accepted"
+  },
+  "D4:action:sidebar-keyboard-navigation": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: sidebar.ts:1341-1350 opens a menu (m/.) only on thread rows and has no left/right fold; web sidebarTree.ts handles ArrowLeft/Right and ContextMenu/Shift+F10 on every row"
+  },
+  "D4:action:thread-action-sweep": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: mouse drag works in a terminal (mouse.action 'drag' handled in tui/src/ui/index.ts:130, terminal/drawer.ts:225)"
+  },
+  "D4:action:thread-draft-block": {
+    "set": {
+      "status": "missing",
+      "tui": null,
+      "tuiTest": null
+    },
+    "reason": "verified: neither tui/src/ui/sidebar.ts nor state/sidebarProjection.ts mention drafts; the draft store (draftThreads.ts:401) alone does not make the sidebar block exist"
+  },
+  "D4:action:thread-mark-unread": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: web canMarkLatestRunUnread excludes interrupted/cancelled runs (threadActionMenu.logic.ts:165-171); TUI threadHasCompletedRun (sidebarMenu.ts:77-79) counts settled or unseen threads"
+  },
+  "D4:action:thread-rename": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: web opens rename on F2 (SidebarThreadRow.tsx:1066) and double-click; tui/src/ui/sidebar.ts has neither; sidebarMenu.ts:414-417 drops an empty title silently"
+  },
+  "D4:action:thread-snooze": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: web blocks snooze with canSnooze from @t3tools/client-runtime/state/thread-settled (useThreadActions.ts:1032); the TUI menu offers and writes it without that check (sidebarMenu.ts:132, sidebar.ts:2933, runtime.ts:2333)"
+  },
+  "D4:rpc:cmd.thread.snooze": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: web blocks snooze with canSnooze from @t3tools/client-runtime/state/thread-settled (useThreadActions.ts:1032); the TUI menu offers and writes it without that check (sidebarMenu.ts:132, sidebar.ts:2933, runtime.ts:2333)"
+  },
+  "D4:command:thread.jump.N": {
+    "set": {
+      "note": "The chord handler exists. I found no jump label drawn on sidebar rows (web: jumpLabel prop, SidebarThreadRow.tsx:703). Ordering also differs: threadCandidates (tui/src/platform/keybindings.ts:441-446) indexes the active project's raw state.threads, while web jumps through the visible sidebar order across projects (Sidebar.tsx:3386-3430), so N may not be the row the user sees."
+    },
+    "reason": "verified: keybindings.ts:441-466"
+  },
+  "D4:command:thread.pin": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: web toggles with confirmAndUnpinThread (useThreadLifecycle.tsx:746) and pins with topOfPinnedRunOrderKey (useThreadActions.ts:833); TUI keybindings.ts:616-620 calls pinThread directly"
+  },
+  "D4:command:thread.traversal": {
+    "drop": true,
+    "reason": "duplicate: D3:command:thread.previous and D3:command:thread.next (partial) cover these commands; the reviewer's ordering and wrap findings are added to their notes"
+  },
+  "D3:command:thread.previous": {
+    "set": {
+      "note": "TUI walks only the active project's threads (platform/keybindings.ts:441), web the visible sidebar rows incl. drafts (Sidebar.logic.ts:1098). selectRelativeThread wraps around (tui/src/platform/keybindings.ts:458-466); web resolveAdjacentThreadId stops at the ends (Sidebar.logic.ts:1098)."
+    },
+    "reason": "verified while resolving D4:command:thread.traversal"
+  },
+  "D3:command:thread.next": {
+    "set": {
+      "note": "Same as thread.previous. selectRelativeThread wraps around (tui/src/platform/keybindings.ts:458-466); web resolveAdjacentThreadId stops at the ends (Sidebar.logic.ts:1098)."
+    },
+    "reason": "verified while resolving D4:command:thread.traversal"
+  },
+  "D6:route:/_chat/new": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:command:composer.stash": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:command:modelPicker.previousProvider": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:command:modelPicker.nextProvider": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:action:stash-badge-menu": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:action:stash-menu-restore-entry": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:action:stash-menu-delete-entry": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:action:stash-menu-navigate-close": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer"
+  },
+  "D6:route:/_chat/draft/$draftId": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "set": {
+      "writePath.payloadShape": "{commandId, creationSource, threadId, reuseExistingThread?, projectId, title, generateTitle, modelSelection, runtimeMode, interactionMode, workspaceStrategy:{type:\"worktree\",baseRef,branch?,startFromOrigin?,repositories?}|{type:\"existing_worktree\",worktreePath,branch?}|{type:\"root\",branch?}, group?, initialMessage:{messageId,text,context?,attachments}}",
+      "note": "The TUI calls the same commands.startTurn with a bootstrap, so the RPC and payload shape match (runtime.ts:2395-2440). Missing: worktree layout approval before the send (see D6:action:worktree-layout-approval), the multi-model start, an attachments-aware send, a branch picker (vcs.listRefs), and the fabricated worktreePath described on D6:route:/_chat/new. A bare draft with no prompt creates the thread through commands.create (runtime.ts:2444). Web has no such path. Payload differs: web passes titleSeed (useComposerSend.ts:734,1675), so launchThread sends title=seed and generateTitle:true; the TUI passes none (rg titleSeed tui/src is empty) and creates drafts titled \"New thread\" (draftThreads.ts:221), so generateTitle is false and the thread is never auto-titled."
+    },
+    "reason": "canonical: keymap.encodable for upstream commands is computed from the inventory default bindings (scripts/parity-manifest.ts canonicalKeymap); the effective value already matches the reviewer | verified: client-runtime commands.ts:915-934 maps the startTurn bootstrap onto the launchThread wire shape; title/generateTitle verified"
+  },
+  "D6:rpc:orchestration.launchThread": {
+    "set": {
+      "note": "Draft send goes through shared commands.startTurn, which maps the bootstrap onto launchThread (client-runtime commands.ts:915). Payload differs: web passes titleSeed (useComposerSend.ts:734,1675), so launchThread sends title=seed and generateTitle:true; the TUI passes none (rg titleSeed tui/src is empty) and creates drafts titled \"New thread\" (draftThreads.ts:221), so generateTitle is false and the thread is never auto-titled. No composer resume, multi-model start, layout approval or attachments either."
+    },
+    "reason": "verified: commands.ts:921-922 title: input.titleSeed ?? thread.title, generateTitle: input.titleSeed !== undefined"
+  },
+  "D6:action:model-slash-command": {
+    "keep": [
+      "keymap.encodable"
+    ],
+    "set": {
+      "upstream": "t3/apps/web/src/components/chat/ChatComposer.tsx:2372",
+      "note": "Opening is client-only. The TUI also accepts `/model <name>` (app.ts:437), which writes thread.model-selection.set through selectModel. Web has no such argument form. The typed /model command is the encodable path; the modelPicker.toggle chord (mod+shift+m) is not."
+    },
+    "reason": "verified ChatComposer.tsx:2372 (item.command === \"model\") | encodable stays canonical (modelPicker.toggle default mod+shift+m needs kitty); the slash text is recorded in the note"
+  },
+  "D6:action:stop-run": {
+    "set": {
+      "keymap.encodable": false,
+      "writePath.payloadShape": "{type:\"thread.stop\", commandId, threadId} when environment.capabilities.threadStop, else {type:\"run.interrupt\", commandId, threadId, runId, holdQueue:true}"
+    },
+    "reason": "verified: ctrl+. has no legacy byte (keybindings.ts:85 binds mod+.) | client-runtime commands.ts:1046-1103 interruptTurn; no thread.interrupt command exists"
+  },
+  "D6:action:attachment-paste-image": {
+    "set": {
+      "status": "missing",
+      "keymap.encodable": true
+    },
+    "reason": "verified: the only paste path is bracketed text (composer/widget.ts:759-761); nothing reads clipboard images or files | ctrl+v is a legacy byte"
+  },
+  "D6:action:editor-rich-text-formatting": {
+    "set": {
+      "status": "missing",
+      "keymap.encodable": true
+    },
+    "reason": "verified: isRichTextBoldShortcut / isRichTextFormattingShortcut (composer/keybindings.ts:525,544) have no caller in tui/src | ctrl+b is a legacy byte"
+  },
+  "D6:action:editor-undo-redo": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "ctrl+z and ctrl+y are legacy bytes (raw mode disables ISIG); handled by composer/widget.ts:735-736"
+  },
+  "D6:action:editor-selection": {
+    "set": {
+      "keymap.encodable": true
+    },
+    "reason": "ctrl+a is a legacy byte; handled by composer/widget.ts:737"
+  },
+  "D6:action:pending-approval-respond": {
+    "set": {
+      "writePath.payloadShape": "{type:\"runtime-request.respond\", commandId, threadId, requestId, decision, feedback?}"
+    },
+    "reason": "verified: client-runtime commands.ts:1103-1115"
+  },
+  "D6:action:pending-user-input-answer": {
+    "set": {
+      "writePath.payloadShape": "{type:\"runtime-request.respond\", commandId, threadId, requestId, answers:{[questionId]:string|string[]}, attachmentsByQuestionId?}"
+    },
+    "reason": "verified: client-runtime commands.ts:1120-1132"
+  },
+  "D6:action:pending-question-nav": {
+    "set": {
+      "writePath.payloadShape": "{type:\"runtime-request.respond\", commandId, threadId, requestId, answers:{[questionId]:string|string[]}, attachmentsByQuestionId?}"
+    },
+    "reason": "verified: client-runtime commands.ts:1120-1132"
+  },
+  "D6:action:runtime-mode-select": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.runtime-mode.set\", commandId, threadId, runtimeMode}"
+    },
+    "reason": "verified: client-runtime commands.ts:816-824 (no createdAt)"
+  },
+  "D6:action:interaction-mode-plan": {
+    "set": {
+      "writePath.payloadShape": "{type:\"thread.interaction-mode.set\", commandId, threadId, interactionMode}"
+    },
+    "reason": "verified: client-runtime commands.ts:827-835 (no createdAt)"
+  },
+  "D6:action:citation-chip": {
+    "set": {
+      "status": "partial"
+    },
+    "reason": "verified: formatAssistantCitationForComposer has no caller in tui/src and state.composerCitations has no writer; only parsing and display exist"
+  },
+  "D6:action:prompt-history-recall": {
+    "set": {
+      "status": "partial",
+      "upstream": "t3/apps/web/src/components/ChatView.tsx:1905"
+    },
+    "reason": "verified: web reads history from the thread's own user messages (ChatView.tsx:1905 createPromptHistoryReader); the TUI ComposerPromptHistory is in-memory and fed only by this session's submits (app.ts:542,896)"
+  },
+  "D6:action:fresh-session-clear": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "verified: web starts a fresh session through startTurn freshContext:true (client-runtime commands.ts:236-237,967,998); TUI clearSession (runtime.ts:2975-2983) looks for non-existent startFreshSession/clearSession commands and only sets a status message; rg freshContext tui/src is empty"
+  },
+  "D6:action:branch-copy-name": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "verified: the details panel copies only the workspace cwd (threadDetails/panel.ts:421); no branch name copy"
+  },
+  "D6:command:composer.sendAlternate": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/app.ts:901",
+      "tuiTest": null
+    },
+    "reason": "verified: composer/logic.ts:91 returns intent \"alternate\" but app.ts:901 tests intent === \"submit-alternate\", so the live path never applies the alternate modifier; the cited web test calls resolveComposerSubmission directly"
+  },
+  "D6:command:composer.sendAndNewThread": {
+    "set": {
+      "status": "partial",
+      "tui": "tui/src/composer/logic.ts:93",
+      "upstream": "t3/apps/web/src/composer-logic.ts:108"
+    },
+    "reason": "verified: the chord resolves to intent \"background\" like web (logic.ts:93 vs composer-logic.ts:108) but the app sends in the foreground; same state as composer.sendBackground"
+  },
+  "D6:command:composer.sendAndNextThread": {
+    "set": {
+      "upstream": "t3/apps/web/src/composer-logic.ts:109"
+    },
+    "reason": "verified: composer-logic.ts:109 returns \"next\""
+  },
+  "D6:command:composer.sendBackground": {
+    "set": {
+      "upstream": "t3/apps/web/src/composer-logic.ts:107"
+    },
+    "reason": "verified: composer-logic.ts:107"
+  },
+  "D6:command:composer.host": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:command:composer.cycleHost": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:command:composer.workspace": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:command:composer.branch": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:action:env-run-on-select": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:action:branch-picker-select": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadDetailsWave10Parity.test.ts::2. Draft controls (Run on, Workspace, Branch) are interactive and use Web labels; locked on active threads"
+    },
+    "reason": "verified: the test exists and drives the Run on / Workspace / Branch rows"
+  },
+  "D6:action:queue-tray-cancel": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadFeedParity.test.ts::queued run bar invokes promoteQueuedRun and cancelQueuedRun"
+    },
+    "reason": "verified: test exists and presses [Cancel]"
+  },
+  "D6:rpc:cmd.queued-run.cancel": {
+    "set": {
+      "tuiTest": "tui/test/ui/threadFeedParity.test.ts::queued run bar invokes promoteQueuedRun and cancelQueuedRun"
+    },
+    "reason": "verified: test exists and presses [Cancel]"
+  },
+  "D6:command:modelPicker.jump.1": {
+    "set": {
+      "tui": "tui/src/composer/controlsBar.ts:1291",
+      "note": "The TUI routes modelPickerJumpIndexFromCommand to selectModelAt (keybindings.ts:566), which is gated on isDesktop and the open picker. ctrl+digit is not distinguishable from plain digits in most terminals. A tui.* alternative such as alt+digit is needed. The open picker resolves jump.N itself (controlsBar.ts:1290-1297, context modelPickerOpen:true). No test covers it (rg modelPicker.jump tui/test is empty)."
+    },
+    "reason": "verified: controlsBar.ts:1290-1297 handlePickerCommand"
+  },
+  "D6:action:user-message-context-chips": {
+    "set": {
+      "tui": "tui/src/ui/threadFeed/render.ts:543"
+    },
+    "reason": "verified: render.ts:543-546 shows only an [N attachments] count"
+  },
+  "D6:rpc:attachments.delete": {
+    "set": {
+      "upstream": "t3/apps/web/src/lib/attachmentUploadQueue.ts:140"
+    },
+    "reason": "verified: attachmentUploadQueue.ts:140 remove: attachmentEnvironment.remove"
+  },
+  "D6:action:mention-file": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/chat/ChatComposer.tsx:2357"
+    },
+    "reason": "verified: ChatComposer.tsx:2357 serializeComposerFileLink"
+  },
+  "D6:action:usage-limits-command": {
+    "set": {
+      "upstream": "t3/apps/web/src/components/chat/ChatComposer.tsx:2414"
+    },
+    "reason": "verified: ChatComposer.tsx:2414 onUsageLimitsCommand()"
+  },
+  "D6:command:chat.newWithoutProject": {
+    "drop": true,
+    "reason": "duplicate: D3:command:chat.newWithoutProject (D3 owns the command in parity/domains.json) and D4:action:start-without-project already record it as missing"
+  },
+  "D6:action:citation-comment-edit": {
+    "drop": true,
+    "reason": "duplicate: D5a:action:citation-comment-text-edit and D5a:action:citation-chip-view-and-comment cover the citation comment editor"
+  },
+  "D6:action:draft-project-pin-toggle": {
+    "drop": true,
+    "reason": "duplicate: D4:action:project-list-pin-shortcut is the same thread.pin-on-highlighted-project behaviour; its note now names the hero picker site"
+  },
+  "D4:action:project-list-pin-shortcut": {
+    "set": {
+      "note": "In the TUI thread.pin (keybindings.ts:616) pins the active thread only. The scope popover has no highlighted-project pin path. mod+shift+p is not encodable without the kitty keyboard protocol. Also applies in the draft hero project picker (DraftHeroHeadline.tsx:452); the TUI new-thread dialog only sorts by an existing pinned flag (newThreadDialog.ts:49)."
+    },
+    "reason": "merged from the D6 review's missing row D6:action:draft-project-pin-toggle"
+  },
+  "D6:action:draft-persistence": {
+    "accept": true,
+    "reason": "verified: ComposerDraftStore/StashStore/PromptHistory are created in memory (app.ts:541-543); draftStore.ts serialize/deserialize have no persistence caller"
+  },
+  "D6:action:mention-chip-open-preview": {
+    "accept": true,
+    "reason": "verified: no other row covers opening a file mention from the prompt; D6:action:context-chip-open-remove is about context chips"
+  },
+  "D4:rpc:orchestration.getTurnItem": {
+    "set": {
+      "status": "ported",
+      "note": "Reached through client-runtime thread state (t3/packages/client-runtime/src/state/threads.ts:1345), which the TUI builds at runtime.ts:836 (createEnvironmentThreadStateAtoms). Web's other callers (DiffPanel, SideThreadPane, McpAppFrame, V2ItemInspector, ThreadPopoutHost) belong to their own feature rows."
+    },
+    "reason": "verified: web calls it (inventory webCallSites) and the TUI reaches it through the shared client-runtime state, so n/a was wrong"
+  },
+  "D4:rpc:subscribeServerLifecycle": {
+    "set": {
+      "status": "ported",
+      "note": "Reached through client-runtime server state (t3/packages/client-runtime/src/state/server.ts), which the TUI builds at runtime.ts:805 (createServerEnvironmentAtoms)."
+    },
+    "reason": "verified: the TUI subscribes through the shared client-runtime server atoms, so n/a was wrong"
+  },
+  "D6:action:paste-to-focus": {
+    "set": {
+      "status": "missing",
+      "priority": "P2",
+      "note": "Web moves an unfocused paste into the composer (usePasteToFocusComposer.ts:44); the TUI drops a paste when a non-text view has focus. Routing such a paste to the composer is possible."
+    },
+    "reason": "reclassified: the TUI receives every paste as a bracketed-paste event and can route it to the composer"
+  },
+  "D4:action:update-capsule-restart-app": {
+    "set": {
+      "status": "missing",
+      "priority": "P2",
+      "note": "TUI equivalent: after an in-app upgrade, re-exec the new binary (the TUI updates itself with `t3-tui upgrade`, app.ts:1622)."
+    },
+    "reason": "reclassified: restarting into the update is possible for a TUI by re-executing its own binary; consistent with D4:action:app-update-pill (partial)"
+  },
+  "D2c:action:mobile-app-qr": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: a scannable QR renders in half-block characters (the row's own note says so); same decision as D9a pairing-link-share"
+  },
+  "D5b:action:proposed-plan-download": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: writing the plan .md (buildProposedPlanMarkdownFilename) to a local directory is the same outcome as a browser download; consistent with D7a:action:file-save-download"
+  },
+  "D7a:action:audio-play-pause": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: the TUI can play audio through a local player subprocess (afplay, paplay, ffplay) with progress in the chip; consistent with the speech/read-aloud reclassification"
+  },
+  "D7a:action:epub-narration-toggle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: the TUI can play audio through a local player subprocess (afplay, paplay, ffplay) with progress in the chip; consistent with the speech/read-aloud reclassification"
+  },
+  "D7a:action:sheet-resize-row-column": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: mouse drag on a header edge works in a terminal; depends on the sheet grid (D7a office viewers, missing)"
+  },
+  "D9a:action:map-drag-link-handle": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a cell-resolution graph with mouse click/drag/wheel and +/-/0 keys is possible in a terminal; consistent with D9a map-find and map-tick (missing). The list/graph proposal in the note stays as an implementation hint"
+  },
+  "D9a:action:map-pan-drag": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a cell-resolution graph with mouse click/drag/wheel and +/-/0 keys is possible in a terminal; consistent with D9a map-find and map-tick (missing). The list/graph proposal in the note stays as an implementation hint"
+  },
+  "D9a:action:map-zoom-fit": {
+    "set": {
+      "status": "missing"
+    },
+    "reason": "reclassified: a cell-resolution graph with mouse click/drag/wheel and +/-/0 keys is possible in a terminal; consistent with D9a map-find and map-tick (missing). The list/graph proposal in the note stays as an implementation hint"
+  },
+  "D5a:action:minimap-wheel-passthrough": {
+    "set": {
+      "status": "missing",
+      "priority": "P2"
+    },
+    "reason": "reclassified: terminals report wheel and drag events; depends on D5a:action:timeline-minimap (missing)"
+  },
+  "D2c:action:settings-search-result-hover": {
+    "set": {
+      "status": "missing",
+      "priority": "P2",
+      "note": "Terminals report pointer motion, but the TUI settings view ignores it (passiveMouse, tui/src/ui/settings/twoPane.ts:1211-1214), so hover does not move the highlight. Prefetch has no TUI meaning."
+    },
+    "reason": "reclassified: hover highlight is possible with mouse motion events; the old note's claim that hover moves selection is not supported by twoPane.ts"
+  }
+}

@@ -39,6 +39,7 @@ function openPalette(state = harness()) {
   const app = createUiTestApp(state, {
     columns: 110,
     rows: 30,
+    shortcuts: true,
     renderOptions: {
       renderWorkspaceView: (frame, rect, appState, actions) =>
         renderWorkspaceView(frame, rect, appState, actions, createT3Styles(frame)),

@@ -48,7 +48,8 @@ describe("shortcut resolution", () => {
   test("when clauses gate commands by context", () => {
     const event = dom({ key: "Enter", metaKey: true });
     expect(resolveShortcutCommand(event, defaults, { platform: "MacIntel", context: { composerFocus: true, turnRunning: true } })).toBe("composer.sendAlternate");
-    expect(resolveShortcutCommand(event, defaults, { platform: "MacIntel", context: { composerFocus: true, turnRunning: false, draftThreadRoute: false } })).toBeNull();
+    expect(resolveShortcutCommand(event, defaults, { platform: "MacIntel", context: { composerFocus: true, turnRunning: false, draftThreadRoute: false } })).toBe("composer.sendAndNextThread");
+    expect(resolveShortcutCommand(event, defaults, { platform: "MacIntel", context: { composerFocus: false, turnRunning: false, draftThreadRoute: false } })).toBeNull();
   });
 
   test("newer duplicate bindings shadow older ones and effective shortcuts follow context", () => {
@@ -58,6 +59,21 @@ describe("shortcut resolution", () => {
     ]);
     expect(resolveShortcutCommand(dom({ key: "b", metaKey: true }), custom, { platform: "MacIntel" })).toBe("diff.toggle");
     expect(effectiveShortcutsForCommand(custom, "sidebar.toggle", { platform: "MacIntel" })).toEqual([]);
+  });
+
+  test("a terminal Ctrl chord matches as the platform mod and as literal Ctrl, the last matching rule winning either way", () => {
+    const ctrlShiftO = key({ name: "char", text: "o", base: "o", ctrl: true, shift: true });
+    const rules = T3Shared.Keybindings.compileResolvedKeybindingsConfig([
+      { key: "mod+shift+o", command: "chat.new" },
+      { key: "ctrl+shift+o", command: "commandPalette.toggle" },
+    ]);
+    // On macOS `mod` is Cmd, which a terminal sends as Ctrl: both rules match, and the later one wins.
+    expect(resolveShortcutCommand(ctrlShiftO, rules, { platform: "MacIntel" })).toBe("commandPalette.toggle");
+    expect(resolveShortcutCommand(ctrlShiftO, rules.toReversed(), { platform: "MacIntel" })).toBe("chat.new");
+    // Where mod is Ctrl the two forms are one event.
+    expect(resolveShortcutCommand(ctrlShiftO, rules, { platform: "Linux x86_64" })).toBe("commandPalette.toggle");
+    // The literal fallback is off when the caller says Ctrl is not mod.
+    expect(resolveShortcutCommand(ctrlShiftO, rules.slice(0, 1), { platform: "MacIntel", treatCtrlAsModOnMac: false })).toBeNull();
   });
 
   test("composer modifier preference turns Mod+Enter send alternates into Shift+Mod+Enter", () => {

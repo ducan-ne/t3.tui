@@ -69,6 +69,7 @@ function openPalette(harness = paletteHarness()) {
   const app = createUiTestApp(harness, {
     columns: 110,
     rows: 30,
+    shortcuts: true,
     renderOptions: {
       renderWorkspaceView: (frame, rect, appState, actions) =>
         renderWorkspaceView(frame, rect, appState, actions, createT3Styles(frame)),
@@ -110,7 +111,7 @@ describe("web command palette action construction", () => {
     expect(byValue.get("command:toggle-sidebar")?.label).toBe("Hide sidebar");
     expect(byValue.get("command:toggle-diff")?.label).toBe("Show diff drawer");
     expect(byValue.get("command:new-thread")?.detail).toContain("T3 Code");
-    expect(byValue.get("command:stop-active-run")?.keywords).toEqual(["interrupt cancel stop running turn"]);
+    expect(byValue.get("command:stop-active-run")?.keywords).toContain("interrupt cancel stop running turn");
     expect(byValue.get("command:snooze-active-thread")?.detail).toBe("Fix palette ranking");
     expect(byValue.get("project:p1")?.label).toBe("Switch to project: T3 Code");
     expect(byValue.get("thread:t1")?.label).toBe("Switch to thread: Fix palette ranking");
@@ -320,7 +321,7 @@ describe("web thread search filtering and server message matches", () => {
   test("project scope is forwarded to the server search input", () => {
     const registry = AtomRegistry.make();
     const inputs: OrchestrationV2SearchThreadsInput[] = [];
-    const scopeAtom = Atom.make({ projectIds: [ProjectId.make("p1")] });
+    const scopeAtom = Atom.make({ projectIdsByEnvironment: { [env]: [ProjectId.make("p1")] } });
     const controller = createThreadSearchController<never>({
       registry,
       environmentIds: [env],
@@ -478,7 +479,7 @@ describe("web new-thread dialog draft configuration", () => {
     registry.dispose();
   });
 
-  test("worktree mode derives a sanitized branch path and local mode clears it", () => {
+  test("worktree mode keeps the typed branch as the base and no worktreePath (web: the send prepares the worktree)", () => {
     const { controller } = fixture();
     controller.open();
     controller.moveField(1);
@@ -488,7 +489,7 @@ describe("web new-thread dialog draft configuration", () => {
     expect(worktree).toMatchObject({
       envMode: "worktree",
       branch: "feature/search UI!",
-      worktreePath: ".worktrees/feature-search-UI",
+      worktreePath: null,
       startFromOrigin: true,
     });
     controller.adjust(1);

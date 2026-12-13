@@ -14,11 +14,19 @@ import {
   sanitizeLinkedPrompt,
 } from "@t3tools/shared/promptLinks";
 
-import { T3Shared, T3State, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
+import { T3Shared, T3State, T3WorkLog, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
 import { resolveLocalImage, subagentAvatarStatus } from "../graphics/fileIcons.ts";
 import { uiIcons } from "../icons.ts";
 import type { T3Styles } from "../theme.ts";
 import { statusGlyph } from "../theme.ts";
+import {
+  appendBackgroundSetupChip,
+  appendWorktreeSetupCard,
+  isBackgroundSetupChipOpen,
+  isWorktreeSetupDetailsOpen,
+} from "../worktreeSetupCard.ts";
+import { appendFeedbackRequestCard } from "../feedbackRequestCard.ts";
+import { appendMcpSignInAction, appendMcpSignInCard } from "../mcpSignInCard.ts";
 import type {
   RenderMarkdownLineOptions,
   ResolvedThreadLinkMetadata,
@@ -346,6 +354,7 @@ function assistantMarkdownContext(input: BuildThreadFeedLinesInput): AssistantMa
     ? collectProviderSkillsAndCommands({
         serverConfig,
         workspaceCwd: cwd ?? null,
+        activeProjectId: input.state.activeProjectId,
         selectedProvider: input.state.composerControls?.provider ?? input.state.settings.defaultProvider ?? null,
         includeLocalFallback: false,
       }).skills.map((skill) => ({
@@ -1173,6 +1182,7 @@ function appendActivity(
     return;
   }
   if (appendLifecycleEvent(out, actions, input, activity, kind)) return;
+  if (appendFeedbackRequestCard(out, actions, input, activity.projectedItem) || appendMcpSignInCard(out, actions, input, activity.projectedItem)) return;
   if (kind === "runtime.error" || activity.lifecycleStatus === "failed") {
     appendFailureBanner(out, input, activity);
     if (!activity.detail) return;
@@ -1195,6 +1205,7 @@ function appendActivity(
     ),
   );
   if (expandable) recordAction(actions, out, start, { kind: "toggle-work-entry", workEntryId: activity.id });
+  appendMcpSignInAction(out, actions, input, activity.projectedItem);
   if (expanded) {
     appendInspector(out, actions, input, activity);
     return;
@@ -1361,12 +1372,52 @@ export function emptyThreadNoticeLines(state: TuiAppState, styles: T3Styles): Li
   ];
 }
 
+/**
+ * Where the worktree setup sits (web `MessagesTimeline.logic.ts`): after the first user message and the working
+ * row that follows it, or at the end while no message is shown yet.
+ */
+function worktreeSetupInsertIndex(entries: ThreadFeedProjection["entries"]): number {
+  const first = entries.findIndex((entry) => entry.type === "message" && entry.message.role === "user");
+  if (first < 0) return entries.length;
+  return entries[first + 1]?.type === "thinking" ? first + 2 : first + 1;
+}
+
+function appendWorktreeSetup(out: Line[], actions: ThreadFeedActionRow[], input: BuildThreadFeedLinesInput): void {
+  const setup = input.state.worktreeSetup;
+  if (setup === null || setup === undefined) return;
+  const { snapshot } = setup;
+  const threadKey = String(snapshot.threadId);
+  const handedOff = T3WorkLog.WorktreeSetup.worktreeSetupAgentStarted(snapshot) && setup.latestRunStarted;
+  const spinner = statusGlyph("working", input.frame);
+  const options = {
+    columns: input.columns,
+    styles: input.styles,
+    spinner,
+    nowMs: Date.now(),
+    embedded: handedOff,
+    detailsOpen: isWorktreeSetupDetailsOpen(threadKey),
+    canOpenTerminal: input.state.activeThreadId === String(snapshot.threadId) && snapshot.setupScript !== null,
+    canWorkLocally: setup.canWorkLocally,
+  };
+  // A working row carries a background setup as a chip; the card shows only without one.
+  const hasWorkingRow = input.projection.entries.some((entry) => entry.type === "thinking");
+  if (handedOff && snapshot.phase === "running" && hasWorkingRow) {
+    const open = isBackgroundSetupChipOpen(threadKey);
+    appendBackgroundSetupChip(out, actions, snapshot, { styles: input.styles, spinner, open });
+    if (open) appendWorktreeSetupCard(out, actions, snapshot, options);
+    return;
+  }
+  appendWorktreeSetupCard(out, actions, snapshot, options);
+}
+
 export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFeedLines {
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
   const overlays: FeedImageOverlay[] = [];
   const markdownContext = assistantMarkdownContext(input);
-  for (const entry of input.projection.entries) {
+  const setupAt = input.state.worktreeSetup == null ? -1 : worktreeSetupInsertIndex(input.projection.entries);
+  for (const [entryIndex, entry] of input.projection.entries.entries()) {
+    if (entryIndex === setupAt) appendWorktreeSetup(out, actions, input);
     switch (entry.type) {
       case "message":
         appendMessage(out, actions, input, markdownContext, entry);
@@ -1400,6 +1451,7 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
         break;
     }
   }
+  if (setupAt === input.projection.entries.length) appendWorktreeSetup(out, actions, input);
   while (out.length && (out[out.length - 1]?.length ?? 0) === 0) out.pop();
   return {
     lines: out.length ? out : emptyThreadNoticeLines(input.state, input.styles),

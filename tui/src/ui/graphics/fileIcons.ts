@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { createImage, drawImage, text, type Color, type Frame, type Image, type Rect } from "tui";
 import { resolveTerminalCellAspectRatio } from "../../platform/liveTtyOutput.ts";
-import { blendPixel, compositeOntoSurface, hexChannels, type Contains, type Rgb } from "./brandAssets.ts";
+import { resolveTerminalPolarity } from "../../platform/terminalTheme.ts";
+import { blendPixel, compositeOntoSurface, hexChannels, surfaceBgCacheKey, type Contains, type Rgb } from "./brandAssets.ts";
 import { applyImageSurfaceBg, cellAspectCacheKey, ICON_COLUMNS, LruCache, padSquareRgbaForSlot } from "./iconSlot.ts";
 import { getProviderIconImage, resolveProviderIconKind, type ProviderIconPolarity } from "./providerIcons.ts";
 
@@ -343,15 +344,15 @@ function slotAdjustedSquareImage(
   polarity?: ProviderIconPolarity,
   cellAspectRatio = resolveTerminalCellAspectRatio(),
 ): Image {
-  const bgKey = typeof surfaceBg === "string" ? surfaceBg : "";
-  const key = `${cacheKeyPrefix}:${bgKey}:${polarity ?? "dark"}:${cellAspectCacheKey(cellAspectRatio)}`;
+  const resolvedPolarity = polarity ?? resolveTerminalPolarity();
+  const key = `${cacheKeyPrefix}:${surfaceBgCacheKey(surfaceBg, resolvedPolarity)}:${resolvedPolarity}:${cellAspectCacheKey(cellAspectRatio)}`;
   const cached = slotImageCache.get(key);
   if (cached !== undefined) return cached;
   const padded = padSquareRgbaForSlot(base.pixels, base.width, cellAspectRatio, ICON_COLUMNS, 1);
   const composited = compositeOntoSurface(
     padded.rgba,
     typeof surfaceBg === "string" || typeof surfaceBg === "number" ? surfaceBg : undefined,
-    polarity,
+    resolvedPolarity,
   );
   return slotImageCache.set(key, createImage(composited, padded.width, padded.height));
 }
@@ -369,10 +370,11 @@ export function drawFileIcon(frame: Frame, rect: Rect, path: string, options: Dr
     return;
   }
   const target = slot(rect);
+  const polarity = options.polarity ?? resolveTerminalPolarity();
   const kind = fileIconKind(path, options.directory);
-  const image = slotAdjustedSquareImage(`file:${kind}`, getFileIconImage(kind), options.surfaceBg, options.polarity);
+  const image = slotAdjustedSquareImage(`file:${kind}`, getFileIconImage(kind), options.surfaceBg, polarity);
   drawImage(frame, target, image);
-  applyImageSurfaceBg(frame, target, options.surfaceBg, options.polarity);
+  applyImageSurfaceBg(frame, target, options.surfaceBg, polarity);
 }
 
 export function drawSubagentAvatar(
@@ -384,7 +386,7 @@ export function drawSubagentAvatar(
 ): void {
   if (rect.columns < ICON_COLUMNS || rect.rows <= 0) return;
   const target = slot(rect);
-  const polarity = options.polarity ?? "dark";
+  const polarity = options.polarity ?? resolveTerminalPolarity();
   const kind = resolveProviderIconKind(providerOrTitle);
   const resolved = subagentAvatarStatus(status);
   const image = slotAdjustedSquareImage(
@@ -411,15 +413,16 @@ export function drawOverlaySource(frame: Frame, rect: Rect, source: OverlaySourc
       }
       // Without a status the plain provider logo is drawn, e.g. for a thread link.
       const target = slot(rect);
-      const polarity = options.polarity ?? "dark";
+      const polarity = options.polarity ?? resolveTerminalPolarity();
       const kind = resolveProviderIconKind(source.provider);
       const image = slotAdjustedSquareImage(
         `provider:${kind}:${polarity}`,
         getProviderIconImage(kind, polarity),
         options.surfaceBg,
+        polarity,
       );
       drawImage(frame, target, image);
-      applyImageSurfaceBg(frame, target, options.surfaceBg);
+      applyImageSurfaceBg(frame, target, options.surfaceBg, polarity);
       return;
     }
     case "image": {
@@ -433,7 +436,7 @@ export function drawOverlaySource(frame: Frame, rect: Rect, source: OverlaySourc
       } else {
         drawImage(frame, rect, image.image);
       }
-      applyImageSurfaceBg(frame, rect, options.surfaceBg);
+      applyImageSurfaceBg(frame, rect, options.surfaceBg, options.polarity ?? resolveTerminalPolarity());
       return;
     }
   }

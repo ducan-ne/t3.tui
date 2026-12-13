@@ -49,6 +49,12 @@ interface AddProjectView {
   focusPending: boolean;
   tabHeld: boolean;
   tabGeneration: number;
+  /** The hosts a new project can be published to, loaded per environment (web's `getNewProjectPublishTargets`). */
+  publishTargets: readonly { readonly kind: string; readonly label: string }[];
+  publishTargetsFor: string | null;
+  /** "Create private repository on <host>" is ticked, and the host picked. */
+  publish: boolean;
+  publishKind: string | null;
 }
 
 const views = new WeakMap<Frame, AddProjectView>();
@@ -99,11 +105,11 @@ export function addProjectParentPath(query: string): string | null {
   return parent === null || parent === query ? null : parent;
 }
 
-function environmentOptions(state: TuiAppState): readonly TuiEnvironmentSummary[] {
+export function environmentOptions(state: TuiAppState): readonly TuiEnvironmentSummary[] {
   return (state.environments ?? []).filter((environment) => environment.phase === "connected");
 }
 
-function configFor(state: TuiAppState, environmentId: string) {
+export function configFor(state: TuiAppState, environmentId: string) {
   return (state.environments ?? []).find((environment) => environment.environmentId === environmentId)?.serverConfig ??
     state.serverConfig ??
     null;
@@ -142,6 +148,10 @@ function viewFor(frame: Frame, state: TuiAppState): AddProjectView {
       focusPending: true,
       tabHeld: false,
       tabGeneration: -1,
+      publishTargets: [],
+      publishTargetsFor: null,
+      publish: false,
+      publishKind: null,
     };
     views.set(frame, view);
   }
@@ -153,7 +163,7 @@ interface HitProps extends RootProps {
 }
 
 /** Click target that never traps focus, so Escape and typing keep reaching the dialog. */
-const AddProjectHit = definePrimitive({
+export const AddProjectHit = definePrimitive({
   name: "t3-add-project-hit",
   state: (_context: PrimitiveContext<HitProps>) => ({}),
   api: () => ({}),
@@ -167,7 +177,7 @@ interface KeysProps extends RootProps {
   readonly onKey: (key: Key) => boolean;
 }
 
-const AddProjectKeys = definePrimitive({
+export const AddProjectKeys = definePrimitive({
   name: "t3-add-project-keys",
   state: (_context: PrimitiveContext<KeysProps>) => ({}),
   api: () => ({}),
@@ -186,7 +196,7 @@ export function addProjectDialogRect(boundary: Rect): Rect {
   return center(boundary, Math.max(30, Math.min(72, boundary.columns - 4)), Math.max(12, Math.min(20, boundary.rows - 4)));
 }
 
-function pointInsideRect(frame: Frame, rect: Rect): boolean {
+export function pointInsideRect(frame: Frame, rect: Rect): boolean {
   const { x, y } = frame.pointer;
   return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
 }
@@ -232,6 +242,33 @@ export function renderAddProjectDialog(
     }
   }
 
+  if (view.mode === "new" && view.publishTargetsFor !== view.environmentId && actions.loadPublishTargets !== undefined) {
+    const environmentId = view.environmentId;
+    view.publishTargetsFor = environmentId;
+    view.publishTargets = [];
+    view.publish = false;
+    void Promise.resolve(actions.loadPublishTargets(environmentId)).then((targets) => {
+      if (view.environmentId !== environmentId) return;
+      view.publishTargets = targets;
+      view.publishKind = targets[0]?.kind ?? null;
+      frame.redraw();
+    });
+  }
+  const publishTarget = view.publishTargets.find((target) => target.kind === view.publishKind) ?? view.publishTargets[0] ?? null;
+  const togglePublish = (): boolean => {
+    if (view.mode !== "new" || publishTarget === null) return false;
+    view.publish = !view.publish;
+    frame.redraw();
+    return true;
+  };
+  const cyclePublishHost = (delta: number): boolean => {
+    if (view.mode !== "new" || publishTarget === null || view.publishTargets.length <= 1) return false;
+    const at = view.publishTargets.indexOf(publishTarget);
+    view.publishKind = view.publishTargets[(at + delta + view.publishTargets.length) % view.publishTargets.length]?.kind ?? null;
+    frame.redraw();
+    return true;
+  };
+
   const setQuery = (value: string) => {
     if (value === view.query) return;
     view.query = value;
@@ -264,7 +301,12 @@ export function renderAddProjectDialog(
     frame.redraw();
     const request = view.mode === "local"
       ? { environmentId: view.environmentId, rawPath: raw, ...(modal.draftId === undefined ? {} : { draftId: modal.draftId }) }
-      : { environmentId: view.environmentId, name: raw, ...(modal.draftId === undefined ? {} : { draftId: modal.draftId }) };
+      : {
+          environmentId: view.environmentId,
+          name: raw,
+          ...(modal.draftId === undefined ? {} : { draftId: modal.draftId }),
+          ...(view.publish && publishTarget !== null ? { publishTo: publishTarget.kind } : {}),
+        };
     const result = await (run as (input: typeof request) => Promise<AddProjectResult> | void)(request);
     view.pending = false;
     if (result !== undefined && !result.ok) view.error = result.error ?? "Could not add the project.";
@@ -292,7 +334,12 @@ export function renderAddProjectDialog(
     if (key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === "e") {
       return cycleEnvironment(1);
     }
+    if (key.ctrl && !key.alt && key.name === "char" && key.text.toLowerCase() === "g") return togglePublish();
     if (!key.alone || key.ctrl || key.alt) return false;
+    if (view.mode === "new" && view.publish) {
+      if (key.name === "up") return cyclePublishHost(-1);
+      if (key.name === "down") return cyclePublishHost(1);
+    }
     if (key.name === "up") return moveHighlight(-1);
     if (key.name === "down") return moveHighlight(1);
     if (view.mode !== "local" || suggestions === null) {
@@ -440,6 +487,18 @@ export function renderAddProjectDialog(
         x += widthOf(tab.label) + 1;
       }
     }
+    // Web's add-project sources also include the Git URL and the providers' repositories: their own dialog.
+    if (actions.openCloneProjectModal !== undefined) {
+      const label = "[Clone]";
+      hit("t3-add-project-clone", { x, y: body.y, columns: widthOf(label), rows: 1 }, label, () => {
+        actions.openCloneProjectModal?.({
+          environmentId: view.environmentId,
+          ...(modal.draftId === undefined ? {} : { draftId: modal.draftId }),
+        });
+      });
+      text(frame, x, body.y, label, styles.surfaces.modal.muted, body);
+      x += widthOf(label) + 1;
+    }
     if (environments.length > 1) {
       const current = environments.find((environment) => environment.environmentId === view.environmentId) ?? environments[0];
       const label = `[${truncate(current?.label ?? current?.environmentId ?? "environment", 20)} ▾]`;
@@ -465,6 +524,26 @@ export function renderAddProjectDialog(
         : newProjectsRoot ?? "";
       if (listRows > 0) {
         text(frame, body.x + 1, listTop, truncate(`Creates ${preview} on ${envLabel}`, body.columns - 2), styles.surfaces.modal.muted, body);
+      }
+      // Web's `NewProjectPublishHostPicker`: tick to publish the new project to a private repository, and pick the host.
+      if (publishTarget !== null && listRows > 1) {
+        const publishY = listTop + 1;
+        const checkbox = view.publish ? "[x]" : "[ ]";
+        const label = `${checkbox} Create private repository on ${publishTarget.label}`;
+        hit("t3-add-project-publish", { x: body.x, y: publishY, columns: widthOf(label) + 2, rows: 1 }, "Create private repository", () => {
+          togglePublish();
+        });
+        text(frame, body.x + 1, publishY, truncate(label, body.columns - 2), view.publish ? styles.surfaces.modal.text : styles.surfaces.modal.muted, body);
+        if (view.publishTargets.length > 1) {
+          const picker = `[${publishTarget.label} ▾]`;
+          const pickerX = body.x + 1 + widthOf(label) + 1;
+          if (pickerX + widthOf(picker) <= right + 1) {
+            hit("t3-add-project-publish-host", { x: pickerX, y: publishY, columns: widthOf(picker), rows: 1 }, "Host for the new repository", () => {
+              cyclePublishHost(1);
+            });
+            text(frame, pickerX, publishY, picker, styles.surfaces.modal.accent, body);
+          }
+        }
       }
     } else if (suggestions !== null && listRows > 0) {
       const entries = suggestions.visibleEntries;
@@ -514,7 +593,7 @@ export function renderAddProjectDialog(
     const envHint = environments.length > 1 ? " · Ctrl+E env" : "";
     const hint = view.mode === "local"
       ? `Creates folder if missing · Tab complete${envHint} · Esc close`
-      : `Creates a folder and project${envHint} · Esc close`;
+      : `Creates a folder and project${publishTarget === null ? "" : " · Ctrl+G publish"}${envHint} · Esc close`;
     text(frame, body.x + 1, footerY, truncate(hint, Math.max(0, buttonX - body.x - 2)), styles.surfaces.modal.muted, body);
 
     // Close button: a plain hit area, so it never traps focus.

@@ -1,11 +1,14 @@
 import type {
   HostPressureLevel,
   ProjectScript,
+  T3ProjectFileScript,
   ThreadIssueLink,
   ThreadPullRequestLink,
 } from "../../t3-bridge/index.ts";
 import { T3Shared, T3State } from "../../t3-bridge/index.ts";
 import { normalizeUsageRateLimits, type UsageRateLimitWindow } from "../../state/workspaceProjection.ts";
+import { tuiCommandChordLabel } from "../../platform/keybindings.ts";
+import { commandForProjectScript, importableFileScripts } from "../../state/projectScripts.ts";
 import type { TuiAppState } from "../types.ts";
 
 export const THREAD_DETAILS_ITEMS = [
@@ -210,9 +213,20 @@ export interface ThreadDetailsOpenInBlock {
   readonly cwd: string;
 }
 
+export interface ThreadDetailsScriptRow {
+  readonly script: ProjectScript;
+  /** Web's `projectScriptMenuLabel`: the name, with "(setup)" and "(on settle)" when it has those roles. */
+  readonly label: string;
+  /** The terminal chord bound to `script.<id>.run`, as the actions menu shows it. */
+  readonly chord: string | null;
+}
+
 export interface ThreadDetailsScriptsBlock {
   readonly id: "scripts";
   readonly scripts: readonly ProjectScript[];
+  readonly rows: readonly ThreadDetailsScriptRow[];
+  /** The project's `t3.json` actions it does not have yet: the menu's "From t3.json" imports. */
+  readonly importable: readonly T3ProjectFileScript[];
 }
 
 export interface ThreadDetailsPullRequestRow {
@@ -1312,14 +1326,29 @@ function buildScripts(
 ): ThreadDetailsScriptsBlock | null {
   const rawProject = activeRawProject(state, projectId);
   if (rawProject === null) return null;
-  const scripts = state.serverConfig
-    ? T3Shared.ProjectScripts.resolveProjectScripts(state.serverConfig.settings, {
+  // The project's own environment holds the settings that resolve its actions and the chords bound to them.
+  const serverConfig =
+    state.environments?.find((environment) => environment.environmentId === rawProject.environmentId)?.serverConfig ??
+    state.serverConfig;
+  const scripts = serverConfig
+    ? T3Shared.ProjectScripts.resolveProjectScripts(serverConfig.settings, {
         id: rawProject.id,
         scripts: rawProject.scripts,
       })
     : rawProject.scripts;
-  if (scripts.length === 0) return null;
-  return { id: "scripts", scripts };
+  return {
+    id: "scripts",
+    scripts,
+    rows: scripts.map((script) => {
+      const command = commandForProjectScript(script.id);
+      return {
+        script,
+        label: T3Shared.ProjectScriptsCopy.projectScriptMenuLabel(script),
+        chord: command === null ? null : tuiCommandChordLabel(command, serverConfig?.keybindings),
+      };
+    }),
+    importable: importableFileScripts(scripts, state.projectFileScripts ?? []),
+  };
 }
 
 function buildServers(state: TuiAppState, isDraft: boolean): ThreadDetailsServersBlock | null {

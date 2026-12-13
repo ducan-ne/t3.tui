@@ -25,5 +25,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bun run typecheck
       - run: bun run test
+      # Fails when t3/ gains surface the manifest does not classify, or a row goes stale.
+      - run: bun run check:parity
       # Rolldown bundle: the input to the Porffor native compile done in release.yml.
       - run: bun run build

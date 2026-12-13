@@ -547,4 +547,39 @@ describe("primary action pill", () => {
     clickText(app, "[↗ Steer]");
     expect(harness.calls).toContainEqual(["submitComposer", "next"]);
   });
+
+  // Web `ComposerPrimaryActions`: while a queued message is edited the button is the check `Update queued message`,
+  // never Steer, Queue or Stop.
+  const editing = { runId: "run-1", originalText: "" } as never;
+
+  test("while a queued message is edited the pill is Update, not Steer, Queue or Stop", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "fixed", composerRunning: true, canStopRun: true, activeThreadId: "t1", queuedRunEdit: editing };
+    const row = webApp(harness).screen()[10] ?? "";
+    expect(row).toContain("[✓ Update]");
+    expect(row).not.toContain("[↗ Steer]");
+    expect(row).not.toContain("[■ Stop]");
+
+    harness.state = { ...harness.state, clientSettings: { ...harness.state.clientSettings, followUpBehavior: "queue" } as never };
+    expect(webApp(harness).screen()[10]).not.toContain("[⏎ Queue]");
+  });
+
+  test("an emptied edit keeps Update (muted, inert) instead of turning into Stop", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "", composerRunning: true, canStopRun: true, activeThreadId: "t1", queuedRunEdit: editing };
+    const app = webApp(harness);
+    const row = app.screen()[10] ?? "";
+    expect(row).toContain("[✓ Update]");
+    expect(row).not.toContain("[■ Stop]");
+    clickText(app, "[✓ Update]");
+    expect(harness.calls.some((call) => call[0] === "submitComposer" || call[0] === "stopActiveRun")).toBe(false);
+  });
+
+  test("clicking Update submits the edited text, which the app saves to the queued run", () => {
+    const harness = createControlsHarness();
+    harness.state = { ...harness.state, composerDraft: "fixed", composerRunning: false, canStopRun: false, activeThreadId: "t1", queuedRunEdit: editing };
+    const app = webApp(harness);
+    clickText(app, "[✓ Update]");
+    expect(harness.calls).toContainEqual(["submitComposer", "fixed"]);
+  });
 });

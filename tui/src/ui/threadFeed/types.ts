@@ -1,5 +1,6 @@
 import type { Frame, Line } from "tui";
 
+import type { McpSignInTarget } from "../../state/mcpSignIn.ts";
 import type { RunId, ThreadId, TurnItemId } from "../../t3-bridge/index.ts";
 import type { OverlaySource } from "../graphics/fileIcons.ts";
 
@@ -28,7 +29,24 @@ export type ThreadFeedAction =
     }
   | { readonly kind: "fork-from-response"; readonly runId: string; readonly messageId: string; readonly title?: string }
   | { readonly kind: "reply-to-response"; readonly messageId: string; readonly text: string }
-  | { readonly kind: "open-url"; readonly url: string };
+  | { readonly kind: "open-url"; readonly url: string }
+  /** The feedback request card's switch and buttons (`FeedbackRequestCard.tsx`). */
+  | {
+      readonly kind: "feedback-request";
+      readonly op: "toggle-conversation" | "send" | "decline";
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly itemId: string;
+    }
+  /** The MCP sign-in card's and notice's buttons (`McpSignInCard.tsx`, `McpSignInAction.tsx`). */
+  | { readonly kind: "mcp-sign-in"; readonly op: "begin" | "dismiss"; readonly target: McpSignInTarget }
+  /** The worktree setup card's buttons and the Background setup chip (`WorktreeSetupCard.tsx`). */
+  | {
+      readonly kind: "worktree-setup";
+      readonly op: "details" | "open-terminal" | "work-locally" | "cancel" | "background-chip";
+      readonly threadId: ThreadId;
+      readonly terminalId?: string;
+    };
 
 export interface ThreadFeedActionRow {
   readonly action: ThreadFeedAction;

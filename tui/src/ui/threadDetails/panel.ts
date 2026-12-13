@@ -13,6 +13,7 @@ import {
 } from "tui";
 
 import { uiIcons } from "../icons.ts";
+import { scriptIconGlyph } from "../projectScriptIcons.ts";
 import { renderOverlayBackdrop } from "../overlayBackdrop.ts";
 import {
   getRightPanelStoreForIntegrationKey,
@@ -66,7 +67,11 @@ export interface ThreadDetailsPanelRow {
   readonly tickPercent?: number | null;
   readonly tone?: ToneKind;
   readonly action?: (input: ThreadDetailsPanelActionInput) => void;
+  /** A second action drawn as an `[Edit]` button at the row's end (web's gear button on a project action). */
+  readonly edit?: (input: ThreadDetailsPanelActionInput) => void;
 }
+
+const EDIT_BUTTON = "[Edit]";
 
 const fallbackDetailsOpen = new WeakMap<TuiAppActions, boolean>();
 const fallbackInlineOpen = new WeakMap<TuiAppActions, boolean>();
@@ -361,16 +366,8 @@ export function buildThreadDetailsPanelRows(
         ...(canSwitchEnv
           ? {
               detail: "▾",
-              action: ({ state: current, actions }) => {
-                const list = current.environments ?? [];
-                if (list.length <= 1) return;
-                const currentId = current.activeDraft?.environmentId ?? env.environmentId;
-                const idx = list.findIndex((entry) => entry.environmentId === currentId);
-                const next = list[(idx + 1 + list.length) % list.length];
-                if (next !== undefined) {
-                  actions.updateActiveDraft?.({ environmentId: next.environmentId });
-                }
-              },
+              // Web's Run on select: the list of the project's machines, pinned first.
+              action: ({ actions }) => void actions.branchToolbar?.open("host"),
             }
           : {}),
       });
@@ -380,13 +377,11 @@ export function buildThreadDetailsPanelRows(
           kind: "action",
           block: "environment",
           icon: icons.folder,
-          label: env.mode === "worktree" ? "New worktree" : "Current checkout",
+          // Web `resolveEnvModeLabel` / `resolveCurrentWorkspaceLabel`: a draft on a previous worktree reads Current worktree.
+          label: env.worktreePath !== null ? "Current worktree" : env.mode === "worktree" ? "New worktree" : "Current checkout",
           detail: "▾",
-          action: ({ actions }) => {
-            actions.updateActiveDraft?.({
-              envMode: env.mode === "worktree" ? "local" : "worktree",
-            });
-          },
+          // Web's Workspace select: Current checkout, New worktree, Previous worktree.
+          action: ({ actions }) => void actions.branchToolbar?.open("workspace"),
         });
       } else {
         const lockedLabel = env.worktreePath
@@ -428,19 +423,39 @@ export function buildThreadDetailsPanelRows(
     if (id === "scripts") {
       const scripts = model.blocks.scripts;
       if (scripts === null) return out;
-      for (const script of scripts.scripts) {
+      for (const row of scripts.rows) {
         out.push({
-          id: `scripts:${script.id}`,
+          id: `scripts:${row.script.id}`,
           kind: "action",
           block: "scripts",
-          icon: icons.terminal,
-          label: script.name,
-          detail: "Run",
+          icon: scriptIconGlyph(row.script.icon),
+          label: row.label,
+          detail: row.chord ?? "Run",
           action: ({ actions }) => {
-            actions.runProjectScript?.(script.id);
+            actions.runProjectScript?.(row.script.id);
           },
+          edit: ({ actions }) => actions.projectScripts?.edit(row.script.id),
         });
       }
+      for (const fileScript of scripts.importable) {
+        out.push({
+          id: `scripts:import:${fileScript.name}:${fileScript.command}`,
+          kind: "action",
+          block: "scripts",
+          icon: scriptIconGlyph(fileScript.icon ?? "play"),
+          label: `${fileScript.name} (from t3.json)`,
+          detail: "Import",
+          action: ({ actions }) => void actions.projectScripts?.importScript(fileScript),
+        });
+      }
+      out.push({
+        id: "scripts:add",
+        kind: "action",
+        block: "scripts",
+        icon: "+",
+        label: "Add project script",
+        action: ({ actions }) => actions.projectScripts?.add(),
+      });
       return out;
     }
 
@@ -448,40 +463,16 @@ export function buildThreadDetailsPanelRows(
       const branch = model.blocks.branch;
       if (branch === null) return out;
       if (branch.branch !== null) {
-        if (model.isDraft) {
-          const candidates = branch.availableBranches;
-          out.push({
-            id: "branch:name",
-            kind: "action",
-            block: "branch",
-            icon: icons.branch,
-            label: branch.branch,
-            ...(branch.branchMismatch
-              ? { detail: "mismatch" }
-              : candidates.length > 1
-                ? { detail: "▾" }
-                : {}),
-            action: ({ state: current, actions }) => {
-              const currentBranch = current.activeDraft?.branch ?? branch.branch;
-              if (candidates.length > 1) {
-                const idx = currentBranch ? candidates.indexOf(currentBranch) : -1;
-                const nextBranch = candidates[(idx + 1 + candidates.length) % candidates.length] ?? currentBranch;
-                actions.updateActiveDraft?.({ branch: nextBranch });
-              } else if (currentBranch !== null) {
-                actions.updateActiveDraft?.({ branch: currentBranch });
-              }
-            },
-          });
-        } else {
-          out.push({
-            id: "branch:name",
-            kind: "text",
-            block: "branch",
-            icon: icons.branch,
-            label: branch.branch,
-            ...(branch.branchMismatch ? { detail: "mismatch" } : {}),
-          });
-        }
+        // Web's panel branch select works on a started thread too: it checks the ref out and updates the thread.
+        out.push({
+          id: "branch:name",
+          kind: "action",
+          block: "branch",
+          icon: icons.branch,
+          label: branch.branch,
+          detail: branch.branchMismatch ? "mismatch" : "▾",
+          action: ({ actions }) => void actions.branchToolbar?.open("branch"),
+        });
       }
       const prs = branch.pullRequests;
       const prExpanded = options.prExpanded === true;
@@ -832,8 +823,8 @@ interface ThreadDetailsPanelApi {
   scrollRows(delta: number, viewportRows: number): boolean;
   scrollToStart(): boolean;
   scrollToEnd(viewportRows: number): boolean;
-  activate(id: string): boolean;
-  activateCurrent(): boolean;
+  activate(id: string, part?: "action" | "edit"): boolean;
+  activateCurrent(part?: "action" | "edit"): boolean;
   reorderCurrent(delta: -1 | 1): boolean;
   openMenu(x?: number, y?: number): void;
   closeMenu(): void;
@@ -955,10 +946,11 @@ export const ThreadDetailsPanel = definePrimitive({
       }
       return seen;
     };
-    const activate = (id: string) => {
+    const activate = (id: string, part: "action" | "edit" = "action") => {
       const row = rows().find((candidate) => candidate.id === id);
-      if (row?.action === undefined) return false;
-      row.action({ state: context.props().state, actions: context.props().actions });
+      const run = part === "edit" ? row?.edit : row?.action;
+      if (run === undefined) return false;
+      run({ state: context.props().state, actions: context.props().actions });
       context.redraw();
       return true;
     };
@@ -1024,9 +1016,9 @@ export const ThreadDetailsPanel = definePrimitive({
         return true;
       },
       activate,
-      activateCurrent() {
+      activateCurrent(part = "action") {
         const id = current();
-        return id !== "" && activate(id);
+        return id !== "" && activate(id, part);
       },
       reorderCurrent(delta) {
         const block = currentBlock();
@@ -1115,7 +1107,10 @@ export const ThreadDetailsPanel = definePrimitive({
           return;
         }
         item.state.highlighted = item.value;
-        item.api.activate(item.value);
+        const row = item.api.row(item.value);
+        const editX = item.rect.x + item.rect.columns - widthOf(EDIT_BUTTON) - 1;
+        const onEdit = row?.edit !== undefined && key?.mouse !== undefined && key.mouse.x >= editX;
+        item.api.activate(item.value, onEdit ? "edit" : "action");
       },
       mouse: (key, item) => {
         if (key.mouse?.action === "press" && key.mouse?.button === "right") {
@@ -1200,9 +1195,13 @@ export const ThreadDetailsPanel = definePrimitive({
           text(item.frame, x + 1, y, row.icon, highlighted ? surface.selected : surface.muted, item.rect);
         }
         const labelX = x + 1 + iconOffset;
+        const editW = row.edit === undefined ? 0 : widthOf(EDIT_BUTTON) + 1;
         const detailStr = row.detail !== undefined ? truncate(row.detail, Math.max(0, Math.floor(columns * 0.35))) : "";
         const detailW = widthOf(detailStr);
-        const labelMax = Math.max(0, columns - 1 - iconOffset - (detailW > 0 ? detailW + 2 : 1));
+        const labelMax = Math.max(0, columns - 1 - iconOffset - editW - (detailW > 0 ? detailW + 2 : 1));
+        if (row.edit !== undefined) {
+          text(item.frame, x + columns - editW, y, EDIT_BUTTON, highlighted ? surface.selected : surface.accent, item.rect);
+        }
         text(
           item.frame,
           labelX,
@@ -1212,7 +1211,7 @@ export const ThreadDetailsPanel = definePrimitive({
           item.rect,
         );
         if (detailW > 0) {
-          text(item.frame, x + columns - detailW - 1, y, detailStr, mutedStyle, item.rect);
+          text(item.frame, x + columns - editW - detailW - 1, y, detailStr, mutedStyle, item.rect);
         }
       },
     });
@@ -1232,6 +1231,9 @@ export const ThreadDetailsPanel = definePrimitive({
         if (key.name === "char" && key.text === "m" && !key.ctrl && !key.alt && key.alone) {
           content.api.openMenu(content.rect.x + 1, content.rect.y + 1);
           return true;
+        }
+        if (key.name === "char" && key.text === "e" && !key.ctrl && !key.alt && key.alone) {
+          return content.api.activateCurrent("edit");
         }
         if (key.name === "char" && (key.text === "[" || key.text === "]") && !key.ctrl && !key.alt) {
           return content.api.reorderCurrent(key.text === "[" ? -1 : 1);

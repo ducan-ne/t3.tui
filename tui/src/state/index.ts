@@ -4,6 +4,8 @@ import { AtomRegistry } from "effect/reactivity";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "./rightPanelStore.ts";
 import { DEFAULT_RUNTIME_MODE } from "../t3-bridge/index.ts";
 import { resolveNewDraftDefaults } from "./draftThreads.ts";
+import { projectSettingsScopeFor } from "./projectSettings.ts";
+import { settingsScopeContextOf } from "./settingsScopeContext.ts";
 import type {
   ActiveDraftViewState,
   ComposerInteractionMode,
@@ -483,11 +485,19 @@ export function createLocalTuiStore(onQuit?: () => void): TuiStore {
         projects: prev.projects.map((project) => (project.id === projectId ? { ...project, pinned } : project)),
       }));
     },
-    openProjectSettings() {
-      setState((prev) => ({ ...prev, modal: { kind: "settings" } }));
+    openProjectSettings(projectId) {
+      setState((prev) => {
+        const scope = projectSettingsScopeFor(settingsScopeContextOf(prev, "scoped").groups, projectId);
+        return {
+          ...prev,
+          ...(scope === null ? {} : { settingsScope: scope }),
+          settingsCategory: "projects",
+          modal: { kind: "settings" },
+        };
+      });
     },
-    openSettingsCategory() {
-      setState((prev) => ({ ...prev, modal: { kind: "settings" } }));
+    openSettingsCategory(category) {
+      setState((prev) => ({ ...prev, settingsCategory: category, modal: { kind: "settings" } }));
     },
     dismissThreadError() {
       setState((prev) => ({ ...prev, statusMessage: undefined }));

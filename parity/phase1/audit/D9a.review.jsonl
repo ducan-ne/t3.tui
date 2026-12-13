@@ -1,0 +1,216 @@
+{"id":"D9a:route:/_chat/settings/connections","verdict":"disagree","field":"keymap.encodable","proposed":false,"evidence":"tui/src/platform/keybindings.ts:87","note":"terminal chord mod+, is a mod chord; not encodable without the kitty protocol"}
+{"id":"D9a:route:/_chat/settings/access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/approve-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/connect-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/guest","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/pair","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:route:/welcome","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:server.enablePreviewTunnel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:server.environmentIcon","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:server.environmentName","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:server.githubStarPromptDismissed","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:server.requireConnectDeviceApproval","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:client.onboardingCompletedAt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:setting:client.timestampFormat","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/ui/threadFeed/render.ts:444; tui/src/ui/snoozeMenu.ts:54; tui/src/ui/threadView.ts:1344","note":"TUI applies the format only in the feed, snooze menu and thread view; web applies it in about 50 files (usage, scheduled tasks, workflows, PR summary, diff panel, sidebar)"}
+{"id":"D9a:setting:client.timestampFormat","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/components/settings/SettingsPanels.tsx:1258","evidence":"t3/apps/web/src/components/settings/SettingsPanels.tsx:1258","note":"GeneralSettingsPanel.tsx does not exist in the submodule; the Time format select lives in SettingsPanels.tsx"}
+{"id":"D9a:setting:client.timestampFormat","verdict":"disagree","field":"tuiTest","proposed":"tui/test/parity/web-sidebar-palette/sidebar-inbox-shelves-snooze.web.test.ts (24-hour snooze format, line 637) plus tui/test/ui/settingsWave10Parity.test.ts:140","evidence":"tui/test/ui/settingsWave10Parity.test.ts:140","note":"cited test only asserts the first choice label is System default; it never changes or applies the format"}
+{"id":"D9a:rpc:agentSessions.scan","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:agentSessions.import","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:cloud.getRelayClientStatus","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/cloud/linkEnvironment.ts:64","evidence":"t3/apps/web/src/cloud/linkEnvironment.ts:64","note":"the RPC call is request(WS_METHODS.cloudGetRelayClientStatus, {}) in linkEnvironment.ts; useCloudLinkController.ts:204 only calls linkEnvironment"}
+{"id":"D9a:rpc:cloud.installRelayClient","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:peerLinks.list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:peerLinks.link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:peerLinks.pairLink","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:peerLinks.unlink","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:server.commitDesktopUpdate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:server.getConfig","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:server.probe","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:server.reportClientActivity","verdict":"disagree","field":"upstream","proposed":"t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512","evidence":"t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512","note":"appInit.tsx:293 is startPreviewTitleRecording, not the call; the RPC is sent from client-runtime backgroundActivity, wired in by web connection/runtime.ts:66-71. lowPowerMode is optional and not set by that call"}
+{"id":"D9a:rpc:server.updateServer","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:server.updateServerWithProgress","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:sourceControl.star","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:sourceControl.starred","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:rpc:subscribeAuthAccess","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-ssh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-t3-connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environments-list-cloud-connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-pin","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-enable-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-remove","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-rename","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-icon","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-copy-mcp-url","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-copy-trace-id","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-routes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-permissions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environment-retry-now","verdict":"disagree","field":"note","proposed":"TUI reconnect() calls catalog.retryNow with the environment of the first project or thread, not the active or a chosen environment","evidence":"tui/src/state/runtime.ts:3074","note":"same atom (environmentCatalog.retryNow, environmentId) as web, so the write path matches; only environment targeting is missing"}
+{"id":"D9a:action:connection-diagnosis","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connection-diagnosis-copy","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environments-view-mode","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environments-map","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:environments-map-details","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-environment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-environments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:unlink-environment","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:network-access-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:local-environment-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:authorized-clients-list","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:create-pairing-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-share","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/platform/kittyGraphics.ts","note":"QR as half-block or kitty image and a plain copyable link or code are all possible in a terminal; nothing is ported (no pairing credential creation at all)"}
+{"id":"D9a:action:pairing-link-revoke","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:client-session-revoke","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:client-sessions-revoke-others","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:use-in-another-app-mcp","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:endpoint-default-and-tailscale","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-approval-section","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-approval-toast","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-revoke-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:permission-update-notice","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-link-row","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-onboarding-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-account-environments","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-host-requests","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-tunnel-usage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-chat-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:mobile-clients-account","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:relay-client-install","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:cloud-link-controller","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-route-token-form","verdict":"disagree","field":"tuiTest","proposed":null,"evidence":"tui/test/platform/storage.test.ts","note":"cited storage test does not exercise the token exchange or any prompt; no test under tui/test references /oauth/token or exchangePairingToken"}
+{"id":"D9a:action:hosted-pairing-confirm","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:desktop-web-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:ssh-password-prompt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:server-update","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:desktop-update-toast","verdict":"disagree","field":"status","proposed":"partial","evidence":"tui/src/platform/selfUpdate.ts:118; tui/src/app.ts:1622","note":"an in-app update notice is portable (check release, show text); TUI only has the shell-only t3-tui upgrade, so partial, not terminal-alt"}
+{"id":"D9a:action:github-star-prompt","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:source-control-app-access-toast","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:permission-checklist","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:first-run-gate","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:onboarding-agent-setup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:onboarding-import-projects","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:onboarding-mobile-and-connect","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:onboarding-cli-path","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:report-client-activity","verdict":"disagree","field":"upstream","proposed":"t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512","evidence":"t3/packages/client-runtime/src/rpc/backgroundActivity.ts:512","note":"appInit.tsx:293 is not the reporter; see the rpc row"}
+{"id":"D9a:layout:primary-environment-bootstrap","verdict":"disagree","field":"upstream","proposed":"t3/apps/web/src/environments/primary/auth.ts:360","evidence":"t3/apps/web/src/environments/primary/auth.ts:360","note":"t3/apps/web/src/environments/primary/bootstrap.ts does not exist; resolveInitialServerAuthGateState is the auth gate bootstrap"}
+{"id":"D9a:layout:connection-catalog-storage","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:layout:wsl-and-desktop-local","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:layout:snapshot-coordinator","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:layout:connection-status-surface","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-toast-review","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-toast-approve","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-toast-deny","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-device-toast-open-access","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:approve-agent-retry-clerk","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:approve-agent-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:approve-agent-switch-account","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-agent-code-field","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-agent-access-level","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-agent-approve","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-agent-deny","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-route-auto-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-route-reload","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:hosted-pairing-add-backend","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:hosted-pairing-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:hosted-pairing-retry-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:account-page-refresh","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:remove-environment-t3-connect-account-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:remove-environment-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-deregister-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-deregister-confirm","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-connect-copy-trace-id","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-chat-link-start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:t3-chat-link-unlink","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:cloud-list-try-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:cloud-list-add","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:cloud-list-select-checkbox","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-cli-retry-and-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-wizard-steps","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-expose-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-publish-activity-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-require-approval-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-tunnel-limit-links","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-not-now","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-dont-show-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:connect-onboarding-done-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-turn-on-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-set-up-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-set-up-all","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-open-settings-for-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-open-terminal","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-setup-terminal-retry-close","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-browse-acp-registry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-add-more-agents-fold","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-cancel-setup","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-install-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-show-command","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-retry-auth","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-start-again","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-open-sign-in-page","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-copy-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-paste-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-credentials-form","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-copy-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-other-ways","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-agent-use-terminal-instead","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-find-projects","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-usage-checkbox","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-select-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-review-toggle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-select-all-none","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-candidate-checkbox","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-import-retry-scan","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-start","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-start-without-agent","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-phone-sign-in","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:welcome-phone-collapsible","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/platform/kittyGraphics.ts","note":"a half-block or kitty-graphics QR plus the store link is feasible; no welcome page exists"}
+{"id":"D9a:action:add-environment-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-mode-switch","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-host-and-code-fields","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-submit-remote","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-t3-connect-fallback-route","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-ssh-host-suggestions","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:add-environment-ssh-fields","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-reveal-dialog","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-copy-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-copy-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-endpoint-choice","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:pairing-link-share-toggle","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/settings/catalog.ts","note":"expanding or collapsing a share panel is not terminal-impossible; no Access category exists"}
+{"id":"D9a:action:create-pairing-link-label","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:create-pairing-link-presets","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:create-pairing-link-scopes","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:create-pairing-link-cancel","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:access-endpoints-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-find-machine","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/settings/catalog.ts:1025","note":"a filter over the machines list needs no pointer; the TUI environment list has no find or filter"}
+{"id":"D9a:action:map-zoom-fit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-pan-drag","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-select-node-edge-stack","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-tick-machines","verdict":"disagree","field":"status","proposed":"missing","evidence":"tui/src/ui/settings/catalog.ts:1025","note":"Space-tick is keyboard-native upstream too (EnvironmentsMap.tsx:1478); only the marquee drag is pointer-only"}
+{"id":"D9a:action:map-drag-link-handle","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-link-several","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-link-one-with-code","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-help-popover","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-toggle-stack","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-connect-retry","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-escape","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-select-link-endpoints","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-stack-filter","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-stack-expand","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-link-from","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-retry-now","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-add-known-target","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-link-back","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:map-details-forget-link","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-machine-select","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-access-picker","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-open","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-select-all","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-retry-check","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-toggle-machine","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-also-link-back","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:link-several-submit","verdict":"agree","field":null,"proposed":null,"evidence":null,"note":null}
+{"id":"D9a:action:access-environment-picker","verdict":"missing-row","field":null,"proposed":{"id":"D9a:action:access-environment-picker","kind":"action","upstream":"t3/apps/web/src/components/settings/ConnectionsSettings.tsx:215","behavior":"Sharing & access page 'Showing access for' select switches which environment the access sections manage (also preselected by ?machine=).","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.access.environmentPicker","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":null,"upstreamTests":[],"priority":"P2","note":"No Access category in TUI; shown only when more than one environment is a candidate."},"evidence":"t3/apps/web/src/components/settings/ConnectionsSettings.tsx:215","note":"handler with no row"}
+{"id":"D9a:action:connect-device-revoke-trusted","verdict":"missing-row","field":null,"proposed":{"id":"D9a:action:connect-device-revoke-trusted","kind":"action","upstream":"t3/apps/web/src/components/settings/ConnectDeviceApprovalSettings.tsx:157","behavior":"Revoke button on a trusted T3 Connect device (confirm via requestRevoke) removes its trust.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.access.revokeConnectDevice","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"HTTP auth.revokeConnectDevice (POST)","payloadShape":"{environmentId, input:{proofKeyThumbprint}}"},"upstreamTests":[],"priority":"P1","note":"Distinct write path from approve/deny; only mentioned inside the section row. Disabled without access:write."},"evidence":"t3/apps/web/src/components/settings/ConnectDeviceApprovalSettings.tsx:157","note":"handler with no dedicated row"}
+{"id":"D9a:action:environment-route-add","verdict":"missing-row","field":null,"proposed":{"id":"D9a:action:environment-route-add","kind":"action","upstream":"t3/apps/web/src/components/settings/EnvironmentRoutesList.tsx:168","behavior":"Add route under an environment opens the Add environment dialog in add-route mode for that machine.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.environment.routes.add","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"connectPairing + environmentCatalog.register (client-local)","payloadShape":"{host, pairingCode, expectedEnvironmentId}"},"upstreamTests":[],"priority":"P2","note":"Split out of D9a:action:environment-routes; storage.ts:166-170 setRoutes exists but nothing drives it."},"evidence":"t3/apps/web/src/components/settings/EnvironmentRoutesList.tsx:168","note":"handler with no dedicated row"}
+{"id":"D9a:action:environment-route-pair-directly","verdict":"missing-row","field":null,"proposed":{"id":"D9a:action:environment-route-pair-directly","kind":"action","upstream":"t3/apps/web/src/components/settings/EnvironmentRoutesList.tsx:266","behavior":"Pair directly on a T3 Connect route asks the machine for a direct pairing and adds a direct route; busy while another route is pairing.","tui":null,"tuiTest":null,"status":"missing","keymap":{"command":"tui.environment.routes.pairDirectly","upstreamChord":null,"terminalChord":null,"encodable":true},"writePath":{"rpc":"environmentCatalog.pairRouteDirectly (client-local catalog + pairing)","payloadShape":"{environmentId, routeId}"},"upstreamTests":[],"priority":"P2","note":"Needs T3 Connect sign-in; relay client is stubbed (connectivity.ts:303-345)."},"evidence":"t3/apps/web/src/components/ConnectionsSettings.tsx:266","note":"handler with no dedicated row"}

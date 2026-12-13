@@ -1,8 +1,6 @@
 import {
   center,
-  definePrimitive,
   Dialog,
-  drawBox,
   drawLines,
   drawMatches,
   type Frame,
@@ -11,9 +9,7 @@ import {
   type Key,
   type Line,
   Listbox,
-  type PrimitiveContext,
   type Rect,
-  type RootProps,
   ScrollArea,
   scrollIntoView,
   Tabs,
@@ -23,10 +19,40 @@ import {
   wrap,
 } from "tui";
 import { T3Shared } from "../t3-bridge/index.ts";
+import { canPinProjectGroup, contextualProjectGroup } from "../state/projectSettings.ts";
+import { projectPaletteCommands } from "./projectPaletteCommands.ts";
+import { renderCloneProjectDialog } from "./cloneProjectDialog.ts";
+import { settingsScopeContextOf } from "../state/settingsScopeContext.ts";
+import { shortcuts } from "../platform/shortcutDispatcher.ts";
+import { allKeybindingCommands, keybindingCommandLabel, type TuiKeybindingCommand } from "../platform/keybindingCommands.ts";
+import {
+  effectiveTuiKeybindings,
+  invokeTuiKeybindingCommand,
+  tuiCommandAvailability,
+  tuiCommandChordLabel,
+  type TuiCommandAvailability,
+} from "../platform/keybindings.ts";
 import { renderAddProjectDialog } from "./addProjectDialog.ts";
-import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
+import { renderAttachDialog, renderAttachmentPreviewDialog } from "./attachDialog.ts";
+import { renderBranchToolbarDialog } from "./branchToolbar.ts";
+import { renderAddProviderDialog } from "./addProviderDialog.ts";
+import { renderCustomModelEditorDialog } from "./customModelEditorDialog.ts";
+import { renderKeybindingEditorDialog } from "./keybindingEditorDialog.ts";
+import { renderProjectScriptEditorDialog } from "./projectScriptEditor.ts";
+import { renderThreadGroupDialog } from "./threadGroupDialog.ts";
+import { renderKeybindingWhenDialog } from "./keybindingWhenDialog.ts";
+import { renderTextGeneratorModelsDialog } from "./textGeneratorModelsDialog.ts";
+import { renderChatGptWelcomeDialog } from "./chatGptWelcomeDialog.ts";
+import { renderProviderAuthDialog } from "./providerAuthDialog.ts";
+import { renderMcpSignInDialog } from "./mcpSignInDialog.ts";
+import { renderWorktreeRepositoriesMenu } from "./worktreeRepositories.ts";
+import { renderWorktreeLayoutApprovalDialog } from "./worktreeLayoutApprovalDialog.ts";
+import { clearConfirmDialogFocus, renderConfirmDialog, renderConfirmModal } from "./confirmDialog.ts";
+import { clearServerLaunchDialogFocus, renderServerLaunchDialog } from "./serverLaunchDialog.ts";
+import { togglePinWithConfirm } from "../state/threadActionLogic.ts";
+import { ModalShortcutTrap, paintOpaqueDialogSurface, renderDialogBackdrop, renderDialogCloseButton, renderModalPressButton } from "./dialogChrome.ts";
 import { drawPane, split2 } from "./layout.ts";
-import { handleSettingsEscape, handleSettingsPaneKey, renderSettingsTwoPane } from "./settings/twoPane.ts";
+import { handleSettingsEscape, handleSettingsPaneKey, holdSettingsPane, renderSettingsTwoPane } from "./settings/twoPane.ts";
 import { connectionKind, type T3Styles, type T3SurfacePalette } from "./theme.ts";
 import type {
   DiffFileEntry,
@@ -38,121 +64,16 @@ import type {
 
 export { renderWorkspaceView } from "./workspaceViews.ts";
 
-interface ModalShortcutTrapProps extends RootProps {
-  onKey: (key: Key) => boolean;
-}
-
-function isCtrlC(key: Key): boolean {
-  return key.ctrl && key.name === "char" && key.text.toLowerCase() === "c";
-}
-
-const ModalShortcutTrap = definePrimitive({
-  name: "t3-modal-shortcut-trap",
-  state: (_context: PrimitiveContext<ModalShortcutTrapProps>) => ({}),
-  api: () => ({}),
-  slots: (slot, Root) => {
-    const Trap = slot("trap", {
-      trap: true,
-      // Ctrl+C is never captured by a modal: it falls through so the app can quit.
-      keys: (key, part) => (isCtrlC(key) ? false : part.props.onKey(key)),
-    });
-    return { Root, Trap };
-  },
-});
-
 function closeModal(actions: TuiAppActions): void {
   actions.setModal({ kind: "none" });
 }
 
-function paintOpaqueDialogSurface(
-  frame: Frame,
-  rect: Rect,
-  styles: T3Styles,
-  title: string,
-): Rect {
-  paint(frame, rect, styles.modalFrame);
-  return drawBox(frame.cells, rect, {
-    border: "rounded",
-    style: styles.surfaces.modal.border,
-    title,
-    titleStyle: styles.surfaces.modal.bold,
-  });
-}
-
-interface ModalPressButtonProps extends RootProps {
-  readonly text: string;
-  readonly style?: number;
-  readonly onPress: () => void;
-}
-
-const ModalPressButton = definePrimitive({
-  name: "t3-modal-press-button",
-  state: (_context: PrimitiveContext<ModalPressButtonProps>) => ({}),
-  api: () => ({}),
-  slots: (slot, Root) => {
-    const Button = slot("button", {
-      press: (part) => part.props.onPress(),
-      draw: (part) => {
-        text(part.frame, part.rect.x, part.rect.y, part.props.text, part.props.style ?? part.frame.theme.primary, part.rect);
-      },
-    });
-    return { Root, Button };
-  },
-});
-
-export function renderModalPressButton(
-  frame: Frame,
-  rect: Rect,
-  id: string,
-  label: string,
-  onPress: () => void,
-  style?: number,
-): void {
-  if (rect.columns <= 0 || rect.rows <= 0) return;
-  ModalPressButton.Root(
-    frame,
-    {
-      id,
-      text: label,
-      onPress,
-      ...(style === undefined ? {} : { style }),
-    },
-    (root) => ModalPressButton.Button(root, rect, null, { value: "press", label }),
-  );
-}
-
-function pointInsideRect(frame: Frame, rect: Rect): boolean {
-  const { x, y } = frame.pointer;
-  return x >= rect.x && x < rect.x + rect.columns && y >= rect.y && y < rect.y + rect.rows;
-}
-
-function renderDialogBackdrop(frame: Frame, rect: Rect, id: string, onDismiss: () => void, label: string): void {
-  renderOverlayBackdrop(frame, id, () => {
-    if (!pointInsideRect(frame, rect)) onDismiss();
-  }, {
-    label,
-    onKey: (key) => {
-      if (isCtrlC(key) || key.name !== "escape" || !key.alone) return false;
-      onDismiss();
-      return true;
-    },
-  });
-}
-
-function renderDialogCloseButton(frame: Frame, rect: Rect, id: string, onClose: () => void, styles: T3Styles): void {
-  renderOverlayCloseButton(
-    frame,
-    { x: rect.x + Math.max(0, rect.columns - 4), y: rect.y, columns: Math.min(3, rect.columns), rows: 1 },
-    id,
-    onClose,
-    { style: styles.surfaces.modal.muted, label: "Close" },
-  );
-}
-
-export type CommandPaletteGroup = "actions" | "recent-threads" | "projects" | "settings";
+export type CommandPaletteGroup = "actions" | "recent-threads" | "projects" | "settings" | "commands";
 
 export interface CommandPaletteAction {
   readonly value: string;
+  /** The keybinding command this entry runs; every keybinding command has exactly one entry. */
+  readonly command?: TuiKeybindingCommand;
   readonly label: string;
   readonly detail?: string;
   readonly keywords?: readonly string[];
@@ -161,12 +82,20 @@ export interface CommandPaletteAction {
   run(): void;
 }
 
-const PALETTE_GROUP_ORDER: readonly CommandPaletteGroup[] = ["actions", "recent-threads", "projects", "settings"];
+const PALETTE_GROUP_ORDER: readonly CommandPaletteGroup[] = ["actions", "recent-threads", "projects", "settings", "commands"];
 const PALETTE_GROUP_TITLES: Readonly<Record<CommandPaletteGroup, string>> = {
   actions: "Actions",
   "recent-threads": "Recent threads",
   projects: "Projects",
   settings: "Settings",
+  commands: "All commands",
+};
+
+const PALETTE_AVAILABILITY_NOTES: Readonly<Record<TuiCommandAvailability, string | undefined>> = {
+  runnable: undefined,
+  "when-clause": "unavailable here",
+  "key-only": "runs from its own key",
+  unsupported: "not in the TUI",
 };
 const PALETTE_RECENT_THREAD_LIMIT = 6;
 const PALETTE_FOOTER = "↑↓ Navigate · Enter Run · Esc Close";
@@ -244,13 +173,26 @@ function activeThreadForPalette(state: TuiAppState) {
   return state.threads.find((candidate) => candidate.id === state.activeThreadId);
 }
 
+/** The command's current terminal chord (or the lack of one) after `detail`, so the palette always shows how to type it. */
+function paletteChordDetail(command: TuiKeybindingCommand, state: TuiAppState, detail?: string): string {
+  const chord = tuiCommandChordLabel(command, state.resolvedKeybindings);
+  return [detail, chord ?? "palette only"].filter((part) => part !== undefined && part.length > 0).join(" · ");
+}
+
+const paletteCommandKeywords = (command: TuiKeybindingCommand, keywords: string): readonly string[] => [
+  keywords,
+  keybindingCommandLabel(command),
+  command,
+];
+
 export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppActions): CommandPaletteAction[] {
   const commands: CommandPaletteAction[] = [
     {
       value: "command:settings",
+      command: "tui.settings.toggle",
       label: "Open settings",
-      detail: "preferences, providers, TUI",
-      keywords: ["settings preferences configure tui"],
+      detail: paletteChordDetail("tui.settings.toggle", state, "preferences, providers, TUI"),
+      keywords: paletteCommandKeywords("tui.settings.toggle", "settings preferences configure tui"),
       closeModal: false,
       run: () => actions.setModal({ kind: "settings" }),
     },
@@ -276,16 +218,18 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
     },
     {
       value: "command:toggle-sidebar",
+      command: "sidebar.toggle",
       label: state.sidebarVisible ? "Hide sidebar" : "Show sidebar",
-      detail: "ctrl+b",
-      keywords: ["toggle sidebar projects threads"],
+      detail: paletteChordDetail("sidebar.toggle", state),
+      keywords: paletteCommandKeywords("sidebar.toggle", "toggle sidebar projects threads"),
       run: () => actions.toggleSidebar(),
     },
     {
       value: "command:toggle-diff",
+      command: "diff.toggle",
       label: state.diffDrawerVisible ? "Hide diff drawer" : "Show diff drawer",
-      detail: "ctrl+d",
-      keywords: ["toggle diff drawer hide show diff drawer"],
+      detail: paletteChordDetail("diff.toggle", state),
+      keywords: paletteCommandKeywords("diff.toggle", "toggle diff drawer hide show diff drawer"),
       run: () => actions.toggleDiffDrawer(),
     },
     {
@@ -297,9 +241,10 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
     },
     {
       value: "command:reconnect",
+      command: "tui.connection.reconnect",
       label: "Reconnect to T3 server",
-      detail: state.connection.serverOrigin ?? state.connection.phase,
-      keywords: ["server reconnect connection retry"],
+      detail: paletteChordDetail("tui.connection.reconnect", state, state.connection.serverOrigin ?? state.connection.phase),
+      keywords: paletteCommandKeywords("tui.connection.reconnect", "server reconnect connection retry"),
       run: () => actions.reconnect(),
     },
     {
@@ -315,25 +260,27 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
   if (actions.toggleTerminalDrawer) {
     commands.push({
       value: "command:toggle-terminal",
+      command: "terminal.toggle",
       label: "Toggle terminal drawer",
-      detail: `ctrl+j · ${state.terminalDrawerVisible === true ? "visible" : "hidden"}`,
-      keywords: ["terminal shell drawer console"],
+      detail: paletteChordDetail("terminal.toggle", state, state.terminalDrawerVisible === true ? "visible" : "hidden"),
+      keywords: paletteCommandKeywords("terminal.toggle", "terminal shell drawer console"),
       run: () => actions.toggleTerminalDrawer?.(),
     });
   }
   if (state.canStopRun === true && actions.stopActiveRun) {
     commands.push({
       value: "command:stop-active-run",
+      command: "thread.stop",
       label: "Stop active run",
-      detail: "ctrl+.",
-      keywords: ["interrupt cancel stop running turn"],
+      detail: paletteChordDetail("thread.stop", state),
+      keywords: paletteCommandKeywords("thread.stop", "interrupt cancel stop running turn"),
       run: () => actions.stopActiveRun?.(),
     });
   }
   commands.push({
     value: "command:new-thread-picker",
     label: "New thread in…",
-    detail: "ctrl+n · choose project",
+    detail: paletteChordDetail("chat.new", state, "choose project"),
     keywords: ["create new thread project picker choose"],
     closeModal: false,
     run: () => {
@@ -347,9 +294,10 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
     commands.push({
       value: "command:new-thread",
+      command: "chat.newLocal",
       label: "New thread in active project",
-      detail: `ctrl+shift+n${project ? ` · ${project.title}` : ""}`,
-      keywords: ["create new thread project draft local"],
+      detail: paletteChordDetail("chat.newLocal", state, project?.title),
+      keywords: paletteCommandKeywords("chat.newLocal", "create new thread project draft local"),
       closeModal: false,
       run: () => {
         closeModal(actions);
@@ -368,11 +316,13 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       run: () => actions.openAddProjectModal?.(),
     });
   }
+  commands.push(...projectPaletteCommands(state, actions, (detail) => paletteChordDetail("chat.newWithoutProject", state, detail)));
   commands.push({
     value: "command:thread-search",
+    command: "projectSearch.toggle",
     label: "Search threads",
-    detail: "ctrl+shift+f",
-    keywords: ["search threads messages global find"],
+    detail: paletteChordDetail("projectSearch.toggle", state),
+    keywords: paletteCommandKeywords("projectSearch.toggle", "search threads messages global find"),
     closeModal: false,
     run: () => {
       if (actions.openThreadSearch) actions.openThreadSearch();
@@ -394,19 +344,21 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
   if (activeThread && actions.pinThread) {
     commands.push({
       value: "command:pin-active-thread",
+      command: "thread.pin",
       label: activeThread.pinned === true ? "Unpin active thread" : "Pin active thread",
-      detail: activeThread.title,
-      keywords: ["pin unpin favorite thread"],
-      run: () => actions.pinThread?.(activeThread.id, activeThread.pinned !== true),
+      detail: paletteChordDetail("thread.pin", state, activeThread.title),
+      keywords: paletteCommandKeywords("thread.pin", "pin unpin favorite thread"),
+      run: () => togglePinWithConfirm(state.clientSettings, actions, activeThread),
     });
   }
   if (activeThread && actions.settleThread) {
     const settled = activeThread.status === "settled";
     commands.push({
       value: "command:settle-active-thread",
+      command: "thread.settle",
       label: settled ? "Unsettle active thread" : "Settle active thread",
-      detail: activeThread.title,
-      keywords: ["settle unsettle complete thread"],
+      detail: paletteChordDetail("thread.settle", state, activeThread.title),
+      keywords: paletteCommandKeywords("thread.settle", "settle unsettle complete thread"),
       run: () => actions.settleThread?.(activeThread.id, !settled),
     });
   }
@@ -416,40 +368,66 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       label: activeThread.archived === true ? "Unarchive active thread" : "Archive active thread",
       detail: activeThread.title,
       keywords: ["archive unarchive thread"],
-      run: () => actions.archiveThread?.(activeThread.id, activeThread.archived !== true),
+      run: () => {
+        // Web's palette rows run the thread menu's actions, which ask first when `confirmThreadArchive` is on.
+        if (activeThread.archived !== true && state.clientSettings?.confirmThreadArchive === true && actions.confirmThreadOperation) {
+          actions.confirmThreadOperation(activeThread.id, "archive");
+        } else {
+          actions.archiveThread?.(activeThread.id, activeThread.archived !== true);
+        }
+      },
     });
   }
 
   if (actions.setActiveView) {
     const views = [
-      ["threads", "Threads"],
-      ["pull-requests", "Pull Requests"],
-      ["issues", "Issues"],
-      ["usage", "Usage"],
-      ["workflows", "Workflows"],
+      ["threads", "Threads", "tui.view.threads"],
+      ["pull-requests", "Pull Requests", "tui.view.pullRequests"],
+      ["issues", "Issues", "tui.view.issues"],
+      ["usage", "Usage", "usage.open"],
+      ["workflows", "Workflows", "tui.view.workflows"],
     ] as const;
-    for (const [view, label] of views) {
+    for (const [view, label, command] of views) {
       commands.push({
         value: `command:view:${view}`,
+        command,
         label: `Switch view: ${label}`,
-        detail: state.activeView === view || (view === "threads" && state.activeView === undefined) ? "current" : "workspace",
-        keywords: [`workspace view ${label.toLowerCase()}`],
+        detail: paletteChordDetail(
+          command,
+          state,
+          state.activeView === view || (view === "threads" && state.activeView === undefined) ? "current" : "workspace",
+        ),
+        keywords: paletteCommandKeywords(command, `workspace view ${label.toLowerCase()}`),
         run: () => actions.setActiveView?.(view),
       });
     }
   }
-  if (state.activeProjectId && actions.openProjectSettings) {
-    const projectId = state.activeProjectId;
-    const project = state.projects.find((candidate) => candidate.id === projectId);
-    commands.push({
-      value: "command:project-settings",
-      label: "Project settings",
-      detail: project?.title ?? "active project",
-      keywords: ["project settings scripts worktrees configure", project?.title ?? ""],
-      closeModal: false,
-      group: "settings",
-      run: () => actions.openProjectSettings?.(projectId),
-    });
+  // Web's palette: the current project's Pin row, and Project settings for the current project or the first one.
+  const projectContext = contextualProjectGroup(state, settingsScopeContextOf(state, "scoped").groups);
+  if (projectContext !== null) {
+    const { group, isCurrent } = projectContext;
+    const representativeId = group.memberProjects[0]!.id;
+    if (isCurrent && actions.pinProject && canPinProjectGroup(group.memberProjects, state.environments ?? [])) {
+      commands.push({
+        value: "command:project-pin",
+        label: group.pinned ? "Unpin project" : "Pin project",
+        detail: group.displayName,
+        keywords: ["pin unpin project favorite", group.displayName],
+        group: "settings",
+        run: () => actions.pinProject?.(representativeId, !group.pinned),
+      });
+    }
+    if (actions.openProjectSettings) {
+      commands.push({
+        value: "command:project-settings",
+        label: "Project settings",
+        detail: group.displayName,
+        keywords: ["project settings name icon scripts model workspace grouping checkout remove t3.json", group.displayName],
+        closeModal: false,
+        group: "settings",
+        run: () => actions.openProjectSettings?.(representativeId),
+      });
+    }
   }
   if (activeThread && actions.restartSession) {
     commands.push({
@@ -468,6 +446,30 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       detail: project.workspaceRoot ?? project.environmentId,
       keywords: ["project workspace", project.title, project.workspaceRoot ?? ""],
       run: () => actions.selectProject(project.id),
+    });
+  }
+  // Every other keybinding command is listed with its label and terminal chord, so a command with no
+  // chord a terminal can type is still reachable. A command whose when-clause fails is listed, but inert.
+  const covered = new Set(commands.flatMap((action) => (action.command === undefined ? [] : [action.command])));
+  for (const command of allKeybindingCommands(effectiveTuiKeybindings(state.resolvedKeybindings))) {
+    if (covered.has(command)) continue;
+    const availability = tuiCommandAvailability(command, state);
+    const runnable = availability === "runnable";
+    commands.push({
+      value: `keybinding:${command}`,
+      command,
+      group: "commands",
+      label: keybindingCommandLabel(command),
+      detail: [tuiCommandChordLabel(command, state.resolvedKeybindings) ?? "palette only", PALETTE_AVAILABILITY_NOTES[availability]]
+        .filter((part) => part !== undefined)
+        .join(" · "),
+      keywords: [command],
+      closeModal: false,
+      run: () => {
+        if (!runnable) return;
+        closeModal(actions);
+        invokeTuiKeybindingCommand(command, state, actions);
+      },
     });
   }
   for (const thread of state.threads) {
@@ -590,14 +592,17 @@ export function renderCommandPalette(
             : Math.max(0, Math.min(visibleActions.length - 1, viewState.highlightedIndex));
         const executeHighlighted = () =>
           executePaletteAction(visibleActions[highlightedIndex()], actions);
-        const handleKey = (key: Key): boolean => {
-          if (
-            key.name === "escape" ||
-            (key.ctrl && key.name === "char" && key.text.toLowerCase() === "k")
-          ) {
+        // Escape closes the palette ahead of its filter field, as web's palette scope does in the capture
+        // phase; Ctrl+K is `commandPalette.toggle`, which reaches the app's palette scope through the trap.
+        shortcuts.registerDrawn(frame, {}, {
+          capture: true,
+          onKeyDown: (key) => {
+            if (key.name !== "escape" || !key.alone) return false;
             closeModal(actions);
             return true;
-          }
+          },
+        });
+        const handleKey = (key: Key): boolean => {
           if (key.event === "release") return false;
           if (key.name === "enter" && key.alone && !key.ctrl && !key.alt) {
             executeHighlighted();
@@ -646,12 +651,13 @@ export function renderCommandPalette(
             const trimmedQuery = query.trimStart();
             const actionsOnly = trimmedQuery.startsWith(">");
             const searchQuery = actionsOnly ? trimmedQuery.slice(1).trimStart() : query;
-            const pool = actionsOnly
-              ? allActions.filter((action) => {
-                  const group = paletteGroupOf(action);
-                  return group !== "recent-threads" && group !== "projects";
-                })
-              : allActions;
+            // Every keybinding command is searchable, but the long "All commands" list opens only on a query or `>`.
+            const showAllCommands = actionsOnly || searchQuery.trim().length > 0;
+            const pool = allActions.filter((action) => {
+              const group = paletteGroupOf(action);
+              if (group === "commands") return showAllCommands;
+              return !actionsOnly || (group !== "recent-threads" && group !== "projects");
+            });
             visibleActions = groupPaletteActions(
               rankPaletteActions(pool, searchQuery),
               !actionsOnly && searchQuery.trim().length === 0,
@@ -1118,8 +1124,6 @@ export function renderDiffModal(
   );
 }
 
-const confirmThreadFocusIndex = new WeakMap<Frame, { key: string; index: number }>();
-
 export function renderConfirmThreadOperationDialog(
   frame: Frame,
   state: TuiAppState,
@@ -1127,101 +1131,28 @@ export function renderConfirmThreadOperationDialog(
   styles: T3Styles,
 ): void {
   if (state.modal.kind !== "confirm-thread-operation") {
-    confirmThreadFocusIndex.delete(frame);
+    clearConfirmDialogFocus(frame);
     return;
   }
   const modal = state.modal;
-  // Button 0 is Cancel, button 1 the operation. Destructive deletes start on Cancel so a stray Enter is safe.
-  const confirmKey = `${modal.threadId}:${modal.operation}`;
-  let confirmFocus = confirmThreadFocusIndex.get(frame);
-  if (!confirmFocus || confirmFocus.key !== confirmKey) {
-    confirmFocus = { key: confirmKey, index: modal.operation === "delete" ? 0 : 1 };
-    confirmThreadFocusIndex.set(frame, confirmFocus);
-  }
-  const run = () => {
-    confirmThreadFocusIndex.delete(frame);
-    if (modal.operation === "delete") actions.deleteThread?.(modal.threadId);
-    else if (modal.operation === "archive") actions.archiveThread?.(modal.threadId, true);
-    else actions.pinThread?.(modal.threadId, false);
-    closeModal(actions);
-  };
-  const cancel = () => {
-    confirmThreadFocusIndex.delete(frame);
-    if (actions.cancelThreadOperation) actions.cancelThreadOperation();
-    else closeModal(actions);
-  };
-  Dialog.Root(
-    frame,
-    {
-      id: "t3-confirm-thread-operation",
-      label: modal.title,
-      title: modal.title,
-      open: true,
-      onOpenChange: (open) => {
-        if (!open) cancel();
-      },
+  renderConfirmDialog(frame, styles, {
+    id: "t3-confirm-thread-operation",
+    title: modal.title,
+    message: modal.message ?? "",
+    confirmLabel: modal.operation === "delete" ? "Delete" : modal.operation === "archive" ? "Archive" : "Unpin",
+    destructive: modal.operation === "delete",
+    focusKey: `${modal.threadId}:${modal.operation}`,
+    onConfirm: () => {
+      if (modal.operation === "delete") actions.deleteThread?.(modal.threadId);
+      else if (modal.operation === "archive") actions.archiveThread?.(modal.threadId, true);
+      else actions.pinThread?.(modal.threadId, false);
+      closeModal(actions);
     },
-    (dialog) => {
-      const rect = center(
-        frame.rect,
-        Math.max(34, Math.min(62, frame.rect.columns - 6)),
-        Math.max(7, Math.min(10, frame.rect.rows - 6)),
-      );
-      renderDialogBackdrop(frame, rect, "t3-confirm-thread-operation-backdrop", cancel, "Dismiss confirmation");
-      Dialog.Content(dialog, rect, () => {
-        paintOpaqueDialogSurface(frame, rect, styles, modal.title);
-        renderDialogCloseButton(frame, rect, "t3-confirm-thread-operation-close", cancel, styles);
-        ModalShortcutTrap.Root(
-          frame,
-          {
-            id: "t3-confirm-thread-operation-trap",
-            onKey: (key) => {
-              if (key.event === "release" || key.ctrl || key.alt) return false;
-              if (key.name === "tab" || key.name === "left" || key.name === "right") {
-                confirmFocus.index = confirmFocus.index === 0 ? 1 : 0;
-                return true;
-              }
-              if (!key.alone) return false;
-              if (key.name === "escape" || (key.name === "char" && key.text.toLowerCase() === "n")) {
-                cancel();
-                return true;
-              }
-              if (key.name === "char" && key.text.toLowerCase() === "y") {
-                run();
-                return true;
-              }
-              if (key.name === "enter") {
-                if (confirmFocus.index === 0) cancel();
-                else run();
-                return true;
-              }
-              return false;
-            },
-          },
-          (trap) => ModalShortcutTrap.Trap(trap, { x: rect.x, y: rect.y, columns: 0, rows: 0 }),
-        );
-        const content = { x: rect.x + 2, y: rect.y + 2, columns: rect.columns - 4, rows: rect.rows - 4 };
-        for (const [index, line] of wrap(modal.message ?? "", Math.max(8, content.columns)).slice(0, 3).entries()) {
-          text(frame, content.x, content.y + index, line, styles.surfaces.modal.text, content);
-        }
-        const footerY = rect.y + rect.rows - 2;
-        const actionLabel = modal.operation === "delete" ? "Delete" : modal.operation === "archive" ? "Archive" : "Unpin";
-        const buttons = [
-          { id: "t3-confirm-thread-operation-cancel", label: "[Cancel]", run: cancel, style: styles.surfaces.modal.muted },
-          { id: "t3-confirm-thread-operation-confirm", label: `[${actionLabel}]`, run, style: styles.surfaces.modal.danger },
-        ] as const;
-        let buttonX = content.x;
-        buttons.forEach((button, index) => {
-          const width = widthOf(button.label) + 1;
-          const buttonRect = { x: buttonX, y: footerY, columns: width, rows: 1 };
-          const focused = confirmFocus.index === index;
-          if (focused) paint(frame, buttonRect, styles.popoverSelected);
-          renderModalPressButton(frame, buttonRect, button.id, button.label, button.run, focused ? styles.popoverSelected : button.style);
-          buttonX += width + 1;
-        });
-      });
+    onCancel: () => {
+      if (actions.cancelThreadOperation) actions.cancelThreadOperation();
+      else closeModal(actions);
     },
-  );
+  });
 }
 
 const revertConfirmFocusIndex = new WeakMap<Frame, { key: string; index: number }>();
@@ -1369,13 +1300,33 @@ export function renderActiveModal(
   styles: T3Styles,
   options: T3AppRenderOptions = {},
 ): void {
-  if (state.modal.kind !== "confirm-thread-operation") confirmThreadFocusIndex.delete(frame);
+  if (state.modal.kind !== "confirm-thread-operation" && state.modal.kind !== "confirm") clearConfirmDialogFocus(frame);
+  if (state.modal.kind !== "server-launch") clearServerLaunchDialogFocus(frame);
   if (state.modal.kind !== "revert-confirm") revertConfirmFocusIndex.delete(frame);
+  if ("returnTo" in state.modal && state.modal.returnTo === "settings") holdSettingsPane(actions, frame);
   if (state.modal.kind === "command-palette") renderCommandPalette(frame, state, actions, styles);
   else if (state.modal.kind === "settings") renderSettingsDialog(frame, state, actions, styles);
   else if (state.modal.kind === "connect") renderConnectDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "server-launch") renderServerLaunchDialog(frame, state, actions, styles);
   else if (state.modal.kind === "diff") renderDiffModal(frame, state, actions, styles, options);
   else if (state.modal.kind === "confirm-thread-operation") renderConfirmThreadOperationDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "confirm") renderConfirmModal(frame, state, actions, styles);
   else if (state.modal.kind === "revert-confirm") renderRevertConfirmDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "worktree-repositories") renderWorktreeRepositoriesMenu(frame, state, actions, styles);
+  else if (state.modal.kind === "worktree-layout-approval") renderWorktreeLayoutApprovalDialog(frame, state, actions, styles);
   else if (state.modal.kind === "add-project") renderAddProjectDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "clone-project") renderCloneProjectDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "attach") renderAttachDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "attachment-preview") renderAttachmentPreviewDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "branch-toolbar") renderBranchToolbarDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "provider-auth") renderProviderAuthDialog(frame, state, actions, styles, options);
+  else if (state.modal.kind === "mcp-sign-in") renderMcpSignInDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "chatgpt-welcome") renderChatGptWelcomeDialog(frame, state, actions, styles, options);
+  else if (state.modal.kind === "add-provider") renderAddProviderDialog(frame, state, actions, styles, options);
+  else if (state.modal.kind === "custom-model-editor") renderCustomModelEditorDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "text-generator-models") renderTextGeneratorModelsDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "keybinding-editor") renderKeybindingEditorDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "keybinding-when") renderKeybindingWhenDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "project-script-editor") renderProjectScriptEditorDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "thread-group-dialog") renderThreadGroupDialog(frame, state, actions, styles);
 }

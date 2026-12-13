@@ -14,6 +14,9 @@ import { renderDeferredSidebarOverlays, renderSidebar } from "./sidebar.ts";
 import { renderDeferredTopBarOverlays, renderMouseFooter, renderTopBar } from "./shell.ts";
 import { paintHeaderGradientBg } from "./graphics/headerGradient.ts";
 import { createT3Styles, ensureT3Theme, type T3Styles } from "./theme.ts";
+import { liveKeyFocus } from "../platform/keyFocus.ts";
+import { routeShortcuts } from "./shortcutRouting.ts";
+import { settleTrapCover } from "./trapCover.ts";
 import { resolveT3ThemeMode } from "../platform/terminalTheme.ts";
 import { renderThreadView } from "./threadView.ts";
 import type { T3AppRenderOptions, TuiAppActions, TuiAppState } from "./types.ts";
@@ -154,6 +157,7 @@ export function renderT3App(
   actions: TuiAppActions,
   options: T3AppRenderOptions = {},
 ): void {
+  liveKeyFocus.focused = frame.focused;
   ensureT3Theme(frame);
   const styles = createT3Styles(frame, resolveT3ThemeMode({ theme: (state.clientSettings as { readonly theme?: unknown } | undefined)?.theme }));
   paint(frame, frame.rect, styles.background);
@@ -182,6 +186,10 @@ export function renderT3App(
   if (layout.sidebarMode !== "hidden") {
     renderSidebar(frame, layout.sidebar, state, actions, styles, {
       ...(options.olderSettledShelf === undefined ? {} : { olderSettledShelf: options.olderSettledShelf }),
+      ...(options.sidebarDrafts === undefined ? {} : { drafts: options.sidebarDrafts }),
+      ...(options.sidebarSearch === undefined ? {} : { threadSearch: options.sidebarSearch }),
+      ...(options.searchHistory === undefined ? {} : { searchHistory: options.searchHistory }),
+      ...(options.collapsedGroups === undefined ? {} : { collapsedGroups: options.collapsedGroups }),
       deferOverlays: true,
     });
   }
@@ -235,4 +243,6 @@ export function renderT3App(
   if (state.modal.kind !== "none") frame.regions.length = 0;
   renderActiveModal(frame, state, actions, styles, options);
   options.renderOverlays?.(frame, state, actions);
+  routeShortcuts(frame, state);
+  settleTrapCover(frame);
 }
