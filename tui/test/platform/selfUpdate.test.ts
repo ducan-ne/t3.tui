@@ -111,6 +111,7 @@ describe("runUpgrade", () => {
 
   test("rejects unsupported platforms", () => {
     expect(run({ platform: "win32", arch: "x64", io: io() })).toBe(1);
+    expect(run({ platform: "darwin", arch: "x64", io: io() })).toBe(1);
     expect(existsSync(join(installDir, ".t3-tui-upgrade-"))).toBe(false);
   });
 });

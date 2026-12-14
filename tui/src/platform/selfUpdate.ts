@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 /** Self-update from GitHub releases (`t3-tui upgrade`). Shells out to curl/tar, which every supported platform ships. */
 
 const REPOSITORY = "ducan-ne/t3.tui";
-const SUPPORTED_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] as const;
+const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-arm64", "linux-x64"] as const;
 
 export interface UpgradeIO {
   /** Follows redirects and returns the final URL. */

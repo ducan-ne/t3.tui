@@ -19,7 +19,7 @@ Built on [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and the same `@
 ## Requirements
 
 - A running T3 Code server (desktop app or `t3` server) on the same machine, or a reachable remote one.
-- macOS or Linux, x64 or arm64.
+- macOS on Apple silicon, or Linux on x64 or arm64.
 - Linux: glibc ≥ 2.38 and shared `libssl`/`libcrypto` ≥ 3.1, `libuv` ≥ 1.49, `libbrotli` and `libzstd` (e.g. Ubuntu 26.04, Debian 13, Fedora, Arch). On macOS they are linked in statically.
 - A terminal with truecolor and mouse support. Kitty-graphics-capable terminals (Ghostty, Kitty, WezTerm) additionally get inline images and provider icons.
 
@@ -33,7 +33,7 @@ t3.tui ships as a single native binary (compiled with [Porffor](https://github.c
 brew install ducan-ne/tap/t3-tui
 ```
 
-**Manual** — download the archive for your platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`) from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
+**Manual** — download the archive for your platform (`darwin-arm64`, `linux-arm64`, `linux-x64`) from the [latest release](https://github.com/ducan-ne/t3.tui/releases/latest):
 
 ```bash
 mkdir -p ~/.local/bin
@@ -117,7 +117,7 @@ Bump `version` in `tui/package.json`, commit, then push a matching tag:
 git tag v0.1.3 && git push origin v0.1.3
 ```
 
-The release workflow runs the checks, builds native binaries for macOS and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
+The release workflow runs the checks, builds native binaries for macOS (Apple silicon) and Linux (x64 and arm64), verifies the tag against the package version, and publishes `t3-tui-<platform>.tar.gz` archives with checksums. It then updates the Homebrew formula in [`ducan-ne/homebrew-tap`](https://github.com/ducan-ne/homebrew-tap) (needs the `HOMEBREW_TAP_TOKEN` secret). Run the workflow manually (`workflow_dispatch`) for a dry run that builds without publishing.
 
 ## License
 

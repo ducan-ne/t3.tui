@@ -32,11 +32,10 @@ process.stdout.write(`class T3Tui < Formula
   license "MIT"
 
   on_macos do
+    depends_on arch: :arm64
+
     on_arm do
       ${archive("darwin-arm64")}
-    end
-    on_intel do
-      ${archive("darwin-x64")}
     end
   end
 
