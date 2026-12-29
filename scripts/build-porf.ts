@@ -53,12 +53,13 @@ function run(command: string, commandArgs: string[], cwd: string): void {
  * Writes the `t3-tui-native` pkg-config package that `Porffor.link` adds to the link (tui/src/platform/nodeFfi.porf.ts):
  * the native archives, plus flags that keep and export every FFI symbol so the binary resolves them from itself.
  * Both platforms' flags fail the link when a symbol is missing.
+ * On Linux `--defsym` does that in both GNU ld and lld; `--require-defined` is GNU ld only.
  */
 function writeNativePkgConfig(directory: string): void {
   const symbolFlags = NATIVE_FFI_SYMBOLS.flatMap((symbol) =>
     process.platform === "darwin"
       ? [`-Wl,-exported_symbol,_${symbol}`]
-      : [`-Wl,--require-defined=${symbol}`, `-Wl,--export-dynamic-symbol=${symbol}`],
+      : [`-Wl,--defsym=t3_tui_requires_${symbol}=${symbol}`, `-Wl,--export-dynamic-symbol=${symbol}`],
   );
   writeFileSync(
     join(directory, "t3-tui-native.pc"),
