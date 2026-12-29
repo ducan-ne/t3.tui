@@ -15,7 +15,7 @@ import {
 } from "../../src/composer/modelPicker.ts";
 import { ComposerPromptHistory } from "../../src/composer/promptHistory.ts";
 import { composerAutocompleteStatus } from "../../src/composer/T3Composer.ts";
-import { invokeTuiKeybindingCommand, resolveTuiKeybindingCommand } from "../../src/platform/keybindings.ts";
+import { invokeTuiKeybindingCommand, resolveTuiKeybindingCommand } from "../../src/platform/keybindings.ts"; import { liveKeyFocus } from "../../src/platform/keyFocus.ts";
 import { buildUnifiedComposerSuggestions } from "../../src/state/composerProjection.ts";
 import {
   composerContextChipStyle,
@@ -332,6 +332,8 @@ describe("keybinding commands", () => {
       ...harness.state,
       activeQueueWorkflow: { queuedRuns: [{ run: { id: "r1" } }, { run: { id: "r2" } }] } as never,
     };
+    // Set by the last drawn composer of any earlier test file; the edit chord needs the caret at the start.
+    liveKeyFocus.composerCaretAtStart = true;
     harness.actions.steerNextQueuedRun = ((repeat: boolean) => calls.push(`steer:${repeat}`) > 0) as never;
     harness.actions.editLatestQueuedRun = ((repeat: boolean) => calls.push(`edit:${repeat}`) > 0) as never;
     expect(invokeTuiKeybindingCommand("thread.steerQueuedMessage", harness.state, harness.actions)).toBe(true);

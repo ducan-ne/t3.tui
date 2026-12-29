@@ -42,6 +42,8 @@ export interface SidebarSearchInput {
   readonly query: string;
   readonly threads: readonly ThreadSearchRow[];
   readonly environmentIds: readonly string[];
+  /** The open thread's `environmentId:threadId`, if one is open. */
+  readonly openThreadKey: string | null;
   /** `environmentId:projectId` of every project the sidebar is scoped to; null for all. */
   readonly scopedProjectKeys: ReadonlySet<string> | null;
 }
@@ -67,14 +69,17 @@ export function createSidebarSearch(options: { readonly host?: SidebarSearchHost
     getSearchAtom: options.host?.getSearchAtom ?? (() => NO_MATCHES),
     scopeAtom,
     debounceMs: SEARCH_DEBOUNCE_MS,
+    openThreadKey: () => openThreadKey,
     onChange: options.onChange,
   });
+  let openThreadKey: string | null = null;
   let query = "";
   let threads: readonly ThreadSearchRow[] | null = null;
   let environmentKey = "";
   let scopeKey = "";
   return {
     sync(input) {
+      openThreadKey = input.openThreadKey;
       const nextEnvironmentKey = input.environmentIds.join("\u0000");
       if (nextEnvironmentKey !== environmentKey) {
         environmentKey = nextEnvironmentKey;

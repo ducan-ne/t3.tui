@@ -5,20 +5,12 @@
  */
 import * as Duration from "effect/Duration";
 
-import {
-  T3Shared,
-  type BackgroundActivitySettings,
-  type ServerSettings,
-} from "../t3-bridge/index.ts";
+import { T3Providers, T3Shared, type ServerSettings } from "../t3-bridge/index.ts";
 
-const { getBackgroundActivityBaseProfile, getBackgroundActivityPresetSettings, resolveServerBackgroundActivitySettings } =
+const { getBackgroundActivityPresetSettings, resolveServerBackgroundActivitySettings } =
   T3Shared.BackgroundActivitySettings;
 
 export const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
-
-type BackgroundActivityOverridePatch = Partial<{
-  [K in keyof BackgroundActivitySettings["overrides"]]: BackgroundActivitySettings["overrides"][K] | undefined;
-}>;
 
 export function durationToSeconds(duration: Duration.Duration): number {
   return Math.round(Duration.toMillis(duration) / 1_000);
@@ -29,34 +21,7 @@ export function normalizeIntervalSeconds(value: number | null, minimum = 0): num
   return Math.max(minimum, Math.round(value));
 }
 
-export function backgroundActivityOverrideSettings(
-  current: BackgroundActivitySettings,
-  resolved: ReturnType<typeof resolveServerBackgroundActivitySettings>,
-  overrides: BackgroundActivityOverridePatch,
-) {
-  const nextOverrides: BackgroundActivityOverridePatch = {
-    automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-    providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
-    hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
-    hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
-    pauseWhenHostLocked: resolved.pauseWhenHostLocked,
-    pauseWhenHostLowPower: resolved.pauseWhenHostLowPower,
-    pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
-    pauseWhenOnBattery: resolved.pauseWhenOnBattery,
-    ...overrides,
-  };
-  for (const [key, value] of Object.entries(nextOverrides)) {
-    if (value === undefined) delete nextOverrides[key as keyof typeof nextOverrides];
-  }
-  return {
-    backgroundActivity: {
-      schemaVersion: 1 as const,
-      profile: "custom" as const,
-      baseProfile: getBackgroundActivityBaseProfile(current),
-      overrides: nextOverrides as BackgroundActivitySettings["overrides"],
-    },
-  };
-}
+const { backgroundActivityOverrideSettings } = T3Providers.ProviderAdvanced;
 
 /** What the row shows (web's `providerHealthRefreshIntervalSeconds`) and what Reset returns to. */
 export function providerHealthInterval(settings: ServerSettings) {

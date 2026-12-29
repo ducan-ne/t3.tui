@@ -15,6 +15,7 @@ import {
   commandMatchesQuery,
   commandShortcutHints,
   conflictWarningText,
+  draftWhenExpression,
   isKeybindingDraftDirty,
   keybindingConflictLabels,
   newBindingSaveInput,
@@ -22,7 +23,7 @@ import {
   setDraftKey,
   type KeybindingEditSession,
 } from "../state/keybindingsSettings.ts";
-import { formatTuiShortcutLabel, shortcutInputFromKey, whenAstToExpression } from "../platform/keybindings.ts";
+import { formatTuiShortcutLabel, shortcutInputFromKey } from "../platform/keybindings.ts";
 import type { KeybindingCommand } from "../t3-bridge/index.ts";
 import { keybindingsCatalog } from "./settings/keybindings.ts";
 import { settingsNoticeText } from "./settings/shared.ts";
@@ -71,7 +72,7 @@ export function renderKeybindingEditorDialog(frame: Frame, state: TuiAppState, a
     session.draft = next;
   };
 
-  const whenExpression = whenAstToExpression(draft.whenDraft);
+  const whenExpression = draftWhenExpression(draft);
   const dirty = row === null ? true : isKeybindingDraftDirty(row, draft);
   const canSave = !session.saving && !missing && canSaveKeybindingDraft(draft, session.command, isNew) && dirty;
   const conflicts = keybindingConflictLabels(allRows, { rowId: row?.id ?? "new", key: draft.keyDraft, when: whenExpression });
@@ -97,7 +98,7 @@ export function renderKeybindingEditorDialog(frame: Frame, state: TuiAppState, a
 
   if (view.picker !== null && isNew) {
     const picker = view.picker;
-    const hints = commandShortcutHints(allRows, (rule) => formatTuiShortcutLabel(rule.binding.shortcut));
+    const hints = commandShortcutHints(allRows, (rule) => formatTuiShortcutLabel(rule.binding!.shortcut));
     const matches = commandOptions.filter((command) => commandMatchesQuery(command, picker.query));
     const choose = (command: KeybindingCommand) => {
       session.command = command;

@@ -7,7 +7,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { TextGeneratorConfig, type ServerSettings } from "../t3-bridge/index.ts";
+import { T3Providers, TextGeneratorConfig, type ServerSettings } from "../t3-bridge/index.ts";
 import {
   resolveApiKey,
   TEXT_GENERATOR_PRESETS,
@@ -82,7 +82,7 @@ export function deriveTextGeneratorWizard(wizard: TextGeneratorWizardState, sett
   const showBaseUrl =
     existing === null
       ? preset.id === "custom"
-      : !hasServicePreset(existing.config);
+      : !["openai", "anthropic", "openrouter"].includes(T3Providers.TextGenerators.textGeneratorBrand(existing.config));
   return {
     preset,
     config,
@@ -92,14 +92,4 @@ export function deriveTextGeneratorWizard(wizard: TextGeneratorWizardState, sett
     name: config === null ? preset.label : textGeneratorDisplayName(config),
     removed: wizard.savedId !== null && !Object.hasOwn(settings.textGenerators, wizard.savedId),
   };
-}
-
-/** Whether web's `textGeneratorBrand` names a preset service (openai, anthropic, openrouter): its URL is not asked for again. */
-function hasServicePreset(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">): boolean {
-  if (config.kind === "anthropic") return true;
-  let host = "";
-  try {
-    host = new URL(config.baseUrl).hostname;
-  } catch {}
-  return host === "openrouter.ai" || host.endsWith(".openrouter.ai") || host === "api.openai.com";
 }

@@ -4,7 +4,7 @@
  */
 import { describe, expect, setSystemTime, test } from "bun:test";
 
-import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, type ServerConfig } from "../../src/t3-bridge/index.ts";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, T3State, type ServerConfig } from "../../src/t3-bridge/index.ts";
 import { debugSettingsUiState } from "../../src/ui/settings/twoPane.ts";
 import { createHarness, createUiTestApp, screenText, setEnvironmentServerSettings } from "./testUtils.ts";
 import {
@@ -49,32 +49,36 @@ describe("Providers page scope and access", () => {
     );
     expect(pageText(harness)).not.toContain("Add provider");
     expect(rowById(harness, "providers:display-name:codex")?.readOnly).toBe(true);
+    expect(rowById(harness, "providers:enabled:codex")?.readOnly).toBe(true);
     highlight(app, harness, "providers:instance:codex");
     app.press("space");
-    clickText(app, "[● On]", "Codex");
     expect(calls(harness, "providerInstances.update")).toEqual([]);
   });
 });
 
 describe("Providers list", () => {
-  test("each instance shows its status, version and switch; the editor shows the first one", () => {
+  test("each instance shows its version and status; the detail of the first one has the switch", () => {
     const harness = providersHarness({ settings: { providerInstances: { codex: { driver: "codex", enabled: true } } } });
     const app = openProviders(harness);
     const screen = screenText(app);
-    expect(screen).toMatch(/▸ .*Codex v0\.98\.0 +Authenticated · ChatGPT Plus +\[● On\]/);
-    expect(screen).toMatch(/Claude +Needs attention · Rate limited +\[● On\]/);
+    // Beside a green dot the plan alone says it is signed in.
+    expect(screen).toMatch(/▸ .*Codex v0\.98\.0 +● ChatGPT Plus/);
+    expect(screen).toMatch(/Claude +● Needs attention/);
+    expect(screen).not.toContain("[● On]");
     expect(screen).toContain("Add provider");
-    // The editor follows the list, starting with the first instance.
-    expect(screen).toContain("codex · v0.98.0");
+    // The detail follows the list, starting with the first instance.
+    expect(rowById(harness, "providers:editor:codex")?.description).toBe("v0.98.0 · Signed in · ChatGPT Plus");
+    expect(rowById(harness, "providers:enabled:codex")?.valueText).toBe("On");
     expect(highlighted(harness)).toBe("providers:instance:codex");
   });
 
-  test("Space or the switch turns an instance off with one instance update, keeping its config", () => {
+  test("the detail's switch turns the instance off with one instance update, keeping its config", () => {
     const harness = providersHarness({
       settings: { providerInstances: { codex: { driver: "codex", enabled: true, config: { homePath: "/x" } } } },
     });
     const app = openProviders(harness);
-    app.press("space");
+    highlight(app, harness, "providers:enabled:codex");
+    app.press("enter");
     expect(calls(harness, "providerInstances.update")).toEqual([
       [
         "providerInstances.update",
@@ -83,14 +87,6 @@ describe("Providers list", () => {
         { driver: "codex", enabled: true, config: { homePath: "/x" } },
         { driver: "codex", enabled: false, config: { homePath: "/x" } },
       ],
-    ]);
-    clickText(app, "[● On]", "Claude");
-    expect(calls(harness, "providerInstances.update").at(-1)).toEqual([
-      "providerInstances.update",
-      "env",
-      "claudeAgent",
-      { driver: "claudeAgent" },
-      { driver: "claudeAgent", enabled: false },
     ]);
   });
 
@@ -101,14 +97,13 @@ describe("Providers list", () => {
     expect(highlighted(harness)).toBe("providers:instance:claudeAgent");
     app.press("enter");
     expect(screenText(app)).toMatch(/▸ .*Claude/);
-    expect(screenText(app)).toContain("Needs attention · Rate limited");
-    // The highlight lands on the editor's first control.
-    expect(highlighted(harness)).toBe("providers:display-name:claudeAgent");
+    expect(screenText(app)).toContain("Needs attention");
+    expect(pageText(harness)).toContain("Rate limited");
+    // The highlight lands on the detail's first control.
+    expect(highlighted(harness)).toBe("providers:enabled:claudeAgent");
     highlight(app, harness, "providers:instance:codex");
     clickText(app, "Codex v0.98.0");
-    // Codex's status row reveals its account email, so it is the first control.
-    expect(highlighted(harness)).toBe("providers:status:codex");
-    expect(rowById(harness, "providers:editor:codex")?.description).toBe("codex · v0.98.0");
+    expect(highlighted(harness)).toBe("providers:enabled:codex");
   });
 
   test("Refresh re-probes the environment, and Add provider opens the wizard for it", () => {
@@ -158,13 +153,13 @@ describe("Providers list", () => {
 });
 
 describe("Provider editor", () => {
-  test("the status row shows the account with its email redacted until revealed", () => {
+  test("the account email is redacted until revealed", () => {
     const harness = providersHarness();
     const app = openProviders(harness);
-    expect(screenText(app)).toContain("Authenticated as ");
+    expect(screenText(app)).toContain("Signed in as ");
     expect(screenText(app)).not.toContain("someone@example.com");
     clickText(app, "[Reveal email]");
-    expect(screenText(app)).toContain("Authenticated as someone@example.com · ChatGPT Plus");
+    expect(screenText(app)).toContain("Signed in as someone@example.com");
   });
 
   test("display name and accent color edits send the whole instance, trimmed and normalized", () => {
@@ -205,14 +200,14 @@ describe("Provider editor", () => {
     app.press("down");
     app.press("enter");
     expect(rowById(harness, "providers:usage-access:claudeAgent")?.description).toBe(
-      "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.",
+      T3State.UsageAccessState.usageAccessReadsSentence("claudeAgent")!,
     );
     highlight(app, harness, "providers:usage-access:claudeAgent");
     app.press("enter");
     expect(calls(harness, "providerInstances.update").at(-1)?.[4]).toEqual({ driver: "claudeAgent", usageAccess: "allowed" });
   });
 
-  test("an added instance is deleted only after its confirmation", () => {
+  test("an added instance is removed only after its confirmation", () => {
     const work = { driver: "codex", displayName: "Work" };
     const harness = providersHarness({
       providers: [CODEX, liveProvider("codex_work", "codex")],
@@ -221,37 +216,40 @@ describe("Provider editor", () => {
     const app = openProviders(harness);
     highlight(app, harness, "providers:instance:codex_work");
     app.press("enter");
-    highlight(app, harness, "providers:delete:codex_work");
-    clickText(app, "[Delete]", "Delete instance codex_work");
-    expect(pageText(harness)).toContain(
-      "Remove the Work provider instance? | Its saved settings, including any custom binary path, will be removed.",
-    );
+    highlight(app, harness, "providers:remove:codex_work");
+    clickText(app, "[Remove]", "Remove provider");
+    expect(pageText(harness)).toContain("Remove the Work provider? | Its saved settings, including any custom command, will be removed.");
     expect(highlighted(harness)).toBe("providers:confirm:codex_work");
     expect(calls(harness, "providerInstances.remove")).toEqual([]);
     highlight(app, harness, "providers:confirm-cancel:codex_work");
     clickText(app, "[Cancel]", "No, keep it");
-    expect(pageText(harness)).not.toContain("Remove the Work provider instance?");
-    expect(highlighted(harness)).toBe("providers:delete:codex_work");
-    clickText(app, "[Delete]", "Delete instance codex_work");
-    clickText(app, "[Delete]", "Yes, delete it");
-    expect(calls(harness, "providerInstances.remove")).toEqual([["providerInstances.remove", "env", "codex_work", work]]);
+    expect(pageText(harness)).not.toContain("Remove the Work provider?");
+    expect(highlighted(harness)).toBe("providers:remove:codex_work");
+    clickText(app, "[Remove]", "Remove provider");
+    clickText(app, "[Remove]", "Yes, remove it");
+    expect(calls(harness, "providerInstances.remove")).toEqual([
+      ["providerInstances.remove", "env", { instanceId: "codex_work", driver: "codex", explicitInstance: work, isDefault: false }],
+    ]);
   });
 
   test("a configured default slot resets to its driver's defaults, warning when that turns it off", () => {
+    const opencode = { driver: "opencode", enabled: true };
     const harness = providersHarness({
       providers: [liveProvider("opencode", "opencode"), CODEX],
-      settings: { providerInstances: { opencode: { driver: "opencode", enabled: true } } },
+      settings: { providerInstances: { opencode } },
     });
     const app = openProviders(harness);
     highlight(app, harness, "providers:instance:opencode");
     app.press("enter");
-    highlight(app, harness, "providers:reset:opencode");
-    clickText(app, "[Reset]", "Reset OpenCode provider settings to default");
+    highlight(app, harness, "providers:remove:opencode");
+    clickText(app, "[Reset]", "Reset to defaults");
     expect(pageText(harness)).toContain(
-      "Reset the OpenCode provider to its defaults? | Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
+      "Reset the OpenCode provider to its defaults? | Its saved settings, including any custom command, will be removed. It will also be turned off.",
     );
     clickText(app, "[Reset]", "Yes, reset it");
-    expect(calls(harness, "providerInstances.resetDefault")).toEqual([["providerInstances.resetDefault", "env", "opencode"]]);
+    expect(calls(harness, "providerInstances.remove")).toEqual([
+      ["providerInstances.remove", "env", { instanceId: "opencode", driver: "opencode", explicitInstance: opencode, isDefault: true }],
+    ]);
   });
 
   test("runtime fields write the instance config, and an unknown driver keeps its config untouched", () => {
@@ -274,7 +272,7 @@ describe("Provider editor", () => {
     highlight(legacyApp, legacy, "providers:instance:legacy");
     legacyApp.press("enter");
     expect(pageText(legacy)).toContain(
-      "Driver | This instance uses someFutureDriver, which is not available in this build. Its configuration is preserved.",
+      "Not supported | This provider uses someFutureDriver, which this version of T3 Code doesn't include. Its settings are kept.",
     );
     expect(pageText(legacy)).not.toContain("Models");
   });
@@ -325,7 +323,7 @@ describe("Provider editor", () => {
     app.press("enter");
     app.type("9BAD");
     app.press("enter");
-    expect(screenText(app)).toContain("Use letters, digits and underscores, not starting with a digit.");
+    expect(screenText(app)).toContain("Use letters, numbers, and underscores for the name");
     app.press("ctrl+u");
     app.type("API_BASE");
     app.press("enter");
@@ -377,12 +375,12 @@ describe("Provider editor fields", () => {
     highlight(app, harness, "providers:instance:claudeAgent");
     app.press("enter");
     const launchArgs = rowById(harness, "providers:config:claudeAgent:launchArgs");
-    expect([launchArgs?.placeholder, launchArgs?.description]).toEqual(["e.g. --chrome", "Additional CLI arguments passed on session start."]);
+    expect([launchArgs?.placeholder, launchArgs?.description]).toEqual(["e.g. --chrome", "Extra arguments for claude."]);
     expect(rowById(harness, "providers:config:claudeAgent:homePath")?.placeholder).toBe("~/.claude");
     const line = (label: string) => app.screen().find((candidate) => candidate.includes(label)) ?? "";
     highlight(app, harness, "providers:config:claudeAgent:launchArgs");
     expect(line("Launch arguments")).toMatch(/e\.g\. --chrome \[Edit\]/);
-    expect(line("Binary path")).toMatch(/\/opt\/claude \[Edit\]/);
+    expect(line("Command")).toMatch(/\/opt\/claude \[Edit\]/);
     expect(screenText(app)).not.toContain("e.g. e.g.");
     // The draft shows the placeholder until something is typed.
     app.press("enter");
@@ -458,6 +456,23 @@ describe("Provider editor fields", () => {
     expect(calls(saved, "providerInstances.update").at(-1)?.[4]).toEqual({ driver: "opencode", enabled: true, config: { serverUrl: "http://x" } });
   });
 
+  test("a key provider's signed-out account offers the key, and names the environment instead once there are two", () => {
+    const account = (environments: number) => {
+      const harness = providersHarness({
+        providers: [liveProvider("kiro", "kiro", { auth: { status: "unauthenticated" }, setup: { canAuthenticate: true, canInstall: false } })],
+        settings: { providerInstances: { kiro: { driver: "kiro", enabled: true } } },
+      });
+      const local = harness.state.environments![0]!;
+      if (environments === 2) harness.state = { ...harness.state, environments: [local, { ...local, environmentId: "env-remote", label: "remote" }] as never };
+      const app = openProviders(harness);
+      highlight(app, harness, "providers:instance:kiro");
+      app.press("enter");
+      return rowById(harness, "providers:account:kiro")?.description;
+    };
+    expect(account(1)).toContain("API key");
+    expect(account(2)).toBe("Sign in to use it on test-env.");
+  });
+
   test("a driver's environment field writes its variable, keeps a saved secret on an empty entry, and r removes it", () => {
     const harness = providersHarness({
       providers: [liveProvider("kiro", "kiro")],
@@ -466,7 +481,9 @@ describe("Provider editor fields", () => {
     const app = openProviders(harness);
     highlight(app, harness, "providers:instance:kiro");
     app.press("enter");
-    highlight(app, harness, "providers:env-field:kiro:KIRO_API_KEY");
+    highlight(app, harness, "providers:use-sign-in-key:kiro");
+    app.press("enter");
+    highlight(app, harness, "providers:sign-in-key:kiro");
     app.press("enter");
     app.type("  key-1 ");
     app.press("enter");
@@ -487,8 +504,8 @@ describe("Provider editor fields", () => {
     const savedApp = openProviders(saved);
     highlight(savedApp, saved, "providers:instance:kiro");
     savedApp.press("enter");
-    expect(rowById(saved, "providers:env-field:kiro:KIRO_API_KEY")?.valueText).toBe("Configured");
-    highlight(savedApp, saved, "providers:env-field:kiro:KIRO_API_KEY");
+    expect(rowById(saved, "providers:sign-in-key:kiro")?.valueText).toBe("Configured");
+    highlight(savedApp, saved, "providers:sign-in-key:kiro");
     savedApp.press("enter");
     savedApp.press("enter");
     expect(calls(saved, "providerInstances.update")).toEqual([]);
@@ -508,7 +525,7 @@ describe("Provider models", () => {
       },
     });
     openProviders(harness);
-    expect(rowById(harness, "providers:models-bulk:codex")?.valueText).toBe("3 models · 1 favorite · 1 hidden");
+    expect(rowById(harness, "providers:models-bulk:codex")?.label).toBe("Hide all");
     const models = pageRows(harness).flatMap((row) =>
       row.id.startsWith("providers:model:") ? [row.label] : row.id.startsWith("providers:info:group-") ? [`— ${row.label}`] : [],
     );
@@ -564,38 +581,27 @@ describe("Provider models", () => {
     expect(groups()).toEqual(["GPT-5.4 Mini", "GPT-5.3", "— Hidden from picker", "GPT-5.4"]);
   });
 
-  test("Disable all hides every built-in model in one write; Enable all shows them again", () => {
+  test("Hide all hides every built-in model in one write and offers Undo; Show all shows them again", () => {
     const harness = providersHarness();
     const app = openProviders(harness);
     highlight(app, harness, "providers:models-bulk:codex");
-    clickText(app, "[3 models", "Disable all");
-    expect(calls(harness, "updateModelPreferences")).toEqual([
-      [
-        "updateModelPreferences",
-        {
-          setModelsHidden: [
-            { provider: "codex", model: "gpt-5.4", hidden: true },
-            { provider: "codex", model: "gpt-5.4-mini", hidden: true },
-            { provider: "codex", model: "gpt-5.3", hidden: true },
-          ],
-        },
-        "env",
-      ],
-    ]);
+    clickText(app, "[Hide]", "Hide all");
+    const all = (hidden: boolean) => ({
+      setModelsHidden: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3"].map((slug) => ({ provider: "codex", model: slug, hidden })),
+    });
+    expect(calls(harness, "updateModelPreferences")).toEqual([["updateModelPreferences", all(true), "env"]]);
+    highlight(app, harness, "providers:models-bulk-undo:codex");
+    app.press("enter");
+    expect(calls(harness, "updateModelPreferences").at(-1)?.[1]).toEqual(all(false));
+
     const hidden = providersHarness({
       settings: { providerModelPreferences: { codex: { hiddenModels: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3"], modelOrder: [] } } },
     });
     const hiddenApp = openProviders(hidden);
     highlight(hiddenApp, hidden, "providers:models-bulk:codex");
-    expect(rowById(hidden, "providers:models-bulk:codex")?.label).toBe("Enable all");
+    expect(rowById(hidden, "providers:models-bulk:codex")?.label).toBe("Show all");
     hiddenApp.press("enter");
-    expect(calls(hidden, "updateModelPreferences").at(-1)?.[1]).toEqual({
-      setModelsHidden: [
-        { provider: "codex", model: "gpt-5.4", hidden: false },
-        { provider: "codex", model: "gpt-5.4-mini", hidden: false },
-        { provider: "codex", model: "gpt-5.3", hidden: false },
-      ],
-    });
+    expect(calls(hidden, "updateModelPreferences").at(-1)?.[1]).toEqual(all(false));
   });
 
   test("the filter appears past eight models, narrows by name or slug, and Esc clears it", () => {
@@ -660,10 +666,20 @@ describe("Provider models", () => {
     app.press("e");
     expect(calls(harness, "openCustomModelEditor")).toEqual([["openCustomModelEditor", "env", "codex", "my-custom", { returnTo: "settings" }]]);
     app.press("x");
+    expect(pageText(harness)).toContain("Remove my-custom? | This also removes its options, favorite and place in the list.");
+    highlight(app, harness, "providers:model-confirm:codex");
+    app.press("enter");
+    await new Promise((resolve) => setImmediate(resolve));
     expect(calls(harness, "providerInstances.saveCustomModels").at(-1)).toEqual(["providerInstances.saveCustomModels", "env", "codex", instance, []]);
-    expect(calls(harness, "updateModelPreferences").slice(-2)).toEqual([
-      ["updateModelPreferences", { setProviderModelOrder: { provider: "codex", modelOrder: ["gpt-5.4"] } }, "env"],
-      ["updateModelPreferences", { setModelFavorites: [{ provider: "codex", model: "my-custom", favorite: false }] }, "env"],
+    expect(calls(harness, "updateModelPreferences").slice(-1)).toEqual([
+      [
+        "updateModelPreferences",
+        {
+          setProviderModelOrder: { provider: "codex", modelOrder: ["gpt-5.4"] },
+          setModelFavorites: [{ provider: "codex", model: "my-custom", favorite: false }],
+        },
+        "env",
+      ],
     ]);
   });
 
@@ -701,7 +717,7 @@ describe("Provider models", () => {
     const harness = providersHarness();
     const app = openProviders(harness);
     highlight(app, harness, "providers:add-custom-model:codex");
-    // The server echoes a saved custom model: its row appears above Add custom model.
+    // The server echoes a saved custom model: its row appears in the list.
     setEnvironmentServerSettings(harness, "env", {
       ...DEFAULT_SERVER_SETTINGS,
       providerInstances: { codex: { driver: "codex", config: { customModels: ["new-model"] } } },
@@ -770,7 +786,8 @@ describe("Provider models", () => {
     setEnvironmentServerSettings(harness, "env", { ...DEFAULT_SERVER_SETTINGS, providerInstances: { codex: { driver: "codex" } } } as never);
     app.frame.redraw();
     app.settle();
-    expect(highlighted(harness)).toBe("providers:add-custom-model:codex");
+    // The custom model was the last row of the list, so the next section's first control takes its place.
+    expect(highlighted(harness)).toBe("providers:action:usage-source-add-hub");
   });
 });
 
@@ -781,7 +798,8 @@ describe("Providers Advanced section", () => {
     expect(rowById(harness, "server.idleCompaction")?.valueText).toBe("Before the cache expires (beta)");
     highlight(app, harness, "server.idleCompaction");
     app.press("right");
-    expect(calls(harness, "updateScopedSettings").at(-1)).toEqual(["updateScopedSettings", { idleCompaction: "off" }]);
+    // A server that keeps only the on/off switch cannot store "Never", so it is not offered there.
+    expect(calls(harness, "updateScopedSettings").at(-1)).toEqual(["updateScopedSettings", { idleCompaction: "onReturn" }]);
     app.press("r");
     expect(calls(harness, "updateScopedSettings").at(-1)).toEqual(["updateScopedSettings", { idleCompaction: "onReturn" }]);
     // The default mode has nothing to reset.
@@ -795,8 +813,8 @@ describe("Providers Advanced section", () => {
     const harness = providersHarness();
     openProviders(harness);
     const ids = pageRows(harness).map((row) => row.id);
-    // ProviderSettingsPanel's Advanced section: the health check interval, then CompactIdleThreadsRow.
-    expect(ids.slice(-3)).toEqual(["providers:section:advanced", "providers:advanced:health-check-interval", "server.idleCompaction"]);
+    // ProviderSettingsPanel's Advanced section: the auto update switch, the health check interval, then CompactIdleThreadsRow.
+    expect(ids.slice(-4)).toEqual(["providers:section:advanced", "providers:advanced:auto-update", "providers:advanced:health-check-interval", "server.idleCompaction"]);
     expect(rowById(harness, "server.idleCompaction")?.description).toContain(
       "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never.",
     );
@@ -824,7 +842,9 @@ describe("Providers on another environment", () => {
     expect(rowById(harness, "providers:section:providers")?.description).toBe("remote");
     expect(pageRows(harness).filter((row) => row.kind === "provider").map((row) => row.id)).toContain("providers:instance:opencode");
     highlight(app, harness, "providers:instance:opencode");
-    app.press("space");
+    app.press("enter");
+    highlight(app, harness, "providers:enabled:opencode");
+    app.press("enter");
     expect(calls(harness, "providerInstances.update").at(-1)?.slice(1, 3)).toEqual(["env-remote", "opencode"]);
   });
 });
@@ -850,7 +870,7 @@ describe("Providers on a project page", () => {
     return { harness, app };
   }
 
-  test("the switch writes the project's override, the row says it applies over the device, and r follows the device again", () => {
+  test("the switch writes the project's override, says it applies over the device, and r follows the device again", () => {
     const { harness, app } = projectPage({
       capabilities: { projectProviderInstanceOverrides: true },
       settings: {
@@ -858,13 +878,13 @@ describe("Providers on a project page", () => {
         projectSettingsOverrides: { "project-a": { providerInstances: { codex: { enabled: false } } } },
       },
     });
-    const codex = rowById(harness, "providers:instance:codex");
-    expect(codex?.provider?.enabled).toBe(false);
-    expect(codex?.provider?.projectOverride).toBe(false);
-    expect(codex?.description).toContain("Disabled · Overridden for this project · device On");
+    expect(rowById(harness, "providers:instance:codex")?.provider?.enabled).toBe(false);
+    const toggle = rowById(harness, "providers:enabled:codex");
+    expect(toggle?.valueText).toBe("Off");
+    expect(toggle?.description).toContain("Overridden for this project · Device On · Turning it on or off applies to this project.");
 
-    highlight(app, harness, "providers:instance:codex");
-    app.press("space");
+    highlight(app, harness, "providers:enabled:codex");
+    app.press("enter");
     expect(calls(harness, "providerInstances.writeProjectOverride")).toEqual([
       ["providerInstances.writeProjectOverride", "env", ["project-a"], "codex", true],
     ]);
@@ -879,17 +899,18 @@ describe("Providers on a project page", () => {
       undefined,
     ]);
     // An instance without its own override follows the device and has nothing to reset.
-    const claude = rowById(harness, "providers:instance:claudeAgent");
+    highlight(app, harness, "providers:instance:claudeAgent");
+    app.press("enter");
+    const claude = rowById(harness, "providers:enabled:claudeAgent");
     expect(claude?.description).not.toContain("Overridden");
     expect(claude?.reset).toBeUndefined();
   });
 
-  test("an older server without project overrides keeps the device switch, as web hides them there", () => {
-    const { harness, app } = projectPage({ settings: { providerInstances: { codex: { driver: "codex", enabled: true } } } });
-    highlight(app, harness, "providers:instance:codex");
-    app.press("space");
-    expect(calls(harness, "providerInstances.writeProjectOverride")).toEqual([]);
-    expect(calls(harness, "providerInstances.update")).toHaveLength(1);
+  test("an older server without project overrides cannot take a choice for the project, and says why", () => {
+    const { harness } = projectPage({ settings: { providerInstances: { codex: { driver: "codex", enabled: true } } } });
+    const toggle = rowById(harness, "providers:enabled:codex");
+    expect(toggle?.readOnly).toBe(true);
+    expect(toggle?.description).toContain("This environment does not support this setting. Update T3 Code on it.");
   });
 
   test("without settings:write the project switch is inert", () => {
@@ -898,11 +919,76 @@ describe("Providers on a project page", () => {
       environment: { settingsWriteAllowed: false },
       settings: { projectSettingsOverrides: { "project-a": { providerInstances: { codex: { enabled: false } } } } },
     });
-    expect(rowById(harness, "providers:instance:codex")?.description).toContain("Overridden for this project");
+    expect(rowById(harness, "providers:enabled:codex")?.description).toContain("Overridden for this project");
+    expect(rowById(harness, "providers:enabled:codex")?.readOnly).toBe(true);
     highlight(app, harness, "providers:instance:codex");
     app.press("space");
     app.press("r");
     expect(calls(harness, "providerInstances.writeProjectOverride")).toEqual([]);
     expect(calls(harness, "providerInstances.update")).toEqual([]);
+  });
+});
+
+describe("Providers page behaviour new at this upstream pin", () => {
+  test("Automatically update provider CLIs writes autoUpdateProviders, and needs providers:manage", () => {
+    const harness = providersHarness({ environment: { providersManageAllowed: true } });
+    const patches: unknown[] = [];
+    Object.assign(harness.actions, { updateEnvironmentSettings: async (patch: unknown) => void patches.push(patch) });
+    const app = openProviders(harness);
+    const enabled = DEFAULT_SERVER_SETTINGS.autoUpdateProviders;
+    highlight(app, harness, "providers:advanced:auto-update");
+    app.press("enter");
+    expect(patches).toEqual([{ autoUpdateProviders: !enabled }]);
+
+    const limited = providersHarness({ environment: { providersManageAllowed: false } });
+    openProviders(limited);
+    expect(rowById(limited, "providers:advanced:auto-update")?.readOnly).toBe(true);
+  });
+
+  test("a provider whose program is missing says which command failed and copies the install command", () => {
+    const harness = providersHarness({
+      providers: [liveProvider("pi", "pi", { installed: false, status: "error", auth: { status: "unknown" }, version: null })],
+      settings: { providerInstances: { pi: { driver: "pi", enabled: true } } },
+    });
+    const copied: unknown[] = [];
+    Object.assign(harness.actions, { providerUpdates: { copyInstallCommand: (...args: unknown[]) => void copied.push(args) } });
+    const app = openProviders(harness);
+    highlight(app, harness, "providers:instance:pi");
+    app.press("enter");
+    expect(rowById(harness, "providers:info:problem:pi")?.label).toBe("Can't start pi");
+    highlight(app, harness, "providers:action:copy-install-command:pi");
+    const command = rowById(harness, "providers:action:copy-install-command:pi")?.description;
+    expect(command).toContain("pi-coding-agent");
+    app.press("enter");
+    expect(copied).toEqual([[command, "Pi"]]);
+  });
+
+  test("an instance switched to the Codex CLI offers the way back to its ChatGPT connection, after a question", () => {
+    const instance = { driver: "codex", enabled: true, config: { setupMode: "existing", switchedFromChatGpt: true, homePath: "/h" } };
+    const harness = providersHarness({ settings: { providerInstances: { codex: instance } } });
+    const app = openProviders(harness);
+    highlight(app, harness, "providers:codex-switch-back:codex");
+    app.press("enter");
+    expect(calls(harness, "providerInstances.update")).toEqual([]);
+    highlight(app, harness, "providers:codex-switch-back:codex:confirm");
+    app.press("enter");
+    expect(calls(harness, "providerInstances.update").at(-1)?.[4]).toEqual({
+      driver: "codex",
+      enabled: true,
+      config: { setupMode: "managed", homePath: "/h" },
+    });
+  });
+
+  test("a long model list shows its first rows and Show all lists the rest", () => {
+    const many = Array.from({ length: 30 }, (_, index) => model(`m-${index}`, `Model ${index}`));
+    const harness = providersHarness({ providers: [liveProvider("codex", "codex", { models: many })] });
+    const app = openProviders(harness);
+    const listed = () => pageRows(harness).filter((row) => row.kind === "model").length;
+    expect(listed()).toBe(20);
+    highlight(app, harness, "providers:models-show-all:codex");
+    expect(rowById(harness, "providers:models-show-all:codex")?.label).toBe("Show all 30 models");
+    app.press("enter");
+    expect(listed()).toBe(30);
+    expect(rowById(harness, "providers:models-show-all:codex")?.label).toBe("Show less");
   });
 });

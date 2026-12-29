@@ -6,12 +6,13 @@
 import { describe, expect, test } from "bun:test";
 import * as Schema from "effect/Schema";
 import {
+  AuthAdministrativeClientScopes,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   ServerConfig as ServerConfigSchema,
   ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "../../src/t3-bridge/index.ts";
 import { Atom } from "effect/reactivity";
 import { createThreadSearchController } from "../../src/ui/threadSearch.ts";
 import { createLiveTuiStore } from "../../src/state/runtime.ts";
@@ -541,39 +542,6 @@ function sidebarLocate(app: TestApp, value: string): { x: number; y: number } {
   throw new Error(`sidebar text not visible: ${value}\n${screenText(app)}`);
 }
 
-describe("D4:action:thread-filter-by-project", () => {
-  test("the thread menu's Filter by <project> narrows the sidebar and Show all projects removes it", () => {
-    const harness = createHarness({ activeView: "threads", sidebarWidth: 44 });
-    const app = createUiTestApp(harness, { columns: 110, rows: 28 });
-    const sidebarRows = () => app.screen().map((row) => row.slice(0, 44)).join("\n");
-    expect(sidebarRows()).toContain("Landing page");
-    expect(sidebarRows()).toContain("Implement TUI");
-
-    const openMenu = (title: string) => {
-      const row = sidebarLocate(app, title);
-      app.click(row.x, row.y);
-      app.press("m");
-    };
-    openMenu("Implement TUI");
-    expect(screenText(app)).toContain("Filter by t3code");
-    clickText(app, "Filter by t3code");
-    expect(sidebarRows()).toContain("Implement TUI");
-    expect(sidebarRows()).toContain("Fix diff");
-    expect(sidebarRows()).not.toContain("Landing page");
-
-    openMenu("Implement TUI");
-    expect(screenText(app)).toContain("Show all projects");
-    expect(screenText(app)).not.toContain("Filter by t3code");
-    clickText(app, "Show all projects");
-    expect(sidebarRows()).toContain("Landing page");
-    expect(sidebarRows()).toContain("Implement TUI");
-  });
-});
-
-// ---------------------------------------------------------------------------------------------
-// Thread details and right panel
-// ---------------------------------------------------------------------------------------------
-
 describe("D5b:action:thread-details-issue-row", () => {
   test("clicking an issue row in the inline thread details opens that issue's right-panel surface", () => {
     const harness = createHarness({
@@ -906,7 +874,9 @@ async function withWireStore(
         capabilities: { repositoryIdentity: false },
       });
     }
-    if (url.endsWith("/api/auth/session")) return json({ authenticated: true });
+    if (url.endsWith("/api/auth/session")) {
+      return json({ authenticated: true, auth: (wireConfig() as { auth: unknown }).auth, permissions: AuthAdministrativeClientScopes });
+    }
     if (url.includes("/api/auth/websocket-ticket")) {
       return json({ ticket: "ticket", expiresAt: new Date(Date.now() + 60_000).toISOString() });
     }
@@ -1182,6 +1152,28 @@ describe("D7a:rpc:orchestration.searchThreads", () => {
       controller.results();
       const request = await wire.waitForRequest("orchestration.searchThreads");
       expect(request.payload).toMatchObject({ query: "needle", projectIds: ["project-v2"] });
+      controller.dispose();
+    });
+  });
+
+  test("an over-long message search is cut to the contract limit without splitting a character", async () => {
+    await withWireStore({}, async (wire) => {
+      wire.reply("orchestration.searchThreads", () => ({ exit: { matches: [] } }));
+      const orchestration = wire.store.liveServices!.orchestration;
+      const controller = createThreadSearchController<unknown>({
+        registry: wire.store.registry,
+        environmentIds: ["env-wire" as never],
+        initialThreads: [],
+        scopeAtom: Atom.make({ projectIdsByEnvironment: { "env-wire": ["project-v2" as never] } }),
+        debounceMs: 0,
+        getSearchAtom: (environmentId, input) => (orchestration.threadSearch as never as (target: unknown) => never)({ environmentId, input }),
+      });
+      controller.open();
+      // The contract allows 200 UTF-16 units; the emoji would be cut in half by a plain slice.
+      controller.setQuery(`  ${"a".repeat(199)}👍 tail`);
+      controller.results();
+      const request = await wire.waitForRequest("orchestration.searchThreads");
+      expect(request.payload).toMatchObject({ query: "a".repeat(199) });
       controller.dispose();
     });
   });

@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023", "DOM"],
+    "lib": ["ES2024", "DOM"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": false,
@@ -16,5 +16,5 @@
     "esModuleInterop": true,
     "types": ["node", "bun"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "rolldown.config.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "rolldown.config.ts", "../t3/packages/shared/src/markdownMath.ts"]
 }

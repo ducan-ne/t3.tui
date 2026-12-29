@@ -47,6 +47,8 @@ export const layerCapabilities = Layer.succeedContext(
       T3Connection.ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
     ),
     Context.add(T3Connection.ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
+    // A turn too long to load whole arrives as prompt, gap and latest rows (`ui/threadFeed/historyGap.ts`).
+    Context.add(T3Connection.ClientCapabilities.TimelineHistoryGaps, true),
     Context.add(
       T3Connection.ClientCapabilities.RelayDeviceIdentity,
       T3Connection.ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),

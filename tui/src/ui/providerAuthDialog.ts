@@ -23,7 +23,7 @@ import {
 } from "tui";
 
 import { encodeKeyToVt } from "../terminal/index.ts";
-import { isWebUrl } from "../state/providerAuthFlow.ts";
+import { isWebUrl, signInPlace } from "../state/providerAuthFlow.ts";
 import { renderOverlayBackdrop } from "./overlayBackdrop.ts";
 import {
   drawAuthTerminal,
@@ -149,7 +149,7 @@ export function renderProviderAuthDialog(
     plan = { title: "Sign in", items: [{ kind: "text", text: "Connect to a T3 server to sign in to a provider.", tone: "muted" }] };
   } else {
     syncAuthDrafts(dialog, view);
-    const context: AuthBodyContext = { view, body: dialog, actions: authActions, environmentLabel, open, redraw: () => frame.redraw() };
+    const context: AuthBodyContext = { view, body: dialog, actions: authActions, environmentLabel, signInPlace: signInPlace(state.environments, modal.environmentId), open, redraw: () => frame.redraw() };
     plan = providerAuthPlan(context);
   }
 

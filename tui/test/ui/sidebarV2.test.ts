@@ -315,32 +315,28 @@ describe("sidebar v2 thread actions", () => {
     app.press("m");
     expect(app.focused()).toBe("t3-sidebar-thread-menu/content");
     const menu = screenText(app);
-    for (const label of ["Pin thread", "Settle thread", "Regenerate", "Archive thread", "Delete"]) {
+    for (const label of ["★  Pin", "✓  Settle", "Regenerate", "▣  Archive", "Delete"]) {
       expect(menu).toContain(label);
     }
     expect(menu).not.toContain("Delete thread");
     expect(menu).not.toContain("Unarchive");
 
-    // The menu opens on the first enabled item ("New thread on <branch>"); Enter runs it.
+    // The menu opens on the first enabled item (Pin); Enter runs it.
     app.press("enter");
-    expect(harness.calls).toContainEqual(["createThread", "p1"]);
-    expect(app.focused()).toBe("t3-sidebar-list/content");
-
-    app.press("m");
-    clickMenu("Pin thread");
     expect(harness.calls).toContainEqual(["pinThread", "t1", true]);
+    expect(app.focused()).toBe("t3-sidebar-list/content");
 
     app.press("m");
     clickMenu("Regenerate");
     expect(harness.calls).toContainEqual(["regenerateThreadTitle", "t1"]);
 
     app.press("m");
-    clickMenu("Settle thread");
+    clickMenu("✓  Settle");
     expect(harness.calls).toContainEqual(["settleThread", "t1", true]);
 
     clickSidebarText(app, "Fix diff renderer");
     app.press("m");
-    clickMenu("Archive thread");
+    clickMenu("▣  Archive");
     expect(harness.calls).toContainEqual(["archiveThread", "t2", true]);
 
     clickSidebarText(app, "Landing page copy");
@@ -356,15 +352,15 @@ describe("sidebar v2 thread actions", () => {
 
     clickSidebarText(app, "Implement TUI");
     app.press(".");
-    expect(screenText(app)).toContain("Pin thread");
+    expect(screenText(app)).toContain("★  Pin");
     app.press("escape");
-    expect(screenText(app)).not.toContain("Pin thread");
+    expect(screenText(app)).not.toContain("★  Pin");
     expect(app.focused()).toBe("t3-sidebar-list/content");
 
     rightClickSidebarText(app, "Fix diff renderer");
     expect(app.focused()).toBe("t3-sidebar-thread-menu/content");
-    expect(screenText(app)).toContain("Archive thread");
-    const archive = app.find("Archive thread");
+    expect(screenText(app)).toContain("▣  Archive");
+    const archive = app.find("▣  Archive");
     expect(archive).not.toBeNull();
     app.click(archive!.x, archive!.y);
     expect(harness.calls).toContainEqual(["archiveThread", "t2", true]);

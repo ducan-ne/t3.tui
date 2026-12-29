@@ -31,6 +31,12 @@ describe("mostRecentProject", () => {
     ))).toBe("e/a");
   });
 
+  test("a connected machine's project wins over a newer offline one; with none connected, recency decides (pickHomeProject)", () => {
+    const projects = [project("off", "a", "alpha", "2026-12-01T00:00:00.000Z"), project("on", "b", "beta", "2026-06-01T00:00:00.000Z")];
+    expect(idOf(mostRecentProject(projects, [], (environmentId) => String(environmentId) === "on"))).toBe("on/b");
+    expect(idOf(mostRecentProject(projects, [], () => false))).toBe("off/a");
+  });
+
   test("an archived project is never chosen", () => {
     expect(idOf(mostRecentProject(
       [project("e", "a", "alpha", "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"), project("e", "b", "beta", "2026-06-01T00:00:00.000Z")],

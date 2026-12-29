@@ -1,15 +1,17 @@
 /**
- * Provider updates as web runs them: which instances can be updated (ProviderUpdateLaunchNotification.logic.ts),
- * "Check for updates" and "Update all" (ProviderUpdatesAction.tsx), one instance's Update now / Reinstall /
- * Install recommended (ProviderSettingsPanel.tsx's `runProviderUpdate`) and the sidebar pill that announces
- * updates (SidebarProviderUpdatePill.tsx). Web's UI-only parts (the pill's exit animation) are not ported.
+ * Provider updates as web runs them: "Check for updates" and "Update all" (ProviderUpdatesAction.tsx), one
+ * instance's Update now / Reinstall / Install recommended (ProviderSettingsPanel.tsx's `runProviderUpdate`)
+ * and the sidebar pill that announces updates (SidebarProviderUpdatePill.tsx, whose view is still web's
+ * ProviderUpdateLaunchNotification.logic.ts). Which instances can be updated is client-runtime's.
  */
 import * as Cause from "effect/Cause";
+import { mSource } from "gt-i18n";
 
 import {
   AuthProvidersManageScope,
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
+  T3Providers,
   T3State,
   type AuthSessionState,
   type EnvironmentId,
@@ -18,22 +20,17 @@ import {
   type ServerProvider,
   type ServerProviderUpdateInput,
 } from "../t3-bridge/index.ts";
-import type { AsyncResult } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import type { ProviderCommandResult } from "./providerInstanceWrites.ts";
-import { getProviderRestartNotice } from "./providerStatus.ts";
 import { latestProviderCheckedAt } from "./providerSettings.ts";
 import { sessionHasScope, type SettingsNotice } from "./settingsWrites.ts";
 
-export type ProviderUpdateCandidate = ServerProvider & {
-  readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
-    readonly status: "behind_latest";
-    readonly latestVersion: string;
-  };
-};
+const { ProviderUpdate, ProviderUpdateAll } = T3Providers;
+const { getProviderRestartNotice, isProviderUpdateActive } = ProviderUpdate;
+const { dedupeProvidersByDriver, getProviderUpdatedDescription, getProviderUpdateRunToastView } = ProviderUpdateAll;
 
-export type ProviderSettingsUpdateCandidate = ServerProvider & {
-  readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & { readonly canUpdate: true };
-};
+export type ProviderUpdateRun = T3Providers.ProviderUpdateAll.ProviderUpdateRun;
+export type ProviderUpdateMachine = T3Providers.ProviderUpdateAll.ProviderUpdateMachine;
 
 export type ProviderUpdateSidebarPillTone = "loading" | "warning" | "error" | "success";
 
@@ -60,36 +57,11 @@ function formatVersion(value: string): string {
   return value.startsWith("v") ? value : `v${value}`;
 }
 
-function chooseRepresentativeProvider(current: ServerProvider | undefined, candidate: ServerProvider): ServerProvider {
-  if (!current) return candidate;
-  const defaultInstanceId = defaultInstanceIdForDriver(candidate.driver);
-  if (candidate.instanceId === defaultInstanceId) return candidate;
-  if (current.instanceId === defaultInstanceId) return current;
-  return candidate.checkedAt.localeCompare(current.checkedAt) >= 0 ? candidate : current;
-}
-
-function dedupeProvidersByDriver<T extends ServerProvider>(providers: ReadonlyArray<T>): T[] {
-  const latestProviderByDriver = new Map<ProviderDriverKind, T>();
-  for (const provider of providers) {
-    latestProviderByDriver.set(
-      provider.driver,
-      chooseRepresentativeProvider(latestProviderByDriver.get(provider.driver), provider) as T,
-    );
-  }
-  return [...latestProviderByDriver.values()];
-}
-
 function getProviderUpdatedTitle(provider: Pick<ServerProvider, "driver" | "version" | "installedVersion">): string {
   const version = provider.installedVersion ?? provider.version;
   return version
     ? `${providerName(provider.driver)} updated: ${formatVersion(version)}`
     : `${providerName(provider.driver)} updated`;
-}
-
-function getProviderUpdatedDescription(providerCount: number): string {
-  return providerCount === 1
-    ? "New sessions will use the updated provider."
-    : "New sessions will use the updated providers.";
 }
 
 function getProviderFailedUpdateTitle(provider: Pick<ServerProvider, "driver" | "versionAdvisory">): string {
@@ -99,114 +71,11 @@ function getProviderFailedUpdateTitle(provider: Pick<ServerProvider, "driver" | 
     : `${providerName(provider.driver)} update failed`;
 }
 
-export function isProviderUpdateCandidate(provider: ServerProvider): provider is ProviderUpdateCandidate {
-  return (
-    provider.enabled &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-    provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.latestVersion !== null
-  );
-}
-
-export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateState">): boolean {
-  return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
-}
-
-export function collectProviderUpdateCandidates(providers: ReadonlyArray<ServerProvider>): ProviderUpdateCandidate[] {
-  return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
-}
-
-export function isProviderSettingsUpdateCandidate(provider: ServerProvider): provider is ProviderSettingsUpdateCandidate {
-  return (
-    provider.enabled &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-    provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.canUpdate === true
-  );
-}
-
-function hasOneClickUpdateProviderCandidate(candidate: ProviderUpdateCandidate, providers: ReadonlyArray<ServerProvider>): boolean {
-  if (candidate.versionAdvisory.canUpdate !== true) return false;
-  const driverProviders = providers.filter((provider) => provider.driver === candidate.driver);
-  if (driverProviders.length === 0) return false;
-  // A null command is an installer T3 Code runs itself, such as a managed runtime.
-  const updateCommands = new Set<string | null>();
-  for (const provider of driverProviders) {
-    if (!isProviderUpdateCandidate(provider)) continue;
-    const advisory = provider.versionAdvisory;
-    if (!advisory || advisory.canUpdate !== true) return false;
-    updateCommands.add(advisory.updateCommand);
-  }
-  return updateCommands.size === 1;
-}
-
-export function canOneClickUpdateProviderCandidate(candidate: ProviderUpdateCandidate, providers: ReadonlyArray<ServerProvider>): boolean {
-  return !isProviderUpdateActive(candidate) && hasOneClickUpdateProviderCandidate(candidate, providers);
-}
-
 function formatProviderList(providers: ReadonlyArray<Pick<ServerProvider, "driver">>): string {
   const names = providers.map((provider) => providerName(provider.driver));
   if (names.length <= 1) return names.join("");
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
-}
-
-export interface ProviderUpdateRun {
-  readonly environmentId: EnvironmentId;
-  readonly machineLabel: string;
-  readonly driver: ProviderDriverKind;
-  readonly instanceId: ProviderInstanceId;
-  readonly result: ProviderCommandResult<{ readonly providers: ReadonlyArray<ServerProvider> }>;
-}
-
-const isInterrupted = (result: { readonly _tag: string; readonly cause?: Cause.Cause<unknown> }): boolean =>
-  result._tag === "Failure" && result.cause !== undefined && Cause.hasInterruptsOnly(result.cause);
-
-export function getProviderUpdateRunOutcome(
-  run: ProviderUpdateRun,
-): { readonly status: "interrupted" } | { readonly status: "updated"; readonly message: string | null } | { readonly status: "failed"; readonly line: string } {
-  if (isInterrupted(run.result)) return { status: "interrupted" };
-  const label = `${run.machineLabel} · ${providerName(run.driver)}`;
-  if (run.result._tag === "Failure") {
-    const error = T3State.RuntimeState.squashAtomCommandFailure(run.result);
-    return { status: "failed", line: `${label}: ${T3State.ClientErrors.thrownErrorMessage(error) ?? "Provider update failed."}` };
-  }
-  const provider = run.result.value.providers.find((candidate) => candidate.instanceId === run.instanceId);
-  const updateState = provider?.updateState;
-  const restartNotice = provider ? getProviderRestartNotice(provider) : null;
-  return updateState?.status === "succeeded"
-    ? { status: "updated", message: restartNotice ? `${label}: ${restartNotice}` : null }
-    : { status: "failed", line: `${label}: ${updateState?.message ?? "Provider update did not finish."}` };
-}
-
-export function getProviderUpdateRunToastView(
-  runs: ReadonlyArray<ProviderUpdateRun>,
-): { readonly type: "success" | "error"; readonly title: string; readonly description: string } | null {
-  const settled = runs.map((run) => getProviderUpdateRunOutcome(run)).filter((outcome) => outcome.status !== "interrupted");
-  if (settled.length === 0) return null;
-  const failureLines = settled.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : []));
-  const successMessages = [
-    ...new Set(settled.flatMap((outcome) => (outcome.status === "updated" && outcome.message ? [outcome.message] : []))),
-  ];
-  if (failureLines.length === 0) {
-    return {
-      type: "success",
-      title: settled.length === 1 ? "Provider updated" : `${settled.length} providers updated`,
-      description: successMessages.join("\n") || getProviderUpdatedDescription(settled.length),
-    };
-  }
-  return {
-    type: "error",
-    title:
-      failureLines.length < settled.length
-        ? `${failureLines.length} of ${settled.length} provider updates failed`
-        : settled.length === 1
-          ? "Provider update failed"
-          : "Provider updates failed",
-    description: [...failureLines, ...successMessages].join("\n"),
-  };
 }
 
 function getUpdateFinishedAt(provider: ServerProvider): string | null {
@@ -330,7 +199,7 @@ export function getProviderUpdateSidebarPillView(
           : `${succeededProviders.length} providers updated`,
       description:
         [...new Set(succeededProviders.map(getProviderRestartNotice).filter(Boolean))].join("\n") ||
-        getProviderUpdatedDescription(succeededProviders.length),
+        getProviderUpdatedDescription(succeededProviders.length, mSource),
       dismissAfterVisibleMs: PROVIDER_UPDATE_SUCCESS_VISIBLE_MS,
     });
   }
@@ -370,12 +239,6 @@ export interface ProviderUpdateEnvironment {
   readonly connected: boolean;
 }
 
-export interface ProviderUpdateMachine {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly candidates: readonly ProviderUpdateCandidate[];
-}
-
 /** Web's `useProviderUpdates().machines`: connected, manageable machines with one-click updatable providers. */
 export function providerUpdateMachines(
   environments: ReadonlyArray<{
@@ -385,14 +248,16 @@ export function providerUpdateMachines(
     readonly manageable: boolean;
     readonly providers: readonly ServerProvider[];
   }>,
-): ProviderUpdateMachine[] {
-  return environments.flatMap(({ environmentId, label, connected, manageable, providers }) => {
-    if (!connected || !manageable) return [];
-    const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
-      canOneClickUpdateProviderCandidate(candidate, providers),
-    );
-    return candidates.length > 0 ? [{ environmentId, label, candidates }] : [];
-  });
+): readonly ProviderUpdateMachine[] {
+  return ProviderUpdateAll.providerUpdateMachines(
+    environments.map(({ environmentId, label, connected, manageable, providers }) => ({
+      environmentId,
+      label,
+      online: connected,
+      canManage: manageable,
+      providers,
+    })) as never,
+  );
 }
 
 /** The tooltip web puts on Update all: each machine and the providers it would update. */
@@ -411,8 +276,8 @@ export interface ProviderUpdatesDependencies {
   /** `server.refreshProviders`. */
   readonly refreshProviders: (request: {
     readonly environmentId: EnvironmentId;
-    readonly input: { readonly refreshModels: true };
-  }) => Promise<ProviderCommandResult<unknown>>;
+    readonly input: { readonly refreshModels: true; readonly omitProviders?: false };
+  }) => Promise<ProviderCommandResult<{ readonly providers?: ReadonlyArray<ServerProvider> }>>;
   readonly environments: () => readonly ProviderUpdateEnvironment[];
   readonly readProviders: (environmentId: EnvironmentId) => readonly ServerProvider[];
   /** The sidebar pill follows these: web's `primaryServerProvidersAtom`. */
@@ -428,6 +293,11 @@ export interface ProviderUpdatesDependencies {
 function errorDescription(cause: Cause.Cause<unknown>, fallback: string): string {
   const error = T3State.RuntimeState.squashAtomCommandFailure({ cause });
   return error instanceof Error ? (T3State.ClientErrors.errorDisplayMessage(error) ?? error.message) : fallback;
+}
+
+/** The command result as client-runtime's run helpers read it. */
+function asAtomResult<T>(result: ProviderCommandResult<T>): ProviderUpdateRun["result"] {
+  return (result._tag === "Success" ? AsyncResult.success(result.value) : AsyncResult.failure(result.cause)) as never;
 }
 
 export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
@@ -446,7 +316,7 @@ export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
   const publish = () =>
     deps.publish({ checking: checking !== null, updatingAll, updating: [...updating], pill });
 
-  function machines(): ProviderUpdateMachine[] {
+  function machines(): readonly ProviderUpdateMachine[] {
     return providerUpdateMachines(
       deps.environments().map((environment) => ({
         ...environment,
@@ -461,20 +331,28 @@ export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
     // A repeat run must not start a second model rediscovery while one is running.
     if (checking !== null) return checking;
     const run = (async () => {
-      const failures = await Promise.all(
+      const lines = await Promise.all(
         deps
           .environments()
           .filter(({ environmentId, connected }) => connected && hasManage(environmentId))
           .map(async ({ environmentId, label }) => {
-            const result = await deps.refreshProviders({ environmentId, input: { refreshModels: true } });
-            if (result._tag !== "Failure" || result.interrupted === true) return [];
+            // The pushed state lags this reply, so a check that reports failures reads the reply.
+            const result = await deps.refreshProviders({
+              environmentId,
+              input: { refreshModels: true, ...(quiet ? {} : { omitProviders: false as const }) },
+            });
+            if (result._tag !== "Failure") {
+              const names = quiet ? "" : ProviderUpdateAll.uncheckedProviderNames(result.value?.providers ?? []);
+              return { failed: null, unchecked: names === "" ? null : `${label}: ${names}` };
+            }
+            if (result.interrupted === true) return { failed: null, unchecked: null };
             const error = T3State.RuntimeState.squashAtomCommandFailure(result);
-            return [`${label}: ${T3State.ClientErrors.thrownErrorMessage(error) ?? "Refresh failed."}`];
+            return { failed: `${label}: ${T3State.ClientErrors.thrownErrorMessage(error) ?? "Refresh failed."}`, unchecked: null };
           }),
       );
-      const lines = failures.flat();
-      if (quiet || lines.length === 0) return;
-      deps.notify({ level: "error", title: "Could not check provider updates", description: lines.join("\n") });
+      const shown = [...lines.map((line) => line.failed), ...lines.map((line) => line.unchecked)].filter((line) => line !== null);
+      if (quiet || shown.length === 0) return;
+      deps.notify({ level: "error", title: "Could not check provider updates", description: shown.join("\n") });
     })().finally(() => {
       checking = null;
       publish();
@@ -486,22 +364,7 @@ export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
 
   /** Web's `useProviderUpdates().updateAll`. */
   async function updateAll({ quiet = false }: { readonly quiet?: boolean } = {}): Promise<readonly ProviderUpdateRun[]> {
-    const runs = await Promise.all(
-      machines().flatMap(({ environmentId, label, candidates }) =>
-        candidates.map(
-          async (candidate): Promise<ProviderUpdateRun> => ({
-            environmentId,
-            machineLabel: label,
-            driver: candidate.driver,
-            instanceId: candidate.instanceId,
-            result: await deps.updateProvider({
-              environmentId,
-              input: { provider: candidate.driver, instanceId: candidate.instanceId },
-            }),
-          }),
-        ),
-      ),
-    );
+    const runs = await ProviderUpdateAll.updateProvidersOn(machines(), async (target) => asAtomResult(await deps.updateProvider(target)));
     const view = quiet ? null : getProviderUpdateRunToastView(runs);
     if (view) deps.notify({ level: view.type, title: view.title, description: view.description });
     return runs;
@@ -548,6 +411,12 @@ export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
     }
     updating.delete(key);
     publish();
+  }
+
+  /** The missing program's copy button: the install command, with web's confirmation. */
+  function copyInstallCommand(command: string, displayName: string): void {
+    deps.copy(command, `${displayName} install command`);
+    deps.notify({ level: "success", title: `${displayName} install command copied`, description: "Run it in a terminal, then refresh." });
   }
 
   /** The version advisory's copy button: the manual update command, with web's confirmation. */
@@ -602,6 +471,7 @@ export function createProviderUpdates(deps: ProviderUpdatesDependencies) {
     updateAll,
     runProviderUpdate,
     copyUpdateCommand,
+    copyInstallCommand,
     syncPill,
     dismissPill,
     stop: () => cancelAutoDismiss?.(),

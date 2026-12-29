@@ -14,7 +14,10 @@ redirectWebImports((specifier, importer) =>
   specifier === "react" && importer.includes("/t3/apps/web/") ? path.join(import.meta.dir, "stubs/reactStub.ts") : undefined,
 );
 
+import { mSource } from "gt-i18n";
+
 import * as tui from "../../src/state/branchToolbar.ts";
+import { GitCommandError, T3State } from "../../src/t3-bridge/index.ts";
 import { importWebLogic, redirectWebImports } from "./webLogic.ts";
 
 const web = await importWebLogic<any>("components/BranchToolbar.logic.ts");
@@ -98,20 +101,26 @@ describe("branch toolbar rules match web", () => {
     for (const envMode of ["local", "worktree"] as const)
       for (const activeWorktreePath of [null, "/wt"])
         for (const activeThreadBranch of [null, "feat"])
-          for (const currentGitBranch of [undefined, null, "main"]) {
+          for (const currentGitBranch of [null, "main"]) {
             const input = { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch };
             expect(tui.resolveBranchToolbarValue(input)).toBe(web.resolveBranchToolbarValue(input));
           }
   });
 
-  test("resolveDefaultWorktreeBaseBranch", () => {
-    const cases = [[], [ref("a"), ref("b", { current: true })], [ref("a", { current: true }), ref("main", { isDefault: true })], [ref("a")]];
-    for (const refs of cases) expect(tui.resolveDefaultWorktreeBaseBranch(refs as never)).toBe(web.resolveDefaultWorktreeBaseBranch(refs));
+  test("resolveDefaultWorktreeBaseBranch is client-runtime's, as web imports it", () => {
+    const cases: Array<[unknown[], string | null]> = [
+      [[], null],
+      [[ref("a"), ref("b", { current: true })], "b"],
+      [[ref("a", { current: true }), ref("main", { isDefault: true })], "main"],
+      [[ref("a")], null],
+    ];
+    expect(tui.resolveDefaultWorktreeBaseBranch).toBe(T3State.VcsState.resolveDefaultWorktreeBaseBranch);
+    for (const [refs, base] of cases) expect(tui.resolveDefaultWorktreeBaseBranch(refs as never)).toBe(base);
   });
 
   test("resolveConfirmedSelectedRef", () => {
     const listed = ref("feat", { worktreePath: "/wt/feat" });
-    for (const read of [null, { refs: [] }, { refs: [ref("feat", { current: true })] }, { refs: [ref("feat", { current: true, isRemote: true })] }, { refs: [ref("feat")] }]) {
+    for (const read of [null, { refs: [] }, { refs: [ref("feat", { current: true })] }, { refs: [ref("feat", { current: true, isRemote: true })] }, { refs: [ref("feat")] }, { refs: [ref("feat", { worktreePath: "/wt/feat" })] }, { refs: [ref("feat", { worktreePath: "/wt/other" })] }, { refs: [ref("feat", { worktreePath: "/wt/feat", isRemote: true })] }]) {
       expect(tui.resolveConfirmedSelectedRef(listed as never, read as never)).toEqual(web.resolveConfirmedSelectedRef(listed, read));
     }
   });
@@ -152,9 +161,12 @@ describe("branch toolbar rules match web", () => {
   });
 
   test("toBranchActionErrorMessage", () => {
-    const plain = new Error("boom");
-    expect(tui.toBranchActionErrorMessage(plain)).toBe(web.toBranchActionErrorMessage(plain));
-    expect(tui.toBranchActionErrorMessage("not an error")).toBe(web.toBranchActionErrorMessage("not an error"));
+    const resolve = (message: unknown) => (typeof message === "string" ? message : mSource(message as never));
+    const git = new GitCommandError({ operation: "switch", command: "git switch", cwd: "/repo", detail: "local changes", reason: "branch_already_exists" });
+    for (const error of [new Error("boom"), "not an error", git]) {
+      expect(tui.toBranchActionErrorMessage(error)).toBe(web.toBranchActionErrorMessage(error, resolve));
+    }
+    expect(tui.toBranchActionErrorMessage(git)).toBe("local changes (branch_already_exists)");
   });
 
   test("isPaginatedBranchesNextPagePending", () => {
@@ -206,9 +218,9 @@ describe("composer strip rules match web", () => {
     for (const isDraftHeroState of [true, false])
       for (const persistInActiveThreads of [true, false])
         for (const hasActiveProject of [true, false])
-          for (const isGitRepo of [true, false])
+          for (const workspaceModesOffered of [true, false])
             for (const showEnvironmentIndicator of [true, false]) {
-              const input = { isDraftHeroState, persistInActiveThreads, hasActiveProject, isGitRepo, showEnvironmentIndicator };
+              const input = { isDraftHeroState, persistInActiveThreads, hasActiveProject, workspaceModesOffered, showEnvironmentIndicator };
               expect(tui.shouldShowComposerContextStrip(input)).toBe(web.shouldShowComposerContextStrip(input));
             }
   });

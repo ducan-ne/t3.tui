@@ -4,6 +4,7 @@
  * guard and unpin confirmation, and the custom snooze dialog's keyboard. Web call sites: `SidebarThreadUndoNotice`,
  * `AppSidebarLayout` `registerThreadUndoCommands`, `SidebarThreadRow` title editor, `useThreadActionMenu`.
  */
+import { buildSidebarThreadMenuItems } from "../../src/ui/sidebarMenu.ts";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { createTestApp } from "tui";
 
@@ -226,7 +227,7 @@ describe("inline rename (SidebarThreadRow title editor)", () => {
     const { harness, app } = renameHarness();
     click(app, "Beta");
     app.press("m");
-    click(app, "Rename thread");
+    click(app, "Rename…");
     expect(sidebar(app)).toContain("✎ Beta");
     app.press("?");
     app.press("enter");
@@ -234,7 +235,7 @@ describe("inline rename (SidebarThreadRow title editor)", () => {
   });
 });
 
-describe("thread menu (buildThreadActionMenuItems)", () => {
+describe("thread menu (buildSidebarThreadMenuItems, buildThreadActionMenuItems)", () => {
   function menuHarness(menu: ThreadMenuContext, thread = rawThread("alpha", { title: "Alpha" })) {
     const harness = createHarness(stateWith([thread], { activeThreadId: "alpha" }));
     harness.actions.setActiveView = () => {};
@@ -250,9 +251,9 @@ describe("thread menu (buildThreadActionMenuItems)", () => {
 
   test("a read-only connection can still mark unread and copy, but not pin, archive or delete", () => {
     const { harness, app } = menuHarness(context({ canOperate: false, canTriage: false }));
-    click(app, "Pin thread");
+    click(app, "★  Pin");
     click(app, "Delete");
-    click(app, "Archive thread");
+    click(app, "▣  Archive");
     expect(harness.calls.filter((call) => ["pinThread", "deleteThread", "archiveThread"].includes(call[0] as string))).toEqual([]);
     click(app, "Mark unread");
     expect(harness.calls).toContainEqual(["markThreadUnread", "alpha"]);
@@ -260,14 +261,14 @@ describe("thread menu (buildThreadActionMenuItems)", () => {
 
   test("triage (settle, snooze) stays available while the host has not denied the scope", () => {
     const { harness, app } = menuHarness(context({ canOperate: false, canTriage: true }));
-    click(app, "Settle thread");
+    click(app, "✓  Settle");
     expect(harness.calls).toContainEqual(["settleThread", "alpha", true]);
   });
 
   test("a running thread cannot be archived or marked unread from the menu", () => {
     const { harness, app } = menuHarness(context({ isRunning: true }));
     expect(screenText(app)).not.toContain("Mark unread");
-    click(app, "Archive thread");
+    click(app, "▣  Archive");
     expect(harness.calls.some((call) => call[0] === "archiveThread")).toBe(false);
   });
 
@@ -277,19 +278,32 @@ describe("thread menu (buildThreadActionMenuItems)", () => {
     expect(harness.calls.some((call) => call[0] === "openSnoozeMenu")).toBe(false);
   });
 
+  /** The header's menu, which alone carries Auto-settle: the built items, run as a pick would. */
+  function headerItems(menu: ThreadMenuContext) {
+    const harness = createHarness(stateWith([rawThread("alpha", { title: "Alpha" })]));
+    for (const name of ["pinThread", "settleThread", "setAutoSettleBehavior"] as const) {
+      (harness.actions as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => harness.calls.push([name, ...args]);
+    }
+    harness.actions.threadMenuContext = () => menu;
+    const summary = { id: "alpha", projectId: "p1", environmentId: "env", title: "Alpha", status: "idle" as const, updatedAt: "2026-01-01T00:00:00.000Z", unreadCount: 0 };
+    return { harness, items: buildSidebarThreadMenuItems(summary, harness.actions, {}, "header") };
+  }
+
   test("items follow the server's capabilities: no Auto-settle without the opt-out, no Settle without settlement", () => {
-    const { app } = menuHarness(context({ supports: { settlement: false, autoSettleOptOut: false, snooze: true, pinning: true, titleRegeneration: true } }));
-    const screen = screenText(app);
-    expect(screen).not.toContain("Auto-settle");
-    expect(screen).not.toContain("Settle thread");
-    expect(screen).toContain("Pin thread");
+    const { items } = headerItems(context({ supports: { settlement: false, autoSettleOptOut: false, snooze: true, pinning: true, titleRegeneration: true } }));
+    const labels = items.map((item) => item.label);
+    expect(labels.filter((label) => label.includes("Auto-settle"))).toEqual([]);
+    expect(labels).not.toContain("Settle thread");
+    expect(labels).toContain("Pin thread");
   });
 
-  test("Auto-settle offers 'Follow settings' and 'Never', each writing its own value", () => {
-    const { harness, app } = menuHarness(context());
-    expect(screenText(app)).toContain("✓ Auto-settle: Follow");
-    click(app, "Auto-settle: Never");
+  test("Auto-settle offers 'Follow settings' and 'Never', each writing its own value; a row's menu has neither", () => {
+    const { harness, items } = headerItems(context());
+    expect(items.map((item) => item.label)).toContain("✓ Auto-settle: Follow settings");
+    items.find((item) => item.id === "auto-settle:disabled")!.run();
     expect(harness.calls).toContainEqual(["setAutoSettleBehavior", "alpha", "never"]);
+    const { app } = menuHarness(context());
+    expect(screenText(app)).not.toContain("Auto-settle");
   });
 
   test("Regenerating… is disabled while a regeneration runs", () => {

@@ -65,6 +65,16 @@ function useBreadcrumbThreads(harness: UiHarness): void {
         unreadCount: 0,
       },
     ],
+    rawThreadShells: [
+      {
+        id: "t1",
+        environmentId: "env",
+        lineage: { parentThreadId: "parent", relationshipToParent: "subagent" },
+        forkedFrom: null,
+        delegatedFrom: null,
+        workflowRun: null,
+      },
+    ] as never,
     activeProjectId: "p1",
     activeThreadId: "t1",
   };
@@ -133,6 +143,31 @@ describe("web-faithful thread header and clickable breadcrumbs", () => {
     expect(screen).not.toContain("gpt-");
     expect(app.screen()[1] ?? "").toContain("Please implement the shell.");
     expect(app.screen()[2] ?? "").not.toContain("[■ Stop]");
+  });
+
+  test("a fork and a launched thread link back to their source, a workflow step to its run", () => {
+    const cases = [
+      { shell: { lineage: { parentThreadId: null }, forkedFrom: { type: "run", threadId: "parent" } }, label: "Parent mission", call: ["selectThread", "parent"] },
+      {
+        shell: { lineage: { parentThreadId: null }, forkedFrom: null, workflowRun: { workflow: "release", step: "build", environmentId: "env", runId: "w1" } },
+        label: "release · build",
+        call: ["setActiveView", "workflows"],
+      },
+    ];
+    for (const { shell, label, call } of cases) {
+      const harness = createHarness({ sidebarVisible: false });
+      useBreadcrumbThreads(harness);
+      installActions(harness);
+      harness.state = {
+        ...harness.state,
+        rawThreadShells: [{ id: "t1", environmentId: "env", delegatedFrom: null, workflowRun: null, ...shell }] as never,
+      };
+      const app = createUiTestApp(harness, { columns: 130, rows: 30 });
+      const at = app.find(label)!;
+      app.click(at.x + 1, at.y);
+      app.settle();
+      expect(harness.calls).toContainEqual(call as never);
+    }
   });
 
   test("dispatches project, parent thread, and active thread actions from the top bar breadcrumb", () => {

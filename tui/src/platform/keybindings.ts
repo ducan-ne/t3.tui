@@ -5,7 +5,7 @@ import {
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "../t3-bridge/index.ts";
-import { T3Shared } from "../t3-bridge/index.ts";
+import { T3Shared, T3State } from "../t3-bridge/index.ts";
 import {
   defaultShortcutPlatform,
   evaluateWhenNode,
@@ -110,9 +110,17 @@ export function tuiKeybindingContext(state: TuiAppState, focus: TuiKeyFocus = UN
   const terminalFocus = terminalOpen && focused.startsWith("t3-terminal");
   const noModal = state.modal.kind === "none";
   // Before the first frame (and in headless handlers) focus is unknown: the composer owns it.
-  const composerFocus = noModal && !terminalFocus && (focused === "" || focused.startsWith("t3-composer"));
+  const composerFocus = noModal && !terminalFocus && (focused === "" || /^(t3-)?composer/.test(focused));
   return {
-    composerEmpty: state.composerDraft.length === 0,
+    composerEmpty: T3State.ComposerShortcutContext.composerShortcutEmpty({
+      editingQueuedMessage: state.queuedRunEdit != null,
+      pendingQuestion: state.pendingUserInput != null,
+      hasNonPromptContent: (state.composerAttachments?.length ?? 0) > 0,
+      preparingImages: false,
+      pendingDraftWork: false,
+      dictating: false,
+      prompt: state.composerDraft,
+    }),
     composerFocus,
     draftThreadRoute: state.activeThreadId === null && state.activeDraft != null,
     // A new undo notice owns the undo chord inside a text field until another key is pressed (web `AppSidebarLayout`).
@@ -151,7 +159,7 @@ export function resolveTuiKeybindingCommand(
 }
 
 const RECORDED_NAMED_KEYS = new Set([
-  "enter", "tab", "backspace", "delete", "home", "end", "pageup", "pagedown", "arrowup", "arrowdown", "arrowleft", "arrowright",
+  "enter", "tab", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "arrowup", "arrowdown", "arrowleft", "arrowright",
 ]);
 
 /**
@@ -170,7 +178,7 @@ export function shortcutInputFromKey(key: Key, platform = defaultShortcutPlatfor
   return [...primary, event.altKey && "alt", event.shiftKey && "shift", token].filter(Boolean).join("+");
 }
 
-export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string {
+export function shortcutToKeybindingParts(shortcut: KeybindingShortcut): readonly string[] {
   const parts: string[] = [];
   if (shortcut.modKey) parts.push("mod");
   if (shortcut.metaKey) parts.push("meta");
@@ -178,7 +186,11 @@ export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string 
   if (shortcut.altKey) parts.push("alt");
   if (shortcut.shiftKey) parts.push("shift");
   parts.push(shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key);
-  return parts.join("+");
+  return parts;
+}
+
+export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string {
+  return shortcutToKeybindingParts(shortcut).join("+");
 }
 
 function wrapWhenExpression(node: KeybindingWhenNode): string {

@@ -35,6 +35,8 @@ export interface ComposerContextChip {
   readonly retryable?: boolean;
   readonly record?: ComposerContextRecord;
   readonly attachment?: ChipAttachment;
+  /** A chip that opens a dialog on press and takes an attachment chip's keys (a pasted key). */
+  readonly openable?: boolean;
   readonly citation?: AssistantCitation;
 }
 
@@ -297,6 +299,8 @@ export interface ComposerContextStripProps {
   readonly focusedChipStyle?: StyleInput;
 }
 
+const opens = (chip: ComposerContextChip) => chip.attachment !== undefined || chip.openable === true;
+
 /** Keys of a focused attachment chip: Backspace or Delete removes it, Enter or Space opens it, `r` retries a failed upload. */
 function attachmentChipKeyAction(key: Key, chip: ComposerContextChip): "remove" | "open" | "retry" | null {
   if (key.event === "release" || !key.alone || key.ctrl || key.alt) return null;
@@ -331,7 +335,7 @@ export const ComposerContextStrip = definePrimitive({
     },
     open: (id: string) => {
       const chip = (context.props() as ComposerContextStripProps).chips.find((candidate) => candidate.id === id);
-      if (chip?.attachment !== undefined) (context.props() as ComposerContextStripProps).onOpen?.(chip);
+      if (chip !== undefined && opens(chip)) (context.props() as ComposerContextStripProps).onOpen?.(chip);
     },
     retry: (id: string) => {
       const chip = (context.props() as ComposerContextStripProps).chips.find((candidate) => candidate.id === id);
@@ -344,7 +348,7 @@ export const ComposerContextStrip = definePrimitive({
       keys: (key, part) => {
         const chip = part.api.chip(part.value);
         // A context chip removes on every activation key; an attachment chip also opens and retries.
-        if (chip?.attachment !== undefined) {
+        if (chip !== undefined && opens(chip)) {
           const action = attachmentChipKeyAction(key, chip);
           if (action === null) return false;
           part.api[action](part.value);
@@ -356,7 +360,7 @@ export const ComposerContextStrip = definePrimitive({
       },
       press: (part) => {
         const chip = part.api.chip(part.value);
-        if (chip?.attachment === undefined) {
+        if (chip === undefined || !opens(chip)) {
           part.api.remove(part.value);
           return;
         }

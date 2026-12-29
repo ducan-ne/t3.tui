@@ -1,63 +1,55 @@
 /**
- * The editor's Setup section (web ProviderSetupSection.tsx, CodexSetupSection.tsx and
- * ProviderAuthenticationSection.tsx, as ProviderInstanceCard.tsx picks one) and the URL-auth request
- * an agent raises.
+ * The Account section's install and sign-in rows (web ProviderSetupSection.tsx, CodexSetupSection.tsx,
+ * ProviderAuthenticationSection.tsx and the sign-in key row, as ProviderSettingsPanel.tsx picks them), a
+ * managed Codex's launch paths, and the URL-auth request an agent raises.
  */
+import { mSource } from "gt-i18n";
+
 import {
   resolveProviderInstanceEnabled,
+  T3Providers,
   T3Shared,
+  T3State,
   type EnvironmentId,
-  type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
 } from "../../t3-bridge/index.ts";
 import type { ProviderAuthAutoStart } from "../../state/providerAuth.ts";
-import { managedCodexStatus, readCodexSetupMode } from "../../state/providerAuthFlow.ts";
-import {
-  authIsActive,
-  downloadProgress,
-  installActionLabel,
-  installationStatusMessage,
-  installIsActive,
-  providerSetupKey,
-} from "../../state/providerRuntimeInstall.ts";
-import type { ProviderInstanceListRow } from "../../state/providerSettings.ts";
-import { managedInstanceLocks } from "../../state/providerSettingsFields.ts";
+import { managedCodexStatus, readCodexSetupMode, signInPlace } from "../../state/providerAuthFlow.ts";
+import { providerSetupKey } from "../../state/providerRuntimeInstall.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import type { SettingRow } from "./catalog.ts";
-import {
-  info,
-  nextEnvironmentWithFieldValue,
-  row,
-  section,
-  updateEnvironment,
-  type InstancePresentation,
-  type PageContext,
-} from "./providerPage.ts";
+import { info, row, updateInstance, type OpenProvider, type PageContext } from "./providerPage.ts";
+
+const {
+  ProviderInstanceSettings: Instances,
+  ProviderInstall,
+  ProviderSignIn,
+  ProviderUpdate,
+  ProviderEnvironmentVariables: Variables,
+  CodexCliSwitch,
+} = T3Providers;
+const { ProviderInstanceDisplayState } = T3State;
+
+const MEGABYTES = new Intl.NumberFormat("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** A text progress bar for a download of known size. */
+function progressBar(percent: number, width = 20): string {
+  const filled = Math.round((percent / 100) * width);
+  return `${"█".repeat(filled)}${"░".repeat(width - filled)} ${percent}%`;
+}
 
 interface SetupSectionState {
   /** The instance whose "Remove downloaded runtime" waits for its confirmation. */
   readonly confirmRemove: string | null;
+  /** The managed Codex whose Sign out waits for its confirmation. */
+  readonly confirmSignOut?: string | null;
 }
 
-/** What the Setup section reads of its host: the Providers page, or the Add provider wizard's sign-in step. */
-export interface SetupSectionContext {
-  readonly state: TuiAppState;
-  readonly actions: TuiAppActions;
-  readonly view: {
-    readonly state: { readonly sections: Readonly<Record<string, unknown>> };
-    update(patch: { readonly sections: Readonly<Record<string, unknown>> }): void;
-    focusRow(rowId: string): void;
-  };
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-  readonly readOnly: boolean;
-}
-
-const sectionState = (context: SetupSectionContext): SetupSectionState =>
+const sectionState = (context: PageContext): SetupSectionState =>
   (context.view.state.sections.setup as SetupSectionState | undefined) ?? { confirmRemove: null };
 
-const updateSection = (context: SetupSectionContext, next: SetupSectionState) =>
+const updateSection = (context: PageContext, next: SetupSectionState) =>
   context.view.update({ sections: { ...context.view.state.sections, setup: next } });
 
 const configuredBinaryPath = (config: unknown): string =>
@@ -96,27 +88,109 @@ function accountRow(instanceId: ProviderInstanceId, label: string, valueText: st
   });
 }
 
-/** The generic Account row of ProviderAuthenticationSection: the dialog holds its method select and sign-in. */
-function genericAccountRow(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow {
-  const signedIn = presentation.live?.auth.status === "authenticated";
-  return accountRow(
-    listRow.instanceId,
-    "Account",
-    signedIn ? "Manage" : "Sign in",
-    signedIn ? `${presentation.displayName} is signed in.` : `Sign in to use ${presentation.displayName}.`,
-    { run: () => openSignIn(context, listRow.instanceId) },
-  );
+/** ProviderAuthenticationSection's Account row: the dialog holds its method select, sign-in and sign-out. */
+function authenticationRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { live } = open;
+  if (live === undefined) return [];
+  const instanceId = open.row.instanceId;
+  const signedIn = ProviderSignIn.isProviderSignedIn(live, null);
+  const methods = context.state.providerSetup?.[providerSetupKey(context.environmentId, instanceId)]?.auth ?? null;
+  const environment = signInPlace(context.state.environments, context.environmentId);
+  const canStart = live.enabled && live.installed;
+  const description =
+    canStart && open.signInKey !== undefined && live.auth.status === "unauthenticated" && (environment === null || ProviderSignIn.signsInOutsideApp(live, methods))
+      ? open.signInKey.choice
+      : ProviderSignIn.providerAccountStatus(live, methods, { discovering: false, environment }, mSource);
+  return [
+    accountRow(instanceId, "Account", signedIn ? "Manage" : "Sign in", description, {
+      run: () => openSignIn(context, instanceId),
+    }),
+    ...(open.signInKey === undefined ? [] : [useSignInKeyRow(context, open)]),
+  ];
+}
+
+/** "Use API key" and the like: swaps the account for the key's field. */
+function useSignInKeyRow(context: PageContext, open: OpenProvider): SettingRow {
+  const key = open.signInKey!;
+  const instanceId = open.row.instanceId;
+  return row({
+    id: `providers:use-sign-in-key:${instanceId}`,
+    label: key.action,
+    valueText: "Use",
+    searchTerms: ["api key token sign in", key.label],
+    ...rowAction(!context.readOnly, () => {
+      context.view.update({ sections: { ...context.view.state.sections, signInKey: instanceId } });
+      context.view.focusRow(`providers:sign-in-key:${instanceId}`);
+    }),
+  });
+}
+
+/** ProviderSignInKeyRow: the key used instead of a sign-in, shown while one is set or being entered. */
+function signInKeyRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const key = open.signInKey;
+  if (key === undefined) return [];
+  const { instance, locks } = open;
+  const instanceId = open.row.instanceId;
+  const variable = instance.environment?.find((candidate) => candidate.name === key.name);
+  const entering = context.view.state.sections.signInKey === instanceId;
+  if (variable === undefined && !entering) return [];
+  const managedReason = locks?.wholeEnvironment === true || locks?.environmentNames.has(key.name) === true ? locks.reason : undefined;
+  // A saved secret comes back redacted: it shows as configured and an empty commit keeps it.
+  const configured = variable?.valueRedacted === true;
+  const reference = typeof variable?.value === "object" ? variable.value : undefined;
+  const value = configured || typeof variable?.value !== "string" ? "" : variable.value;
+  const stopEntering = () => context.view.update({ sections: { ...context.view.state.sections, signInKey: null } });
+  const write = (next: string) =>
+    void updateInstance(
+      context,
+      open,
+      Instances.withProviderEnvironment(instance, Variables.nextProviderEnvironmentWithFieldValue(instance.environment, key, next)),
+    );
+  return [
+    row({
+      id: `providers:sign-in-key:${instanceId}`,
+      kind: "text",
+      label: key.label,
+      valueText:
+        reference !== undefined
+          ? `${reference.provider} · ${reference.reference}`
+          : configured
+            ? "Configured"
+            : value.length > 0
+              ? "••••••"
+              : "",
+      textValue: "",
+      ...(key.placeholder ? { placeholder: key.placeholder } : {}),
+      description: [key.description, managedReason].filter(Boolean).join(" · ") || key.name,
+      searchTerms: ["environment variable api key", key.name, key.label],
+      secretInput: true,
+      ...(context.readOnly || managedReason !== undefined
+        ? { readOnly: true }
+        : {
+            saveText: (next: string) => {
+              if (next !== "") write(next);
+            },
+            // Goes back to signing in, removing the key if one is set.
+            reset: () => {
+              stopEntering();
+              if (variable !== undefined) write("");
+            },
+          }),
+    }),
+    ...(variable === undefined
+      ? [row({ id: `providers:sign-in-key-cancel:${instanceId}`, label: "Sign in instead", valueText: "Cancel", run: stopEntering })]
+      : []),
+  ];
 }
 
 /**
- * ProviderSetupSection: the environment and Enable, then the managed runtime's install, update, cancel
- * and remove with its progress; `rows` stops where the account goes and `tail` is what follows it (the
- * setup error and Retry setup status), null when the section stops before the account (read-only, or the
- * environment predates setup). `managedRuntime` is Antigravity's: it can download a runtime next to a CLI
- * on PATH. `name` is what web's section shows for the provider.
+ * ProviderSetupSection's installation rows: what the program is doing, with Install, Update or Cancel, and
+ * the downloaded runtime's removal. `tail` is what follows the account, null when the section stops before it
+ * (read-only, or the environment predates setup). `managedRuntime` is Antigravity's: it can download a runtime
+ * next to a CLI on PATH. `name` is what web's section shows for the provider.
  */
-export function providerSetupSection(
-  context: SetupSectionContext,
+function providerSetupSection(
+  context: PageContext,
   input: {
     readonly instanceId: ProviderInstanceId;
     readonly live: ServerProvider | undefined;
@@ -124,80 +198,95 @@ export function providerSetupSection(
     readonly managedRuntime: boolean;
     /** Web's `binaryPath` prop: the configured binary of a managed-runtime provider (Antigravity); unset elsewhere. */
     readonly binaryPath?: string;
-    /** Web's `enabled` / `onEnable` props: the page reads the instance and enables it; the wizard reads the live provider and does nothing. */
+    /** Whether the instance is on. */
     readonly enabled: boolean;
-    readonly onEnable: () => void;
   },
 ): { readonly rows: SettingRow[]; readonly tail: SettingRow[] | null } {
   const { actions, environmentId, environmentLabel, readOnly } = context;
-  const { live, instanceId, name, managedRuntime, binaryPath, enabled, onEnable } = input;
-  const rows: SettingRow[] = [info(`setup-environment:${instanceId}`, "Environment", { valueText: environmentLabel, description: "Device that runs this provider." })];
-  if (!enabled && !readOnly) {
-    rows.push(
-      row({
-        id: `providers:setup-enable:${instanceId}`,
-        label: `Enable ${name}`,
-        valueText: "Enable",
-        searchTerms: ["enable provider turn on"],
-        run: onEnable,
-      }),
-    );
+  const { live, instanceId, name, managedRuntime, binaryPath, enabled } = input;
+  if (readOnly) {
+    return { rows: [info(`setup-unavailable:${instanceId}`, "Setup unavailable", { description: "Provider setup is read-only." })], tail: null };
   }
-  if (readOnly) return { rows: [...rows, info(`setup-unavailable:${instanceId}`, "Setup unavailable", { description: "Provider setup is read-only." })], tail: null };
   if (live === undefined || live.setup === undefined) {
-    return { rows: [...rows, info(`setup-update-required:${instanceId}`, "Update required", { description: `Update this environment to manage ${name}.` })], tail: null };
+    return { rows: [info(`setup-update-required:${instanceId}`, "Update required", { description: `Update this environment to manage ${name}.` })], tail: null };
   }
   const entry = context.state.providerSetup?.[providerSetupKey(environmentId, instanceId)];
   const installation = entry?.install ?? null;
-  const authActive = authIsActive(entry?.auth);
-  const installActive = installIsActive(installation);
-  const usesCustomBinary = Boolean(binaryPath?.trim());
-  const installed = live.installed || (!usesCustomBinary && installation?.installedVersion != null);
+  const customBinary = Boolean(binaryPath?.trim());
+  const runtime = ProviderInstall.providerRuntimeState(live, installation, { name, enabled, customBinary, managedRuntime }, MEGABYTES);
+  // The page's header offers version updates.
+  const offer =
+    runtime.install !== null &&
+    installation !== null &&
+    (enabled || runtime.installed) &&
+    !(runtime.install.isUpdate && ProviderUpdate.providerVersionState(live, { enabled, dispatching: false }).run !== null)
+      ? runtime.install
+      : null;
+  const locked = entry?.pending != null || (entry?.installError ?? entry?.authError ?? null) !== null;
+  const signingIn = ProviderSignIn.isProviderSignInActive(entry?.auth ?? null);
   const queryError = entry?.authError ?? entry?.installError ?? null;
-  const actionsDisabled = entry?.pending != null || queryError !== null;
-  const statusMessage = installationStatusMessage({ name, installation, installed, usesCustomBinary, enabled });
-
-  const notes = [`Install and manage ${name}.`];
-  if (usesCustomBinary) notes.push("Uses the custom binary path below. Installation keeps that path.");
-  if (!installed && live.setup.canInstall !== true && !usesCustomBinary) {
-    notes.push("Automatic installation unavailable. Set a binary path or use another environment.");
+  const problem = entry?.error ?? queryError ?? (runtime.failed ? runtime.message : null);
+  const rows: SettingRow[] = [];
+  // The account row says when a check is still running.
+  const quiet =
+    (runtime.installed || !enabled || ProviderInstanceDisplayState.isProviderCheckPending(live)) &&
+    runtime.running === null &&
+    offer === null &&
+    problem === null;
+  if (!quiet) {
+    const installerNote = offer === null ? null : ProviderInstall.vendorInstallerNote(live, installation);
+    const note =
+      runtime.running !== null || !enabled || runtime.installed
+        ? null
+        : customBinary
+          ? "Check the command below."
+          : live.setup.canInstall !== true
+            ? "T3 Code can't install it here. Install it yourself or set its command below."
+            : installerNote === null
+              ? null
+              : typeof installerNote === "string"
+                ? installerNote
+                : mSource(installerNote);
+    const message = !runtime.failed && runtime.message !== runtime.status && runtime.message !== note ? runtime.message : null;
+    const details = [note, message].filter(Boolean).join(" · ");
+    rows.push(info(`setup-runtime:${instanceId}`, "Installation", { valueText: runtime.status, ...(details === "" ? {} : { description: details }) }));
+    const percent = runtime.running?.percent;
+    if (percent != null) rows.push(info(`setup-progress:${instanceId}`, `${name} download`, { valueText: progressBar(percent) }));
+    if (problem !== null) rows.push(info(`setup-error:${instanceId}`, "Setup error", { description: problem }));
   }
-  rows.push(info(`setup-runtime:${instanceId}`, "Runtime", { valueText: statusMessage, description: notes.join(" · ") }));
-  const progress = downloadProgress(installation);
-  if (progress !== null) rows.push(info(`setup-progress:${instanceId}`, `${name} download`, { valueText: progress }));
-  if (!installActive && installation?.message && installation.message !== statusMessage) {
-    rows.push(info(`setup-install-message:${instanceId}`, "Installation", { description: installation.message }));
-  }
-
-  const operationId = installation?.operationId;
-  if (installActive && operationId) {
+  const operationId = runtime.running?.operationId;
+  if (queryError !== null) {
+    rows.push(
+      row({
+        id: `providers:setup-retry-status:${instanceId}`,
+        label: "Retry setup status",
+        valueText: "Retry",
+        run: () => actions.providerSetup?.retryStatus(environmentId, instanceId),
+      }),
+    );
+  } else if (operationId) {
     rows.push(
       row({
         id: `providers:setup-cancel-install:${instanceId}`,
         label: "Cancel installation",
         valueText: "Cancel",
         searchTerms: ["cancel installation stop download"],
-        ...(actionsDisabled ? { readOnly: true } : { run: () => void actions.providerSetup?.cancelInstall(environmentId, instanceId, operationId) }),
+        ...rowAction(entry?.pending == null, () => void actions.providerSetup?.cancelInstall(environmentId, instanceId, operationId)),
       }),
     );
-  } else {
-    const label = installActionLabel({ name, provider: live, installation, installed, usesCustomBinary, managedRuntime });
-    if (label !== null) {
-      rows.push(
-        row({
-          id: `providers:setup-install:${instanceId}`,
-          label,
-          valueText: "Run",
-          searchTerms: ["install update reinstall retry runtime download"],
-          ...(actionsDisabled || authActive
-            ? { readOnly: true }
-            : { run: () => void actions.providerSetup?.startInstall(environmentId, instanceId) }),
-        }),
-      );
-    }
+  } else if (offer !== null) {
+    rows.push(
+      row({
+        id: `providers:setup-install:${instanceId}`,
+        label: offer.label,
+        valueText: "Run",
+        searchTerms: ["install update reinstall retry runtime download"],
+        ...rowAction(!locked && !signingIn, () => void actions.providerSetup?.startInstall(environmentId, instanceId)),
+      }),
+    );
   }
-  if (installation?.canRemove === true && !installActive) {
-    const blocked = actionsDisabled || authActive;
+  if (runtime.canRemove) {
+    const blocked = locked || signingIn;
     if (sectionState(context).confirmRemove !== instanceId) {
       rows.push(
         row({
@@ -205,14 +294,10 @@ export function providerSetupSection(
           label: "Remove downloaded runtime",
           valueText: "Remove",
           searchTerms: ["remove delete uninstall downloaded runtime"],
-          ...(blocked
-            ? { readOnly: true }
-            : {
-                run: () => {
-                  updateSection(context, { confirmRemove: instanceId });
-                  context.view.focusRow(`providers:setup-remove-confirm:${instanceId}`);
-                },
-              }),
+          ...rowAction(!blocked, () => {
+            updateSection(context, { confirmRemove: instanceId });
+            context.view.focusRow(`providers:setup-remove-confirm:${instanceId}`);
+          }),
         }),
       );
     } else {
@@ -244,54 +329,35 @@ export function providerSetupSection(
       );
     }
   }
-  const tail: SettingRow[] = [];
-  const error = entry?.error ?? queryError;
-  if (error !== null && error !== undefined) {
-    tail.push(info(`setup-error:${instanceId}`, "Setup error", { description: error }));
-    if (queryError !== null) {
-      tail.push(
-        row({
-          id: `providers:setup-retry-status:${instanceId}`,
-          label: "Retry setup status",
-          valueText: "Retry",
-          run: () => actions.providerSetup?.retryStatus(environmentId, instanceId),
-        }),
-      );
-    }
-  }
-  return { rows, tail };
+  return { rows, tail: [] };
 }
 
-/** The Providers page's Setup section: the account row sits where web's ProviderAuthenticationSection does. */
-function pageSetupSection(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  presentation: InstancePresentation,
-  managedRuntime: boolean,
-): SettingRow[] {
-  const { live } = presentation;
+/** The page's ProviderSetupSection: the install rows, then the account, or the key used in its place. */
+function pageSetupSection(context: PageContext, open: OpenProvider, managedRuntime: boolean): SettingRow[] {
+  const { instance, live, definition } = open;
+  const instanceId = open.row.instanceId;
   // The name web's section uses: the driver's label, not the instance's display name.
-  const name = presentation.driverOption?.label ?? live?.displayName ?? String(listRow.driver);
-  const { instance } = presentation;
+  const name = definition?.label ?? live?.displayName ?? String(open.row.driver);
   const { rows, tail } = providerSetupSection(context, {
-    instanceId: listRow.instanceId,
+    instanceId,
     live,
     name,
     managedRuntime,
     ...(managedRuntime ? { binaryPath: configuredBinaryPath(instance.config) } : {}),
     enabled: resolveProviderInstanceEnabled(instance),
-    onEnable: () => void context.actions.providerInstances?.enable(context.environmentId, listRow.instanceId, { ...instance, enabled: true }),
   });
-  return tail === null ? rows : [...rows, genericAccountRow(context, listRow, presentation), ...tail];
+  if (tail === null) return rows;
+  const keyRows = signInKeyRows(context, open);
+  return [...rows, ...(keyRows.length > 0 ? keyRows : authenticationRows(context, open)), ...tail];
 }
 
 /** CodexSetupSection for managed Codex: the ChatGPT account, the runtime's update and cancel, and Use existing CLI. */
-function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
+function codexSetupSection(context: PageContext, open: OpenProvider): SettingRow[] {
   const { actions, environmentId, readOnly } = context;
-  const { instance, live } = presentation;
-  const instanceId = listRow.instanceId;
+  const { instance, live } = open;
+  const instanceId = open.row.instanceId;
   if (live?.setup?.canAuthenticate !== true) {
-    return [info(`codex-account:${instanceId}`, "ChatGPT account", { description: "Preparing sign-in." })];
+    return [info(`codex-account:${instanceId}`, "ChatGPT account", { description: "Preparing sign-in…" })];
   }
   const entry = context.state.providerSetup?.[providerSetupKey(environmentId, instanceId)];
   const status = managedCodexStatus({
@@ -310,7 +376,7 @@ function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRo
     awaitingSignIn: false,
     requestedMethodId: "chatgpt",
     startingAutomatically: false,
-  });
+  }, signInPlace(context.state.environments, environmentId));
   const installation = entry?.install ?? null;
   const pending = entry?.pending != null;
   const idle = !status.unavailable && !status.busy;
@@ -341,7 +407,7 @@ function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRo
       }),
     );
   } else if (status.authenticated) {
-    account("Change account", rowAction(idle, () => openSignIn(context, instanceId, { accountPicker: true })));
+    account("Switch account", rowAction(idle, () => openSignIn(context, instanceId, { accountPicker: true })));
     if (status.updateAvailable) {
       rows.push(
         row({
@@ -352,15 +418,43 @@ function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRo
         }),
       );
     }
-    rows.push(
-      row({
-        id: `providers:codex-disconnect:${instanceId}`,
-        label: "Disconnect",
-        valueText: "Sign out",
-        searchTerms: ["disconnect sign out logout chatgpt account"],
-        ...rowAction(idle, () => void actions.providerSetup?.logout(environmentId, instanceId)),
-      }),
-    );
+    const name = live.displayName ?? "Codex";
+    if (sectionState(context).confirmSignOut !== instanceId) {
+      rows.push(
+        row({
+          id: `providers:codex-disconnect:${instanceId}`,
+          label: "Sign out",
+          valueText: "Sign out",
+          searchTerms: ["disconnect sign out logout chatgpt account"],
+          ...rowAction(!readOnly && !status.busy, () => {
+            updateSection(context, { confirmRemove: null, confirmSignOut: instanceId });
+            context.view.focusRow(`providers:codex-sign-out-confirm:${instanceId}`);
+          }),
+        }),
+      );
+    } else {
+      rows.push(
+        info(
+          `codex-sign-out-question:${instanceId}`,
+          `Sign out of ${name}? This stops running threads that share this sign-in. Thread history is kept.`,
+        ),
+        row({
+          id: `providers:codex-sign-out-confirm:${instanceId}`,
+          label: "Yes, sign out",
+          valueText: "Sign out",
+          run: () => {
+            updateSection(context, { confirmRemove: null, confirmSignOut: null });
+            void actions.providerSetup?.logout(environmentId, instanceId);
+          },
+        }),
+        row({
+          id: `providers:codex-sign-out-cancel:${instanceId}`,
+          label: "No, stay signed in",
+          valueText: "Cancel",
+          run: () => updateSection(context, { confirmRemove: null, confirmSignOut: null }),
+        }),
+      );
+    }
   } else {
     // ChatGptConnectionButton: a saved account reconnects through the picker; otherwise `setup()` runs at once.
     account(
@@ -369,43 +463,12 @@ function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRo
         openSignIn(context, instanceId, status.hasSavedAccount ? { accountPicker: true } : { autoStart: {} }),
       ),
     );
-    if (status.hasSavedAccount) {
-      rows.push(
-        row({
-          id: `providers:codex-different-account:${instanceId}`,
-          label: "Use a different account",
-          valueText: "Sign in",
-          searchTerms: ["use a different chatgpt account sign in"],
-          ...rowAction(idle, () => openSignIn(context, instanceId, { autoStart: { methodId: "chatgpt-change-account" } })),
-        }),
-      );
-    }
-    rows.push(
-      row({
-        id: `providers:codex-use-existing-cli:${instanceId}`,
-        label: "Use existing CLI",
-        valueText: "Switch",
-        description: "Run the Codex CLI already installed on this device instead of the one T3 Code manages.",
-        searchTerms: ["use existing cli codex managed setup mode"],
-        ...rowAction(!readOnly && !status.busy, () =>
-          void actions.providerInstances?.enable(environmentId, instanceId, {
-            ...instance,
-            enabled: true,
-            config: {
-              ...(instance.config !== null && typeof instance.config === "object" ? instance.config : {}),
-              enabled: true,
-              setupMode: "existing",
-            },
-          } as ProviderInstanceConfig),
-        ),
-      }),
-    );
   }
   if (status.authenticated) {
     rows.push(
       row({
         id: `providers:chatgpt-manage-usage:${instanceId}`,
-        label: "Manage usage",
+        label: "ChatGPT usage",
         valueText: "Open",
         description: T3Shared.UsageLimits.CHATGPT_USAGE_URL,
         searchTerms: ["manage usage chatgpt plan limits"],
@@ -428,88 +491,40 @@ function codexSetupSection(context: PageContext, listRow: ProviderInstanceListRo
   return rows;
 }
 
-/** Setup: the section the instance gets (as ProviderSettingsPanel.tsx picks it) and the driver's environment fields. */
-export function setupRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
-  const { actions, environmentId } = context;
-  const { instance, live } = presentation;
-  const instanceId = listRow.instanceId;
-  const driver = String(listRow.driver);
-  const rows: SettingRow[] = [];
-  const managedCodex = driver === "codex" && readCodexSetupMode(instance.config) === "managed";
-  if (driver === "antigravity") rows.push(...pageSetupSection(context, listRow, presentation, true));
-  else if (managedCodex) rows.push(...codexSetupSection(context, listRow, presentation));
-  else if (!context.readOnly && live?.setup?.canInstall === true) rows.push(...pageSetupSection(context, listRow, presentation, false));
-  else if (!context.readOnly && live !== undefined && (live.setup?.canAuthenticate === true || (String(live.driver) === "acpRegistry" && live.installed))) {
-    rows.push(genericAccountRow(context, listRow, presentation));
-  } else if (!context.readOnly && driver === "cursor" && live?.setup?.canAuthenticate === false) {
-    rows.push(
-      info(`grok-build-account:${instanceId}`, "Grok Build account", {
-        description: "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
-      }),
-    );
-  }
-  const fields = presentation.driverOption?.environmentFields ?? [];
-  const locks = managedInstanceLocks(context.managedPolicy, instance.driver);
-  for (const field of fields) {
-    const variable = instance.environment?.find((candidate) => candidate.name === field.name);
-    const managedReason =
-      locks?.wholeEnvironment === true || locks?.environmentNames.has(field.name) === true ? locks.reason : undefined;
-    const sensitive = field.sensitive !== false;
-    // A saved secret comes back redacted: it shows as configured and an empty commit keeps it.
-    const configured = variable?.valueRedacted === true;
-    const reference = typeof variable?.value === "object" ? variable.value : undefined;
-    const value = configured || typeof variable?.value !== "string" ? "" : variable.value;
-    rows.push(
-      row({
-        id: `providers:env-field:${instanceId}:${field.name}`,
-        kind: "text",
-        label: field.label,
-        valueText:
-          reference !== undefined
-            ? `${reference.provider} · ${reference.reference}`
-            : configured
-              ? "Configured"
-              : sensitive && value.length > 0
-                ? "••••••"
-                : value,
-        textValue: sensitive ? "" : value,
-        description: [field.description, managedReason].filter(Boolean).join(" · ") || field.name,
-        searchTerms: ["environment variable api key", field.name, field.label],
-        ...(sensitive ? { secretInput: true } : {}),
-        ...(context.readOnly || managedReason !== undefined
-          ? { readOnly: true }
-          : {
-              saveText: (next: string) => {
-                if (sensitive && configured && next === "") return;
-                void updateEnvironment(context, listRow, instance, nextEnvironmentWithFieldValue(instance.environment, field, next));
-              },
-              ...(variable === undefined
-                ? {}
-                : {
-                    reset: () =>
-                      void updateEnvironment(
-                        context,
-                        listRow,
-                        instance,
-                        (instance.environment ?? []).filter((candidate) => candidate.name !== field.name),
-                      ),
-                  }),
-            }),
-      }),
-    );
-  }
-  return rows.length === 0 ? [] : [section(`setup:${instanceId}`, "Setup"), ...rows];
+/** The account rows the instance gets, as ProviderSettingsPanel.tsx picks them. */
+export function accountRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { instance, live, signInKey } = open;
+  const instanceId = open.row.instanceId;
+  const driver = String(open.row.driver);
+  if (driver === "antigravity") return pageSetupSection(context, open, true);
+  if (driver === "codex" && readCodexSetupMode(instance.config) === "managed") return codexSetupSection(context, open);
+  const keyRows = signInKeyRows(context, open);
+  if (context.readOnly) return keyRows;
+  if (live?.setup?.canInstall === true) return pageSetupSection(context, open, false);
+  if (keyRows.length > 0) return keyRows;
+  if (live !== undefined && Instances.canManageProviderAccount(live)) return authenticationRows(context, open);
+  if (signInKey === undefined) return [];
+  const description =
+    driver === "cursor" && live?.setup?.canAuthenticate === false
+      ? `Uses the CURSOR_API_KEY set on ${context.environmentLabel}.`
+      : live !== undefined && !live.enabled
+        ? ProviderSignIn.providerAccountStatus(live, null, { discovering: false }, mSource)
+        : "";
+  return [
+    ...(description === "" ? [] : [info(`account-status:${instanceId}`, "Account", { description })]),
+    useSignInKeyRow(context, open),
+  ];
 }
 
 /** An agent's URL-auth request (the live snapshot's `auth.action`): what it asks for, and Continue authentication. */
-export function urlAuthRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
-  const { live } = presentation;
-  const instanceId = listRow.instanceId;
+export function urlAuthRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { live } = open;
+  const instanceId = open.row.instanceId;
   const rows: SettingRow[] = [];
   const urlAuth = live?.auth.action;
   if (urlAuth !== undefined && !context.readOnly) {
     rows.push(
-      info(`url-auth:${instanceId}`, "Authentication requested", { description: `${urlAuth.message} · ${urlAuth.url}` }),
+      info(`url-auth:${instanceId}`, "Sign in to continue", { description: `${urlAuth.message} · ${urlAuth.url}` }),
       row({
         id: `providers:url-auth-continue:${instanceId}`,
         label: "Continue authentication",
@@ -524,14 +539,10 @@ export function urlAuthRows(context: PageContext, listRow: ProviderInstanceListR
 }
 
 /** Managed Codex's Runtime section (web CodexManagedRuntimeFields): its runtime's paths, read-only. */
-export function codexManagedRuntimeRows(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  presentation: InstancePresentation,
-): SettingRow[] {
-  const instanceId = listRow.instanceId;
+export function codexManagedRuntimeRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const instanceId = open.row.instanceId;
   const entry = context.state.providerSetup?.[providerSetupKey(context.environmentId, instanceId)];
-  const paths = presentation.live?.runtimePaths;
+  const paths = open.live?.runtimePaths;
   const executablePath = entry?.install?.executablePath ?? "";
   const pathRow = (id: string, label: string, description: string, value: string, placeholder: string) =>
     row({
@@ -544,29 +555,86 @@ export function codexManagedRuntimeRows(
       readOnly: true,
     });
   return [
-    section(`runtime:${instanceId}`, "Runtime"),
     pathRow(
       "codex-binary-path",
-      "Binary path",
-      "Selected by T3 Code.",
+      "Command",
+      "The copy of Codex that T3 Code installed.",
       executablePath,
       entry?.installError != null ? "Could not read runtime path" : "Not installed",
     ),
-    pathRow(
-      "codex-home-path",
-      "CODEX_HOME path",
-      "Shared Codex config, sessions, and state.",
-      paths?.homePath ?? "",
-      "Unavailable",
+    pathRow("codex-home-path", "Config folder", "Where Codex keeps its settings and sessions.", paths?.homePath ?? "", "Unavailable"),
+    ...(paths?.shadowHomePath
+      ? [
+          pathRow(
+            "codex-shadow-home-path",
+            "Account folder",
+            "Holds this account's sign-in. Everything else is shared with the config folder.",
+            paths.shadowHomePath,
+            "",
+          ),
+        ]
+      : []),
+  ];
+}
+
+/** Web's `useCodexCliSwitch`: a ChatGPT connection moves to the Codex CLI, and back, after a confirmation. */
+export function codexCliSwitchRows(context: PageContext, open: OpenProvider, part: "notice" | "switchBack"): SettingRow[] {
+  if (context.readOnly || String(open.row.driver) !== "codex") return [];
+  const instanceId = open.row.instanceId;
+  const input = { instanceId, instance: open.instance, provider: open.live, policy: context.managedPolicy };
+  const offered = part === "notice" ? CodexCliSwitch.codexCliSwitch(input) : null;
+  if (offered?.kind === "updateServer") {
+    return [
+      info(`codex-cli-update:${instanceId}`, "Switch to Codex CLI", {
+        description: "Update T3 Code on this environment to switch to the Codex CLI.",
+      }),
+    ];
+  }
+  const next = part === "notice" ? (offered?.kind === "ready" ? offered.next : null) : CodexCliSwitch.chatGptSwitchBack(input);
+  if (next === null) return [];
+  const id = `providers:codex-${part === "notice" ? "use-existing-cli" : "switch-back"}:${instanceId}`;
+  if (context.view.state.sections.codexCliSwitch !== id) {
+    return [
+      row({
+        id,
+        label: part === "notice" ? "Switch to Codex CLI" : "ChatGPT connection",
+        valueText: part === "notice" ? "Switch" : "Switch back",
+        description:
+          part === "notice"
+            ? "Switch in a few clicks, use your same account."
+            : "Switch back if Codex CLI sign-in fails or uses the wrong account.",
+        searchTerms: ["switch codex cli chatgpt connection existing"],
+        run: () => {
+          context.view.update({ sections: { ...context.view.state.sections, codexCliSwitch: id } });
+          context.view.focusRow(`${id}:confirm`);
+        },
+      }),
+    ];
+  }
+  const email = open.live?.auth.email?.trim();
+  const threads = "Threads running now stop. Thread history is kept, and Codex continues each thread from a summary.";
+  const account = email ? `may not be ${email} or may be an API key` : "may be a different account or an API key";
+  const close = () => context.view.update({ sections: { ...context.view.state.sections, codexCliSwitch: null } });
+  return [
+    info(
+      `codex-cli-question:${instanceId}`,
+      part === "notice" ? `Switch ${open.name} to the CLI?` : `Switch ${open.name} back to the ChatGPT connection?`,
+      {
+        description:
+          part === "notice"
+            ? `${threads} Codex will use the Codex CLI sign-in on ${context.environmentLabel}, which ${account}. Check the account after switching and sign in if needed. You can switch back from this page.`
+            : threads,
+      },
     ),
-    pathRow(
-      "codex-shadow-home-path",
-      "Shadow home path",
-      paths?.shadowHomePath
-        ? "Account-specific home sharing the Codex state above."
-        : "This instance uses the shared Codex home directly.",
-      paths?.shadowHomePath ?? "",
-      paths === undefined ? "Unavailable" : "Not used",
-    ),
+    row({
+      id: `${id}:confirm`,
+      label: part === "notice" ? "Yes, switch" : "Yes, switch back",
+      valueText: "Switch",
+      run: () => {
+        close();
+        void updateInstance(context, open, next);
+      },
+    }),
+    row({ id: `${id}:cancel`, label: "No, keep it", valueText: "Cancel", run: close }),
   ];
 }

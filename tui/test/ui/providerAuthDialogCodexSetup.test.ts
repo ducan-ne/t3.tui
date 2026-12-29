@@ -144,7 +144,7 @@ describe("managed Codex card: runtime install", () => {
 describe("managed Codex card: Manage usage", () => {
   test("a connected account links to the ChatGPT usage page", () => {
     const { app, opened } = mount(view({ provider: codex({ auth: { status: "authenticated" } }) }));
-    expect(screenText(app)).toContain("[Manage usage ↗]");
+    expect(screenText(app)).toContain("[ChatGPT usage ↗]");
     app.press("down");
     app.press("enter");
     expect(opened).toEqual(["https://chatgpt.com/#settings/Usage"]);

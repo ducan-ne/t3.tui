@@ -148,7 +148,7 @@ describe("editable client settings parity v3", () => {
     const expectations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
       ["Chat width", { chatWidth: "wide" }],
       ["Word wrap", { wordWrap: defaults.wordWrap !== true }],
-      ["Math rendering", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
+      ["Render math", { mathRenderingEnabled: defaults.mathRenderingEnabled !== true }],
     ];
     for (const [label] of expectations) activateSetting(app, label);
     for (const [, patch] of expectations) expect(clientPatches(harness)).toContainEqual(patch);
@@ -227,12 +227,15 @@ describe("live server settings and keybindings parity v3", () => {
     expect(serverPatches(harness)).toContainEqual({ workflowsEnabled: false });
     activateSetting(app, "Suggest next prompt");
     expect(serverPatches(harness)).toContainEqual({ promptSuggestionsEnabled: true });
-    activateSetting(app, "MCP gateway");
-    expect(serverPatches(harness)).toContainEqual({ mcpGatewayEnabled: !DEFAULT_SERVER_SETTINGS.mcpGatewayEnabled });
     activateSetting(app, "Guest links");
     expect(serverPatches(harness)).toContainEqual({ guestSharingEnabled: !DEFAULT_SERVER_SETTINGS.guestSharingEnabled });
-    activateSetting(app, "Linked environments");
-    expect(serverPatches(harness)).toContainEqual({ linkedEnvironmentsEnabled: !DEFAULT_SERVER_SETTINGS.linkedEnvironmentsEnabled });
+  });
+
+  test("Background compaction (LabsSettingsPanel BackgroundCompactionRow) is a server switch", () => {
+    const harness = createSettingsHarness({ serverConfig: serverConfig({ backgroundCompactionEnabled: false }) });
+    const app = openCategory(harness, "labs");
+    activateSetting(app, "Background compaction");
+    expect(serverPatches(harness)).toContainEqual({ backgroundCompactionEnabled: true });
   });
 
   test("Thread groups (LabsSettingsPanel ThreadGroupsRow) turns the machine's threadGroupsEnabled on through the scoped write path", () => {
@@ -343,7 +346,7 @@ describe("settings overlay structure v3", () => {
     }
     const screen = lines.join("\n");
     for (const heading of ["Agents", "Code", "Connections"]) expect(screen).toContain(heading);
-    for (const hidden of ["Preferences", "Workspace", "System"]) expect(screen).not.toContain(hidden);
+    for (const hidden of ["Preferences", "Workspace", "System"]) expect(screen).not.toMatch(new RegExp(`│ ${hidden}\\s+│`));
     expect(screen).not.toContain("↑↓ categories");
     expect(screen).not.toContain("Scope:");
     expect(app.focused()).toBe("t3-settings-tabs/list");

@@ -6,7 +6,7 @@
  * `preparingComposerImages.ts` (`holdComposerSend`) and `chatViewSend.ts` (`prepareTurnAttachments`).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,7 +16,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { composerAttachmentViews, createComposerAttachments, type ComposerAttachments, type EnvironmentUploadFacts } from "../../src/state/composerAttachments.ts";
 import type { PrepareImageForAttachment } from "../../src/state/imageCompression.ts";
 import type { ClipboardImageResult } from "../../src/platform/clipboard.ts";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type EnvironmentId } from "../../src/t3-bridge/index.ts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type EnvironmentId } from "../../src/t3-bridge/index.ts";
 
 const ENV = "env-a" as EnvironmentId;
 const TARGET = { key: "thread-1", environmentId: ENV };
@@ -254,6 +254,59 @@ describe("adding files (useComposerAttachmentIntake.ts stageComposerAttachments)
     expect(views()).toHaveLength(1);
     await instance.addPaths(TARGET, [write("a.png", new Uint8Array([...PNG, 5]))]);
     expect(views()).toHaveLength(2);
+  });
+
+  test("a byte-for-byte repeat of a file already in the draft is dropped; the same name and size with other bytes is kept (keepDistinctFiles)", async () => {
+    const { instance, views } = mounted();
+    const copy = (folder: string, content: string) => {
+      mkdirSync(join(root, folder), { recursive: true });
+      const path = join(root, folder, "notes.txt");
+      writeFileSync(path, content);
+      return path;
+    };
+    const first = copy("a", "same");
+    expect(await instance.addPaths(TARGET, [first])).toEqual({ staged: 1 });
+    expect(await instance.addPaths(TARGET, [first])).toEqual({ staged: 0 });
+    expect(await instance.addPaths(TARGET, [copy("b", "same")])).toEqual({ staged: 0 });
+    expect(views()).toHaveLength(1);
+    expect(await instance.addPaths(TARGET, [copy("c", "diff"), copy("d", "diff")])).toEqual({ staged: 1 });
+    expect(views()).toHaveLength(2);
+    expect(notices).toEqual([]);
+  });
+
+  test("attachments keep the order they were added in, however long an image takes to prepare (insertInAddedOrder)", async () => {
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { instance, views } = mounted({
+      prepareImage: async (input) => {
+        if (input.name === "slow.png") await gate;
+        return { ok: true, ...input, recompressed: false };
+      },
+    });
+    const slow = instance.addPaths(TARGET, [write("slow.png", PNG)]);
+    await instance.addPaths(TARGET, [write("notes.txt", "x")]);
+    await instance.addPaths(TARGET, [write("fast.png", new Uint8Array([...PNG, 7]))]);
+    // The preparing image's chip already sits where it will join, ahead of what was added later.
+    expect(views().map((view) => view.name)).toEqual(["slow.png", "notes.txt", "fast.png"]);
+    finish();
+    await slow;
+    expect(views().map((view) => view.name)).toEqual(["slow.png", "notes.txt", "fast.png"]);
+    expect(instance.attachmentsOf(TARGET.key).map((attachment) => attachment.name)).toEqual(["slow.png", "notes.txt", "fast.png"]);
+  });
+
+  test("a file over the limit of an indirect connection says which connection takes it (uploadTooLargeMessage)", async () => {
+    const relayed = () =>
+      facts({
+        config: { environment: { capabilities: { fileAttachments: { maxUploadBytes: 5 * 1024 * 1024 * 1024 } } } } as never,
+        connection: { httpBaseUrl: "https://relay.example.com", target: { _tag: "RelayConnectionTarget" } as never },
+      });
+    const { instance } = mounted({ facts: relayed });
+    const path = write("movie.bin", "");
+    truncateSync(path, PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1);
+    await instance.addPaths(TARGET, [path]);
+    expect(notices.at(-1)).toBe("'movie.bin' exceeds the 50 MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to 2 GB.");
   });
 
   test("the clipboard's image attaches as image.png; with none, the copy is web's and nothing attaches", async () => {

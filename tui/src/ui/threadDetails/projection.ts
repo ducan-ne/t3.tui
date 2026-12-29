@@ -12,11 +12,13 @@ import { commandForProjectScript, importableFileScripts } from "../../state/proj
 import type { TuiAppState } from "../types.ts";
 
 export const THREAD_DETAILS_ITEMS = [
-  { id: "environment", label: "Environment and worktree", defaultVisible: true },
+  { id: "environment", label: "Environment", defaultVisible: true },
+  { id: "workspace", label: "Local checkout or worktree", defaultVisible: true },
   { id: "openIn", label: "Open in editor", defaultVisible: true },
   { id: "scripts", label: "Project scripts", defaultVisible: true },
   { id: "branch", label: "Branch and pull request", defaultVisible: true },
-  { id: "gitActions", label: "Git actions", defaultVisible: true },
+  { id: "gitActions", label: "Git actions", defaultVisible: false },
+  { id: "repositories", label: "Repositories", defaultVisible: true },
   { id: "changes", label: "Changes", defaultVisible: true },
   { id: "servers", label: "Servers", defaultVisible: true },
   { id: "automations", label: "Automations", defaultVisible: true },
@@ -37,8 +39,12 @@ export interface ThreadDetailsItemSettings {
   readonly threadDetailsOrder?: readonly string[];
 }
 
+// Items split out of an older one start as that one was set, until changed here.
+const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
+
 function itemDefault(id: ThreadDetailsItemId, settings: ThreadDetailsItemSettings): boolean {
   if (id === "usage" || id === "context") return settings.threadDetailsUsageEnabled === true;
+  if (id === "repositories" || id === "workspace") return settings.threadDetailsItems?.[SPLIT_FROM[id]] ?? true;
   return THREAD_DETAILS_ITEMS.find((item) => item.id === id)?.defaultVisible ?? true;
 }
 
@@ -55,10 +61,12 @@ export function resolveThreadDetailsVisibility(
 ): ThreadDetailsVisibility {
   return {
     environment: configuredVisibility(settings, "environment") ?? itemDefault("environment", settings),
+    workspace: configuredVisibility(settings, "workspace") ?? itemDefault("workspace", settings),
     openIn: configuredVisibility(settings, "openIn") ?? itemDefault("openIn", settings),
     scripts: configuredVisibility(settings, "scripts") ?? itemDefault("scripts", settings),
     branch: configuredVisibility(settings, "branch") ?? itemDefault("branch", settings),
     gitActions: configuredVisibility(settings, "gitActions") ?? itemDefault("gitActions", settings),
+    repositories: configuredVisibility(settings, "repositories") ?? itemDefault("repositories", settings),
     changes: configuredVisibility(settings, "changes") ?? itemDefault("changes", settings),
     servers: configuredVisibility(settings, "servers") ?? itemDefault("servers", settings),
     automations: configuredVisibility(settings, "automations") ?? itemDefault("automations", settings),
@@ -77,7 +85,12 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): Record<string, boolean> {
   const { [item]: _previous, ...rest } = { ...(settings.threadDetailsItems ?? {}) };
-  return visible === itemDefault(item, settings) ? rest : { ...rest, [item]: visible };
+  const next = visible === itemDefault(item, settings) ? rest : { ...rest, [item]: visible };
+  // Changing the older item would otherwise change the split one's default with it.
+  const split = Object.entries(SPLIT_FROM).find(([, from]) => from === item)?.[0];
+  return split !== undefined && rest[split] === undefined
+    ? { ...next, [split]: settings.threadDetailsItems?.[item] ?? true }
+    : next;
 }
 
 export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility): boolean {
@@ -91,7 +104,8 @@ export const RESET_THREAD_DETAILS_ITEMS = {
 } as const;
 
 export const THREAD_DETAILS_BLOCKS = [
-  { id: "environment", group: "workspace", label: "Environment and worktree" },
+  { id: "environment", group: "workspace", label: "Environment" },
+  { id: "workspace", group: "workspace", label: "Local checkout or worktree" },
   { id: "openIn", group: "workspace", label: "Open in editor" },
   { id: "scripts", group: "workspace", label: "Project scripts" },
   { id: "branch", group: "versionControl", label: "Branch and pull request" },
@@ -341,8 +355,11 @@ export interface ThreadDetailsTasksBlock {
 
 export interface ThreadDetailsUsageBlock {
   readonly id: "usage";
+  /** The active provider's name, heading its limits. */
+  readonly provider: string;
   readonly windows: readonly UsageRateLimitWindow[];
-  readonly extraCount: number;
+  /** The general weekly limits, which stand for the group while it is closed. */
+  readonly weekly: readonly UsageRateLimitWindow[];
 }
 
 export interface ThreadDetailsContextBlock {
@@ -385,6 +402,8 @@ export type ThreadDetailsBlock =
 
 export interface ThreadDetailsBlockMap {
   readonly environment: ThreadDetailsEnvironmentBlock | null;
+  /** The checkout the thread runs in: web's `panelSection="workspace"` of the same toolbar. */
+  readonly workspace: ThreadDetailsEnvironmentBlock | null;
   readonly openIn: ThreadDetailsOpenInBlock | null;
   readonly scripts: ThreadDetailsScriptsBlock | null;
   readonly branch: ThreadDetailsBranchBlock | null;
@@ -506,7 +525,25 @@ export function formatTaskDuration(durationMs: number): string {
   return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
 }
 
+/**
+ * The context window belongs to the current conversation. While the picked provider cannot carry it on, the next
+ * message starts from a handoff, so web shows none.
+ */
+function providerChangePending(state: TuiAppState): boolean {
+  const projection = state.activeThreadProjection;
+  const picked = state.composerControls?.provider;
+  const providers = state.serverConfig?.providers ?? [];
+  const current = projection?.providerThreads.find((thread) => thread.id === projection.thread.activeProviderThreadId);
+  const next = providers.find((provider) => provider.instanceId === picked);
+  return (
+    current !== undefined &&
+    next !== undefined &&
+    !T3State.HandoffState.canContinueConversation(current.providerInstanceId, next.instanceId, providers)
+  );
+}
+
 function deriveContextBlock(state: TuiAppState): ThreadDetailsContextBlock | null {
+  if (providerChangePending(state)) return null;
   const snapshot = state.activeContextWindow;
   if (snapshot !== null && snapshot !== undefined) {
     const maxTokens =
@@ -547,8 +584,6 @@ function deriveContextBlock(state: TuiAppState): ThreadDetailsContextBlock | nul
     autoCompactThreshold: latest.autoCompactThreshold ?? null,
   };
 }
-
-const MAX_THREAD_DETAILS_USAGE_WINDOWS = 3;
 
 const PROVIDER_FAMILY_ALIASES: Record<string, readonly string[]> = {
   claudeagent: ["claudeagent", "claude", "anthropic"],
@@ -647,9 +682,9 @@ function deriveUsageBlock(state: TuiAppState): ThreadDetailsUsageBlock | null {
     : allWindows;
   const pool = relevant.length > 0 ? relevant : hasProviderFilter ? [] : allWindows;
   if (pool.length === 0) return null;
-  const windows = pool.slice(0, MAX_THREAD_DETAILS_USAGE_WINDOWS);
-  const extraCount = Math.max(0, pool.length - windows.length);
-  return { id: "usage", windows, extraCount };
+  // Only native Claude windows use seven_day to tell the general allowance from a model's.
+  const weekly = pool.filter((win) => win.kind === "weekly" && (target.driver !== "claudeAgent" || win.key.endsWith(":seven_day")));
+  return { id: "usage", provider: target.displayName ?? pool[0]!.provider, windows: pool, weekly };
 }
 
 function deriveTaskSteps(state: TuiAppState): readonly ThreadDetailsTaskStep[] {
@@ -1441,7 +1476,6 @@ function blockVisible(
   visibility: ThreadDetailsVisibility,
 ): boolean {
   if (id === "git") return visibility.gitActions || visibility.changes;
-  if (id === "repositories") return visibility.gitActions;
   if (id === "relationships") return visibility.lineage || visibility.sideChats;
   return visibility[id];
 }
@@ -1471,6 +1505,7 @@ export function deriveThreadDetailsModel(state: TuiAppState): ThreadDetailsModel
 
   const blocks: ThreadDetailsBlockMap = {
     environment,
+    workspace: environment,
     openIn,
     scripts,
     branch,

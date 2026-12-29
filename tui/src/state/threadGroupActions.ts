@@ -329,16 +329,20 @@ export function createThreadGroupActions(deps: ThreadGroupActionsDependencies): 
     async unpinThreads(threadIds) {
       const targets = shellsById(threadIds).filter((thread) => thread.pinnedAt != null);
       if (!checkThreads(targets)) return;
-      // Web asks for each thread's own unpin, one after the other.
-      for (const thread of targets) {
-        const confirmed = await unpinConfirmation({
-          title: "Unpin thread",
-          message: [`Unpin thread "${thread.title}"?`, "This will move the thread out of your pinned section."].join("\n"),
-          confirmLabel: "Unpin",
-          destructive: false,
-        });
-        if (confirmed) deps.threadActions.actions.pinThread?.(String(thread.id), false);
-      }
+      const [only] = targets;
+      if (only === undefined) return;
+      // Web asks once for the whole selection (`requestThreadsUnpinConfirmation`), and by title for one thread.
+      const confirmed = await unpinConfirmation({
+        title: targets.length === 1 ? "Unpin thread" : "Unpin threads",
+        message:
+          targets.length === 1
+            ? [`Unpin thread "${only.title}"?`, "This will move the thread out of your pinned section."].join("\n")
+            : [`Unpin ${targets.length} threads?`, "This will move these threads out of your pinned section."].join("\n"),
+        confirmLabel: "Unpin",
+        destructive: false,
+      });
+      if (!confirmed) return;
+      for (const thread of targets) deps.threadActions.actions.pinThread?.(String(thread.id), false);
     },
 
     async regenerateThreadTitles(threadIds) {

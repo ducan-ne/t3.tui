@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 
 import {
-  ACP_REGISTRY_MAX_AGENTS,
+  T3Providers,
   T3State,
   type AcpRegistryPrepareResult,
   type AcpRegistrySearchAgent,
@@ -28,13 +28,13 @@ export type AcpRegistryPrepareOutcome =
 
 /** What the Add provider wizard runs against the ACP Registry. */
 export interface AcpRegistryActions {
-  /** An empty query lists the registry (up to `ACP_REGISTRY_MAX_AGENTS`); otherwise it searches. */
-  search(environmentId: string, query: string): Promise<AcpRegistrySearchOutcome>;
+  /** An empty query lists the registry; otherwise it searches. `refresh` asks again for a query already answered. */
+  search(environmentId: string, query: string, options?: { readonly refresh?: boolean }): Promise<AcpRegistrySearchOutcome>;
   /** Downloads and verifies the agent on the environment (`providers:manage`). */
   prepare(environmentId: string, agentId: string): Promise<AcpRegistryPrepareOutcome>;
 }
 
-export const PREPARE_FAILURE_TEXT = "The ACP could not be prepared.";
+export const PREPARE_FAILURE_TEXT = "The agent could not be downloaded. Try again.";
 const SEARCH_FAILURE_TEXT = "The ACP Registry search failed.";
 
 /** AcpRegistrySearchStep's `errorMessage`. */
@@ -47,12 +47,12 @@ export function createAcpRegistryActions(deps: {
 }): AcpRegistryActions {
   const { registry, server } = deps;
   return {
-    async search(environmentId, query) {
-      const trimmed = query.trim();
+    async search(environmentId, query, options) {
       const atom = server.searchAcpRegistry({
         environmentId: environmentId as EnvironmentId,
-        input: trimmed ? { query: trimmed } : { query: "", limit: ACP_REGISTRY_MAX_AGENTS },
+        input: T3Providers.AcpAgents.acpRegistrySearchInput(query),
       } as never);
+      if (options?.refresh === true) registry.refresh(atom as never);
       const exit = await Effect.runPromiseExit(
         Effect.scoped(
           AtomRegistry.mount(registry, atom as never).pipe(

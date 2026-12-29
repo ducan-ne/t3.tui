@@ -469,8 +469,8 @@ describe("ComposerControlsBar", () => {
     app.click(deleteColumn, row!.y);
     expect(stashStore.list("t1").map((entry) => entry.text)).toEqual(["newest prompt", "older prompt"]);
 
-    // Restore the oldest entry (not just the newest).
-    clickText(app, "older prompt");
+    // The highlight moves to the deleted row's neighbor (web `handleDelete`), so Enter restores it.
+    app.press("enter");
     expect(harness.state.composerDraft).toBe("older prompt");
     expect(stashStore.list("t1").map((entry) => entry.text)).toEqual(["newest prompt"]);
     expect(app.screen()[10]).toContain("[stash: 1]");
@@ -485,6 +485,7 @@ describe("ComposerControlsBar", () => {
     expect(harness.state.canStopRun).toBe(false);
     expect(app.screen()[10]).not.toContain("[■ stop]");
   });
+
 });
 
 describe("primary action pill", () => {

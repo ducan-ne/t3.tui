@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { buildLocalPlatformRegistration } from "../../src/platform/connectivity.ts";
 import type { LocalT3ServerDiscovery } from "../../src/platform/discovery.ts";
@@ -12,7 +14,7 @@ import {
   makeEnvironmentCacheLayer,
   resolveTuiStoragePaths,
 } from "../../src/platform/storage.ts";
-import { T3Connection } from "../../src/t3-bridge/index.ts";
+import { ServerConfig, T3Connection, VcsListRefsResult } from "../../src/t3-bridge/index.ts";
 import { makeTempDir } from "./testUtils.ts";
 
 const discovery: LocalT3ServerDiscovery = {
@@ -76,10 +78,27 @@ describe("file-backed connection storage", () => {
 });
 
 describe("file-backed environment cache", () => {
-  test("round-trips server config JSON inside the isolated cache", async () => {
+  test("a server config read back from the cache is the one that was saved, durations included", async () => {
     const root = makeTempDir("t3-storage-cache");
     const layer = makeEnvironmentCacheLayer(resolveTuiStoragePaths({ T3_TUI_CONFIG_DIR: root }));
-    const config = { environment: { label: "cached" }, marker: true } as never;
+    const config = Schema.decodeUnknownSync(ServerConfig)({
+      environment: {
+        environmentId: "environment-test",
+        label: "cached",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "0.1.18",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: { policy: "loopback-browser", bootstrapMethods: [], sessionMethods: [], sessionCookieName: "t3" },
+      cwd: "/work",
+      keybindingsConfigPath: "/home/test/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: { logsDirectoryPath: "/logs", localTracingEnabled: false, otlpTracesEnabled: false, otlpMetricsEnabled: false },
+      settings: { automaticGitFetchInterval: 45_000 },
+    });
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const cache = yield* T3Connection.Persistence.EnvironmentCacheStore;
@@ -87,9 +106,33 @@ describe("file-backed environment cache", () => {
         return yield* cache.loadServerConfig("environment-test" as never);
       }).pipe(Effect.provide(layer)),
     );
-    expect(Option.isSome(result)).toBe(true);
     expect(Option.getOrThrow(result)).toEqual(config);
+    expect(Duration.toMillis(Option.getOrThrow(result).settings.automaticGitFetchInterval)).toBe(45_000);
     expect(root).not.toContain(join(".t3", "userdata"));
+  });
+
+  test("git refs are read back only for the folder they were saved for", async () => {
+    const root = makeTempDir("t3-storage-refs");
+    const layer = makeEnvironmentCacheLayer(resolveTuiStoragePaths({ T3_TUI_CONFIG_DIR: root }));
+    const refs = Schema.decodeUnknownSync(VcsListRefsResult)({
+      refs: [{ name: "main", current: true, isDefault: true, worktreePath: null }],
+      isRepo: true,
+      hasPrimaryRemote: false,
+      nextCursor: null,
+      totalCount: 1,
+    });
+    const [same, other] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const cache = yield* T3Connection.Persistence.EnvironmentCacheStore;
+        yield* cache.saveVcsRefs("environment-test" as never, "/work", refs);
+        return [
+          yield* cache.loadVcsRefs("environment-test" as never, "/work"),
+          yield* cache.loadVcsRefs("environment-test" as never, "/other"),
+        ] as const;
+      }).pipe(Effect.provide(layer)),
+    );
+    expect(Option.getOrThrow(same)).toEqual(refs);
+    expect(Option.isNone(other)).toBe(true);
   });
 
   test("discards corrupt cache JSON instead of failing reads", async () => {

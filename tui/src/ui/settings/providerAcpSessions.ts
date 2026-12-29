@@ -12,9 +12,8 @@ import {
   type AcpProviderDraft,
   type AcpSessionsScope,
 } from "../../state/acpSessions.ts";
-import type { ProviderInstanceListRow } from "../../state/providerSettings.ts";
 import type { SettingRow } from "./catalog.ts";
-import { info, row, section, type InstancePresentation, type PageContext } from "./providerPage.ts";
+import { info, row, section, type OpenProvider, type PageContext } from "./providerPage.ts";
 
 const PAGE_KEY = "acp-sessions";
 
@@ -33,16 +32,12 @@ function readPageState(context: PageContext): AcpPageState {
   return { projectId: stored?.projectId ?? null, confirm: stored?.confirm ?? null };
 }
 
-export function acpSessionRows(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  presentation: InstancePresentation,
-): SettingRow[] {
-  const live = presentation.live;
+export function acpSessionRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const live = open.live;
   if (live === undefined || String(live.driver) !== "acpRegistry") return [];
   const { actions, environmentId, state, view } = context;
   const controller = actions.acpSessions;
-  const instanceId = listRow.instanceId;
+  const instanceId = open.row.instanceId;
 
   const nativeSessions = live.nativeSessions;
   const canList = nativeSessions?.canList === true;

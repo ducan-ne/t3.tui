@@ -84,7 +84,13 @@ export interface ClosedRightPanelTab {
   readonly closedAt: number;
 }
 
+/** The diff scope buttons; "turn" follows the newest turn. */
+export type DiffScope = "unstaged" | "branch" | "turn";
+
 export interface RightPanelStoreSnapshot {
+  readonly diffScopeByThread: Readonly<Record<string, DiffScope>>;
+  /** The scope picked last: threads without their own pick open on it. */
+  readonly diffDefaultScope: DiffScope;
   readonly byThreadKey: Readonly<Record<string, ThreadRightPanelState>>;
   readonly closedTabs: readonly ClosedRightPanelTab[];
   readonly revision: number;
@@ -133,6 +139,8 @@ export function createDefaultThreadRightPanelState(): ThreadRightPanelState {
 }
 
 const EMPTY_SNAPSHOT: RightPanelStoreSnapshot = {
+  diffScopeByThread: {},
+  diffDefaultScope: "branch",
   byThreadKey: {},
   closedTabs: [],
   revision: 0,
@@ -281,6 +289,8 @@ export interface RightPanelStore {
   closeAllTabs(threadKey: string): boolean;
   moveTab(threadKey: string, surfaceId: string, direction: "left" | "right" | number): boolean;
   reopenLastClosedTab(threadKey?: string): RightPanelSurface | null;
+  diffScope(threadKey: string): DiffScope;
+  selectDiffScope(threadKey: string, scope: DiffScope): void;
   setMode(threadKey: string, mode: RightPanelDockMode): void;
   cycleMode(threadKey: string): RightPanelDockMode;
   show(threadKey: string): void;
@@ -541,6 +551,17 @@ export function createRightPanelStore(options: {
       }));
       store.openSurface(entry.threadKey, entry.surface, true);
       return entry.surface;
+    },
+    diffScope(threadKey) {
+      const snapshot = registry.get(stateAtom);
+      return snapshot.diffScopeByThread[threadKey] ?? snapshot.diffDefaultScope;
+    },
+    selectDiffScope(threadKey, scope) {
+      update((snapshot) => ({
+        ...snapshot,
+        diffScopeByThread: { ...snapshot.diffScopeByThread, [threadKey]: scope },
+        diffDefaultScope: scope,
+      }));
     },
     setMode(threadKey, mode) {
       updateThread(threadKey, (thread) => ({ ...thread, mode }));

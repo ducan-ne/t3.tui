@@ -30,7 +30,14 @@ const tuiSrc = path.join(repoRoot, "tui/src");
 // Bun isolates workspace dependencies, so upstream packages resolve from the `tui` workspace.
 const load = (specifier: string) => import(Bun.resolveSync(specifier, path.join(repoRoot, "tui")));
 const ts: typeof import("typescript") = (await load("typescript")).default;
-const contracts = await load("@t3tools/contracts");
+const contracts = Object.assign(
+  {},
+  await load("@t3tools/contracts/keybindings"),
+  await load("@t3tools/contracts/rpc"),
+  await load("@t3tools/contracts/orchestrationV2"),
+  await load("@t3tools/contracts/clientRpcPermissions"),
+  await load("@t3tools/contracts/providerInstance"),
+);
 const settings = await load("@t3tools/contracts/settings");
 const sharedKeybindings = await load("@t3tools/shared/keybindings");
 const sharedServerSettings = await load("@t3tools/shared/serverSettings");
@@ -492,7 +499,8 @@ const serverFields: Record<string, any> = settings.ServerSettings.fields;
 const serverPatchFields: Record<string, any> = settings.ServerSettingsPatch.fields;
 const clientServerPatchFields: Record<string, any> = settings.ClientServerSettingsPatch.fields;
 const clientFields: Record<string, any> = settings.ClientSettingsSchema.fields;
-const clientPatchFields: Record<string, any> = settings.ClientSettingsPatch.fields;
+// `ClientSettingsPatch` is `Partial<ClientSettings>`: every client key can be patched.
+const clientPatchFields = clientFields;
 const projectScopedKeys = new Set<string>(settings.PROJECT_SCOPED_SERVER_SETTING_KEYS ?? []);
 const projectOverrideFields = new Set(Object.keys(settings.ProjectSettingsOverrides.fields));
 const apply = sharedServerSettings.applyServerSettingsPatch as (current: any, patch: any) => any;

@@ -54,14 +54,14 @@ describe("banner visibility", () => {
 });
 
 describe("restore", () => {
-  function restorer(options: { write?: boolean; switchRefName?: string | null; switchFails?: boolean; confirmAnswer?: boolean } = {}) {
+  function restorer(options: { write?: boolean; switchRefName?: string | null; switchFails?: boolean; switchError?: unknown; confirmAnswer?: boolean } = {}) {
     const log: unknown[] = [];
     const restore = createBranchRestore({
       canWriteSourceControl: () => options.write ?? true,
       switchRef: async (request) => {
         log.push(["switchRef", request]);
         return options.switchFails === true
-          ? { _tag: "Failure", cause: (await import("effect/Cause")).fail(new Error("conflict")) }
+          ? { _tag: "Failure", cause: (await import("effect/Cause")).fail(options.switchError ?? new Error("conflict")) }
           : { _tag: "Success", value: { refName: options.switchRefName === undefined ? "a" : options.switchRefName } };
       },
       updateMetadata: async (request) => {
@@ -117,5 +117,13 @@ describe("restore", () => {
     await restore.restore(target());
     expect(log).toContainEqual(["notify", "Failed to switch checkout", "conflict"]);
     expect(log).toContainEqual(["restoring", []]);
+  });
+
+  test("a failed git command reports what git said", async () => {
+    const { GitCommandError } = await import("@t3tools/contracts/git");
+    const error = new GitCommandError({ operation: "switchRef", command: "git switch a", cwd: "/repo", detail: "Your changes would be overwritten." });
+    const { restore, log, target } = restorer({ switchFails: true, switchError: error });
+    await restore.restore(target());
+    expect(log).toContainEqual(["notify", "Failed to switch checkout", "Your changes would be overwritten."]);
   });
 });

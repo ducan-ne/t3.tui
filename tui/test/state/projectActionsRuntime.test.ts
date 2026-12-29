@@ -129,6 +129,9 @@ describe("clone, through the runtime", () => {
       .toEqual({ ok: false, error: "Windows-style paths are only supported on Windows." });
     expect(await store.actions.startProjectClone!({ environmentId: "env-a", remoteUrl: "https://x/y.git", destinationPath: "./y" }))
       .toEqual({ ok: false, error: "Relative paths require an active project." });
+    // A folder name ending in whitespace would be stored as its trimmed sibling.
+    expect(await store.actions.startProjectClone!({ environmentId: "env-a", remoteUrl: "https://x/y.git", destinationPath: "/srv/y / " }))
+      .toEqual({ ok: false, error: "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again." });
     expect(starts).toEqual([]);
   });
 

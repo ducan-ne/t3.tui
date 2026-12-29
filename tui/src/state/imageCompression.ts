@@ -1,5 +1,6 @@
 import { loadImageCodec, type ImageCodec, type ImageSize, type NativeImage } from "../platform/imageCodec.ts";
 import { T3Features } from "../t3-bridge/index.ts";
+import { isHeicImageFile } from "./attachmentFiles.ts";
 
 /**
  * Attachment image preparation: a port of the policy in t3/apps/web/src/lib/imageCompression.ts
@@ -57,15 +58,6 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
-}
-
-/** Finder and some browsers omit the MIME type when dragging HEIC photos. */
-export function isHeicImageFile(file: { readonly name: string; readonly type: string }): boolean {
-  const type = file.type.toLowerCase();
-  if (type === "image/heic" || type === "image/heif") return true;
-  if (type !== "" && type !== "application/octet-stream") return false;
-  const name = file.name.toLowerCase();
-  return name.endsWith(".heic") || name.endsWith(".heif");
 }
 
 function fileNameForJpeg(name: string): string {
@@ -184,6 +176,18 @@ async function reencodeWithinBudget(
   }
 }
 
+/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
+function isDecodableImage(codec: ImageCodec | null, bytes: Uint8Array): boolean {
+  if (!codec) return true;
+  try {
+    const image = codec.decode(bytes);
+    image?.free();
+    return image !== null;
+  } catch {
+    return false;
+  }
+}
+
 async function compressImageToByteLimit(
   codec: ImageCodec | null,
   file: ImageAttachmentSource,
@@ -202,7 +206,10 @@ async function compressImageToByteLimit(
     };
   }
   if (!fitted && file.bytes.byteLength <= maxBytes) {
-    return { ok: true, bytes: file.bytes, mimeType: file.mimeType, name: file.name, recompressed: false };
+    await yieldToEventLoop();
+    return isDecodableImage(codec, file.bytes)
+      ? { ok: true, bytes: file.bytes, mimeType: file.mimeType, name: file.name, recompressed: false }
+      : unreadable;
   }
   if (file.bytes.byteLength > MAX_COMPRESSIBLE_SOURCE_BYTES) return tooLarge;
   const budgetChars = Math.floor(maxBytes / 3) * 4;

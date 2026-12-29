@@ -100,19 +100,13 @@ function setupHarness(fixture: ProvidersFixture & { readonly instance?: Record<s
 }
 
 describe("ProviderSetupSection for Antigravity", () => {
-  test("a fresh instance shows its environment, the download size and an Install button that starts the install", () => {
+  test("a fresh instance shows the download size and an Install button that starts the install", () => {
     const { harness, app } = setupHarness({
       state: { providerSetup: setupState("antigravity", entry({ install: install({ totalBytes: 41_200_000 }) })) },
     });
-    expect(rowById(harness, "providers:info:setup-environment:antigravity")).toMatchObject({
-      label: "Environment",
-      valueText: "test-env",
-      description: "Device that runs this provider.",
-    });
     expect(rowById(harness, "providers:info:setup-runtime:antigravity")).toMatchObject({
-      label: "Runtime",
+      label: "Installation",
       valueText: "42 MB download.",
-      description: "Install and manage Antigravity.",
     });
     highlight(app, harness, "providers:setup-install:antigravity");
     expect(rowById(harness, "providers:setup-install:antigravity")?.label).toBe("Install Antigravity");
@@ -164,7 +158,7 @@ describe("ProviderSetupSection for Antigravity", () => {
       state: { providerSetup: setupState("antigravity", entry({ install: install({ phase: "failed", message: "Checksum mismatch" }) })) },
     });
     expect(rowById(harness, "providers:setup-install:antigravity")?.label).toBe("Retry installation");
-    expect(rowById(harness, "providers:info:setup-install-message:antigravity")?.description).toBe("Checksum mismatch");
+    expect(rowById(harness, "providers:info:setup-error:antigravity")?.description).toBe("Checksum mismatch");
   });
 
   test("a custom binary path keeps its path: no install button, and the status says it is unavailable", () => {
@@ -175,7 +169,7 @@ describe("ProviderSetupSection for Antigravity", () => {
     expect(rowById(harness, "providers:setup-install:antigravity")).toBeUndefined();
     expect(rowById(harness, "providers:info:setup-runtime:antigravity")).toMatchObject({
       valueText: "The configured Antigravity binary is unavailable.",
-      description: expect.stringContaining("Uses the custom binary path below. Installation keeps that path."),
+      description: "Check the command below.",
     });
   });
 
@@ -205,15 +199,10 @@ describe("ProviderSetupSection for Antigravity", () => {
     expect(calls(harness, "providerSetup.removeRuntime")).toEqual([["providerSetup.removeRuntime", ENV, "antigravity"]]);
   });
 
-  test("a disabled instance offers Enable <name>, which upserts the instance as enabled", () => {
-    const { harness, app } = setupHarness({ instance: { enabled: false, displayName: "My AG" } });
-    expect(rowById(harness, "providers:setup-enable:antigravity")?.label).toBe("Enable Antigravity");
-    highlight(app, harness, "providers:setup-enable:antigravity");
-    app.press("enter");
-    // web: onEnable → enableInstance(instanceId, { ...instance, enabled: true }).
-    expect(calls(harness, "providerInstances.enable")).toEqual([
-      ["providerInstances.enable", ENV, "antigravity", { driver: "antigravity", enabled: true, displayName: "My AG" }],
-    ]);
+  test("a disabled instance is turned on from the detail's switch, not from its setup rows", () => {
+    const { harness } = setupHarness({ instance: { enabled: false, displayName: "My AG" } });
+    expect(rowById(harness, "providers:setup-enable:antigravity")).toBeUndefined();
+    expect(rowById(harness, "providers:enabled:antigravity")?.valueText).toBe("Off");
   });
 
   test("a running command disables the buttons and shows its failure under the section", () => {
@@ -249,7 +238,7 @@ describe("ProviderSetupSection for Antigravity", () => {
   test("the account follows the runtime and opens the sign-in dialog", () => {
     const { harness, app } = setupHarness({ state: { providerSetup: setupState("antigravity", entry({ install: install() })) } });
     const text = pageText(harness);
-    expect(text.indexOf("Runtime")).toBeLessThan(text.indexOf("Account"));
+    expect(text.indexOf("Installation")).toBeLessThan(text.indexOf("Account |"));
     highlight(app, harness, "providers:account:antigravity");
     app.press("enter");
     expect(calls(harness, "openProviderAuth")).toEqual([["openProviderAuth", "antigravity", ENV, { returnTo: "settings" }]]);
@@ -338,7 +327,16 @@ describe("CodexSetupSection for managed Codex", () => {
     expect(calls(harness, "openProviderAuth")).toEqual([["openProviderAuth", "codex", ENV, { returnTo: "settings", autoStart: {} }]]);
   });
 
-  test("a saved account makes the row Reconnect account, which opens the account picker, and Use a different account sets up with 'chatgpt-change-account'", () => {
+  test("with more than one environment the signed-out account names the one signed in to", () => {
+    const { harness, app } = managed();
+    const local = harness.state.environments![0]!;
+    harness.state = { ...harness.state, environments: [local, { ...local, environmentId: "env-remote", label: "remote" }] as never };
+    app.frame.redraw();
+    app.settle();
+    expect(rowById(harness, "providers:account:codex")?.description).toBe("Sign in to use it on test-env.");
+  });
+
+  test("a saved account makes the row Reconnect account, which opens the account picker", () => {
     const methods = [{ id: "chatgpt-profile:abc", name: "me@example.com", description: null, type: "agent", accountEmail: "me@example.com" }];
     const { harness, app } = managed({
       state: {
@@ -351,28 +349,26 @@ describe("CodexSetupSection for managed Codex", () => {
     expect(rowById(harness, "providers:account:codex")?.valueText).toBe("Reconnect account");
     highlight(app, harness, "providers:account:codex");
     app.press("enter");
-    highlight(app, harness, "providers:codex-different-account:codex");
-    expect(rowById(harness, "providers:codex-different-account:codex")).toMatchObject({ label: "Use a different account" });
-    app.press("enter");
     expect(calls(harness, "openProviderAuth")).toEqual([
-      ["openProviderAuth", "codex", ENV, { returnTo: "settings", accountPicker: true }],
-      ["openProviderAuth", "codex", ENV, { returnTo: "settings", autoStart: { methodId: "chatgpt-change-account" } }],
+      ["openProviderAuth", "codex", ENV, { returnTo: "settings", accountPicker: true }]
     ]);
   });
 
-  test("signed in, the row is Change account (the account picker) and Disconnect signs out from the page", () => {
+  test("signed in, the row is Switch account (the account picker) and Sign out asks first", () => {
     const { harness, app } = managed({
       providers: [codex({ auth: { status: "authenticated", email: "me@example.com" } })],
       state: { providerSetup: setupState("codex", entry({ install: install({ driver: "codex" as never, installedVersion: "0.98.0", version: "0.98.0" }) })) },
     });
-    expect(rowById(harness, "providers:account:codex")).toMatchObject({ valueText: "Change account", description: "Signed in as me@example.com." });
+    expect(rowById(harness, "providers:account:codex")).toMatchObject({ valueText: "Switch account", description: "Signed in as me@example.com." });
     highlight(app, harness, "providers:account:codex");
     app.press("enter");
     expect(calls(harness, "openProviderAuth")).toEqual([["openProviderAuth", "codex", ENV, { returnTo: "settings", accountPicker: true }]]);
     highlight(app, harness, "providers:codex-disconnect:codex");
-    expect(rowById(harness, "providers:codex-disconnect:codex")?.label).toBe("Disconnect");
+    expect(rowById(harness, "providers:codex-disconnect:codex")?.label).toBe("Sign out");
     app.press("enter");
-    // web's Disconnect: `logoutAuth(target)`, with no confirm.
+    expect(calls(harness, "providerSetup.logout")).toEqual([]);
+    highlight(app, harness, "providers:codex-sign-out-confirm:codex");
+    app.press("enter");
     expect(calls(harness, "providerSetup.logout")).toEqual([["providerSetup.logout", ENV, "codex"]]);
   });
 
@@ -405,27 +401,26 @@ describe("CodexSetupSection for managed Codex", () => {
         ),
       },
     });
-    // web: `authActive = … || (pending && !installActive)`, so the waiting control replaces Change account and Disconnect.
+    // web: `authActive = … || (pending && !installActive)`, so the waiting control replaces Switch account and Sign out.
     expect(rowById(harness, "providers:account:codex")?.valueText).toBe("Signing in...");
     expect(rowById(harness, "providers:codex-disconnect:codex")).toBeUndefined();
   });
 
-  test("Use existing CLI switches the instance to existing setup mode with one instance upsert", () => {
+  test("Switch to Codex CLI asks first, then moves the instance to the CLI in the folders it already uses", () => {
     const { harness, app } = managed();
     highlight(app, harness, "providers:codex-use-existing-cli:codex");
     app.press("enter");
-    // web onModeChange (ProviderSettingsPanel.tsx): enableInstance with enabled and setupMode "existing".
-    expect(calls(harness, "providerInstances.enable")).toEqual([
-      [
-        "providerInstances.enable",
-        ENV,
-        "codex",
-        { driver: "codex", enabled: true, config: { setupMode: "existing", binaryPath: "", enabled: true } },
-      ],
-    ]);
+    expect(calls(harness, "providerInstances.update")).toEqual([]);
+    highlight(app, harness, "providers:codex-use-existing-cli:codex:confirm");
+    app.press("enter");
+    expect(calls(harness, "providerInstances.update").at(-1)?.[4]).toEqual({
+      driver: "codex",
+      enabled: true,
+      config: { setupMode: "existing", binaryPath: "", switchedFromChatGpt: true, homePath: "/home/u/.codex" },
+    });
   });
 
-  test("a running install shows its progress and Cancel instead of Use existing CLI", () => {
+  test("a running install shows its progress and Cancel", () => {
     const { harness, app } = managed({
       state: {
         providerSetup: setupState(
@@ -435,13 +430,12 @@ describe("CodexSetupSection for managed Codex", () => {
       },
     });
     expect(rowById(harness, "providers:account:codex")?.description).toBe("Downloading 2.0 of 8.0 MB.");
-    expect(rowById(harness, "providers:codex-use-existing-cli:codex")).toBeUndefined();
     highlight(app, harness, "providers:codex-cancel-install:codex");
     app.press("enter");
     expect(calls(harness, "providerSetup.cancelInstall")).toEqual([["providerSetup.cancelInstall", ENV, "codex", "op-3"]]);
   });
 
-  test("signed in with a newer runtime it offers Update Codex, and Manage usage opens the ChatGPT usage page", () => {
+  test("signed in with a newer runtime it offers Update Codex, and ChatGPT usage opens the ChatGPT usage page", () => {
     const { harness, app } = managed({
       providers: [codex({ auth: { status: "authenticated", email: "me@example.com" } })],
       state: {
@@ -451,8 +445,7 @@ describe("CodexSetupSection for managed Codex", () => {
         ),
       },
     });
-    expect(rowById(harness, "providers:account:codex")).toMatchObject({ valueText: "Change account", description: "Signed in as me@example.com." });
-    expect(rowById(harness, "providers:codex-use-existing-cli:codex")).toBeUndefined();
+    expect(rowById(harness, "providers:account:codex")).toMatchObject({ valueText: "Switch account", description: "Signed in as me@example.com." });
     highlight(app, harness, "providers:codex-update:codex");
     app.press("enter");
     expect(calls(harness, "providerSetup.startInstall")).toEqual([["providerSetup.startInstall", ENV, "codex"]]);
@@ -484,20 +477,20 @@ describe("CodexSetupSection for managed Codex", () => {
       },
     });
     expect(rowById(harness, "providers:codex-binary-path:codex")).toMatchObject({
-      label: "Binary path",
+      label: "Command",
       valueText: "/t3/codex/bin/codex",
-      description: "Selected by T3 Code.",
+      description: "The copy of Codex that T3 Code installed.",
       readOnly: true,
     });
     expect(rowById(harness, "providers:codex-home-path:codex")).toMatchObject({
-      label: "CODEX_HOME path",
+      label: "Config folder",
       valueText: "/home/u/.codex",
-      description: "Shared Codex config, sessions, and state.",
+      description: "Where Codex keeps its settings and sessions.",
     });
     expect(rowById(harness, "providers:codex-shadow-home-path:codex")).toMatchObject({
-      label: "Shadow home path",
+      label: "Account folder",
       valueText: "/home/u/.t3/shadow/codex",
-      description: "Account-specific home sharing the Codex state above.",
+      description: "Holds this account's sign-in. Everything else is shared with the config folder.",
     });
   });
 
@@ -508,10 +501,8 @@ describe("CodexSetupSection for managed Codex", () => {
     });
     expect(rowById(harness, "providers:codex-binary-path:codex")?.valueText).toBe("Not installed");
     expect(rowById(harness, "providers:codex-home-path:codex")?.valueText).toBe("Unavailable");
-    expect(rowById(harness, "providers:codex-shadow-home-path:codex")).toMatchObject({
-      valueText: "Unavailable",
-      description: "This instance uses the shared Codex home directly.",
-    });
+    // An account folder is listed only for an account that has one of its own.
+    expect(rowById(harness, "providers:codex-shadow-home-path:codex")).toBeUndefined();
   });
 
   test("a Codex instance in existing setup mode keeps the driver's own runtime form and has no managed rows", () => {

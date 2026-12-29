@@ -111,7 +111,7 @@ describe("a queued message open in the composer", () => {
 
   test("the composer takes focus when the edit begins and when it ends", () => {
     const { harness, app } = mounted({}, false);
-    expect(app.focused()).toBe("t3-queued-run-send-0/focusable");
+    expect(app.focused()).toBe("t3-queued-run-moveDown-0/focusable");
     harness.setState((state) => ({ ...state, queuedRunEdit: edit }));
     draw(app);
     expect(app.focused()).toBe("t3-composer/field");

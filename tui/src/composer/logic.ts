@@ -15,16 +15,11 @@ import {
   type ShortcutMatchContext,
 } from "./keybindings.ts";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerTriggerKind = T3Shared.ComposerTrigger.ComposerTriggerKind;
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
-export interface ComposerTrigger {
-  kind: ComposerTriggerKind;
-  query: string;
-  rangeStart: number;
-  rangeEnd: number;
-}
+export type ComposerTrigger = T3Shared.ComposerTrigger.ComposerTrigger;
 
 export interface ComposerPathSearchTargetLike {
   readonly environmentId: EnvironmentId | null;
@@ -109,6 +104,25 @@ export function composerSubmissionIntentForKey(input: {
   )
     return null;
   return "foreground";
+}
+
+/**
+ * What else a send-and-next chord means in the same thread (web `sendAndNextChordMeanings`). A key bound
+ * only to send-and-next means nothing else and always leaves.
+ */
+export function sendAndNextChordMeanings(
+  input: Parameters<typeof composerSubmissionIntentForKey>[0],
+): { readonly sendsQueuedMessage: boolean; readonly followsUp: boolean } {
+  const sendsQueuedMessage =
+    resolveShortcutCommand(input.event, input.keybindings, {
+      ...(input.platform === undefined ? {} : { platform: input.platform }),
+      // The queued row resolves the chord it shows with this same context.
+      context: { terminalFocus: false, editableFocus: false },
+    }) === "thread.steerQueuedMessage";
+  return {
+    sendsQueuedMessage,
+    followsUp: sendsQueuedMessage || composerSubmissionIntentForKey({ ...input, isRunning: true }) === "alternate",
+  };
 }
 
 function clampCursor(text: string, cursor: number): number {
@@ -268,44 +282,7 @@ export function collapseExpandedComposerCursor(
 }
 
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
-  const cursor = clampCursor(text, cursorInput);
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (T3Shared.ComposerTrigger.isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  const pullRequestTrigger = T3Shared.ComposerTrigger.detectComposerPullRequestTrigger(
-    token,
-    cursor,
-  );
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (T3Shared.ComposerTrigger.isCurrencyAmountQuery(token.slice(skillPrefix[0].length)))
-      return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return T3Shared.ComposerTrigger.detectComposerTrigger(text, cursorInput, isWhitespace);
 }
 
 export function pastedPathQueryLength(
@@ -397,7 +374,7 @@ export type ComposerSlashSearchItem =
   | ComposerProviderSlashCommandItem
   | ComposerSkillCommandItem;
 
-/** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
+/** Provider commands, `/side`, `/btw`, `/clear` and `/fork` work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<ComposerSlashSearchItem>,
   isAtPromptStart: boolean,
@@ -411,7 +388,8 @@ export function slashCommandItemsForPromptPosition(
       (item.type === "slash-command" &&
         item.command !== "side" &&
         item.command !== "btw" &&
-        item.command !== "clear"),
+        item.command !== "clear" &&
+        item.command !== "fork"),
   );
 }
 

@@ -13,7 +13,7 @@ import {
   type ServerConfig,
 } from "../t3-bridge/index.ts";
 
-const { isSvgAttachment } = T3Shared.ImageShared;
+const { GENERIC_MIME_TYPES, imageMimeType, isHeicImage, isSvgAttachment } = T3Shared.ImageShared;
 const { videoMimeType } = T3Shared.VideoShared;
 const { isWorkspaceImagePreviewPath, mediaMimeTypeFromExtension, audioMimeTypeFromExtension } = T3Shared.MediaPreview;
 
@@ -23,14 +23,6 @@ export interface NamedFile {
 }
 
 export type AttachmentFileKind = "image" | "file" | "unsupported-image";
-
-const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
-  ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["png", "image/png"],
-  ["webp", "image/webp"],
-]);
 
 const OTHER_MIME_TYPE_BY_EXTENSION = new Map([
   ["txt", "text/plain"],
@@ -69,31 +61,21 @@ export function mimeTypeForFileName(name: string): string {
   );
 }
 
-const HEIC_IMAGE_MIME_TYPE = /^image\/hei(?:c|f)$/i;
-const HEIC_IMAGE_EXTENSION = /\.(?:heic|heif)$/i;
-
 /** Web `isHeicImageFile` (`lib/imageCompression.ts`). */
 export function isHeicImageFile(file: NamedFile): boolean {
-  if (HEIC_IMAGE_MIME_TYPE.test(file.type)) return true;
-  return (file.type === "" || file.type.toLowerCase() === "application/octet-stream") && HEIC_IMAGE_EXTENSION.test(file.name);
+  return isHeicImage({ name: file.name, mimeType: file.type });
 }
 
-function inferImageMimeTypeFromName(name: string): string | null {
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex <= 0) return null;
-  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
+/** Web `composerImageMimeTypeOverride`: a file with an empty, generic or legacy type is an image by its name. */
+function imageMimeTypeOverride(file: NamedFile): string | null {
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") return null;
+  return imageMimeType({ name: file.name, mimeType });
 }
 
-/** Web `inferImageMimeTypeForUnknownFile`: a file with an empty or generic type is an image by its name. */
-export function inferImageMimeTypeForUnknownFile(file: NamedFile): string | null {
-  const mimeType = file.type.toLowerCase();
-  if (mimeType !== "" && mimeType !== "application/octet-stream") return null;
-  return inferImageMimeTypeFromName(file.name);
-}
-
-/** Web `normalizeComposerImageFileMimeType`: the type an image with an empty or generic one is given. */
+/** Web `normalizeComposerImageFileMimeType`: the type such an image is given. */
 export function normalizedImageMimeType(file: NamedFile): string {
-  return inferImageMimeTypeForUnknownFile(file) ?? file.type;
+  return imageMimeTypeOverride(file) ?? file.type;
 }
 
 function isDngFile(file: NamedFile): boolean {
@@ -118,7 +100,7 @@ export function classifyComposerAttachmentFile(file: NamedFile): AttachmentFileK
   if (isSvgAttachment({ name: file.name, mimeType: file.type })) return "file";
   if (isDngFile(file)) return "file";
   if (isHeicImageFile(file)) return "image";
-  if (inferImageMimeTypeForUnknownFile(file)) return "image";
+  if (imageMimeTypeOverride(file)) return "image";
   if (!file.type.toLowerCase().startsWith("image/")) return "file";
   if (isProviderSendTurnSupportedImageMimeType(file.type)) return "image";
   // These can be previewed as files, but providers must not receive them as images.
@@ -128,7 +110,7 @@ export function classifyComposerAttachmentFile(file: NamedFile): AttachmentFileK
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
-  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
 }
 
@@ -137,18 +119,25 @@ interface UploadedFile {
   readonly uploadEnvironmentId?: string | undefined;
 }
 
-/** Web `environmentFileAttachmentBytes`: the largest file this client may upload to the environment now; null when its server takes none. */
-export function environmentFileAttachmentBytes(
+/**
+ * Web `environmentFileUploadLimit`: the largest file this client may upload to the environment now (null when
+ * its server takes none), and the route that makes it smaller than a direct connection's.
+ */
+export function environmentFileUploadLimit(
   config: Pick<ServerConfig, "environment"> | null,
   connection: Pick<T3Connection.PreparedConnection, "target" | "httpBaseUrl"> | null,
-): number | null {
+): { readonly maxFileAttachmentBytes: number | null; readonly indirectRoute: T3Connection.IndirectUploadRoute | null } {
   const advertised = config?.environment.capabilities.fileAttachments;
-  return advertised === undefined
-    ? null
-    : T3State.AttachmentsState.directFileAttachmentUploadBytes(
-        advertised.maxUploadBytes,
-        T3Connection.isDirectUploadConnection(connection, advertised.tailscalePeer),
-      );
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : T3State.AttachmentsState.directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            T3Connection.isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: T3Connection.indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
 }
 
 /** Web `fileAttachmentStagingLimit`. */
@@ -176,6 +165,7 @@ export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
     readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number } & UploadedFile>;
     readonly environmentId: EnvironmentId | string;
+    readonly indirectRoute: T3Connection.IndirectUploadRoute | null;
   },
 ): string | null {
   if (input.files.length === 0) return null;
@@ -185,12 +175,9 @@ export function fileAttachmentCapabilityBlockReason(
     return "This server does not accept file attachments right now. Remove the files to send.";
   }
   const oversizedFile = input.files.find((file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId));
-  if (oversizedFile) return T3State.AttachmentsState.fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes);
+  if (oversizedFile) return T3State.AttachmentsState.uploadTooLargeMessage(oversizedFile, maxFileAttachmentBytes, input.indirectRoute);
   return null;
 }
-
-/** Web `MAX_COMPRESSIBLE_SOURCE_BYTES` (`lib/imageCompression.ts`): a larger image is refused before any compression. */
-export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 
 function composerImageSignature(image: { readonly mimeType: string; readonly sizeBytes: number; readonly name: string }): string {
   // Hydrated images get fresh lastModified values, so exclude it from dedupe.

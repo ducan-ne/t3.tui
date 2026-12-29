@@ -120,10 +120,23 @@ describe("provider sign-in dialog: generic sign-in", () => {
   test("an idle provider offers Sign in, which starts the flow", async () => {
     const { app, calls } = mount(view());
     expect(screenText(app)).toContain("Sign in · Claude");
-    expect(screenText(app)).toContain("Sign in on env.");
+    expect(screenText(app)).toContain("Sign in to use it here.");
     app.press("enter");
     await Promise.resolve();
     expect(calls).toEqual([["signIn", ""]]);
+  });
+
+  test("with more than one environment the account row names the one signed in to", () => {
+    const { app, harness, set } = mount(view());
+    harness.state = {
+      ...harness.state,
+      environments: [
+        { environmentId: "env", label: "Laptop" },
+        { environmentId: "other", label: "Server" },
+      ] as never,
+    };
+    set({});
+    expect(screenText(app)).toContain("Sign in to use it on Laptop.");
   });
 
   test("the method select lists the advertised methods and the choice is sent with Sign in", async () => {
@@ -146,7 +159,7 @@ describe("provider sign-in dialog: generic sign-in", () => {
   test("a waiting flow shows the link, Open browser, Copy link and Cancel", async () => {
     const { app, calls } = mount(view({ auth: waiting() }));
     const text = screenText(app);
-    expect(text).toContain("Finish signing in in your browser.");
+    expect(text).toContain("Waiting for you to finish in your browser…");
     expect(text).toContain("Link: https://claude.ai/oauth/authorize?x=1");
     expect(text).toContain("[Open browser]");
     expect(text).toContain("[Copy link]");
@@ -246,14 +259,14 @@ describe("provider sign-in dialog: generic sign-in", () => {
     expect(calls).toEqual([["respond", { type: "credentials", values: { apiKey: "sk-live-1", project: "demo" } }]]);
   });
 
-  test("a signed-in provider shows Change account and Sign out, which asks first", async () => {
+  test("a signed-in provider shows Switch account and Sign out, which asks first", async () => {
     const { app, calls } = mount(
       view({ provider: provider({ auth: { status: "authenticated", email: "me@example.com" } }) }),
     );
     const text = screenText(app);
     expect(text).toContain("Signed in as");
     expect(text).not.toContain("me@example.com");
-    expect(text).toContain("[Change account]");
+    expect(text).toContain("[Switch account]");
     expect(text).toContain("[Sign out]");
     app.press("down");
     app.press("right");
@@ -292,7 +305,7 @@ describe("provider sign-in dialog: generic sign-in", () => {
         provider: provider({ setup: { canAuthenticate: false, canInstall: false, documentationUrl: "https://docs.example/setup" } }),
       }),
     );
-    expect(screenText(app)).toContain("No in-app sign-in advertised. Follow the provider's docs to finish setup.");
+    expect(screenText(app)).toContain("Sign in to Claude outside T3 Code.");
     app.press("enter");
     expect(opened).toEqual(["https://docs.example/setup"]);
   });
@@ -434,19 +447,22 @@ describe("provider sign-in dialog: managed Codex", () => {
     expect(screenText(app)).not.toContain("code=hidden");
   });
 
-  test("a connected account offers Change account and Disconnect", async () => {
+  test("a connected account offers Switch account and Sign out, which asks first", async () => {
     const { app, calls } = mount(managed({ provider: codex({ auth: { status: "authenticated", email: "me@example.com" } }) }));
     const text = screenText(app);
     expect(text).toContain("Signed in as");
-    expect(text).toContain("[Change account]");
-    expect(text).toContain("[Disconnect]");
+    expect(text).toContain("[Switch account]");
+    expect(text).toContain("[Sign out]");
     app.press("right");
+    app.press("enter");
+    expect(calls).toEqual([]);
+    expect(screenText(app)).toContain("This stops running threads");
     app.press("enter");
     await Promise.resolve();
     expect(calls).toEqual([["logout"]]);
   });
 
-  test("Change account lists the saved accounts and connects the chosen one", async () => {
+  test("Switch account lists the saved accounts and connects the chosen one", async () => {
     const methods = [
       { id: "chatgpt-profile:abc", name: "me@example.com", description: null, type: "agent", accountEmail: "me@example.com", canRemove: true },
     ] as never;
@@ -455,7 +471,7 @@ describe("provider sign-in dialog: managed Codex", () => {
     );
     app.press("enter");
     const text = screenText(app);
-    expect(text).toContain("Reconnect ChatGPT");
+    expect(text).toContain("Switch ChatGPT account");
     expect(text).toContain("(•) me@example.com");
     expect(text).toContain("( ) Use a different account");
     app.press("down");

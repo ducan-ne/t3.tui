@@ -79,7 +79,7 @@ describe("prepare", () => {
 
   test("prepareFailureText is web's errorMessage", () => {
     expect(prepareFailureText(new Error("boom"))).toBe("boom");
-    expect(prepareFailureText("boom")).toBe("The ACP could not be prepared.");
-    expect(prepareFailureText(new Error(""))).toBe("The ACP could not be prepared.");
+    expect(prepareFailureText("boom")).toBe("The agent could not be downloaded. Try again.");
+    expect(prepareFailureText(new Error(""))).toBe("The agent could not be downloaded. Try again.");
   });
 });

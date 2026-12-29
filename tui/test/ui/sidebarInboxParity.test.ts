@@ -201,6 +201,16 @@ describe("sidebar inbox projection parity", () => {
     expect(model.inbox.visibleThreads.map((thread) => String(thread.id))).toEqual(["parent"]);
   });
 
+  test("an empty Settled shelf has no chevron and does not fold", () => {
+    const harness = createHarness(stateWithRaw([rawThread("only", { title: "Only thread" })]));
+    const app = createUiTestApp(harness, { columns: 120, rows: 34 });
+    const header = () => app.screen().find((row) => row.includes("Settled"))!;
+    expect(header()).not.toContain("▸");
+    const before = header();
+    clickSidebarText(app, "Settled");
+    expect(header()).toBe(before);
+  });
+
   test("keeps the routed thread visible under a collapsed working shelf", () => {
     const working = rawThread("working-route", { runtime: workingRuntime() });
     const model = projection(stateWithRaw([working], undefined, { activeThreadId: "working-route" }), {
@@ -249,6 +259,20 @@ describe("sidebar inbox projection parity", () => {
     });
     expect(second.inbox.workingThreads.map((thread) => String(thread.id))).toEqual(["returning"]);
     expect(second.inbox.activeThreads).toEqual([]);
+  });
+
+  test("moves a finished thread out of Working when the grace period ends, without another update", async () => {
+    const harness = createHarness(stateWithRaw([rawThread("returning", { runtime: workingRuntime() })]));
+    const app = createUiTestApp(harness, { columns: 120, rows: 34 });
+    expect(sidebarSlice(app)).toContain("Working");
+
+    harness.state = stateWithRaw([rawThread("returning", { runtime: null })]);
+    app.frame.redraw();
+    expect(sidebarSlice(app)).toContain("Working");
+
+    await Bun.sleep(2_200);
+    expect(sidebarSlice(app)).toContain("returning");
+    expect(sidebarSlice(app)).not.toContain("Working");
   });
 
   test("creates an effect reactivity projection atom", () => {
@@ -448,13 +472,13 @@ describe("sidebar inbox UI parity", () => {
     const menu = screenText(app);
     // Web order and labels: no hotkey prefixes, no "Snooze thread"/"Delete thread" wording.
     const order = [
-      "Pin thread",
-      "Settle thread",
+      "★  Pin",
       "Snooze…",
-      "Rename thread",
-      "Regenerate title",
+      "✓  Settle",
       "Mark unread",
-      "Archive thread",
+      "Rename…",
+      "Regenerate title",
+      "▣  Archive",
       "Delete",
     ].map((label) => {
       expect(menu).toContain(label);
@@ -473,7 +497,7 @@ describe("sidebar inbox UI parity", () => {
     expect(harness.calls).toContainEqual(["markThreadUnread", "menu-target"]);
 
     openMenu();
-    clickMenu("Rename thread");
+    clickMenu("Rename…");
     expect(harness.calls.some((call) => call[0] === "renameThread")).toBe(false);
     app.press("!");
     app.press("enter");
@@ -496,9 +520,9 @@ describe("sidebar inbox UI parity", () => {
     clickSidebarText(app, "Snoozed  1");
     clickSidebarText(app, "Snoozed menu target");
     app.press("m");
-    expect(screenText(app)).toContain("Wake thread");
-    expect(screenText(app)).not.toContain("Unsnooze thread");
-    const wake = app.find("Wake thread");
+    expect(screenText(app)).toContain("◷  Wake");
+    expect(screenText(app)).not.toContain("Unsnooze");
+    const wake = app.find("◷  Wake");
     expect(wake).not.toBeNull();
     app.click(wake!.x, wake!.y);
     expect(harness.calls).toContainEqual(["unsnoozeThread", "snoozed-menu-target"]);
@@ -520,6 +544,18 @@ describe("sidebar folder preview (web Sidebar.tsx projectFolders)", () => {
     harness.actions.setActiveView = () => {};
     return createUiTestApp(harness, { columns: 120, rows: 40 });
   }
+
+  test("a pinned project's folder header carries the pin, an unpinned one none (SidebarProjectFolderHeader)", () => {
+    const header = (pinnedAt: string | null) => {
+      const harness = createHarness(stateWithRaw([], [{ ...rawProject("p1", "Repo One"), pinnedAt }], {
+        clientSettings: clientSettings({ boringSidebarEnabled: true }),
+      }));
+      const app = createUiTestApp(harness, { columns: 120, rows: 30 });
+      return app.screen().find((row) => row.includes("Repo One"))!.slice(0, 44);
+    };
+    expect(header(BASE)).toContain("Repo One ★");
+    expect(header(null)).not.toContain("★");
+  });
 
   test("lists six threads then Show N more / Show less", () => {
     const app = folderApp(9);

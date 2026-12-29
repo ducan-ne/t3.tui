@@ -137,6 +137,7 @@ function rig(): Rig {
     selectScope: (search) => scopes.push(search),
     updateClientSettings: (patch) => clientPatches.push(patch),
     readThreads: () => state.threads as never,
+    snapshotSequence: () => undefined,
     unloadedThreadCount: () => state.unloaded,
     waitForRemoval: async () => true,
     moveDraft: (from, to) => moves.push([`${from.environmentId}:${from.id}`, to === null ? null : `${to.environmentId}:${to.id}`]),
@@ -390,6 +391,18 @@ describe("removal (web ProjectSettingsPanel removeMembers)", () => {
     await createProjectSettings(r.deps).actions.remove(targetOf(g), g.memberProjects);
     expect(r.scopes).toEqual([{ machine: REMOTE }]);
     expect(r.moves).toEqual([[`${LOCAL}:p-local`, null], [`${REMOTE}:p-remote`, null]]);
+  });
+
+  test("a machine that dropped during the confirm stops the removal (web checkProjectConnection)", async () => {
+    const r = rig();
+    const g = group([local, remote]);
+    const droppingConfirm = async () => {
+      r.state.ready.delete(REMOTE);
+      return true;
+    };
+    await createProjectSettings({ ...r.deps, confirm: droppingConfirm }).actions.remove(targetOf(g), g.memberProjects);
+    expect(r.deletes).toEqual([]);
+    expect(r.notices).toEqual([{ level: "error", title: "Failed to remove project", description: "Connect Server and try again." }]);
   });
 
   test("a delete failure is 'Failed to remove \"<title>\"' and later members are left alone", async () => {

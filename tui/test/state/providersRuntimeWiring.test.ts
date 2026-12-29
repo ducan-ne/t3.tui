@@ -117,7 +117,7 @@ describe("Providers page runtime bindings", () => {
     await providerUpdates.runProviderUpdate(ENV as never, { driver: "codex", instanceId: "codex" } as never, "0.99.0");
 
     // ProviderUpdatesAction.tsx useCheckProviderUpdates; ProviderSettingsPanel.tsx runProviderUpdate.
-    expect(refreshes).toEqual([{ environmentId: ENV, input: { refreshModels: true } }]);
+    expect(refreshes).toEqual([{ environmentId: ENV, input: { refreshModels: true, omitProviders: false } }]);
     expect(updates).toEqual([{ environmentId: ENV, input: { provider: "codex", instanceId: "codex", targetVersion: "0.99.0" } }]);
   });
 });

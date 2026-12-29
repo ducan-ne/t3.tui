@@ -3,7 +3,10 @@ import { describe, expect, test } from "bun:test";
 
 import { resolveShortcutCommand } from "../../src/composer/keybindings.ts";
 import { T3Shared, type KeybindingCommand, type ResolvedKeybindingsConfig } from "../../src/t3-bridge/index.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
+
+// Web's shortcut modules import `lib/ownerWindow`, which creates a React context; this workspace has no react.
+registerWebUiStubs();
 
 const web = await importWebLogic<{
   resolveShortcutCommand: (event: unknown, keybindings: ResolvedKeybindingsConfig, options?: unknown) => KeybindingCommand | null;
@@ -137,5 +140,33 @@ describe("resolveShortcutCommand (web keybindings.ts)", () => {
       const options = { platform: "Linux x86_64", ...(matchCommand ? { matchCommand } : {}) };
       expect(resolveShortcutCommand(event, keybindings, options)).toBe(web.resolveShortcutCommand(event, keybindings, options));
     }
+  });
+});
+
+describe("symbol keys (web keybindings.ts)", () => {
+  test("ranks the typed symbol, then the bracket a Shift-typed brace stands for, like web", () => {
+    // A later binding would win on position alone, so each order is listed both ways.
+    const rules = [
+      { command: "chat.new", key: "mod+shift+[" },
+      { command: "sidebar.toggle", key: "mod+shift+]" },
+      { command: "diff.toggle", key: "mod+[" },
+      { command: "chat.newLocal", key: "mod+]" },
+      { command: "thread.stop", key: "mod+shift+{" },
+    ];
+    const events = ["[", "]", "{", "}"].flatMap((key) =>
+      [undefined, "BracketLeft", "BracketRight"].flatMap((code) =>
+        [false, true].map((shiftKey) => ({ key, ...(code === undefined ? {} : { code }), metaKey: false, ctrlKey: true, shiftKey, altKey: false, type: "keydown" })),
+      ),
+    );
+    let resolved = 0;
+    for (const ordered of [rules, [...rules].reverse()]) {
+      const keybindings = compileResolvedKeybindingsConfig(ordered as never);
+      for (const event of events) {
+        const theirs = web.resolveShortcutCommand(event, keybindings, { platform: "Linux x86_64" });
+        expect([event, resolveShortcutCommand(event, keybindings, { platform: "Linux x86_64" })]).toEqual([event, theirs]);
+        if (theirs !== null) resolved += 1;
+      }
+    }
+    expect(resolved).toBeGreaterThan(0);
   });
 });

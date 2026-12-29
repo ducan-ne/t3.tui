@@ -12,6 +12,8 @@ import {
   widthOf,
 } from "tui";
 
+import { joinableGroups } from "../state/threadGroups.ts";
+import { T3State } from "../t3-bridge/index.ts";
 import { uiIcons, type UiIcons } from "./icons.ts";
 import { renderOverlayBackdrop, renderOverlayCloseButton } from "./overlayBackdrop.ts";
 import {
@@ -21,6 +23,7 @@ import {
   type SidebarThreadMenuApi,
 } from "./sidebarMenu.ts";
 import { connectionKind, type T3Styles } from "./theme.ts";
+import { renderThreadToast } from "./threadToast.ts";
 import { isThreadDetailsCurrentlyOpen, toggleThreadDetailsOpen } from "./threadDetails/index.ts";
 import type { ThreadSummary, TuiAppActions, TuiAppState, WorkspaceViewKind } from "./types.ts";
 
@@ -69,11 +72,32 @@ function workspaceViewTitle(state: TuiAppState): string | null {
   return view === undefined || view === "threads" ? null : WORKSPACE_VIEW_TITLES[view];
 }
 
-/** The parent crumb only appears for subagent children; forks and side chats are separate threads. */
-function breadcrumbParentThread(state: TuiAppState, thread: ThreadSummary | null): ThreadSummary | null {
-  if (thread?.parentThreadId == null) return null;
-  if (thread.relationshipToParent != null && thread.relationshipToParent !== "subagent") return null;
-  return state.threads.find((candidate) => candidate.id === thread.parentThreadId) ?? null;
+interface BreadcrumbOrigin {
+  /** The thread it leads to; unused for a workflow run. */
+  readonly id: string;
+  readonly title: string;
+  /** How this thread came from there, ahead of the title in the narrow header's menu. */
+  readonly how: "Parent:" | "Forked from" | "Started by" | "Workflow run:";
+}
+
+/** Web's header origin link (`resolveThreadOrigin`): the side chat's subject, the parent, the fork's source, the launcher or the workflow run. */
+function breadcrumbOrigin(state: TuiAppState, thread: ThreadSummary | null): BreadcrumbOrigin | null {
+  const shell = thread === null ? undefined : state.rawThreadShells?.find((candidate) => String(candidate.id) === thread.id);
+  if (shell === undefined) return null;
+  const detail = state.activeThreadProjection?.thread;
+  const origin = T3State.ThreadOriginState.resolveThreadOrigin(
+    { ...shell, launchedFrom: detail !== undefined && String(detail.id) === thread!.id ? detail.launchedFrom : null },
+    shell.environmentId,
+  );
+  if (origin === null) return null;
+  if (origin.kind === "workflow") return { id: "workflow", title: `${origin.run.workflow} · ${origin.run.step}`, how: "Workflow run:" };
+  const id = String(origin.ref.threadId);
+  const isSource = origin.kind === "fork" || origin.kind === "launched";
+  return {
+    id,
+    title: state.threads.find((candidate) => candidate.id === id)?.title || origin.title?.trim() || (isSource ? "Source thread" : "Parent thread"),
+    how: origin.kind === "fork" ? "Forked from" : origin.kind === "launched" ? "Started by" : "Parent:",
+  };
 }
 
 function fitWidth(columns: number): number {
@@ -93,7 +117,7 @@ interface BreadcrumbFitEntry {
 
 function fittedBreadcrumbEntries(
   project: { readonly id: string; readonly title: string } | null,
-  parentThread: { readonly id: string; readonly title: string } | null,
+  parentThread: BreadcrumbOrigin | null,
   thread: { readonly id: string; readonly title: string } | null,
   columns: number,
   icons: UiIcons,
@@ -221,7 +245,7 @@ export function layoutTopBar(
   const showBrand = x + widthOf(brand) + 1 <= actionX - 1;
   if (showBrand) x += widthOf(brand) + 1;
 
-  const parentThread = breadcrumbParentThread(state, thread);
+  const parentThread = breadcrumbOrigin(state, thread);
   const effectiveThread =
     thread ??
     (draft
@@ -364,7 +388,7 @@ interface BreadcrumbPopoverState {
 interface BreadcrumbPopoverProps extends RootProps {
   readonly environmentName: string;
   readonly project: { readonly id: string; readonly title: string; readonly workspaceRoot?: string } | null;
-  readonly parentThread: { readonly id: string; readonly title: string } | null;
+  readonly parentThread: BreadcrumbOrigin | null;
   readonly activeThread: {
     readonly id: string;
     readonly title: string;
@@ -374,6 +398,7 @@ interface BreadcrumbPopoverProps extends RootProps {
   readonly styles: T3Styles;
   onSelectProject(projectId: string): void;
   onSelectThread(threadId: string): void;
+  onOpenWorkflows(): void;
   onOpenThreadMenu(threadId: string): void;
 }
 
@@ -393,7 +418,7 @@ const BreadcrumbPopover = definePrimitive({
         out.push({ id: "project", lines: [`${icons.folderOpen} Project: ${props.project.title}`] });
       }
       if (props.parentThread !== null) {
-        out.push({ id: "parent", lines: [`${icons.thread} Parent: ${props.parentThread.title}`] });
+        out.push({ id: "parent", lines: [`${icons.thread} ${props.parentThread.how} ${props.parentThread.title}`] });
       }
       if (props.activeThread !== null) {
         out.push({ id: "active", lines: [`${icons.thread} Thread: ${props.activeThread.title}`] });
@@ -448,7 +473,8 @@ const BreadcrumbPopover = definePrimitive({
           return true;
         }
         if (id === "parent" && props.parentThread !== null) {
-          props.onSelectThread(props.parentThread.id);
+          if (props.parentThread.how === "Workflow run:") props.onOpenWorkflows();
+          else props.onSelectThread(props.parentThread.id);
           finish(frame);
           return true;
         }
@@ -476,7 +502,7 @@ const BreadcrumbPopover = definePrimitive({
           item.value === "project" && item.props.project !== null
             ? `${icons.folderOpen} Project: ${item.props.project.title}`
             : item.value === "parent" && item.props.parentThread !== null
-              ? `${icons.thread} Parent: ${item.props.parentThread.title}`
+              ? `${icons.thread} ${item.props.parentThread.how} ${item.props.parentThread.title}`
               : item.value === "active" && item.props.activeThread !== null
                 ? `${icons.thread} Thread: ${item.props.activeThread.title}`
                 : "";
@@ -611,7 +637,7 @@ function breadcrumbPopoverRect(
   const columns = Math.min(maxWidth, Math.max(20, Math.min(68, boundary.columns - 4)));
   const innerWidth = Math.max(1, columns - 4);
   const projectLines = projectTitle === null ? 0 : Math.max(1, wrapBreadcrumbLine(`${icons.folderOpen} Project: ${projectTitle}`, innerWidth).length);
-  const parentLines = parentTitle === null ? 0 : Math.max(1, wrapBreadcrumbLine(`${icons.thread} Parent: ${parentTitle}`, innerWidth).length);
+  const parentLines = parentTitle === null ? 0 : Math.max(1, wrapBreadcrumbLine(`${icons.thread} ${parentTitle}`, innerWidth).length);
   const activeLines = activeTitle.length === 0 ? 0 : Math.max(1, wrapBreadcrumbLine(`${icons.thread} Thread: ${activeTitle}`, innerWidth).length);
   const metaLines = metaText === null ? 0 : Math.max(1, wrapBreadcrumbLine(metaText, innerWidth).length);
   const contentRows = 1 + projectLines + parentLines + activeLines + metaLines;
@@ -656,7 +682,7 @@ export function renderTopBar(
   const activeThread = state.threads.find((candidate) => candidate.id === state.activeThreadId) ?? null;
   const activeProject =
     state.projects.find((candidate) => candidate.id === (state.activeProjectId ?? activeThread?.projectId ?? null)) ?? null;
-  const parentThread = breadcrumbParentThread(state, activeThread);
+  const parentThread = breadcrumbOrigin(state, activeThread);
   const environmentName = state.connection.environmentName ?? state.connection.serverOrigin ?? "local";
 
   SidebarThreadMenu.Root(
@@ -667,13 +693,19 @@ export function renderTopBar(
       threads: activeThread ? [activeThread] : [],
       projects: activeProject ? [activeProject] : [...state.projects],
       actions,
+      surface: "header",
       clientSettings: state.clientSettings,
       threadOptions: (thread) => {
         const project = state.projects.find(
           (candidate) => candidate.id === thread.projectId && candidate.environmentId === thread.environmentId,
         );
+        const shell = (state.rawThreadShells ?? []).find((candidate) => String(candidate.id) === thread.id);
+        const groups = shell === undefined
+          ? null
+          : joinableGroups([shell], state.rawThreadShells ?? [], (environmentId) => actions.threadGroupsEnabled?.(environmentId) === true);
         return {
           workspaceRoot: project?.workspaceRoot ?? null,
+          ...(groups === null || shell === undefined ? {} : { groupMenu: { current: shell.group ?? null, groups } }),
         };
       },
       styles,
@@ -711,6 +743,7 @@ export function renderTopBar(
         actions.selectProject(projectId);
         actions.setActiveView?.("threads");
       },
+      onOpenWorkflows: () => actions.setActiveView?.("workflows"),
       onSelectThread: (threadId) => {
         actions.selectThread(threadId);
         actions.setActiveView?.("threads");
@@ -788,6 +821,10 @@ export function renderTopBar(
               else actions.createThread(segment.id);
               actions.setActiveView?.("threads");
             } else if (segment.kind === "parent") {
+              if (parentThread?.how === "Workflow run:") {
+                actions.setActiveView?.("workflows");
+                return;
+              }
               actions.selectThread(segment.id);
               actions.setActiveView?.("threads");
             } else if (activeThread !== null) {
@@ -839,7 +876,7 @@ export function renderTopBar(
               frame.rect,
               breadcrumbPopover.api.anchor() ?? layout.moreAnchor,
               activeProject?.title ?? null,
-              parentThread?.title ?? null,
+              parentThread === null ? null : `${parentThread.how} ${parentThread.title}`,
               activeThread?.title ?? "",
               metaParts.length > 0 ? metaParts.join(" · ") : null,
             ),
@@ -857,21 +894,27 @@ export function renderTopBar(
 }
 
 /**
- * Renders the single-line bottom status toast only when `state.statusMessage` is non-empty.
+ * Renders the single-line bottom status toast only when `state.statusMessage` is non-empty, or the thread toast
+ * (`threadNotifications.ts`), which comes first while it shows.
  * No redundant action pills are rendered at rest.
  */
 export function renderMouseFooter(
   frame: Frame,
   state: TuiAppState,
-  _actions: TuiAppActions,
+  actions: TuiAppActions,
   styles: T3Styles,
   rect?: Rect,
 ): void {
+  const toast = state.threadToast ?? null;
   const status = state.statusMessage?.trim() ?? "";
-  if (status.length === 0) return;
+  if (toast === null && status.length === 0) return;
   const row = rect ?? { x: frame.rect.x, y: frame.rect.y + frame.rect.rows - 1, columns: frame.rect.columns, rows: 1 };
   if (row.rows <= 0 || row.columns < 8 || row.y < frame.rect.y) return;
   paint(frame, row, styles.header);
+  if (toast !== null) {
+    renderThreadToast(frame, row, toast, styles, () => actions.openThreadToast?.());
+    return;
+  }
   const shown = truncate(status, Math.max(0, row.columns - 2));
   text(frame, row.x + 1, row.y, shown, styles.headerMuted, row);
 }

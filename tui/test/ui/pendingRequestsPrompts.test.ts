@@ -161,6 +161,11 @@ describe("approvals from child threads (ChildThreadApprovals)", () => {
     const screen = screenText(app);
     expect(screen).toContain("Approval needed from Reviewer");
     expect(screen).toContain("Approval needed from Tester");
+    const named = app.find("Reviewer")!;
+    app.click(named.x + 1, named.y);
+    app.settle();
+    expect(harness.calls).toEqual([["selectThread", "child-1"]]);
+    harness.calls.length = 0;
     expect(screen).toContain("Edit the lockfile?");
     const second = app.screen().findIndex((row) => row.includes("Approval needed from Tester"));
     const approve = app.screen().findIndex((row, index) => index > second && row.includes("2 Approve"));
@@ -368,6 +373,12 @@ describe("pending secret request (SecretRequestCard)", () => {
     expect(screen).toContain("Stored securely, never shown to the agent");
     expect(screen).toContain("•".repeat(FAKE.length));
     expect(screen).not.toContain(FAKE);
+  });
+
+  test("a link written in the reason reads as its host there", () => {
+    const screen = screenText(mountSecret(request({ reason: "Create one at https://example.com/settings/tokens first" })).app);
+    expect(screen).toContain("Create one at example.com first");
+    expect(screen).toContain("Open example.com  (ctrl+o)");
   });
 
   test("Enter saves the value as {type:'save', values:{'': value}} and the field is emptied before the answer settles", async () => {

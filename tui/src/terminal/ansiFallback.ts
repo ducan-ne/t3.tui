@@ -56,6 +56,14 @@ function sameStyle(left: Style, right: Style): boolean {
   );
 }
 
+/** Whether `styled` would give a style, without building one: find reads every row of the scrollback. */
+function isStyled(style: Style): boolean {
+  return Boolean(
+    style.fg !== undefined || style.bg !== undefined || style.bold || style.dim || style.italic ||
+      style.underline || style.inverse || style.strikethrough,
+  );
+}
+
 function styled(style: Style): TerminalSpanStyle | undefined {
   const out: TerminalSpanStyle = {
     ...(style.fg !== undefined ? { fg: style.fg } : {}),
@@ -179,20 +187,28 @@ export class AnsiFallbackTerminalEmulator implements TerminalEmulator {
     this.pendingWrap = false;
   }
 
+  get viewportOffset(): number {
+    return Math.min(this.viewOffset, this.scrollback.length);
+  }
+
   scrollViewport(delta: number): void {
-    this.viewOffset = Math.max(0, Math.min(this.scrollback.length, this.viewOffset + delta));
+    this.viewOffset = Math.max(0, Math.min(this.scrollback.length, this.viewportOffset + delta));
+  }
+
+  history(): readonly string[] {
+    return [...this.scrollback, ...this.grid].map(lineText);
   }
 
   snapshot(): TerminalScreenSnapshot {
     const combined = [...this.scrollback, ...this.grid];
-    const end = combined.length - this.viewOffset;
+    const end = combined.length - this.viewportOffset;
     const start = Math.max(0, end - this.rows);
     return {
       backendName: this.backendName,
       cols: this.cols,
       rows: this.rows,
       lines: combined.slice(start, end).map((line) => lineToSpans(line)),
-      cursor: { x: this.x, y: this.y, visible: this.cursorVisible && this.viewOffset === 0 },
+      cursor: { x: this.x, y: this.y, visible: this.cursorVisible && this.viewportOffset === 0 },
       scrollbackLines: this.scrollback.length,
       alternateScreen: this.alternate,
       ...(this.titleText.length > 0 ? { title: this.titleText } : {}),
@@ -347,6 +363,7 @@ export class AnsiFallbackTerminalEmulator implements TerminalEmulator {
   private pushScrollback(line: readonly Cell[]): void {
     if (this.scrollbackLimit === 0) return;
     this.scrollback.push(cloneLine(line));
+    if (this.viewOffset > 0) this.viewOffset += 1;
     if (this.scrollback.length > this.scrollbackLimit) {
       this.scrollback.splice(0, this.scrollback.length - this.scrollbackLimit);
     }
@@ -570,13 +587,25 @@ export class AnsiFallbackTerminalEmulator implements TerminalEmulator {
   }
 }
 
-function lineToSpans(line: readonly Cell[]): TerminalScreenLine {
-  let lastSignificant = -1;
-  for (let index = 0; index < line.length; index += 1) {
+/** Where the row's drawn part ends: trailing unstyled blanks are not drawn. */
+function lastSignificantCell(line: readonly Cell[]): number {
+  for (let index = line.length - 1; index >= 0; index -= 1) {
     const cell = line[index]!;
-    if (cell.width === 0) continue;
-    if (cell.text !== " " || styled(cell.style) !== undefined) lastSignificant = index;
+    if (cell.width !== 0 && (cell.text !== " " || isStyled(cell.style))) return index;
   }
+  return -1;
+}
+
+/** The row as `lineToSpans` reads, without its styles. */
+function lineText(line: readonly Cell[]): string {
+  const last = lastSignificantCell(line);
+  let text = "";
+  for (let index = 0; index <= last; index += 1) text += line[index]!.text;
+  return text;
+}
+
+function lineToSpans(line: readonly Cell[]): TerminalScreenLine {
+  const lastSignificant = lastSignificantCell(line);
   const spans: TerminalSpan[] = [];
   for (let index = 0; index <= lastSignificant; index += 1) {
     const cell = line[index]!;

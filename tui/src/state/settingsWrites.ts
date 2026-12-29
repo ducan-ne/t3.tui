@@ -3,7 +3,7 @@
  * - scoped writes (`useUpdateScopedSettings`, `useClearScopedSettings`, `useClearProjectOverrides`
  *   in apps/web/src/components/settings/useScopedSettings.ts), planned by ./scopedSettings.ts;
  * - environment writes (`useUpdateEnvironmentSettings` in apps/web/src/hooks/useSettings.ts), which
- *   save local keys on one environment and fan shared keys out to every synced environment.
+ *   save client keys on this device and server keys on one environment.
  */
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -27,6 +27,7 @@ import {
 } from "../t3-bridge/index.ts";
 import {
   createScopedSettingsWriter,
+  narrowSettingsScope,
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
@@ -38,7 +39,10 @@ import {
   type ScopedSettingsPatch,
   type ScopedSettingsPersistResult,
   type ScopedSettingsPlan,
+  type ScopedSettingsTarget,
+  type SettingField,
 } from "./scopedSettings.ts";
+import { targetsLackingModel } from "./scopedModelAvailability.ts";
 
 const SERVER_SETTINGS_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
 
@@ -159,16 +163,43 @@ export function createSettingsWrites(deps: SettingsWriteDependencies) {
     });
   }
 
-  /** `useUpdateScopedSettings`: `environments` are the scope's selected environments. */
+  /**
+   * `useUpdateScopedSettings`: `environments` are the scope's selected environments. `targets` and
+   * `source` (the target the shown values come from) keep a model off the targets that lack it.
+   */
   function updateScoped(
     scope: ResolvedSettingsScope,
     environments: readonly ScopedSettingsEnvironment[],
     patch: ScopedSettingsPatch,
-    options?: { readonly deviceOnly?: boolean; readonly onFailed?: () => void },
+    options?: {
+      readonly deviceOnly?: boolean;
+      readonly onFailed?: () => void;
+      readonly targets?: readonly ScopedSettingsTarget[];
+      readonly source?: ScopedSettingsTarget | null;
+    },
   ): Promise<void> {
+    const targets = options?.targets ?? [];
+    const lacking =
+      options?.source && targets.length > 1
+        ? targetsLackingModel(targets, options.source, patch, environments)
+        : [];
+    if (lacking.length > 0) {
+      deps.notify({
+        level: "warning",
+        title: `Model unavailable on ${[...new Set(lacking.map(({ label }) => label))].join(", ")}. Kept the existing selection there.`,
+      });
+      if (lacking.length === targets.length) {
+        options?.onFailed?.();
+        return Promise.resolve();
+      }
+    }
+    const receivingScope =
+      lacking.length === 0
+        ? scope
+        : narrowSettingsScope(scope, targets.filter((candidate) => !lacking.includes(candidate)));
     return runScopedPlan(
       environments,
-      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly: options?.deviceOnly === true }),
+      (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly: options?.deviceOnly === true }),
       options?.onFailed,
     );
   }
@@ -178,7 +209,7 @@ export function createSettingsWrites(deps: SettingsWriteDependencies) {
     scope: ResolvedSettingsScope,
     environments: readonly ScopedSettingsEnvironment[],
     keys: readonly ProjectScopedServerSettingKey[],
-    field?: string,
+    field?: SettingField,
   ): Promise<void> {
     return runScopedPlan(environments, (current) => planScopedSettingsClear(scope, current, keys, field));
   }
@@ -188,15 +219,14 @@ export function createSettingsWrites(deps: SettingsWriteDependencies) {
     environments: readonly ScopedSettingsEnvironment[],
     entries: readonly ProjectOverrideEntry[],
     keys: readonly ProjectScopedServerSettingKey[],
-    field?: string,
+    field?: SettingField,
   ): Promise<void> {
     return runScopedPlan(environments, (current) => planProjectOverridesClear(current, entries, keys, field));
   }
 
   /**
-   * `useUpdateEnvironmentSettings(environmentId)`: client keys save on this device, local server
-   * keys on `environmentId`, and shared keys on every connected environment this session may write.
-   * `environments` is every known environment, in catalog order.
+   * `useUpdateEnvironmentSettings(environmentId)`: client keys save on this device, server keys on
+   * `environmentId`. `environments` is every known environment, for the label a notice names.
    */
   function updateEnvironment(
     environmentId: EnvironmentId | null,
@@ -244,93 +274,20 @@ export function createSettingsWrites(deps: SettingsWriteDependencies) {
       });
     }
     if (Object.keys(serverPatch).length > 0 && canWriteServerPatch) {
-      const { sharedPatch, localPatch } = T3State.SharedSettingsState.splitSharedServerPatch(serverPatch as ServerSettingsPatch);
-      // Dropping the write silently leaves the control looking saved.
-      const warnUnsaved = (description = "This setting is saved on a server, and no environment is selected.") => {
-        options?.onFailed?.();
-        deps.notify({ level: "warning", title: "Setting not saved", description });
-      };
-      if (Object.keys(localPatch).length > 0) {
-        if (environmentId) {
-          pending.push(
-            persistOne({ environmentId, input: { patch: localPatch } }).then((result) => {
-              if (result._tag === "Success") options?.onSaved?.();
-            }),
-          );
-        } else {
-          warnUnsaved();
-        }
-      }
-      if (Object.keys(sharedPatch).length > 0) {
-        const sourceSettings = environments.find((target) => target.environmentId === environmentId)?.serverConfig?.settings;
-        // Cold grants count: the server authorizes a shared edit before the session state arrives.
-        const targets = new Set(
-          environments
-            .filter(T3State.SharedSettingsState.supportsSharedSettingsSync)
-            .flatMap(({ environmentId: id }) => {
-              const session = deps.readSessionState(id);
-              return session._tag === "Initial" || sessionHasScope(session, AuthSettingsWriteScope) ? [id] : [];
-            }),
+      if (environmentId !== null) {
+        pending.push(
+          persistOne({ environmentId, input: { patch: serverPatch as ServerSettingsPatch } }).then((result) => {
+            if (result._tag === "Success") options?.onSaved?.();
+          }),
         );
-        if (environmentId) targets.add(environmentId);
-        const writes: SettingsWriteRequest[] = [];
-        const deniedLabels: string[] = [];
-        for (const targetId of targets) {
-          const target = environments.find((candidate) => candidate.environmentId === targetId);
-          const targetPatch = T3State.SharedSettingsState.filterSharedServerPatch(
-            sharedPatch,
-            target?.serverConfig?.settings,
-            sourceSettings,
-            targetId === environmentId,
-          );
-          if (Object.keys(targetPatch).length === 0) continue;
-          const session = deps.readSessionState(targetId);
-          if (
-            session._tag !== "Initial" &&
-            !requiredScopesForServerSettingsPatch(sharedPatch).every((scope) => readEnvironmentScope(targetId, scope))
-          ) {
-            deniedLabels.push(target?.label ?? targetId);
-            continue;
-          }
-          writes.push({ environmentId: targetId, input: { patch: targetPatch } });
-        }
-        if (writes.length === 0) {
-          warnUnsaved(
-            deniedLabels.length > 0
-              ? `This connection lacks permission to change settings on ${deniedLabels.join(", ")}.`
-              : targets.size > 0
-                ? "Update older servers to save this setting."
-                : undefined,
-          );
-        } else {
-          pending.push(
-            Promise.all(
-              writes.map(async (request) => ({
-                label: labelOf(request.environmentId),
-                result: await deps.persistServer(request),
-              })),
-            ).then((outcomes) => {
-              if (deniedLabels.length > 0 || outcomes.some(({ result }) => result._tag === "Failure")) {
-                options?.onFailed?.();
-              }
-              const failures = outcomes.flatMap(({ label, result }) =>
-                result._tag !== "Failure" || result.interrupted === true
-                  ? []
-                  : [`Could not save on ${label}: ${failureMessage(result.cause)}`],
-              );
-              if (deniedLabels.length === 0 && outcomes.every(({ result }) => result._tag === "Success")) {
-                options?.onSaved?.();
-              }
-              if (failures.length === 0) return;
-              const saved = outcomes.filter(({ result }) => result._tag === "Success").map(({ label }) => label);
-              deps.notify({
-                level: "error",
-                title: saved.length > 0 ? "Setting saved on some environments" : "Setting not saved",
-                description: [...failures, ...(saved.length > 0 ? [`Saved on ${saved.join(", ")}.`] : [])].join("\n"),
-              });
-            }),
-          );
-        }
+      } else {
+        // Dropping the write silently leaves the control looking saved.
+        options?.onFailed?.();
+        deps.notify({
+          level: "warning",
+          title: "Setting not saved",
+          description: "This setting is saved on a server, and no environment is selected.",
+        });
       }
     }
     if (Object.keys(clientPatch).length > 0) deps.persistClient(clientPatch as ClientSettingsPatch);

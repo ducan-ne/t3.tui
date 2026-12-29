@@ -198,12 +198,28 @@ function matchesPullRequestRole(entry: WorkspacePullRequestEntry, role: PullRequ
   return flag ?? true;
 }
 
+/** Web's row status: the one thing an open pull request waits on, most pressing first. */
+function pullRequestRowStatus(entry: WorkspacePullRequestEntry): string | undefined {
+  if (entry.state !== "open") return undefined;
+  if (entry.checksState === "failing") return "Checks failing";
+  if (rawString(entry.raw, "mergeability") === "conflicting") {
+    const baseBranch = rawString(entry.raw, "baseBranch");
+    return baseBranch === undefined ? "Has conflicts" : `Conflicts with ${baseBranch}`;
+  }
+  const decision = rawString(entry.raw, "reviewDecision");
+  if (decision === "changes-requested") return "Changes requested";
+  if (entry.isDraft === true) return "Draft";
+  if (rawBoolean(entry.raw, "viewerReviewRequested") === true) return "Your review";
+  if (entry.checksState === "pending") return "Checks running";
+  if (decision === "review-required") return "Review required";
+  if (decision === "approved") return entry.checksState === undefined ? "Approved" : "Ready to merge";
+  return entry.checksState === "passing" ? "Checks passing" : undefined;
+}
+
 function pullRequestDetail(entry: WorkspacePullRequestEntry): string {
-  const decision = reviewDecision(entry);
   return [
     entry.state,
-    decision === undefined ? undefined : `review ${decision}`,
-    entry.checksState === undefined ? undefined : `checks ${entry.checksState}`,
+    pullRequestRowStatus(entry),
     entry.additions === undefined && entry.deletions === undefined ? undefined : `+${entry.additions ?? 0} -${entry.deletions ?? 0}`,
     entry.labels.length === 0 ? undefined : entry.labels.map((label) => `[${label}]`).join(" "),
     entry.repository,

@@ -11,6 +11,7 @@ import { armPasteAsTextShortcut } from "../state/pastedPaths.ts";
 import { togglePinWithConfirm } from "../state/threadActionLogic.ts";
 import { toggleAttachmentStrip } from "../ui/attachmentStrip.ts";
 import { flattenSidebarEntries } from "../ui/sidebar.ts";
+import { citeTranscriptSelection, stepTranscriptTurn } from "../ui/threadView.ts";
 import {
   publishedSidebarRowOrder,
   resolveAdjacentRowKey,
@@ -80,6 +81,12 @@ function selectRelativeThread(state: TuiAppState, actions: TuiAppActions, direct
   });
   const row = rows.find((candidate) => candidate.key === targetKey);
   return row === undefined ? false : openSidebarRow(actions, row);
+}
+
+function openRecentThreads(state: TuiAppState, actions: TuiAppActions, backwards: boolean): boolean {
+  if (state.modal.kind !== "none") return false;
+  actions.setModal({ kind: "recent-threads", backwards });
+  return true;
 }
 
 function selectModelAt(state: TuiAppState, actions: TuiAppActions, index: number): boolean {
@@ -196,11 +203,12 @@ const HANDLERS: Readonly<Partial<Record<TuiKeybindingCommand, Handler>>> = {
     actions.createThread(state.activeProjectId);
     return true;
   },
-  "thread.stop": dispatch((actions) => {
-    if (!actions.stopActiveRun) return false;
+  // Esc is one of its chords, so with nothing running the key is left to whatever else takes it.
+  "thread.stop": (state, actions) => {
+    if (!actions.stopActiveRun || state.activeRunActive !== true) return false;
     actions.stopActiveRun();
     return true;
-  }),
+  },
   // Web's `registerNavigationHistoryCommands`: the chord is consumed even with nowhere to go.
   "navigation.back": dispatch((actions) => {
     if (actions.navigateBack === undefined) return false;
@@ -212,6 +220,19 @@ const HANDLERS: Readonly<Partial<Record<TuiKeybindingCommand, Handler>>> = {
     actions.navigateForward();
     return true;
   }),
+  "thread.previousTurn": () => stepTranscriptTurn("previous"),
+  "thread.nextTurn": () => stepTranscriptTurn("next"),
+  "chat.citeSelection": (_state, actions) => citeTranscriptSelection(actions),
+  // Web's `RecentThreadSwitcher`: not over a dialog or the palette.
+  "thread.recent.next": (state, actions) => openRecentThreads(state, actions, false),
+  "thread.recent.previous": (state, actions) => openRecentThreads(state, actions, true),
+  // Web's `thread.popout`: an unsent draft has no thread to move.
+  "thread.popout": (state, actions) => {
+    const thread = activeThread(state);
+    if (!thread || state.activeDraft != null || !actions.popOutThread) return false;
+    actions.popOutThread(thread.id);
+    return true;
+  },
   "thread.previous": (state, actions) => selectRelativeThread(state, actions, -1),
   "thread.next": (state, actions) => selectRelativeThread(state, actions, 1),
   // Web's `useThreadLifecycle` shortcuts: a connection without the scope lets the key through, an unloaded server swallows it.
@@ -223,6 +244,11 @@ const HANDLERS: Readonly<Partial<Record<TuiKeybindingCommand, Handler>>> = {
     if (context != null && !context.supports.pinning) return true;
     togglePinWithConfirm(state.clientSettings, actions, thread);
     return true;
+  },
+  "thread.toggleRead": (state, actions) => {
+    const thread = activeThread(state);
+    if (!thread) return false;
+    return actions.toggleThreadRead?.(thread.id) ?? false;
   },
   "thread.settle": (state, actions) => {
     const thread = activeThread(state);
@@ -401,6 +427,7 @@ export function isKeybindingCommandHandled(command: string): boolean {
   return SURFACE_OWNED_COMMANDS.has(command) || resolveHandler(command) !== undefined;
 }
 
+
 /** The composer's branch toolbar commands: Branch, Workspace, Run on, Previous worktree and Cycle host. */
 const BRANCH_TOOLBAR_COMMANDS: ReadonlySet<string> = new Set([
   "composer.branch",
@@ -408,6 +435,29 @@ const BRANCH_TOOLBAR_COMMANDS: ReadonlySet<string> = new Set([
   "composer.host",
   "composer.previousWorktree",
   "composer.cycleHost",
+]);
+
+/**
+ * Web's `useChatShortcuts`: the commands an open dialog blocks, so a chord never moves the panels or opens a composer
+ * control behind it.
+ */
+const PANEL_SCOPE_COMMANDS: ReadonlySet<string> = new Set([
+  "terminal.toggle",
+  "diff.toggle",
+  "rightPanel.toggle",
+  "rightPanel.close",
+  "rightPanel.toggleMaximized",
+  "threadPanel.toggle",
+]);
+
+/** Web's `COMPOSER_SHORTCUT_COMMANDS` and `composer.cycleHost`: not while a dialog covers the composer. */
+const COMPOSER_SCOPE_COMMANDS: ReadonlySet<string> = new Set([
+  "modelPicker.toggle",
+  "composer.increaseEffort",
+  "composer.decreaseEffort",
+  "composer.effort",
+  "composer.mode",
+  ...BRANCH_TOOLBAR_COMMANDS,
 ]);
 
 /** Web's palette scope (`installCommandPaletteCommands`): live in every route, whatever the palette shows. */
@@ -463,16 +513,22 @@ export function installAppCommandScopes(
 ): void {
   const isApp = (command: string) =>
     !PALETTE_SCOPE_COMMANDS.has(command) &&
+    !COMPOSER_SCOPE_COMMANDS.has(command) &&
+    !PANEL_SCOPE_COMMANDS.has(command) &&
     !CHAT_ROUTE_SCOPE_COMMANDS.has(command) &&
     !CAPTURE_SCOPE_COMMANDS.has(command) &&
     !isSurfaceScopeCommand(command) &&
     !SURFACE_OWNED_COMMANDS.has(command);
   shortcuts.registerCommands(scopeLookup(isApp, getState, getActions));
-  // Web's `composerShortcutCommands` and `composer.cycleHost` skip a held key's repeats, and a repeat is still consumed.
-  shortcuts.registerCommands((command) => {
-    const handler = BRANCH_TOOLBAR_COMMANDS.has(command) ? actionHandler(command, getState, getActions) : undefined;
+  // Web's `composerShortcutCommands`, `composer.cycleHost` and `thread.stop` skip a held key's repeats, and a repeat is still consumed.
+  const skippingRepeats = (includes: (command: string) => boolean): CommandLookup => (command) => {
+    const handler = includes(command) ? actionHandler(command, getState, getActions) : undefined;
     return handler === undefined ? undefined : (key) => (key.event === "repeat" ? undefined : handler(key));
-  });
+  };
+  shortcuts.registerCommands(skippingRepeats((command) => command === "thread.stop"));
+  const noDialog = () => getState().modal.kind === "none";
+  shortcuts.registerCommands(skippingRepeats((command) => COMPOSER_SCOPE_COMMANDS.has(command)), { when: noDialog });
+  shortcuts.registerCommands(scopeLookup((command) => PANEL_SCOPE_COMMANDS.has(command), getState, getActions), { when: noDialog });
   shortcuts.registerCommands(scopeLookup((command) => PALETTE_SCOPE_COMMANDS.has(command), getState, getActions));
   shortcuts.registerCommands(scopeLookup((command) => CHAT_ROUTE_SCOPE_COMMANDS.has(command), getState, getActions), {
     when: () => chatRouteShowing(getState()),

@@ -33,7 +33,7 @@ function everyKindFixture() {
     group("plan-group", null, [activity("plan-item", "proposed_plan", "Plan ready", { markdown: "1. Ship it" })]),
     group("subagent-group", null, [activity("subagent-item", "subagent", "Research worker", { prompt: "Research", childThreadId: "t2", result: "done" })]),
     group("command-group", null, [activity("command-item", "command_execution", "Run tests")]),
-    group("error-group", null, [activity("error-item", "runtime.error", "Provider failed", { failure: { class: "usage_limit", message: "quota exhausted" } })]),
+    group("error-group", null, [activity("error-item", "error", "Provider failed", { status: "failed", failure: { class: "usage_limit", message: "quota exhausted" } })]),
     group("compact-group", "run-1", [activity("compact-item", "compaction", "Context compacted")]),
     group("handoff-group", "run-1", [activity("handoff-item", "handoff", "Context handoff")]),
     { type: "html-render", id: "html-1", createdAt: at, runId: "run-1", render: { title: "Preview HTML", summary: "Rendered artifact", html: "<h1>Hello</h1>", url: "file:///tmp/preview.html" } },

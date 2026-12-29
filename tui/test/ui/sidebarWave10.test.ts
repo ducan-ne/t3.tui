@@ -146,6 +146,10 @@ describe("sidebar search", () => {
     expect(sidebar(app)).toContain("zzzz-no-match");
     expect(sidebar(app)).toMatch(/No threads found|Searching thread messages…|No matching/);
 
+    // Esc clears the query: the field keeps focus and lists it under Recent searches. A second Esc leaves the field.
+    app.press("escape");
+    expect(sidebar(app)).not.toContain("No threads found");
+    expect(sidebar(app)).toContain("Clear search history");
     app.press("escape");
     expect(sidebar(app)).not.toContain("zzzz-no-match");
     expect(sidebar(app)).toContain("Implement TUI shell");

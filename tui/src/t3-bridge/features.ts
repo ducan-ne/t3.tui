@@ -1,3 +1,4 @@
+import "./i18n.ts";
 export * as ComposerModelMentions from "@t3tools/client-runtime/composer-model-mentions";
 export * as ComposerThreadItems from "@t3tools/client-runtime/composerThreadItems";
 export * as ProviderSkills from "@t3tools/client-runtime/providerSkills";

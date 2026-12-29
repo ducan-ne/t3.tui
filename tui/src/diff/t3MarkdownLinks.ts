@@ -1,10 +1,13 @@
 import type { AssistantCitation } from "../t3-bridge/contracts.ts";
 import {
   AssistantCitations,
+  type CodexArtifactTemplates,
   ComposerContextReferences,
   FileLinks,
   MarkdownLinks,
+  PathShared,
   ThreadLinks,
+  WorkflowRunLinks,
 } from "../t3-bridge/shared.ts";
 
 export interface T3MarkdownSpan {
@@ -147,7 +150,14 @@ export type T3MarkdownLinkTarget =
     }
   | {
       readonly kind: "artifact-template";
-      readonly prompt: string;
+      readonly template: CodexArtifactTemplates.CodexArtifactTemplate;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "workflow-run";
+      readonly href: string;
+      readonly environmentId: string;
+      readonly runId: string;
       readonly label: string;
     }
   | { readonly kind: "none" };
@@ -159,6 +169,10 @@ export interface T3MarkdownLinkTargetInput {
   readonly cwd?: string;
   readonly baseDir?: string;
   readonly parentSuffixByPath?: ReadonlyMap<string, string>;
+  /** The server's home folder, which `~/` paths are read under. */
+  readonly homeDirectory?: string;
+  /** Web origins whose thread addresses open in the app. */
+  readonly appOrigins?: readonly string[];
 }
 
 type UnknownRecord = Record<string, unknown>;
@@ -466,8 +480,9 @@ function resolveWorkspaceFileTarget(
   cwd: string | undefined,
   baseDir: string | undefined,
   parentSuffixByPath?: ReadonlyMap<string, string>,
+  homeDirectory?: string,
 ): T3MarkdownLinkTarget | null {
-  const resolved = MarkdownLinks.resolveMarkdownFileLink(href, cwd, baseDir);
+  const resolved = MarkdownLinks.resolveMarkdownFileLink(href, cwd, baseDir, homeDirectory);
   if (resolved === null) return null;
   return workspaceFileTarget(
     resolved.position.path,
@@ -505,7 +520,7 @@ export function resolveT3MarkdownLinkTarget(
   const cwd = resolvedInput.workspaceCwd ?? resolvedInput.cwd;
   const baseDir = resolvedInput.baseDir ?? cwd;
 
-  const thread = ThreadLinks.parseThreadLinkHref(href);
+  const thread = ThreadLinks.parseThreadLinkHref(href, resolvedInput.appOrigins);
   if (thread !== null) {
     return {
       kind: "thread",
@@ -536,7 +551,18 @@ export function resolveT3MarkdownLinkTarget(
     };
   }
 
-  const fileTarget = resolveWorkspaceFileTarget(href, cwd, baseDir, resolvedInput.parentSuffixByPath);
+  const run = WorkflowRunLinks.parseWorkflowRunHref(href);
+  if (run !== null) {
+    return {
+      kind: "workflow-run",
+      href,
+      environmentId: run.environmentId,
+      runId: run.runId,
+      label: resolvedInput.label?.trim() || "Workflow run",
+    };
+  }
+
+  const fileTarget = resolveWorkspaceFileTarget(href, cwd, baseDir, resolvedInput.parentSuffixByPath, resolvedInput.homeDirectory);
   if (fileTarget !== null) return fileTarget;
 
   return externalUrlTarget(href);
@@ -546,8 +572,12 @@ export function resolveT3InlineCodeLinkTarget(
   text: string,
   workspaceCwd?: string,
   parentSuffixByPath?: ReadonlyMap<string, string>,
+  host?: { readonly homeDirectory?: string | undefined; readonly windowsDrivePaths?: boolean | undefined },
 ): T3MarkdownLinkTarget {
   const candidate = MarkdownLinks.inlineCodeFilePathCandidate(text);
-  if (candidate === null) return { kind: "none" };
-  return resolveWorkspaceFileTarget(candidate, workspaceCwd, workspaceCwd, parentSuffixByPath) ?? { kind: "none" };
+  // Code is linked by its shape alone: a host that cannot open drive paths leaves `C:\x` as code.
+  if (candidate === null || (host?.windowsDrivePaths === false && PathShared.isWindowsDrivePath(candidate))) return { kind: "none" };
+  return (
+    resolveWorkspaceFileTarget(candidate, workspaceCwd, workspaceCwd, parentSuffixByPath, host?.homeDirectory) ?? { kind: "none" }
+  );
 }

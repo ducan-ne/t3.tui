@@ -26,7 +26,12 @@ import {
   widthOf,
   wrap,
 } from "tui";
-import { T3Shared } from "../t3-bridge/index.ts";
+import {
+  ASSISTANT_CITATION_CONTEXT_LENGTH,
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  T3Shared,
+  type AssistantCitation,
+} from "../t3-bridge/index.ts";
 import { drawOverlaySource } from "./graphics/fileIcons.ts";
 import { uiIcons } from "./icons.ts";
 import {
@@ -41,6 +46,9 @@ import {
 import {
   deriveThreadFeedProjection,
   toggleThreadFeedDisclosure,
+  isThreadFeedRunExpanded,
+  setThreadFeedRunWorkFailed,
+  threadFeedRunWorkFailed,
   toggleThreadFeedRunFold,
   toggleThreadFeedUserMessage,
   toggleThreadFeedWorkEntry,
@@ -62,6 +70,7 @@ import {
   type ThreadFeedEntryCache,
 } from "./threadFeed/render.ts";
 import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
+import { heldGapOffset, rememberGapView } from "./threadFeed/historyGap.ts";
 import {
   activateMarkdownCodeCopyTarget,
   activeMarkdownCodeCopyKeys,
@@ -71,7 +80,7 @@ import {
 } from "../diff/nativeMarkdown.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../state/rightPanelStore.ts";
 import type { T3MarkdownLinkTarget } from "../diff/t3MarkdownLinks.ts";
-import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./threadFeed/types.ts";
+import type { FeedImageOverlay, FeedMessageSpan, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./threadFeed/types.ts";
 import {
   flashMessageCopied,
   markdownDetailsStateRecord,
@@ -82,6 +91,7 @@ import { scheduleThrottledSpinnerRedraw, statusGlyph, type T3Styles } from "./th
 import { pendingPromptRows, renderPendingPrompts } from "./prompts.ts";
 import { queuedTrayRowCount, renderQueuedTray } from "./queuedRunsTray.ts";
 import { attachmentTrayRows, renderAttachmentTray } from "./attachmentStrip.ts";
+import { openFileInSidePanel } from "./filePreviewDialog.ts";
 import { branchToolbarRowCount, renderBranchToolbarLine } from "./branchToolbar.ts";
 import { renderWorktreeRepositoriesChip, worktreeRepositoriesChipRows } from "./worktreeRepositories.ts";
 import { branchMismatchBanner, renderBranchMismatchBanner } from "./branchMismatchBanner.ts";
@@ -980,6 +990,103 @@ function copyTranscriptSelection(frame: Frame, selection: TranscriptSelection): 
   return count;
 }
 
+const requestedRunWork = new WeakMap<Frame, Set<string>>();
+
+/**
+ * Web's `useDeferredWorkLoading`: an open run fold loads the work the server left out of the history, however it was
+ * opened, and once: a fold restored open, opened by an interruption or refetched asks again.
+ */
+function loadOpenRunWork(
+  frame: Frame,
+  threadKey: string,
+  entries: ReturnType<typeof deriveThreadFeedProjection>["entries"],
+  actions: TuiAppActions,
+): void {
+  if (actions.loadDeferredWork === undefined) return;
+  const requested = requestedRunWork.get(frame) ?? new Set<string>();
+  const open = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type !== "run-fold" || !entry.expanded || entry.deferredWorkItemIds === undefined) continue;
+    if (threadFeedRunWorkFailed(threadKey, entry.runId)) continue;
+    const request = `${threadKey}\0${entry.runId}\0${entry.deferredWorkItemIds.join("\0")}`;
+    open.add(request);
+    if (requested.has(request)) continue;
+    void actions.loadDeferredWork(entry.deferredWorkItemIds).then((loaded) => {
+      if (loaded) return;
+      setThreadFeedRunWorkFailed(threadKey, entry.runId, true);
+      expansionVersion += 1;
+      frame.redraw();
+    });
+  }
+  requestedRunWork.set(frame, open);
+}
+
+/** What the turn and citation commands act on: the transcript drawn last. */
+let transcriptNavigation: {
+  readonly scrollKey: string;
+  readonly messages: readonly FeedMessageSpan[];
+  readonly selection: TranscriptSelection;
+  readonly environmentId: string | undefined;
+  readonly threadId: string | null;
+} | null = null;
+
+/**
+ * Web's `thread.previousTurn` and `thread.nextTurn` (the minimap's `step`): from the turn in view, scroll to the
+ * prompt before or after it. False when there is none, so the key keeps its other use.
+ */
+export function stepTranscriptTurn(direction: "previous" | "next"): boolean {
+  const navigation = transcriptNavigation;
+  const binding = navigation === null ? undefined : transcriptScrollBindings.get(navigation.scrollKey);
+  if (navigation === null || binding === undefined) return false;
+  const starts = navigation.messages.filter((message) => message.role === "user").map((message) => message.start);
+  const atEnd = binding.isAtEnd();
+  if (direction === "next" && atEnd) return false;
+  const current = atEnd ? starts.length - 1 : Math.max(0, starts.findLastIndex((start) => start <= binding.offset()));
+  const target = starts[direction === "previous" ? current - 1 : current + 1];
+  if (target === undefined) return false;
+  binding.scrollTo(target);
+  return true;
+}
+
+/** The selected source text of one message, with the context web's selector keeps around it. */
+function citationSelector(message: string, selected: string) {
+  // Rows are wrapped and indented, so any run of whitespace matches any other.
+  const words = selected.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = new RegExp(words.join("\\s+")).exec(message);
+  // Markdown markup the rows hide can keep the words from matching; the citation then carries the words as shown.
+  const source = found === null ? selected.trim() : message;
+  const start = found?.index ?? 0;
+  const text = found?.[0] ?? source;
+  const end = start + text.length;
+  const context = ASSISTANT_CITATION_CONTEXT_LENGTH;
+  return { text, start, end, prefix: source.slice(Math.max(0, start - context), start), suffix: source.slice(end, end + context) };
+}
+
+/** Web's `chat.citeSelection`: a selection inside one reply goes into the composer as a citation. */
+export function citeTranscriptSelection(actions: Pick<TuiAppActions, "insertComposerText">): boolean {
+  const navigation = transcriptNavigation;
+  const range = navigation === null ? null : orderedSelection(navigation.selection);
+  if (navigation === null || range === null || navigation.threadId === null || navigation.environmentId === undefined) return false;
+  const message = navigation.messages.find(
+    (candidate) => candidate.role === "assistant" && range.start.line >= candidate.start && range.end.line < candidate.start + candidate.rows,
+  );
+  const selected = selectedTranscriptText(navigation.selection);
+  if (message === undefined || !selected.trim() || actions.insertComposerText === undefined) return false;
+  const selector = citationSelector(message.text, selected);
+  if (selector.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return false;
+  actions.insertComposerText(
+    `${T3Shared.AssistantCitations.serializeAssistantCitation({
+      version: 1,
+      environmentId: navigation.environmentId,
+      threadId: navigation.threadId,
+      messageId: message.messageId,
+      ...selector,
+    } as AssistantCitation)} `,
+  );
+  clearTranscriptSelection(navigation.selection);
+  return true;
+}
+
 function transcriptViewportOffset(threadKey: string): number {
   return transcriptScrollBindings.get(threadKey)?.offset() ?? 0;
 }
@@ -1137,6 +1244,8 @@ const transcriptScrollBindings = new Map<string, TranscriptScrollBinding>();
 const transcriptScrollPositions = new Map<string, TranscriptScrollPosition>();
 let activeTranscriptScrollKey = "default";
 let previousTranscriptThreadKey: string | null = null;
+/** The thread still to be opened at the user's last prompt (`openThreadsAtLastUserMessage`), until its messages arrive. */
+let anchoringThreadKey: string | null = null;
 
 function transcriptThreadKey(state: TuiAppState): string {
   return state.activeThreadId ?? "default";
@@ -1267,7 +1376,7 @@ function installThreadViewKeys(frame: Frame, state: TuiAppState, actions: TuiApp
         (key.name === "enter" || (key.name === "char" && key.text === "l"));
       const canLoadHistory =
         state.historyLoading !== true &&
-        (state.hasEarlierHistory === true || Boolean(state.historyError));
+        (state.hasEarlierHistory === true || (Boolean(state.historyError) && (state.historyGaps?.length ?? 0) === 0));
       if (
         historyKey &&
         canLoadHistory &&
@@ -1333,6 +1442,10 @@ interface FeedLinesCacheKey {
   readonly checkpoints: TuiAppState["checkpoints"];
   readonly projectionCheckpoints: unknown;
   readonly hasEarlierHistory: boolean;
+  readonly historyGaps: TuiAppState["historyGaps"];
+  /** The gap row reads `Loading…` and shows a failed load. */
+  readonly historyLoading: boolean;
+  readonly historyError: TuiAppState["historyError"];
   readonly activeRunActive: boolean;
   readonly commandOutput: string;
   readonly spinnerTick: number;
@@ -1415,6 +1528,9 @@ function memoizedThreadFeedLines(
     checkpoints: state.checkpoints,
     projectionCheckpoints: state.activeThreadProjection?.checkpoints,
     hasEarlierHistory: state.hasEarlierHistory === true,
+    historyGaps: state.historyGaps,
+    historyLoading: state.historyLoading === true,
+    historyError: state.historyError,
     activeRunActive: state.activeRunActive === true,
     commandOutput: threadFeedCommandOutputSignature(state, projection),
     spinnerTick: threadFeedHasLiveSpinner(projection) ? Math.floor(nowMs / SPINNER_TICK_MS) : 0,
@@ -1452,16 +1568,23 @@ function runThreadFeedAction(
 ): void {
   const key = transcriptThreadKey(state);
   switch (action.kind) {
+    case "load-history-gap":
+      if (state.historyLoading !== true) actions.loadEarlierHistory?.(action.seamItemId);
+      return;
     case "toggle-work-group":
       toggleThreadFeedWorkGroup(key, action.groupId);
       expansionVersion += 1;
       frame.redraw();
       return;
-    case "toggle-run-fold":
-      toggleThreadFeedRunFold(key, action.runId);
+    case "toggle-run-fold": {
+      // A failed open fold retries instead of closing; the next draw loads it again.
+      const retrying = threadFeedRunWorkFailed(key, action.runId) && isThreadFeedRunExpanded(key, action.runId);
+      if (!retrying) toggleThreadFeedRunFold(key, action.runId);
+      setThreadFeedRunWorkFailed(key, action.runId, false);
       expansionVersion += 1;
       frame.redraw();
       return;
+    }
     case "toggle-work-entry":
       toggleThreadFeedWorkEntry(key, action.workEntryId);
       expansionVersion += 1;
@@ -1593,7 +1716,8 @@ function runMarkdownLinkTarget(
     return;
   }
   if (target.kind === "artifact-template") {
-    actions.insertComposerText?.(target.prompt);
+    const prompt = T3Shared.CodexArtifactTemplates.codexArtifactTemplatePromptToAppend(state.composerDraft ?? "", target.template);
+    if (prompt !== null) actions.insertComposerText?.(prompt);
     return;
   }
   if (target.kind === "workspace-file") {
@@ -1613,10 +1737,16 @@ function runMarkdownLinkTarget(
       }
       return;
     }
-    const store = getRightPanelStoreForIntegrationKey(actions);
-    store.openFile(rightPanelThreadKeyFor(state), relativePath, target.line ?? null);
-    if (!state.diffDrawerVisible) actions.toggleDiffDrawer();
+    if (state.clientSettings?.fileLinkOpenTarget !== "panel" && !target.path.endsWith("/")) {
+      actions.setModal({ kind: "file-preview", workspaceRoot: workspaceCwd, relativePath, line: target.line ?? null });
+    } else {
+      openFileInSidePanel(state, actions, relativePath, target.line ?? null);
+    }
     frame.redraw();
+    return;
+  }
+  if (target.kind === "workflow-run") {
+    actions.setActiveView?.("workflows");
     return;
   }
   if (target.kind === "thread") {
@@ -1654,6 +1784,8 @@ const LOAD_EARLIER_LABEL = "↑ Load earlier turns";
 const RETRY_LABEL = "[Retry]";
 
 function historyBannerFor(state: TuiAppState, columns: number, styles: T3Styles): HistoryBanner | null {
+  // With nothing older than the loaded history, loading and errors belong to the gap, and its row shows them.
+  if (state.hasEarlierHistory !== true && (state.historyGaps?.length ?? 0) > 0) return null;
   if (state.historyLoading === true) {
     return { kind: "loading", line: [{ text: truncate("⟳ Loading earlier turns…", columns), style: styles.approval }], retryWidth: 0 };
   }
@@ -1859,8 +1991,8 @@ export function threadErrorBannerLines(
   const raw = runtime?.lastError;
   if (!raw || dismissed === raw) return null;
   const usage = runtime.lastErrorClass === "usage_limit";
-  const prefix = usage ? "⚠ Usage limit reached" : "✗ Runtime error";
-  const wrapped = wrap(`${prefix} · ${unwrapThreadErrorMessage(raw)}`, Math.max(4, columns - widthOf(DISMISS_LABEL) - 2));
+  // Web's banner has no title: the icon tells a usage limit from a failure.
+  const wrapped = wrap(`${usage ? "⚠" : "✗"} ${unwrapThreadErrorMessage(raw)}`, Math.max(4, columns - widthOf(DISMISS_LABEL) - 2));
   const rows = wrapped.slice(0, THREAD_ERROR_MAX_ROWS);
   if (wrapped.length > rows.length) rows[rows.length - 1] = `${truncate(rows[rows.length - 1] ?? "", Math.max(4, columns - widthOf(DISMISS_LABEL) - 3))}…`;
   return { rows, usage, raw };
@@ -2170,6 +2302,7 @@ export function renderThreadView(
                   actions,
                 })
               : null;
+            if (useUpstreamFeed) loadOpenRunWork(frame, transcriptThreadKey(state), feedProjection.entries, actions);
             const transcriptColumns = Math.max(8, transcriptRect.columns - 1);
             const emptyFeed = state.messages.length === 0 && feedProjection.entries.length === 0;
             const heroColumns = transcriptColumns;
@@ -2210,8 +2343,19 @@ export function renderThreadView(
             const feedOverlays = banner
               ? (feedLines?.imageOverlays ?? []).map((overlay) => ({ ...overlay, line: overlay.line + 1 }))
               : (feedLines?.imageOverlays ?? []);
+            const transcriptRows = {
+              total: transcript.lines.length,
+              messages: (feedLines?.messages ?? []).map((message) => (banner ? { ...message, start: message.start + 1 } : message)),
+            };
             if (find.state.open) {
-              find.api.setMatches(findThreadMatches(transcript.lines, find.state.query));
+              // A gap's row is a control, not thread text.
+              const gapLines = new Set(
+                feedActionRows.flatMap((row) =>
+                  row.action.kind === "load-history-gap" ? Array.from({ length: row.rows }, (_, index) => row.start + index) : [],
+                ),
+              );
+              const searched = gapLines.size === 0 ? transcript.lines : transcript.lines.map((line, index) => (gapLines.has(index) ? [] : line));
+              find.api.setMatches(findThreadMatches(searched, find.state.query));
               // A search result starts find on its own message's hit: the message a line belongs to is the next one whose copy row follows it.
               const start = find.api.takeStart();
               if (start !== null) {
@@ -2302,18 +2446,31 @@ export function renderThreadView(
                   isAtEnd: area.api.isAtEnd,
                   rowsVisible: transcriptRect.rows,
                 });
-                if (previousTranscriptThreadKey !== null && previousTranscriptThreadKey !== scrollKey) {
+                if (previousTranscriptThreadKey !== scrollKey) {
                   const saved = transcriptScrollPositions.get(scrollKey);
-                  if (saved && !saved.atEnd && saved.total === area.api.total()) area.api.scrollTo(saved.offset);
-                  else area.api.scrollToEnd();
+                  if (previousTranscriptThreadKey !== null) {
+                    if (saved && !saved.atEnd && saved.total === area.api.total()) area.api.scrollTo(saved.offset);
+                    else area.api.scrollToEnd();
+                  }
+                  // Web `MessagesTimeline`: a thread left above its end keeps that place instead.
+                  anchoringThreadKey = state.clientSettings?.openThreadsAtLastUserMessage === true && saved?.atEnd !== false ? scrollKey : null;
                 }
                 previousTranscriptThreadKey = scrollKey;
+                if (anchoringThreadKey === scrollKey) {
+                  const prompt = feedLines?.messages?.findLast((message) => message.role === "user");
+                  if (prompt !== undefined) {
+                    anchoringThreadKey = null;
+                    area.api.scrollTo(banner ? prompt.start + 1 : prompt.start);
+                  }
+                }
 
                 const wheelScroll = (key: Key): boolean => scrollTranscriptWheel(key, state, frame);
 
                 return ScrollArea.Viewport(area, transcriptRect, (viewport) => {
                   const binding = transcriptScrollBindings.get(scrollKey);
                   if (binding) binding.rowsVisible = viewport.rect.rows;
+                  const held = heldGapOffset(frame, scrollKey, viewport.api.offset(), area.api.isAtEnd(), transcriptRows);
+                  if (held !== null && area.api.scrollTo(held)) frame.redraw();
                   const before = viewport.api.offset();
                   const pendingScroll = find.state.open ? find.api.takePendingScroll() : null;
                   if (
@@ -2324,10 +2481,18 @@ export function renderThreadView(
                   }
                   const offset = viewport.api.offset();
                   transcriptScrollPositions.set(scrollKey, { offset, atEnd: area.api.isAtEnd(), total: area.api.total() });
+                  rememberGapView(frame, scrollKey, feedActionRows, transcriptRows);
 
                   const selection = transcriptSelectionFor(frame, scrollKey);
                   selection.viewport = viewport.rect;
                   selection.lines = displayLines;
+                  transcriptNavigation = {
+                    scrollKey,
+                    messages: transcriptRows.messages,
+                    selection,
+                    environmentId: state.threads.find((thread) => thread.id === state.activeThreadId)?.environmentId,
+                    threadId: state.activeThreadId,
+                  };
                   const selectionMouse = (key: Key, pending?: () => void): boolean =>
                     handleTranscriptSelectionMouse(frame, scrollKey, key, pending);
 

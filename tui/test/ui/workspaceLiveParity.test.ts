@@ -43,7 +43,7 @@ function typedPr() {
     headBranch: "live-projection",
     baseBranch: "main",
     updatedAt: "2026-02-20T00:00:00.000Z",
-    checksState: "success",
+    checksState: "passing",
     additions: 20,
     deletions: 3,
     labels: [],
@@ -116,7 +116,7 @@ describe("workspace live atom projections", () => {
     });
     const snapshot = registry.get(projection.atom);
     expect(snapshot.pullRequests.status).toBe("ready");
-    expect(snapshot.pullRequests.entries[0]).toMatchObject({ key: "pr-live-1", checksState: "success", typed: true });
+    expect(snapshot.pullRequests.entries[0]).toMatchObject({ key: "pr-live-1", checksState: "passing", typed: true });
     expect(snapshot.issues.entries[0]?.comments[0]?.body).toBe("A real projected comment");
     expect(snapshot.usage.status).toBe("ready");
     expect(snapshot.usage.summary).toEqual(usageSummary);
@@ -152,7 +152,7 @@ describe("workspace live parity UI", () => {
     const { harness, app } = workspaceHarness({ pullRequestEntries: [typedPr()], activeView: "pull-requests" });
     const screen = screenText(app);
     expect(screen).toContain("Projected pull request");
-    expect(screen).toContain("checks success");
+    expect(screen).toContain("Checks passing");
     expect(screen).toContain("open");
     app.type("projected");
     app.press("enter");
@@ -179,7 +179,7 @@ describe("workspace live parity UI", () => {
     panel.frame.redraw();
     const detail = screenText(panel);
     expect(detail).toContain("#128 · Projected pull request");
-    expect(detail).toContain("checks success");
+    expect(detail).toContain("checks passing");
     expect(detail).toContain("live-projection → main");
   });
 

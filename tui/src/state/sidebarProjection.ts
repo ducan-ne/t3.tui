@@ -713,7 +713,8 @@ export function deriveSidebarModel(
   };
 }
 
-const sharedInboxReturnTracker = T3State.ThreadInboxState.createInboxReturnTracker();
+/** Holds a thread that just stopped working on the Working shelf for a moment; it notifies its subscribers when that ends. */
+export const sharedInboxReturnTracker = T3State.ThreadInboxState.createInboxReturnTracker();
 
 export function createSidebarProjectionAtom(
   stateAtom: Atom.Atom<TuiAppState>,

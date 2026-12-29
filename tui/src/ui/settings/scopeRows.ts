@@ -151,8 +151,9 @@ export function settingsScopeRows(
 export function settingsScopeBoundaryNotice(state: TuiAppState, category: SettingsCategoryValue): string | null {
   const mode = settingsScopeModeOf(category);
   if (mode === "deviceOnly" || category === "projects") return null;
-  const { scope, connectedEnvironments } = settingsScopeContextOf(state, mode);
+  const { scope, connectedEnvironments, configPending } = settingsScopeContextOf(state, mode);
   if (scope.kind === "unavailable") return scope.message;
+  if (scope.kind === "environment" && configPending) return "Loading…";
   if (scope.kind === "environment" && connectedEnvironments.length === 0) {
     return `Reconnect ${scope.label} to change its settings.`;
   }

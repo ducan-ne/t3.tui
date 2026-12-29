@@ -1,6 +1,7 @@
 import type { SidebarOptimisticDrop, SidebarListItem } from "../state/sidebarDrop.ts";
 import type { Frame, Line, Rect, Styles } from "tui";
 import type {
+  AuthSessionState,
   AssistantCitation,
   ChatAttachment,
   ClientSettings,
@@ -16,8 +17,9 @@ import type {
   UploadChatAttachment,
 } from "../t3-bridge/index.ts";
 import type { ComposerAttachmentActions, ComposerAttachmentView } from "../state/composerAttachments.ts";
+import type { ComposerSecretActions, ComposerSecretsView } from "../state/pastedSecrets.ts";
 import type { RightPanelStore } from "../state/rightPanelStore.ts";
-import type { PendingScopedWrite, ProjectOverrideEntry, ScopedSettingsPatch, SettingsScopeSearch } from "../state/scopedSettings.ts";
+import type { PendingScopedWrite, ProjectOverrideEntry, ScopedSettingsPatch, SettingsScopeSearch, SettingField } from "../state/scopedSettings.ts";
 import type { SettingsScopeMode } from "../state/settingsScopeContext.ts";
 import type { SettingsNotice } from "../state/settingsWrites.ts";
 import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
@@ -57,6 +59,7 @@ import type { QueuedRunEdit } from "../state/queuedRuns.ts";
 import type { ComposerDispatchMode } from "../state/composerSend.ts";
 import type { ComposerSubmissionIntent } from "../composer/logic.ts";
 import type { ThreadUndoNoticeView } from "../state/threadUndoNotice.ts";
+import type { ThreadToast } from "../state/threadNotifications.ts";
 
 export type ConnectionPhase =
   | "disconnected"
@@ -361,6 +364,9 @@ export type ActiveModal =
   | { readonly kind: "attach"; readonly mode: "file" | "folder" }
   /** Web's file preview dialog of a draft attachment, with Remove and Close. */
   | { readonly kind: "attachment-preview"; readonly attachmentId: string }
+  | { readonly kind: "pasted-secret"; readonly secretId: number }
+  /** A file named in the chat, shown over the conversation (`fileLinkOpenTarget: "dialog"`). */
+  | { readonly kind: "file-preview"; readonly workspaceRoot: string; readonly relativePath: string; readonly line: number | null }
   | {
       readonly kind: "new-thread";
       /** When set, picking a project retargets this existing draft instead of creating a fresh draft. */
@@ -477,6 +483,11 @@ export type ActiveModal =
       readonly kind: "keybinding-when";
       readonly session: KeybindingEditSession;
       readonly returnTo?: "settings";
+    }
+  | {
+      /** Web's recent-thread switcher (`thread.recent.next` / `previous`). */
+      readonly kind: "recent-threads";
+      readonly backwards: boolean;
     };
 
 export interface ActiveDraftViewState {
@@ -516,6 +527,8 @@ export interface TuiEnvironmentSummary {
   readonly providersManageAllowed?: boolean;
   /** Whether the session may manage the environment's providers, or is still loading (web `resolveRemoteOperateAccess`). */
   readonly providerOperateAccess?: "granted" | "denied" | "pending";
+  /** The session's grants, which some project overrides need. */
+  readonly sessionState?: AuthSessionState | null;
   /** The session grants orchestration:read, which refreshing providers needs. */
   readonly orchestrationReadAllowed?: boolean;
   /** The session grants orchestration:operate, which importing and deleting ACP native sessions needs. */
@@ -541,7 +554,7 @@ export interface CreateThreadOptionsInput {
   readonly repositories?: ReadonlyArray<{ readonly path: string }>;
   /** For a plain project folder: the branch its repositories start from where they have it (web `plainProjectBaseBranch`). */
   readonly plainProjectBaseBranch?: string;
-  readonly initialPrompt?: string;
+  readonly initialPrompt: string;
   readonly providerText?: string;
   readonly attachments?: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
   readonly context?: { readonly version: 1; readonly records: readonly ComposerContextRecord[] };
@@ -628,6 +641,8 @@ export interface TuiAppState {
   readonly worktreeSetup?: WorktreeSetupViewState | null;
   readonly canStopRun?: boolean;
   readonly hasEarlierHistory?: boolean;
+  /** Stretches left out of the newest turn, each drawn as a "Load skipped items" row. */
+  readonly historyGaps?: ReadonlyArray<T3State.ThreadHistoryMergeState.ThreadHistoryGapSeam>;
   readonly historyLoading?: boolean;
   readonly historyError?: string | null;
   readonly threadDetailsOpen?: boolean;
@@ -640,6 +655,8 @@ export interface TuiAppState {
    * `followUpBehavior` steers a send then; `pendingApproval` is null when only the first one is held.
    */
   readonly pendingApprovalShown?: boolean;
+  /** The thread has a reply `/fork` can branch from (web `latestForkTargetAtom`). */
+  readonly forkAvailable?: boolean;
   readonly pendingUserInput: PendingUserInputItem | null;
   readonly diffFiles: readonly DiffFileEntry[];
   readonly settings: SettingsSummary;
@@ -649,6 +666,8 @@ export interface TuiAppState {
   readonly composerControls?: ComposerExecutionState;
   /** Every enabled environment in the live catalog; unlike `connection`, this is not collapsed to the first one. */
   readonly environments?: readonly TuiEnvironmentSummary[];
+  /** This run's thread and draft visits, most recent first (web's `recentThreadVisitsStore`). */
+  readonly threadVisits?: readonly string[];
   /** Every project clone the environments list, finished ones too (`subscribeProjectClones`); the sidebar shows the unfinished. */
   readonly projectClones?: readonly TuiProjectCloneRow[];
   /** Exact upstream project rows from `projects.projectsAtom`. */
@@ -680,10 +699,12 @@ export interface TuiAppState {
   readonly terminalSessions?: readonly unknown[];
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion | string | null;
   readonly pendingContextReferences?: readonly ComposerContextRecord[];
-  /** The active draft's attachments with their upload state, preparing placeholders last (`state/composerAttachments.ts`). */
+  /** The active draft's attachments with their upload state, in the order they were added (`state/composerAttachments.ts`). */
   readonly composerAttachments?: readonly ComposerAttachmentView[];
   /** A send is waiting for the draft's images to finish preparing (web's held send banner). */
   readonly composerHeldSend?: boolean;
+  /** Keys pasted into the composer on screen that wait to be secured (`state/pastedSecrets.ts`). */
+  readonly composerSecrets?: ComposerSecretsView;
   readonly composerCitations?: readonly AssistantCitation[];
   readonly workspaceEntries?: readonly { readonly path: string; readonly kind?: "file" | "directory"; readonly parentPath?: string; readonly modifiedAt?: number }[];
   readonly providerSkillsScanning?: boolean;
@@ -704,7 +725,7 @@ export interface TuiAppState {
   readonly providerAuth?: ProviderAuthView | null;
   /** The Providers page's Setup sections: each watched instance's install and auth state, keyed by `providerSetupKey`. */
   readonly providerSetup?: ProviderSetupState;
-  /** The instance whose sign-in step the Add provider wizard shows: the runtime watches its sign-in and install state. */
+  /** The ChatGPT account whose sign-in the Add provider dialog shows: the runtime keeps its session open. */
   readonly addProviderSignIn?: { readonly environmentId: string; readonly instanceId: string } | null;
   /** The instance the Add provider wizard created last; Settings › Providers selects it once (web's `onCreated`). */
   readonly providerCreated?: { readonly environmentId: string; readonly instanceId: string; readonly token: number } | null;
@@ -764,6 +785,8 @@ export interface TuiAppState {
   readonly composerDraft: string;
   readonly statusHint?: string;
   readonly statusMessage?: string;
+  /** Web's toast for another thread that finished, failed or waits on the user; null when none shows. */
+  readonly threadToast?: ThreadToast | null;
   /** Web's sidebar undo notice (`SidebarThreadUndoNotice`): null when no thread action can be undone. */
   readonly threadUndoNotice?: ThreadUndoNoticeView | null;
 }
@@ -771,6 +794,8 @@ export interface TuiAppState {
 export interface TuiAppActions {
   selectProject(projectId: string): void;
   selectThread(threadId: string): void;
+  /** The toast's "Open thread". */
+  openThreadToast?(): void;
   selectEnvironment?(environmentId: string): void;
   setUsageRange?(range: "1d" | "7d" | "30d" | "90d" | "all"): void;
   clearUsageModelFilter?(): void;
@@ -821,7 +846,10 @@ export interface TuiAppActions {
   toggleTerminalDrawer?(): void;
   setActiveView?(view: WorkspaceViewKind): void;
   stopActiveRun?(): void;
-  loadEarlierHistory?(): void;
+  /** Loads the turns before the loaded history, or with a seam the gap drawn before that row. */
+  loadEarlierHistory?(gapSeamItemId?: string): void;
+  /** Loads the work of the open thread that the server left out of its history; false when any of it failed. */
+  loadDeferredWork?(anchorIds: readonly string[]): Promise<boolean>;
   toggleThreadDetails?(): void;
   openThreadActions?(): void;
   pinThread?(threadId: string, pinned: boolean): void;
@@ -878,6 +906,8 @@ export interface TuiAppActions {
   unsnoozeThread?(threadId: string): void;
   renameThread?(threadId: string, title: string): void;
   markThreadUnread?(threadId: string): void;
+  /** Web's `thread.toggleRead`. False when the thread has no result of its own to mark. */
+  toggleThreadRead?(threadId: string): boolean;
   reorderPinnedThread?(threadId: string, orderKey: string): void;
   reorderActiveThread?(threadId: string, orderKey: string): void;
   /** Web's thread drag and drop (`Sidebar.tsx` `handleThreadDragEnd`): plans the drop as web does and writes it. Reports its failures. */
@@ -897,6 +927,7 @@ export interface TuiAppActions {
   /** The steer chord: true when a queued message exists (the chord is then taken). */
   steerNextQueuedRun?(repeat: boolean): boolean;
   cancelQueuedRun?(runId: string): void;
+  moveQueuedRun?(runId: string, beforeRunId: string | null): void;
   /** Opens the queued message in the composer; Save writes `queued-run.edit`. */
   editQueuedRun?(runId: string): void;
   /** The edit chord: false leaves the key to the composer. */
@@ -911,10 +942,10 @@ export interface TuiAppActions {
     options?: { readonly mode?: SettingsScopeMode; readonly onFailed?: () => void },
   ): Promise<void>;
   /** Web `useClearScopedSettings`: resets the selected project's or checkout's overrides of `keys`. */
-  clearScopedSettings?(keys: readonly string[], field?: string, options?: { readonly mode?: SettingsScopeMode }): Promise<void>;
+  clearScopedSettings?(keys: readonly string[], field?: SettingField, options?: { readonly mode?: SettingsScopeMode }): Promise<void>;
   /** Web `useClearProjectOverrides`. */
-  clearProjectOverrides?(entries: readonly ProjectOverrideEntry[], keys: readonly string[], field?: string): Promise<void>;
-  /** Web `useUpdateEnvironmentSettings`: local keys on one environment, shared keys on every synced one. */
+  clearProjectOverrides?(entries: readonly ProjectOverrideEntry[], keys: readonly string[], field?: SettingField): Promise<void>;
+  /** Web `useUpdateEnvironmentSettings`: client keys save on this device, server keys on one environment. */
   updateEnvironmentSettings?(
     patch: ScopedSettingsPatch,
     environmentId?: string | null,
@@ -979,13 +1010,13 @@ export interface TuiAppActions {
   readonly providerAuth?: ProviderAuthActions;
   /** The Providers page's Setup section: install, cancel, remove and URL authentication. */
   readonly providerSetup?: ProviderSetupActions;
-  /** The Add provider wizard's hooks into the runtime: its created instance and its sign-in step. */
+  /** The Add provider dialog's hooks into the runtime: its created instance and its ChatGPT account's sign-in. */
   readonly addProviderWizard?: {
     /** An instance was created (web's `onCreated`): Settings › Providers selects it. */
     created(environmentId: string, instanceId: string): void;
     /**
-     * The sign-in step shows `instanceId` (opens its sign-in session and watches its install state); null ends it.
-     * `autoStart` is the Add ChatGPT account dialog's: the new account's setup starts on its own.
+     * The dialog shows `instanceId`'s sign-in (opens its session); null ends it.
+     * `autoStart`: the new account's setup starts on its own.
      */
     watchSignIn(environmentId: string, instanceId: string | null, options?: { readonly autoStart?: ProviderAuthAutoStart }): void;
   };
@@ -1004,7 +1035,7 @@ export interface TuiAppActions {
   /** The Providers page's instance writes (web EnvironmentProviderSettings / AddProviderInstanceDialog). */
   readonly providerInstances?: ProviderInstanceWrites;
   /** Check for updates, Update all, one instance's update and the sidebar pill's dismiss. */
-  readonly providerUpdates?: Pick<ProviderUpdates, "check" | "runUpdateAll" | "runProviderUpdate" | "copyUpdateCommand" | "dismissPill">;
+  readonly providerUpdates?: Pick<ProviderUpdates, "check" | "runUpdateAll" | "runProviderUpdate" | "copyUpdateCommand" | "copyInstallCommand" | "dismissPill">;
   /** The ACP agent editor's native session and agent provider commands. */
   readonly acpSessions?: AcpSessionsController;
   /** Settings › Keybindings: the server keybinding writes (web KeybindingsSettings panel), on every connected environment of the scope. */
@@ -1042,6 +1073,8 @@ export interface TuiAppActions {
   retargetDraftProject?(draftId: string, projectId: string): void;
   setActiveDraft?(draft: ActiveDraftViewState | null): void;
   refreshProviderCatalogForTyping?(): void;
+  /** `:name` (web's colon expansion): the skill file's text; null, with the reason shown, when it cannot be used. */
+  readSkillInstructions?(input: { readonly cwd: string; readonly path: string }): Promise<string | null>;
   revertCheckpoint?(input: {
     readonly threadId: string;
     readonly turnCount: number;
@@ -1137,8 +1170,12 @@ export interface TuiAppActions {
   dismissThreadError?(): void;
   /** `/clear`: arms a fresh provider session for the next send. False when web would send `/clear` as text. */
   clearSession?(): boolean;
+  /** `/fork`: branches off the latest reply; `consumeCommand` takes the command out of the composer first. */
+  forkLatest?(consumeCommand: () => boolean): Promise<void>;
   restartSession?(): void;
   openEditor?(path?: string): void;
+  /** Opens the thread in a second TUI through `tui.threads.popoutCommand`. */
+  popOutThread?(threadId: string): void;
   runProjectScript?(scriptId: string): void;
   refreshWorkspaceView?(view: WorkspaceViewKind): void;
   setTerminalDrawerHeight?(rows: number): void;
@@ -1147,8 +1184,9 @@ export interface TuiAppActions {
   /** The feedback card's Send, Don't send and conversation switch. */
   readonly feedbackRequest?: Pick<FeedbackRequests, "answer" | "toggleConversation">;
   /** The sign-in card's and notice's buttons, and the sign-in dialog's. */
-  readonly mcpSignIn?: Pick<McpSignIn, "begin" | "retry" | "cancel" | "setCallbackUrl" | "finish" | "openPage" | "copyLink" | "dismiss">;
+  readonly mcpSignIn?: Pick<McpSignIn, "begin" | "retry" | "cancel" | "setCallbackUrl" | "finish" | "openPage" | "copyLink" | "dismiss" | "turnOff">;
   readonly composerAttachments?: ComposerAttachmentActions;
+  readonly composerSecrets?: ComposerSecretActions;
   removeComposerContextRecord?(id: string): void;
   copyToClipboard?(text: string, label?: string): void;
   runShellCommandInTerminal?(command: string): void;
@@ -1182,6 +1220,12 @@ export interface ResolvedThreadLinkMetadata {
 export interface RenderMarkdownLineOptions {
   readonly streaming?: boolean;
   readonly workspaceCwd?: string;
+  /** The server's home folder, which `~/` file links are read under. */
+  readonly homeDirectory?: string;
+  /** False when the server's machine cannot open `C:\` paths, so code naming one is no link. */
+  readonly windowsDrivePaths?: boolean;
+  /** Web origins whose thread addresses open in the app. */
+  readonly appOrigins?: readonly string[];
   readonly messageId?: string;
   readonly copyScope?: string;
   readonly detailsOpenState?: Readonly<Record<string, boolean>>;

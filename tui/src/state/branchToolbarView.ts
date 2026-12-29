@@ -9,6 +9,7 @@ import type { ActiveDraftViewState, TuiAppState } from "../ui/types.ts";
 import {
   isThreadEnvironmentLocked,
   offersWorkspaceModes,
+  resolveCheckoutBranch,
   resolveBranchToolbarValue,
   resolveBranchTriggerLabel,
   resolveCurrentWorkspaceLabel,
@@ -16,6 +17,7 @@ import {
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
   resolvePreviousWorktreeSeed,
+  worktreeRepositoryIsGit,
   shouldShowComposerContextStrip,
   shouldShowEnvironmentIndicator,
   sortEnvironmentOptions,
@@ -40,8 +42,10 @@ export interface BranchToolbarContext {
   readonly runtime: ThreadRuntime | null;
   readonly isScratchProject: boolean;
   readonly isGitRepo: boolean;
-  /** `null` for a detached HEAD, `undefined` until the checkout's status is known. */
-  readonly currentGitBranch: string | null | undefined;
+  /** Whether a New worktree send needs a picked base branch (web `planComposerTurn`). */
+  readonly requiresWorktreeBase: boolean;
+  /** `null` for a detached HEAD; the thread's branch until the checkout's status is known. */
+  readonly currentGitBranch: string | null;
   readonly envMode: EnvMode;
   readonly startFromOrigin: boolean;
   /** Web `envLocked`: a conversation, a session or an imported native session fixes the environment. */
@@ -96,7 +100,12 @@ export function deriveBranchToolbarContext(state: TuiAppState): BranchToolbarCon
     runtime,
     isScratchProject,
     isGitRepo,
-    currentGitBranch: status?.isRepo === true ? (status.refName ?? null) : undefined,
+    requiresWorktreeBase:
+      worktreeRepositoryIsGit(
+        status?.isRepo,
+        state.environments?.find((entry) => entry.environmentId === environmentId)?.serverConfig ?? state.serverConfig,
+      ) === true,
+    currentGitBranch: resolveCheckoutBranch(status as never, draft !== null ? draft.branch : (thread!.branch ?? null)),
     envMode: resolveEffectiveEnvMode({
       activeWorktreePath: worktreePath,
       hasServerThread: thread !== null,
@@ -184,7 +193,7 @@ export function deriveBranchToolbarLine(state: TuiAppState): BranchToolbarLine |
     isDraftHeroState: context.draft !== null,
     persistInActiveThreads: state.clientSettings?.persistComposerContextStrip === true,
     hasActiveProject: context.projectCwd !== null,
-    isGitRepo: context.isGitRepo,
+    workspaceModesOffered: context.offersWorkspaceModes,
     showEnvironmentIndicator,
   });
   if (!strip) return null;

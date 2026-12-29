@@ -118,7 +118,11 @@ export interface BranchRestoreTarget {
 
 function failureText(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  return (error instanceof Error ? T3State.ClientErrors.thrownErrorMessage(error) : null) ?? "An error occurred.";
+  return (
+    T3State.ClientErrors.gitCommandErrorDetail(error) ??
+    (error instanceof Error ? T3State.ClientErrors.thrownErrorMessage(error) : null) ??
+    "An error occurred."
+  );
 }
 
 export function createBranchRestore(deps: BranchRestoreDeps) {

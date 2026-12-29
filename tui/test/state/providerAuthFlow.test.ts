@@ -25,14 +25,16 @@ const provider = (overrides: Record<string, unknown> = {}) =>
 const auth = (overrides: Record<string, unknown> = {}) =>
   ({ instanceId: "p", phase: "idle", flowId: null, authorizationUrl: null, expiresAt: null, message: null, ...overrides }) as unknown as ProviderAuthState;
 const status = (p: ServerProvider, a: ProviderAuthState | null, extra: Partial<Parameters<typeof providerAuthStatus>[0]> = {}) =>
-  providerAuthStatus({ provider: p, auth: a, queryError: null, environmentLabel: "Laptop", readOnly: false, pending: false, ...extra });
+  providerAuthStatus({ provider: p, auth: a, queryError: null, environment: "Laptop", readOnly: false, pending: false, ...extra });
 
 describe("generic sign-in status", () => {
   test("describes each phase of the flow", () => {
-    expect(status(provider(), auth()).description).toBe("Sign in on Laptop.");
+    expect(status(provider(), auth()).description).toBe("Sign in to use it on Laptop.");
+    // With one environment there is no place to name.
+    expect(status(provider(), auth(), { environment: null }).description).toBe("Sign in to use it here.");
     expect(status(provider(), auth({ phase: "starting" })).description).toBe("Starting sign-in…");
     expect(status(provider(), auth({ phase: "starting", message: "Launching CLI" })).description).toBe("Launching CLI");
-    expect(status(provider(), auth({ phase: "waiting" })).description).toBe("Finish signing in in your browser.");
+    expect(status(provider(), auth({ phase: "waiting" })).description).toBe("Waiting for you to finish in your browser…");
     expect(status(provider(), auth({ phase: "verifying" })).description).toBe("Checking your account…");
     expect(status(provider(), auth({ phase: "waiting", interaction: { type: "terminal", id: "i", output: "" } })).description).toBe(
       "Complete sign-in in the terminal below.",
@@ -47,7 +49,7 @@ describe("generic sign-in status", () => {
     const keyed = provider({ driver: "antigravity", auth: { status: "unauthenticated", type: "gemini-api-key" } });
     const result = status(keyed, auth());
     expect(result.usesCredentials).toBe(true);
-    expect(result.description).toBe("Connect on Laptop to load models.");
+    expect(result.description).toBe("Not connected.");
     expect(providerSignInLabel(result, auth())).toBe("Connect");
     expect(providerSignInLabel(result, auth({ phase: "failed" }))).toBe("Retry connection");
     expect(status(keyed, auth({ phase: "starting" })).description).toBe("Connecting…");
@@ -58,7 +60,7 @@ describe("generic sign-in status", () => {
     const plain = status(provider(), auth());
     expect(providerSignInLabel(plain, auth())).toBe("Sign in");
     expect(providerSignInLabel(plain, auth({ phase: "cancelled" }))).toBe("Retry sign-in");
-    expect(providerSignInLabel(status(provider({ auth: { status: "authenticated" } }), auth()), auth())).toBe("Change account");
+    expect(providerSignInLabel(status(provider({ auth: { status: "authenticated" } }), auth()), auth())).toBe("Switch account");
   });
 
   test("unknown auth counts as signed in once a flow succeeded", () => {
@@ -71,7 +73,7 @@ describe("generic sign-in status", () => {
     const registry = provider({ driver: "acpRegistry" });
     expect(status(registry, auth({ methods: [] })).needsExternalSetup).toBe(true);
     expect(status(registry, auth()).isDiscovering).toBe(true);
-    expect(status(registry, auth()).description).toBe("Discovering sign-in methods…");
+    expect(status(registry, auth()).description).toBe("Checking how to sign in…");
     expect(status(registry, auth()).disabled).toBe(true);
   });
 
@@ -148,7 +150,10 @@ describe("managed Codex status", () => {
   test("describes a requested account, a connected account and an install", () => {
     const methods = [{ id: "chatgpt-profile:a", name: "n", description: null, type: "agent", accountEmail: "me@example.com" }];
     expect(managedCodexStatus(view({ requestedMethodId: "chatgpt-profile:a", auth: auth({ phase: "waiting", methods }) })).description).toBe("Continue as me@example.com on OpenAI.");
-    expect(managedCodexStatus(view({ auth: auth({ methods: [{ ...methods[0]!, id: "chatgpt" }] }) })).description).toBe("me@example.com");
+    expect(managedCodexStatus(view({ auth: auth({ methods: [{ ...methods[0]!, id: "chatgpt" }] }) })).description).toBe("Previously signed in as me@example.com.");
+    expect(managedCodexStatus(view()).description).toBe("Use your ChatGPT subscription.");
+    expect(managedCodexStatus(view(), "Laptop").description).toBe("Sign in to use it on Laptop.");
+    expect(managedCodexStatus(view({ provider: provider({ driver: "codex", displayName: "Codex", enabled: false }) }), "Laptop").description).toBe("Turn on Codex to sign in.");
     expect(managedCodexStatus(view({ provider: provider({ auth: { status: "authenticated", email: " me@example.com " } }) })).description).toBe("Signed in as me@example.com.");
     expect(managedCodexStatus(view({ provider: provider({ auth: { status: "authenticated" } }) })).description).toBe("Signed in with ChatGPT.");
     expect(managedCodexStatus(view({ install: install({ phase: "downloading", downloadedBytes: 1_500_000, totalBytes: 3_000_000 }) })).description).toBe("Downloading 1.5 of 3.0 MB.");

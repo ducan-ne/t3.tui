@@ -25,6 +25,8 @@ export interface WorktreeSetupCardOptions {
   /** The setup terminal can be opened: the thread is the active one and the setup has a script. */
   readonly canOpenTerminal: boolean;
   /** This client holds the message the setup was started for, so it can send it again in local mode. */
+  /** Shown under Details while the server still checks the project. */
+  readonly projectRoot?: string | undefined;
   readonly canWorkLocally: boolean;
 }
 
@@ -106,8 +108,22 @@ function row(out: Line[], columns: number, left: string, leftStyle: number, righ
   ]);
 }
 
+function tailRows(out: Line[], stage: Stage, columns: number, styles: T3Styles): void {
+  for (const tailLine of stage.tail.slice(-OUTPUT_TAIL_LINES)) {
+    out.push([
+      { text: "    │ ", style: styles.muted },
+      { text: truncate(tailLine, Math.max(4, columns - 6)), style: stage.status === "failed" ? styles.status.error : styles.muted },
+    ]);
+  }
+}
+
+/** The server is still checking the project: nothing can be cancelled or moved to the checkout yet. */
+const isCheckingProject = (snapshot: WorktreeSetupSnapshot) =>
+  snapshot.stages.some((stage) => stage.id === "check-project" && stage.status === "running");
+
 function detailRows(out: Line[], snapshot: WorktreeSetupSnapshot, options: WorktreeSetupCardOptions): void {
   const entries: readonly (readonly [string, string | null | undefined])[] = [
+    ["Project", isCheckingProject(snapshot) ? options.projectRoot : undefined],
     ["Branch", snapshot.branch],
     ["Base", snapshot.baseRef],
     ["Path", snapshot.worktreePath],
@@ -115,7 +131,7 @@ function detailRows(out: Line[], snapshot: WorktreeSetupSnapshot, options: Workt
   ];
   for (const [label, value] of entries) {
     if (value === null || value === undefined || value === "") continue;
-    const head = `${label.padEnd(7)}`;
+    const head = `${label.padEnd(8)}`;
     out.push([
       { text: `    ${head}`, style: options.styles.muted },
       { text: truncate(value, Math.max(4, options.columns - 4 - head.length)), style: options.styles.text },
@@ -167,15 +183,7 @@ export function appendWorktreeSetupCard(
       const trailing = [stageTrailing(stage), elapsed].filter((part) => part.length > 0).join("  ");
       row(out, columns, `${stageGlyph(stage.status, options.spinner)} ${label}`, stageStyle(stage.status, styles), trailing, styles.muted);
       const showTail = stage.id === "setup-script" && (stage.status === "failed" || (stage.status === "running" && stage.tail.length > 0));
-      if (showTail) {
-        const failed = stage.status === "failed";
-        for (const tailLine of stage.tail.slice(-OUTPUT_TAIL_LINES)) {
-          out.push([
-            { text: "    │ ", style: styles.muted },
-            { text: truncate(tailLine, Math.max(4, columns - 6)), style: failed ? styles.status.error : styles.muted },
-          ]);
-        }
-      }
+      if (showTail) tailRows(out, stage, columns, styles);
     }
   }
   if (snapshot.phase === "failed" && snapshot.error) {
@@ -189,8 +197,9 @@ export function appendWorktreeSetupCard(
   if (options.canOpenTerminal && terminalId !== undefined && setupStage !== undefined && setupStage.status !== "pending") {
     buttons.push({ label: "[Open terminal]", op: "open-terminal", terminalId });
   }
-  if (!options.embedded && running && options.canWorkLocally) buttons.push({ label: "[Work locally]", op: "work-locally" });
-  if (!options.embedded && running) buttons.push({ label: "[Cancel]", op: "cancel" });
+  const checkingProject = isCheckingProject(snapshot);
+  if (!options.embedded && running && !checkingProject && options.canWorkLocally) buttons.push({ label: "[Work locally]", op: "work-locally" });
+  if (!options.embedded && running && !checkingProject) buttons.push({ label: "[Cancel]", op: "cancel" });
   const rowIndex = out.length;
   const parts: Line = [{ text: "  ", style: 0 }];
   let column = 2;
@@ -210,7 +219,14 @@ export function appendWorktreeSetupCard(
     column += widthOf(button.label);
   }
   out.push(parts);
-  if (options.detailsOpen) detailRows(out, snapshot, options);
+  if (options.detailsOpen) {
+    detailRows(out, snapshot, options);
+    // The collapsed card has no stage rows, so a failed script is explained under Details.
+    if (collapsed && setupStage?.status === "failed") {
+      if (setupStage.detail) out.push([{ text: `    ${truncate(setupStage.detail, Math.max(4, columns - 4))}`, style: styles.muted }]);
+      tailRows(out, setupStage, columns, styles);
+    }
+  }
   out.push([]);
 }
 

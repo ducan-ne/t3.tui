@@ -1,12 +1,14 @@
 /**
  * The queued runs tray (`components/chat/QueuedRunsControl.tsx`): the follow-up messages that wait for the
- * thread, one row each, directly above the composer. A row offers Send now, Edit and Cancel; the row whose
+ * thread, one row each, directly above the composer. A row offers Move up and down (in a queue of two or
+ * more), Send now, Edit and Cancel; the row whose
  * message is open in the composer shows "Editing in the composer" and Cancel edit instead. While a Send now
  * or Cancel is in flight the other buttons are off.
  */
 import { type Frame, type Rect, text, truncate, widthOf } from "tui";
 
 import { canSendQueuedRun, queuedRunEditBlockedReason } from "../state/queuedRuns.ts";
+import { T3State } from "../t3-bridge/index.ts";
 import type { T3Styles } from "./theme.ts";
 import { ThreadFeedHitArea } from "./threadFeed/hitArea.ts";
 import type { TuiAppActions, TuiAppState } from "./types.ts";
@@ -74,6 +76,17 @@ export function renderQueuedTray(
     const buttons: QueuedTrayButton[] = isEditing
       ? [{ id: "cancel-edit", label: "[Cancel edit]", disabled: state.queuedRunSaving === true, press: () => actions.cancelQueuedRunEdit?.() }]
       : [
+          ...T3State.ThreadWorkflowsState.queuedRunMoves(queuedRuns, index).map(({ id, beforeRunId }) => ({
+            id,
+            label: id === "moveUp" ? "[↑]" : "[↓]",
+            disabled: busy || beforeRunId === undefined,
+            press: () => {
+              if (beforeRunId === undefined) return;
+              // Moving the last shown message of a collapsed queue down would hide it behind the toggle.
+              if (id === "moveDown" && !expanded && index === shown.length - 1) queuedTrayExpanded.add(threadKey);
+              actions.moveQueuedRun?.(runId, beforeRunId === null ? null : String(beforeRunId));
+            },
+          })),
           ...(canSendQueuedRun(workflow, queued)
             ? [{ id: "send", label: "[Send now]", disabled: busy, press: () => actions.sendQueuedRun?.(runId) }]
             : []),
@@ -103,7 +116,7 @@ export function renderQueuedTray(
         if (!off) {
           ThreadFeedHitArea.Root(
             frame,
-            { id: `t3-queued-run-${button.id}-${index}`, label: `${button.label.slice(1, -1)} queued run`, onPress: button.press },
+            { id: `t3-queued-run-${button.id}-${index}`, label: `${button.id.startsWith("move") ? (button.id === "moveUp" ? "Move up" : "Move down") : button.label.slice(1, -1)} queued run`, onPress: button.press },
             (hit) => ThreadFeedHitArea.FocusableArea(hit, buttonRect),
           );
         }

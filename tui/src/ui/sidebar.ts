@@ -15,6 +15,7 @@ import {
   truncate,
   widthOf,
 } from "tui";
+import { effectiveSidebarRowLayout } from "../state/sidebarRowLayoutDefault.ts";
 import { T3Features, T3State, resolveEnvironmentMachineKind } from "../t3-bridge/index.ts";
 import { createMemorySearchQueryHistory, type SearchQueryHistory } from "../platform/searchQueryHistory.ts";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand, threadJumpCommandForIndex } from "../composer/keybindings.ts";
@@ -35,8 +36,8 @@ import type { ThreadSearchResultEntry, ThreadSearchRow, ThreadSearchView } from 
 import { shortcuts } from "../platform/shortcutDispatcher.ts";
 import { visibleCloneRows } from "../state/projectClones.ts";
 import { renderProjectCloneLines } from "./projectClonesList.ts";
-import { deriveSidebarModel, type SidebarModel, type SidebarRawThread, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
-import { projectThreadShellSummary } from "../state/projections/threadShells.ts";
+import { deriveSidebarModel, sharedInboxReturnTracker, type SidebarModel, type SidebarRawThread, type SidebarSectionKind, type SidebarThreadRow } from "../state/sidebarProjection.ts";
+import { isThreadWoke, projectThreadShellSummary } from "../state/projections/threadShells.ts";
 import type { OlderSettledShelfSnapshot } from "../state/olderSettledShelf.ts";
 import type { ViewHistoryAvailability } from "../state/viewHistory.ts";
 import { findForMessageMatch, type PendingThreadFind } from "../state/threadFindStart.ts";
@@ -57,7 +58,7 @@ import {
 import type { T3Styles } from "./theme.ts";
 import { renderThreadUndoNotice } from "./threadUndoNotice.ts";
 import { togglePinWithConfirm } from "../state/threadActionLogic.ts";
-import { groupHeadingDot, joinableGroups, scopedThreadKeyOf, shellThreadKey, threadGroupDestinations, threadGroupOutlines, toggleCollapsedGroup, type GroupSection, type ThreadGroupOutline } from "../state/threadGroups.ts";
+import { joinableGroups, scopedThreadKeyOf, shellThreadKey, threadGroupOutlines, type GroupSection, type ThreadGroupOutline } from "../state/threadGroups.ts";
 import { createThreadSelection, type ThreadSelection } from "../state/threadSelection.ts";
 import { createMemoryCollapsedGroups, type CollapsedGroups } from "../platform/collapsedGroups.ts";
 import { drawSidebarGroupHeading, groupTriggerHit, type SidebarGroupEntry } from "./sidebarGroupRow.ts";
@@ -130,8 +131,6 @@ export type SidebarEntry =
       readonly omitProjectName?: boolean;
       readonly rowVariant: SidebarThreadRowVariant;
       readonly legacyStatusPresentation?: boolean;
-      /** A row in a thread group lays out by what differs in the group, not by the row layout setting. */
-      readonly groupLayout?: SidebarRowLayout;
       /** A search result listed for a message: the matching text, drawn under the row. */
       readonly snippet?: string;
       /** The find opening this result starts (web's `findForMessageMatch`), for a message-only result. */
@@ -162,6 +161,15 @@ export type SidebarEntry =
       readonly depth: 0;
       /** Present on the message's button row (`[Add project]`, `[Show all projects]`). */
       readonly action?: SidebarEmptyAction;
+    }
+  /** A recent search, listed while the empty search field has focus (web's `SidebarRecentSearches`). */
+  | {
+      readonly kind: "recent-search";
+      readonly value: string;
+      readonly label: string;
+      readonly depth: 0;
+      /** The query picking the row searches; null on `Clear search history`. */
+      readonly query: string | null;
     }
   /** A thread group's heading: its member threads follow it (web's `SidebarThreadGroup`). */
   | SidebarGroupEntry;
@@ -335,7 +343,7 @@ function threadSummaryWithRowMetadata(row: SidebarThreadRow): ThreadSummary {
   const completedAt = raw.latestRun?.completedAt ?? raw.settledAt ?? null;
   const latestUserMessageAt = raw.latestUserMessageAt ?? null;
   const now = new Date().toISOString();
-  const woke = raw.settledOverride !== "settled" && T3State.ThreadSettledState.threadWokeAt(raw, { now }) !== null;
+  const woke = isThreadWoke(raw, now);
   return {
     ...base,
     ...(base.completedAt === undefined && completedAt !== null ? { completedAt } : {}),
@@ -364,7 +372,6 @@ function threadEntryFromRow(
     readonly inboxRow?: boolean;
     readonly omitProjectName?: boolean;
     readonly rowVariant?: SidebarThreadRowVariant;
-    readonly groupLayout?: SidebarRowLayout;
   } = {},
 ): Extract<SidebarEntry, { kind: "thread" }> {
   return {
@@ -381,7 +388,6 @@ function threadEntryFromRow(
     ...(options.inboxRow === true ? { projectPill: row.projectPill } : {}),
     ...(row.snoozeWakeLabel === undefined ? {} : { snoozeWakeHint: row.snoozeWakeLabel }),
     ...(options.omitProjectName === true ? { omitProjectName: true } : {}),
-    ...(options.groupLayout === undefined ? {} : { groupLayout: options.groupLayout }),
   };
 }
 
@@ -412,8 +418,8 @@ export interface FlattenSidebarModelOptions {
   readonly showAllFolderKeys?: ReadonlySet<string>;
   /** Ignore folder collapse and previews, so a search sees every thread. */
   readonly expandAll?: boolean;
-  /** Folded thread groups (`collapseKey`s). A search draws no headings, so it folds nothing either. */
-  readonly collapsedGroupKeys?: ReadonlySet<string>;
+  /** The thread groups toggled from how their section starts. A search draws no headings, so it folds nothing either. */
+  readonly toggledGroupKeys?: ReadonlySet<string>;
   readonly now?: string;
 }
 
@@ -474,12 +480,10 @@ export function flattenSidebarModelEntries(
           ["snoozed", rawRowsOf("snoozed")],
           ["settled", rawRowsOf("settled")],
         ],
-        collapsed: flattenOptions.collapsedGroupKeys ?? new Set<string>(),
+        toggled: flattenOptions.toggledGroupKeys ?? new Set<string>(),
         activeKey: activeShell === undefined ? null : shellThreadKey(activeShell),
         settledThreads: model.inbox.settledThreads,
-        projects: new Map(
-          model.projectGroups.flatMap((group) => group.members.map((project) => [`${project.environmentId}:${project.id}`, group.key] as const)),
-        ),
+        loadedThreads: model.threads,
       });
   const pushThreadRow = (row: SidebarThreadRow, options: Parameters<typeof threadEntryFromRow>[2]) => {
     const outline = row.raw === undefined ? undefined : groupOutlines?.get(shellThreadKey(row.raw));
@@ -490,7 +494,6 @@ export function flattenSidebarModelEntries(
         label: outline.group.name,
         depth: 0,
         outline,
-        dot: groupHeadingDot(outline),
         wakeLabel: outline.sharedWakeAt === null
           ? null
           : T3State.ThreadSettledState.snoozeWakeLabel(outline.sharedWakeAt, { now: flattenOptions.now ?? new Date().toISOString() }),
@@ -498,8 +501,7 @@ export function flattenSidebarModelEntries(
     }
     // A folded group keeps the open thread's row, so the user can see where they are.
     if (outline?.collapsed === true && row.id !== flattenOptions.activeThreadId) return;
-    // A grouped row shows only the traits that differ between the members (web's `outline.differences.layout`).
-    out.push(threadEntryFromRow(row, projectForRow(row), outline === undefined ? options : { ...options, groupLayout: outline.differences.layout }));
+    out.push(threadEntryFromRow(row, projectForRow(row), options));
   };
   /** Pinned and active threads are plain rows: the web draws no `Pinned` / `Active` header for them. */
   const pushRows = (kind: "pinned" | "active") => {
@@ -620,6 +622,7 @@ interface SidebarModelCache {
   readonly olderFailed: boolean | undefined;
   readonly olderListedCount: number | undefined;
   readonly nextSnoozeExpiryMs: number;
+  readonly inboxReturnsVersion: number;
   readonly pendingThreadOrder: TuiAppState["pendingThreadOrder"];
   readonly model: SidebarModel;
 }
@@ -680,6 +683,8 @@ interface SidebarFilterMemory {
   drafts: ReturnType<typeof createSidebarDraftList>;
   /** The entries with the draft rows on top, kept while neither the drafts nor the entries change. */
   composedEntries: { readonly base: readonly SidebarEntry[]; readonly signature: string; readonly entries: SidebarEntry[] } | null;
+  /** Whether this sidebar draws again when a thread's time on the Working shelf runs out. */
+  followsInboxReturns: boolean;
   /** The thread search, made for the host that serves it. */
   search: SidebarSearch | null;
   /** The host `search` was made for: the app draws with its offline options until the connection is up. */
@@ -692,6 +697,8 @@ interface SidebarFilterMemory {
   jumpHeldSince: number | null;
   olderScoped: { readonly source: readonly SidebarRawThread[]; readonly scope: ReadonlySet<string> | null; readonly result: readonly SidebarRawThread[] } | null;
   /** The threads the search ranks, rebuilt when the sidebar's threads change. */
+  /** The recent search the arrows are on; -1 for none. */
+  recentSearchIndex: number;
   searchRows: {
     readonly threads: TuiAppState["threads"];
     readonly projects: TuiAppState["projects"];
@@ -704,7 +711,7 @@ interface SidebarFilterMemory {
   /** The thread drag or action sweep under way (`sidebarDrag.ts`). */
   drag: SidebarDragHolder;
   hover: SidebarHoverHolder;
-  /** Where the folded thread groups (`collapseKey`s, oldest first) are kept. Toggling one bumps `collapsedProjectVersion`. */
+  /** Where the toggled thread groups (oldest first) are kept. Toggling one bumps `collapsedProjectVersion`. */
   collapsedGroups: CollapsedGroups | null;
   /** The multi-selection (web's `threadSelectionStore`). */
   readonly selection: ThreadSelection;
@@ -739,10 +746,12 @@ const SidebarState = definePrimitive({
     entriesCache: null,
     drafts: createSidebarDraftList(),
     composedEntries: null,
+    followsInboxReturns: false,
     search: null,
     searchHost: undefined,
     searchHistory: null,
     searchKeys: null,
+    recentSearchIndex: -1,
     searchRows: null,
     olderScoped: null,
     jumpHeldSince: null,
@@ -999,12 +1008,22 @@ function searchResultEntries(
   });
 }
 
+/** The rows the empty, focused search field lists in place of the threads; arrows reach `Clear search history` too. */
+function recentSearchEntries(queries: readonly string[]): SidebarEntry[] {
+  return [
+    ...queries.map((query): SidebarEntry => ({ kind: "recent-search", value: `search:${query}`, label: query, depth: 0, query })),
+    { kind: "recent-search", value: "search-clear", label: "Clear search history", depth: 0, query: null },
+  ];
+}
+
 /** What the search field's keys reach: set on each draw, read when the key arrives. */
 interface SearchFieldKeys {
-  /** Esc: forgets the query, remembering it first (web's `clearThreadSearch`). False when there is none. */
+  /** Esc: forgets the query, remembering it first (web's `clearThreadSearch`), or leaves the recent searches. */
   clear(): boolean;
-  /** ArrowUp / ArrowDown: over the results; up in an empty field opens the recent searches. */
+  /** ArrowUp / ArrowDown: over the results, or over the recent searches. */
   move(direction: 1 | -1): boolean;
+  /** Enter on a highlighted recent search. */
+  submitRecent(index: number): void;
 }
 
 const searchFieldKeysInstalled = new WeakSet<object>();
@@ -1303,7 +1322,7 @@ function entryHeightKey(
     ? `${entry.project.projectIcon.kind ?? ""}:${entry.project.projectIcon.value ?? ""}:${entry.project.projectIcon.color ?? ""}`
     : "";
   return [
-    entry.value, entry.rowVariant, entry.groupLayout === undefined ? layoutFingerprint : sidebarLayoutFingerprint(entry.groupLayout), columns, graphics ? "g" : "t",
+    entry.value, entry.rowVariant, layoutFingerprint, columns, graphics ? "g" : "t",
     thread.title, resolveSidebarThreadStatus(thread), thread.updatedAt,
     thread.completedAt ?? "", thread.latestUserMessageAt ?? "", thread.workingStartedAt ?? "",
     thread.branch ?? "", thread.provider ?? "", thread.providerStack?.join(",") ?? "", thread.modelLabel ?? "",
@@ -1330,7 +1349,7 @@ function sidebarEntryRows(
   const rows = sidebarThreadVariantRows(
     entry.thread,
     entry.rowVariant,
-    entry.groupLayout ?? props.rowLayout,
+    props.rowLayout,
     columns,
     sidebarCardContext(entry, props),
     graphics,
@@ -1491,6 +1510,7 @@ interface SidebarListProps extends RootProps {
   onShowMoreSettled(): void;
   onToggleFolderShowAll(folderKey: string): void;
   onEmptyAction(action: SidebarEmptyAction): void;
+  onPickRecentSearch(query: string | null, frame?: Frame): void;
   onToggleSidebarMode(): void;
   onPinThread(thread: ThreadSummary): void;
   onSettleThread(thread: ThreadSummary): void;
@@ -1506,7 +1526,6 @@ interface SidebarListProps extends RootProps {
   onDropThread(drop: ThreadDropRequest): void;
   onMoveThread(threadId: string, direction: "up" | "down"): void;
   onSweepThreads(action: ThreadSweepAction, threadIds: readonly string[], section: string): void;
-  onDismissWoke(thread: ThreadSummary): void;
   onOpenThreadMenu(threadId: string, anchor: Rect, frame: Frame): void;
   onOpenProjectMenu(projectId: string, anchor: Rect, frame: Frame): void;
   /** Click, Enter or Space on a draft row: opens the draft. */
@@ -1558,7 +1577,6 @@ interface SidebarListState {
   previousThreadY: Map<string, number>;
   lastThreadOrderKey: string;
   /** Where each thread's status label was last drawn: `Woke` is a button. */
-  readonly statusRects: Map<string, Rect>;
   readonly reorderTransitions: Map<string, ReorderTransition>;
   readonly activeVisualRows: Map<string, { readonly y: number; readonly pulse: boolean }>;
   animTimer: ReturnType<typeof setTimeout> | null;
@@ -1596,7 +1614,6 @@ const SidebarList = definePrimitive({
     frameMetrics: null,
     previousThreadY: new Map<string, number>(),
     lastThreadOrderKey: "",
-    statusRects: new Map<string, Rect>(),
     reorderTransitions: new Map<string, ReorderTransition>(),
     activeVisualRows: new Map<string, { readonly y: number; readonly pulse: boolean }>(),
     animTimer: null,
@@ -1631,7 +1648,10 @@ const SidebarList = definePrimitive({
       if (entry.kind === "group") {
         props.onToggleGroup(entry.outline.section, entry.outline.group.id);
       } else if (entry.kind === "section") {
-        props.onToggleSection(entry.section);
+        // An empty shelf has nothing to fold (web's `SidebarShelfHeader`).
+        if (entry.count > 0) props.onToggleSection(entry.section);
+      } else if (entry.kind === "recent-search") {
+        props.onPickRecentSearch(entry.query, frame);
       } else if (entry.kind === "empty") {
         if (entry.action !== undefined) props.onEmptyAction(entry.action);
       } else if (entry.kind === "show-more" && entry.folderKey !== undefined) {
@@ -1962,16 +1982,6 @@ const SidebarList = definePrimitive({
               return true;
             }
           }
-          const status = entry.thread.woke === true ? item.state.statusRects.get(entry.thread.id) : undefined;
-          if (
-            status !== undefined &&
-            mouse.y === status.y &&
-            mouse.x >= status.x &&
-            mouse.x < status.x + status.columns
-          ) {
-            item.props.onDismissWoke(entry.thread);
-            return true;
-          }
           if (
             (active || selected || hovered) &&
             mouse.x >= logical.x + logical.columns - 3 &&
@@ -1986,7 +1996,7 @@ const SidebarList = definePrimitive({
           entry.kind === "thread" &&
           mouse.button === "left" &&
           topVisible &&
-          mouse.y === logical.y + sidebarThreadTitleRowOffset(entry.thread, entry.groupLayout ?? item.props.rowLayout, logical.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics) &&
+          mouse.y === logical.y + sidebarThreadTitleRowOffset(entry.thread, item.props.rowLayout, logical.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics) &&
           item.props.rename.pressTitle(entry.thread, item.frame)
         ) {
           return true;
@@ -2167,10 +2177,14 @@ const SidebarList = definePrimitive({
           if (count) {
             text(item.frame, tailX - countWidth + 1, y, ` ${count}`, surfaceMuted, clip);
           }
+          // Web's folder header marks a pinned project after its name; a folded folder's dot follows.
+          const nameEndX = textX + widthOf(titlePrefix) + widthOf(project.title) + 1;
+          const pinned = boringFolder && project.pinned === true && nameEndX < x + columns - tailWidth;
+          if (pinned) text(item.frame, nameEndX, y, icons.pin, surfaceMuted, clip);
           if (collapsed && entry.threadCount > 0) {
             const threads = item.props.projectThreadsByKey.get(entry.value) ?? [];
             const statuses = new Set(threads.map(resolveSidebarThreadStatus));
-            const dot = statuses.has("input") || statuses.has("approval") || statuses.has("request") || statuses.has("limited")
+            const dot = statuses.has("input") || statuses.has("action") || statuses.has("approval") || statuses.has("request") || statuses.has("limited")
               ? (surface?.accent ?? styles.status.waiting_input)
               : statuses.has("failed")
                 ? (surface?.danger ?? styles.status.error)
@@ -2180,8 +2194,7 @@ const SidebarList = definePrimitive({
                     ? (surface?.accent ?? styles.status.working)
                     : null;
             if (dot !== null) {
-              const titleWidth = widthOf(titlePrefix) + widthOf(project.title);
-              const dotX = Math.min(x + columns - tailWidth - 1, textX + titleWidth + 1);
+              const dotX = Math.min(x + columns - tailWidth - 1, nameEndX + (pinned ? widthOf(icons.pin) + 1 : 0));
               if (dotX > textX) {
                 text(item.frame, dotX, y, "●", dot, clip);
               }
@@ -2193,8 +2206,8 @@ const SidebarList = definePrimitive({
         if (entry.kind === "section") {
           paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
           const style = surface?.bold ?? styles.sidebarProject;
-          const chevron = entry.expanded ? icons.folderOpen : icons.folder;
-          const shown = truncate(`${chevron} ${entry.label}`, Math.max(0, columns - 2));
+          const chevron = entry.count === 0 ? "" : `${entry.expanded ? icons.folderOpen : icons.folder} `;
+          const shown = truncate(`${chevron}${entry.label}`, Math.max(0, columns - 2));
           drawMatches(item.frame, x + 1, y, shown, item.props.query, style, clip, surfaceMatch);
           // The count trails the label as muted text, as the web's `CollapsibleSectionHeader` accessory.
           const countX = x + 1 + widthOf(shown) + 2;
@@ -2226,6 +2239,13 @@ const SidebarList = definePrimitive({
           );
           return;
         }
+        if (entry.kind === "recent-search") {
+          paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
+          const label = entry.query === null ? `[${entry.label}]` : `${icons.search} ${entry.label}`;
+          text(item.frame, x + 2, y, truncate(label, Math.max(0, columns - 3)), entry.query === null ? surfaceMuted : surfaceText, clip);
+          return;
+        }
+
         if (entry.kind === "empty") {
           paint(item.frame, { x, y, columns, rows: 1 }, surfaceBase);
           if (entry.action !== undefined) {
@@ -2253,7 +2273,7 @@ const SidebarList = definePrimitive({
         }
         drawSidebarThreadRow(item.frame, drawRect, {
           thread: entry.thread,
-          layout: entry.groupLayout ?? item.props.rowLayout,
+          layout: item.props.rowLayout,
           context: sidebarCardContext(entry, item.props),
           styles,
           query: item.props.query,
@@ -2263,7 +2283,6 @@ const SidebarList = definePrimitive({
           ...(item.props.disableHover === true ? { disableHover: true } : {}),
           clip,
           variant: entry.rowVariant,
-          onStatusRect: (statusRect) => item.state.statusRects.set(entry.thread.id, statusRect),
         });
         drawDragMark();
         const jumpLabel = item.props.jumpLabels.get(entry.value);
@@ -2277,7 +2296,7 @@ const SidebarList = definePrimitive({
           text(item.frame, x, y, "✓", surfaceAccent, clip);
         }
         if (item.props.rename.isRenaming(entry.thread.id)) {
-          const titleRow = sidebarThreadTitleRowOffset(entry.thread, entry.groupLayout ?? item.props.rowLayout, drawRect.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics);
+          const titleRow = sidebarThreadTitleRowOffset(entry.thread, item.props.rowLayout, drawRect.columns, sidebarCardContext(entry, item.props), entry.rowVariant, item.frame.graphics);
           drawThreadRenameEditor(item.frame, { ...drawRect, y: drawRect.y + titleRow }, item.props.rename, styles, clip);
         }
       },
@@ -3105,6 +3124,10 @@ export function renderSidebar(
         onChange: () => frame.redraw(),
       });
     }
+    if (!sidebarMemory.followsInboxReturns) {
+      sidebarMemory.followsInboxReturns = true;
+      sharedInboxReturnTracker.subscribe(() => frame.redraw());
+    }
     const searchHistory = sidebarMemory.searchHistory;
     const sidebarSearch = sidebarMemory.search;
     const effectiveScope = actions.toggleProjectScope
@@ -3245,7 +3268,7 @@ export function renderSidebar(
         frame.redraw();
       }
     };
-    // Project summaries for the project context menu and the thread menu's `Filter by` / `Copy path`.
+    // Project summaries for the project context menu and the thread menu's `Copy path`.
     const menuProjects: ProjectSummary[] = [
       ...state.projects,
       ...(state.rawProjects ?? [])
@@ -3304,7 +3327,11 @@ export function renderSidebar(
         id: "t3-sidebar-filter",
         label: "Search threads",
         placeholder: "Search",
-        onSubmit: submitSearch,
+        onSubmit: (value) => {
+          const picked = sidebarMemory.recentSearchIndex;
+          if (value.trim().length === 0 && picked >= 0) sidebarMemory.searchKeys?.submitRecent(picked);
+          else submitSearch(value);
+        },
       },
       (input) => {
         installSearchFieldKeys(input.api, () => sidebarMemory.searchKeys);
@@ -3492,6 +3519,7 @@ export function renderSidebar(
         const modelCacheHit =
           cachedModel !== null &&
           nowMs < cachedModel.nextSnoozeExpiryMs &&
+          cachedModel.inboxReturnsVersion === sharedInboxReturnTracker.getSnapshot() &&
           cachedModel.rawProjects === state.rawProjects &&
           cachedModel.rawThreadShells === state.rawThreadShells &&
           cachedModel.pendingThreadOrder === state.pendingThreadOrder &&
@@ -3543,6 +3571,7 @@ export function renderSidebar(
             olderFailed: olderSettledShelf?.failed,
             olderListedCount: olderSettledShelf?.listedCount,
             nextSnoozeExpiryMs: nextSnoozeExpiryMsFor(state, olderSettledShelf?.threads, nowMs),
+            inboxReturnsVersion: sharedInboxReturnTracker.getSnapshot(),
             pendingThreadOrder: state.pendingThreadOrder,
             model: sidebarModel,
           };
@@ -3603,7 +3632,7 @@ export function renderSidebar(
                     showAllFolderKeys: sidebarMemory.showAllFolderKeys,
                     activeThreadId: state.activeThreadId,
                     folderMultiline,
-                    collapsedGroupKeys: new Set(collapsedGroups.ids()),
+                    toggledGroupKeys: new Set(collapsedGroups.ids()),
                     ...(olderSettledShelf === undefined ? {} : { olderSettledShelf }),
                   })),
             ];
@@ -3654,49 +3683,51 @@ export function renderSidebar(
             ),
           ],
           scopedProjectKeys,
+          openThreadKey: (() => {
+            const open = scopedState.threads.find((thread) => thread.id === state.activeThreadId);
+            return open === undefined ? null : scopedThreadKeyOf(open.environmentId, open.id);
+          })(),
         });
         const searchView = searching ? sidebarSearch.view() : null;
-        const entries = searchView === null
-          ? listedEntries
-          : searchResultEntries(searchView, scopedState, menuProjects, loadedOlderThreads);
-        const searchHighlight = searchView !== null && searchView.entries.length > 0
-          ? (entries[searchView.highlightedIndex]?.value ?? null)
-          : null;
+        const searchFieldFocus = `${input.core.id}/field`;
+        const remembered = searching || frame.focused !== searchFieldFocus ? [] : searchHistory.queries();
+        const recents = remembered.length === 0 ? null : recentSearchEntries(remembered);
+        if (recents === null) sidebarMemory.recentSearchIndex = -1;
+        const entries = searchView !== null
+          ? searchResultEntries(searchView, scopedState, menuProjects, loadedOlderThreads)
+          : (recents ?? listedEntries);
+        const searchHighlight = searchView !== null
+          ? (searchView.entries.length > 0 ? (entries[searchView.highlightedIndex]?.value ?? null) : null)
+          : (recents?.[sidebarMemory.recentSearchIndex]?.value ?? null);
+        const pickRecentSearch = (picked: string | null, at: Frame = frame) => {
+          if (picked === null) searchHistory.clear();
+          input.api.setValue(picked ?? "");
+          at.focused = searchFieldFocus;
+          at.redraw();
+        };
         sidebarMemory.searchKeys = {
           clear: () => {
+            if (recents !== null) {
+              frame.focused = "t3-sidebar-list/content";
+              frame.redraw();
+              return true;
+            }
             const had = input.api.clear();
             if (had) searchHistory.remember(query);
             return had;
           },
           move: (direction) => {
             if (searching) return sidebarSearch.move(direction);
-            const remembered = searchHistory.queries();
-            // Up in an empty field opens the recent searches, which end with `Clear search history`.
-            if (direction !== -1 || query.length > 0 || remembered.length === 0) return false;
-            const icons = uiIcons();
-            menuApi?.openItems(
-              [
-                ...remembered.map((remembered): SidebarMenuItem => ({
-                  id: `search:${remembered}`,
-                  label: remembered,
-                  icon: icons.search,
-                  run: () => input.api.setValue(remembered),
-                })),
-                {
-                  id: "clear-search-history",
-                  label: "Clear search history",
-                  separatorBefore: true,
-                  run: () => {
-                    input.api.setValue("");
-                    searchHistory.clear();
-                  },
-                },
-              ],
-              { x: inner.x, y: topRowY, columns: inner.columns, rows: 1 },
-              frame,
-              `${input.core.id}/field`,
-            );
+            if (recents === null) return false;
+            const at = sidebarMemory.recentSearchIndex;
+            const from = at < 0 && direction < 0 ? 0 : at;
+            sidebarMemory.recentSearchIndex = (from + direction + recents.length) % recents.length;
+            frame.redraw();
             return true;
+          },
+          submitRecent: (index) => {
+            const entry = recents?.[index];
+            if (entry?.kind === "recent-search") pickRecentSearch(entry.query);
           },
         };
         const projectThreadsByKey = new Map<string, ThreadSummary[]>();
@@ -3718,9 +3749,29 @@ export function renderSidebar(
         }
         // Web's undo notice sits above the list, so the list starts a row lower while it shows.
         const undoNotice = hasFooter ? (state.threadUndoNotice ?? null) : null;
-        const listY = separatorY + 1 + (undoNotice === null ? 0 : 1);
+        // Web's `Show all projects` chip under the header while the list is scoped to projects.
+        const scopeChip = scopedTitles.length > 0 && !showEmpty ? scopedTitles.join(", ") : null;
+        const noticeY = separatorY + 1 + (scopeChip === null ? 0 : 1);
+        const listY = noticeY + (undoNotice === null ? 0 : 1);
+        if (scopeChip !== null) {
+          const chipRect = { x: inner.x, y: separatorY + 1, columns: inner.columns, rows: 1 };
+          text(frame, chipRect.x + 1, chipRect.y, `${truncate(scopeChip, Math.max(0, chipRect.columns - 5))} ${icons.close}`, styles.accent, inner);
+          SidebarMouseArea.Root(
+            frame,
+            {
+              id: "t3-sidebar-scope-clear",
+              label: "Show all projects",
+              onMouse: (key) => {
+                if (key.mouse?.action !== "press" || key.mouse.button !== "left") return false;
+                clearScope();
+                return true;
+              },
+            },
+            (area) => SidebarMouseArea.Area(area, chipRect, null, { value: "scope-clear", label: "Show all projects" }),
+          );
+        }
         if (undoNotice !== null) {
-          renderThreadUndoNotice(frame, { x: inner.x, y: separatorY + 1, columns: inner.columns, rows: 1 }, undoNotice, styles, () => {
+          renderThreadUndoNotice(frame, { x: inner.x, y: noticeY, columns: inner.columns, rows: 1 }, undoNotice, styles, () => {
             actions.undoThreadAction?.();
           });
         }
@@ -3731,7 +3782,7 @@ export function renderSidebar(
         const cloneRows = hasFooter && inner.rows >= 8 ? visibleCloneRows(state.projectClones ?? []).slice(0, 3) : [];
         const cloneTopY = footerRuleY - (providerUpdatePill === null ? 0 : 1) - cloneRows.length;
         const listRows = Math.max(0, (hasFooter ? cloneTopY : inner.y + inner.rows) - listY);
-        const rowLayout = resolveSidebarThreadCardLayout(state.clientSettings?.sidebarRowLayout ?? {});
+        const rowLayout = resolveSidebarThreadCardLayout(effectiveSidebarRowLayout(state.clientSettings, state.serverConfig ?? null));
         // Thread groups (the heading menu) and the multi-selection (the bulk menu).
         const threadGroupMenuOption = (threadId: string) => {
           const shell = (state.rawThreadShells ?? []).find((candidate) => String(candidate.id) === threadId);
@@ -3760,10 +3811,12 @@ export function renderSidebar(
           const { outline } = entry;
           const groupId = outline.group.id;
           const memberIds = outline.members.map((member) => String(member.id));
-          const pinTargetIds = outline.section === "pinned"
-            ? rawShells.filter((t) => t.group?.id === groupId && t.archivedAt === null && t.pinnedAt != null).map((t) => String(t.id))
-            : memberIds;
-          const destinations = threadGroupDestinations({
+          const pinTargetIds = T3State.ThreadGroupsState.threadGroupPinTargets(
+            { section: outline.section, groupId },
+            outline.members,
+            T3State.ThreadGroupsState.pinnedThreadsByGroup(rawShells),
+          ).map((t) => String(t.id));
+          const destinations = T3State.ThreadGroupsState.threadGroupDestinations({
             members: rawShells.filter((t) => t.group?.id === groupId && t.archivedAt === null),
             projectLabel: (ref) => {
               const project = state.rawProjects?.find((p) => p.environmentId === ref.environmentId && p.id === ref.projectId);
@@ -3893,6 +3946,7 @@ export function renderSidebar(
               sidebarMemory.collapsedProjectVersion += 1;
               frame.redraw();
             },
+            onPickRecentSearch: pickRecentSearch,
             onEmptyAction: (action) => {
               if (action === "add-project") actions.openAddProjectModal?.();
               else clearScope();
@@ -3925,7 +3979,6 @@ export function renderSidebar(
             onDropThread: (drop) => actions.dropThread?.(drop),
             onMoveThread: (threadId, direction) => actions.moveThread?.(threadId, direction),
             onSweepThreads: (action, threadIds, section) => actions.sweepThreads?.(action, threadIds, section),
-            onDismissWoke: (thread) => actions.dismissWoke?.(thread.id),
             onOpenThreadMenu: (threadId, anchor, menuFrame) => {
               // A selected row opens the bulk menu over the selection; any other row its own menu.
               const shell = rawShells.find((candidate) => String(candidate.id) === threadId);
@@ -3943,7 +3996,7 @@ export function renderSidebar(
               if (scopeRect !== null) scopePopoverApi?.open(scopeRect, scopeFrame);
             },
             onToggleGroup: (section, groupId) => {
-              collapsedGroups.save(toggleCollapsedGroup(collapsedGroups.ids(), section, groupId));
+              collapsedGroups.save(T3State.ThreadGroupsState.toggleThreadGroupCollapse(collapsedGroups.ids(), section, groupId));
               sidebarMemory.collapsedProjectVersion += 1;
               frame.redraw();
             },
@@ -4051,17 +4104,8 @@ export function renderSidebar(
               const project = menuProjects.find(
                 (candidate) => candidate.id === thread.projectId && candidate.environmentId === thread.environmentId,
               );
-              const scopeKey = `${thread.environmentId}:${thread.projectId}`;
-              const filterActive = effectiveScope?.size === 1 && effectiveScope.has(scopeKey);
               return {
                 workspaceRoot: project?.workspaceRoot ?? null,
-                projectFilter: project === undefined
-                  ? null
-                  : {
-                      label: project.title,
-                      isActive: filterActive,
-                      run: () => (filterActive ? clearScope() : setSingleScope(scopeKey)),
-                    },
                 autoSettleDisabled: autoSettleDisabledIds.has(thread.id),
                 ...threadGroupMenuOption(thread.id),
               };

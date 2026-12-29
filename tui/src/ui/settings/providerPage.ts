@@ -1,20 +1,17 @@
 /**
- * What the Providers page's sections share: the page context, an instance's presentation and the row
- * builders. providers.ts lays the sections out in web's order (ProviderSettingsPanel.tsx,
- * ProviderInstanceCard.tsx); each section lives in its own module.
+ * What the Providers page's sections share: the page context, the open provider and the row builders.
+ * providers.ts lays the sections out in web's order; each section lives in its own module.
  */
 import type {
   EnvironmentId,
   ManagedPolicySummary,
   ProjectId,
   ProviderInstanceConfig,
-  ProviderInstanceEnvironmentVariable,
+  ServerConfig,
   ServerProvider,
   ServerSettings,
-  T3Features,
+  T3Providers,
 } from "../../t3-bridge/index.ts";
-import type { ProviderInstanceListRow } from "../../state/providerSettings.ts";
-import type { ProviderStatusKey } from "../../state/providerStatus.ts";
 import type { TuiAppActions, TuiAppState, TuiEnvironmentSummary } from "../types.ts";
 import type { SettingRow } from "./catalog.ts";
 import type { ProvidersPageView } from "./providers.ts";
@@ -39,19 +36,11 @@ export function info(id: string, label: string, options: { readonly valueText?: 
   });
 }
 
-/** What web's card derives from an instance and its live snapshot, shared by the list row and the editor. */
-export interface InstancePresentation {
-  readonly instance: ProviderInstanceConfig;
-  readonly live: ServerProvider | undefined;
-  readonly driverOption: ReturnType<typeof T3Features.ProviderClients.providerClients.get>;
+/** The instance the detail shows, as web's `describeProviderInstance` reads it. */
+export interface OpenProvider extends T3Providers.ProviderInstanceSettings.ProviderInstanceDescription {
+  /** On in the scope the page shows, or in some of its checkouts. */
   readonly enabled: boolean;
-  readonly displayName: string;
-  readonly accentColor: string | undefined;
-  readonly statusKey: ProviderStatusKey;
-  readonly headline: string;
-  readonly inlineStatusDetail: string | null;
-  readonly needsAttention: boolean;
-  readonly versionLabel: string | null;
+  readonly live: ServerProvider | undefined;
 }
 
 export interface PageContext {
@@ -61,51 +50,18 @@ export interface PageContext {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly summary: TuiEnvironmentSummary | undefined;
+  /** The environment's config, with this client's pending setting writes. */
+  readonly config: ServerConfig;
   readonly settings: ServerSettings;
   readonly providers: readonly ServerProvider[];
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly managedPolicy: ManagedPolicySummary | undefined;
-  readonly projectIds: readonly ProjectId[];
-  readonly showProjectOverride: boolean;
+  /** The selected project's checkouts on this environment, or null without a selected project. */
+  readonly projectIds: readonly ProjectId[] | null;
 }
 
-export type EnvironmentField = NonNullable<NonNullable<InstancePresentation["driverOption"]>["environmentFields"]>[number];
-
-/** Web's `nextProviderEnvironmentWithFieldValue`: a trimmed value replaces the field's variable, an empty one drops it. */
-export function nextEnvironmentWithFieldValue(
-  environment: readonly ProviderInstanceEnvironmentVariable[] | undefined,
-  field: Pick<EnvironmentField, "name" | "sensitive">,
-  value: string,
-): ProviderInstanceEnvironmentVariable[] {
-  const trimmed = value.trim();
-  const next: ProviderInstanceEnvironmentVariable[] = [];
-  let found = false;
-  for (const variable of environment ?? []) {
-    if (variable.name !== field.name) {
-      next.push(variable);
-      continue;
-    }
-    found = true;
-    if (trimmed.length > 0) next.push({ name: variable.name, value: trimmed, sensitive: field.sensitive ?? true });
-  }
-  if (!found && trimmed.length > 0) next.push({ name: field.name, value: trimmed, sensitive: field.sensitive ?? true });
-  return next;
-}
-
-/** Web's `updateEnvironment`: unnamed variables are dropped, and an empty list leaves the key out. */
-export function updateEnvironment(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  instance: ProviderInstanceConfig,
-  environment: readonly ProviderInstanceEnvironmentVariable[],
-) {
-  const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
-  const { environment: _omit, ...rest } = instance;
-  return context.actions.providerInstances?.update(
-    context.environmentId,
-    listRow.instanceId,
-    instance,
-    (cleaned.length > 0 ? { ...rest, environment: cleaned } : rest) as ProviderInstanceConfig,
-  );
+/** Saves the open instance, one write at a time on top of the one before. */
+export function updateInstance(context: PageContext, open: OpenProvider, next: ProviderInstanceConfig) {
+  return context.actions.providerInstances?.update(context.environmentId, open.row.instanceId, open.instance, next);
 }

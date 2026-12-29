@@ -169,7 +169,8 @@ describe("chat markdown full native parity", () => {
     const { rows, result } = renderMarkdown("Use `src/util.ts:2:3`, `lib/util.ts:4`, and [notes](docs/readme.md:8) here", 110, { workspaceCwd: "/repo" });
     expect(rows[0]).toContain("util.ts · repo/src · L2:C3");
     expect(rows[0]).toContain("util.ts · repo/lib · L4");
-    expect(rows[0]).toContain("readme.md · L8");
+    // A link with words of its own reads as those words (web `ChatMarkdown`).
+    expect(rows[0]).toContain("and notes here");
     expect(result.linkTargets.map((target) => target.target.kind)).toEqual(["workspace-file", "workspace-file", "workspace-file"]);
     const first = result.linkTargets[0]!;
     expect(first.target).toMatchObject({ path: "/repo/src/util.ts", line: 2, column: 3 });

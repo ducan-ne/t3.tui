@@ -1,41 +1,42 @@
 /**
- * Provider updates (web ProviderUpdatesAction.tsx, and the restart notice and version advisory of
- * ProviderInstanceCard.tsx with ProviderSettingsPanel.tsx's runProviderUpdate).
+ * Provider updates (web ProviderUpdatesAction.tsx, and the version alert of ProviderInstanceDetail.tsx
+ * with ProviderSettingsPanel.tsx's runProviderUpdate).
  */
-import type { ProviderInstanceListRow } from "../../state/providerSettings.ts";
-import {
-  describeProviderUpdateMachines,
-  isProviderSettingsUpdateCandidate,
-  isProviderUpdateActive,
-  providerUpdateMachines,
-  updatingKey,
-} from "../../state/providerUpdates.ts";
-import {
-  getProviderReinstallCommand,
-  getProviderRestartNotice,
-  getProviderVersionAdvisoryPresentation,
-  getProviderVersionLabel,
-} from "../../state/providerStatus.ts";
+import { describeProviderUpdateMachines, providerUpdateMachines } from "../../state/providerUpdates.ts";
+import { T3Providers } from "../../t3-bridge/index.ts";
 import type { SettingRow } from "./catalog.ts";
-import { info, row, type InstancePresentation, type PageContext } from "./providerPage.ts";
+import { info, row, type OpenProvider, type PageContext } from "./providerPage.ts";
+import { isDispatching } from "./providers.ts";
+
+const { ProviderUpdate, ProviderUpdateAll } = T3Providers;
+
+const environmentsOf = (context: PageContext) =>
+  (context.state.environments ?? []).map((environment) => ({
+    environmentId: environment.environmentId as never,
+    label: environment.label ?? environment.environmentId,
+    connected: environment.phase === "connected",
+    manageable: environment.providersManageAllowed === true,
+    providers: environment.serverConfig?.providers ?? [],
+  }));
+
+/** Names the machines whose provider versions could not be checked, or null. */
+export function uncheckedProvidersNote(context: PageContext): string | null {
+  return ProviderUpdateAll.uncheckedProvidersNote(
+    environmentsOf(context).flatMap(({ label, connected, manageable, providers }) =>
+      connected && manageable ? [{ label, names: ProviderUpdateAll.uncheckedProviderNames(providers) }] : [],
+    ),
+  );
+}
 
 /** The page header's update actions, beside Refresh. */
 export function providerUpdatesRows(context: PageContext): SettingRow[] {
   const { actions, state } = context;
   const view = state.providerUpdates;
-  const environments = state.environments ?? [];
-  const machines = providerUpdateMachines(
-    environments.map((environment) => ({
-      environmentId: environment.environmentId as never,
-      label: environment.label ?? environment.environmentId,
-      connected: environment.phase === "connected",
-      manageable: environment.providersManageAllowed === true,
-      providers: environment.serverConfig?.providers ?? [],
-    })),
-  );
+  const environments = environmentsOf(context);
+  const machines = providerUpdateMachines(environments);
   const checking = view?.checking === true;
   const updatingAll = view?.updatingAll === true;
-  const canCheck = environments.some((environment) => environment.phase === "connected" && environment.providersManageAllowed === true);
+  const canCheck = environments.some((environment) => environment.connected && environment.manageable);
   const rows: SettingRow[] = [
     row({
       id: "providers:action:check-updates",
@@ -64,95 +65,46 @@ export function providerUpdatesRows(context: PageContext): SettingRow[] {
   return rows;
 }
 
-/** An instance's restart notice and version advisory, with web's Update now / Reinstall / Install actions. */
-export function instanceAdvisoryRows(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  presentation: InstancePresentation,
-): SettingRow[] {
-  const { live, enabled, displayName } = presentation;
-  const instanceId = listRow.instanceId;
+/** The open provider's version alert, with Update now / Reinstall / Install or the command to run by hand. */
+export function instanceAdvisoryRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { live, enabled, name } = open;
+  const instanceId = open.row.instanceId;
   const rows: SettingRow[] = [];
-  const updateView = context.state.providerUpdates;
-  const isUpdating =
-    updateView?.updating.includes(updatingKey(context.environmentId, instanceId)) === true ||
-    (live !== undefined && isProviderUpdateActive(live));
-  const updateState = live?.updateState;
-  const restartNotice = enabled && !isUpdating && live !== undefined ? getProviderRestartNotice(live) : null;
-  if (restartNotice !== null) rows.push(info(`restart:${instanceId}`, "Restart needed", { description: restartNotice }));
-  const updateAdvisory = getProviderVersionAdvisoryPresentation(live?.versionAdvisory, live?.compatibilityAdvisory, enabled);
-  const reinstallCommand = enabled && updateAdvisory === null ? getProviderReinstallCommand(live) : null;
-  const isReinstall = reinstallCommand !== null;
-  const advisory =
-    updateAdvisory ??
-    (isReinstall
-      ? {
-          title: "Reinstall needed",
-          detail: "This installation is missing files it needs to start. Reinstall it to fix it.",
-          updateCommand: reinstallCommand,
-          emphasis: "strong" as const,
-          targetVersion: null,
-        }
-      : null);
-  // Web's advisory is inert in a read-only session: it can neither run the update nor open its details.
-  if (advisory === null || context.readOnly) return rows;
-  rows.push(info(`advisory:${instanceId}`, advisory.title, { description: advisory.detail }));
-
-  const progress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running" ? updateState.message : null) ?? "Starting update")
-    : null;
-  const problem =
-    !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged") ? updateState.message : null;
-  const updateCandidate =
-    live !== undefined && (isProviderSettingsUpdateCandidate(live) || getProviderReinstallCommand(live) !== null) ? live : undefined;
-  const recommendedVersion = live?.compatibilityAdvisory?.recommendedVersion;
-  const canInstallRecommended =
-    live !== undefined &&
-    Boolean(live.compatibilityAdvisory?.message) &&
-    Boolean(recommendedVersion) &&
-    live.versionAdvisory?.canInstallVersion === true;
-  // Web runs the recommended version when the advisory names one, and the plain update otherwise.
-  const runVersionAction =
-    advisory.targetVersion
-      ? canInstallRecommended
-        ? () => void context.actions.providerUpdates?.runProviderUpdate(context.environmentId, live!, recommendedVersion ?? undefined)
-        : undefined
-      : updateCandidate !== undefined
-        ? () => {
-            if (!isUpdating) void context.actions.providerUpdates?.runProviderUpdate(context.environmentId, updateCandidate);
-          }
-        : undefined;
-  if (runVersionAction !== undefined) {
-    const label = isUpdating
-      ? "Updating"
-      : advisory.targetVersion
-        ? `Install ${getProviderVersionLabel(advisory.targetVersion) ?? advisory.targetVersion}`
-        : isReinstall
-          ? "Reinstall"
-          : "Update now";
-    rows.push(
-      row({
-        id: `providers:action:update-now:${instanceId}`,
-        label,
-        valueText: isUpdating ? "Updating…" : "Run",
-        ...((progress ?? problem) === null ? {} : { description: (progress ?? problem)! }),
-        searchTerms: ["update now reinstall install recommended version", displayName],
-        ...(isUpdating ? { readOnly: true } : { run: runVersionAction }),
-      }),
-    );
-  }
-  if (advisory.updateCommand) {
+  const version = ProviderUpdate.providerVersionState(live, { enabled, dispatching: isDispatching(context, instanceId) });
+  const { advisory, isReinstall, isUpdating, progress, problem, restartNotice, run } = version;
+  if (advisory !== null) {
+    const canRun = run !== null && !context.readOnly && live !== undefined;
+    const description = [advisory.detail, isReinstall ? open.summary.detail : null, problem].filter(Boolean).join(" · ");
+    rows.push(info(`advisory:${instanceId}`, advisory.title, description === "" ? {} : { description }));
+    if (canRun) {
+      rows.push(
+        row({
+          id: `providers:action:update-now:${instanceId}`,
+          label: isUpdating ? "Updating" : run.label,
+          valueText: isUpdating ? "Updating…" : "Run",
+          ...(progress === null ? {} : { description: progress }),
+          searchTerms: ["update now reinstall install recommended version", name],
+          ...(isUpdating
+            ? { readOnly: true }
+            : { run: () => void context.actions.providerUpdates?.runProviderUpdate(context.environmentId, live, run.targetVersion) }),
+        }),
+      );
+    }
+    // Shown where T3 Code can't run it, or its own try did not work.
     const command = advisory.updateCommand;
-    rows.push(
-      row({
-        id: `providers:action:copy-update-command:${instanceId}`,
-        label: "Copy update command",
-        valueText: "Copy",
-        description: `Or update manually using: ${command}`,
-        searchTerms: ["copy update command manual", displayName],
-        run: () => context.actions.providerUpdates?.copyUpdateCommand(command, displayName),
-      }),
-    );
+    if (command && (!canRun || problem !== null)) {
+      rows.push(
+        row({
+          id: `providers:action:copy-update-command:${instanceId}`,
+          label: "Copy update command",
+          valueText: "Copy",
+          description: command,
+          searchTerms: ["copy update command manual", name],
+          run: () => context.actions.providerUpdates?.copyUpdateCommand(command, name),
+        }),
+      );
+    }
   }
+  if (restartNotice !== null) rows.push(info(`restart:${instanceId}`, "Restart needed", { description: restartNotice }));
   return rows;
 }

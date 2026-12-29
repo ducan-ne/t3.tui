@@ -10,7 +10,6 @@ import {
   groupMenuItemSpecs,
   ungroupedChanges,
   type ThreadGroup,
-  type ThreadGroupDestination,
   type ThreadGroupOutline,
 } from "../state/threadGroups.ts";
 import { uiIcons } from "./icons.ts";
@@ -18,6 +17,7 @@ import type { SidebarMenuItem } from "./sidebarMenu.ts";
 import type { TuiAppActions } from "./types.ts";
 
 type Shell = T3State.ModelsState.EnvironmentThreadShell;
+type ThreadGroupDestination = T3State.ThreadGroupsState.ThreadGroupDestination;
 
 export type SidebarGroupMenuActionId =
   | "new-thread-in-group"
@@ -53,15 +53,13 @@ export interface SidebarGroupMenuInput {
   readonly now: string;
 }
 
-/** The menu of a group heading: New thread in group, Pin, Settle, Snooze or Wake, Rename, Ungroup threads. */
+/** The menu of a group heading: New thread in group, Pin, Settle, Snooze or Wake, Edit, Ungroup threads. */
 export function buildSidebarGroupMenuItems(input: SidebarGroupMenuInput, actions: TuiAppActions): SidebarGroupMenuItem[] {
   const icons = uiIcons();
   const { outline } = input;
   const { group, section } = outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
-  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
-  const pinnable = !settled && !snoozed;
   const operate = (threadIds: readonly string[], triage = false) => actions.canOperateThreads?.(threadIds, triage) ?? true;
   const canEdit = operate(input.memberIds);
   const canSettle = operate(input.memberIds, true);
@@ -103,7 +101,7 @@ export function buildSidebarGroupMenuItems(input: SidebarGroupMenuInput, actions
     items.push(separatorPending ? { ...item, separatorBefore: true } : item);
     separatorPending = false;
   };
-  if (pinnable && actions.pinThreadGroup) {
+  if (T3State.ThreadGroupsState.threadGroupPinnable(section) && actions.pinThreadGroup) {
     const pinned = section === "pinned";
     push({
       id: "pin-group",
@@ -146,7 +144,7 @@ export function buildSidebarGroupMenuItems(input: SidebarGroupMenuInput, actions
   if (actions.openThreadGroupDialog) {
     push({
       id: "rename-group",
-      label: "Rename group",
+      label: "Edit group",
       icon: icons.edit,
       ...(canEdit ? {} : { disabled: true }),
       run: () => actions.openThreadGroupDialog?.({ kind: "rename", group }),
@@ -187,7 +185,7 @@ export function bulkUnpinLabel(input: { readonly pinnedCount: number }): string 
   return input.pinnedCount === 0 ? null : `Unpin (${input.pinnedCount})`;
 }
 
-/** The menu over the selection: groups, Unpin, Settle, Snooze, Regenerate titles, Mark unread, Delete. */
+/** The menu over the selection: Unpin, Snooze, Settle, Mark unread | Regenerate titles, groups | Delete. */
 export function buildSidebarBulkMenuItems(input: SidebarBulkMenuInput, actions: TuiAppActions): SidebarBulkMenuItem[] {
   const icons = uiIcons();
   const { selected } = input;
@@ -207,14 +205,76 @@ export function buildSidebarBulkMenuItems(input: SidebarBulkMenuInput, actions: 
     const context = actions.threadMenuContext?.(String(thread.id));
     return context !== null && context !== undefined && context.hasCompletedRun && !context.isRunning;
   });
-  const items: SidebarBulkMenuItem[] = [];
+  // Web's groups, as in the single-thread menu: status, edit and organize, remove.
+  const status: SidebarBulkMenuItem[] = [];
+  const organize: SidebarBulkMenuItem[] = [];
+  const remove: SidebarBulkMenuItem[] = [];
 
+  const unpinLabel = bulkUnpinLabel({ pinnedCount: pinnedSelected.length });
+  if (unpinLabel !== null && actions.unpinThreads) {
+    status.push({
+      id: "unpin",
+      label: unpinLabel,
+      icon: icons.pin,
+      ...(operate(pinnedSelected) ? {} : { disabled: true }),
+      run: () => {
+        void actions.unpinThreads?.(ids(pinnedSelected));
+        input.clearSelection();
+      },
+    });
+  }
+  if (canSnoozeSelection && actions.openSnoozeThreadsMenu) {
+    status.push({
+      id: "snooze",
+      label: `Snooze (${count})…`,
+      icon: icons.snooze,
+      ...(operate(selected, true) ? {} : { disabled: true }),
+      // Web clears the selection as the snooze starts, so cancelling the picker keeps it.
+      run: () => actions.openSnoozeThreadsMenu?.(ids(selected), input.clearSelection),
+    });
+  }
+  if (actions.settleThreads) {
+    status.push({
+      id: "settle",
+      label: `Settle (${settling.length})`,
+      icon: icons.check,
+      ...(settling.length === 0 || !operate(settling, true) ? { disabled: true } : {}),
+      run: () => {
+        actions.settleThreads?.(ids(settling));
+        input.clearSelection();
+      },
+    });
+  }
+  if (markUnread.length > 0 && actions.markThreadsUnread) {
+    status.push({
+      id: "mark-unread",
+      label: `Mark unread (${markUnread.length})`,
+      icon: "✉",
+      run: () => {
+        actions.markThreadsUnread?.(ids(markUnread));
+        input.clearSelection();
+      },
+    });
+  }
+  const regenerate = bulkTitleRegenerationItem({ supportedCount: supportedTitles.length, actionableCount: regeneratable.length });
+  if (regenerate !== null && actions.regenerateThreadTitles) {
+    organize.push({
+      id: "regenerate-title",
+      label: regenerate.label,
+      icon: "↻",
+      ...(regenerate.disabled || !operate(regeneratable) ? { disabled: true } : {}),
+      run: () => {
+        input.clearSelection();
+        void actions.regenerateThreadTitles?.(ids(regeneratable));
+      },
+    });
+  }
   if (input.groups !== null && actions.setThreadGroups) {
     const locked = !operate(selected);
     const grouped = selected.some((thread) => thread.group);
     for (const spec of groupMenuItemSpecs({ grouped, groups: input.groups })) {
       const id = spec.id;
-      items.push({
+      organize.push({
         id,
         label: spec.label,
         icon: id === "ungroup" ? "⊟" : "≡",
@@ -230,67 +290,8 @@ export function buildSidebarBulkMenuItems(input: SidebarBulkMenuInput, actions: 
       });
     }
   }
-  const unpinLabel = bulkUnpinLabel({ pinnedCount: pinnedSelected.length });
-  if (unpinLabel !== null && actions.unpinThreads) {
-    items.push({
-      id: "unpin",
-      label: unpinLabel,
-      icon: icons.pin,
-      ...(operate(pinnedSelected) ? {} : { disabled: true }),
-      run: () => {
-        void actions.unpinThreads?.(ids(pinnedSelected));
-        input.clearSelection();
-      },
-    });
-  }
-  if (actions.settleThreads) {
-    items.push({
-      id: "settle",
-      label: `Settle (${settling.length})`,
-      icon: icons.check,
-      ...(settling.length === 0 || !operate(settling, true) ? { disabled: true } : {}),
-      run: () => {
-        actions.settleThreads?.(ids(settling));
-        input.clearSelection();
-      },
-    });
-  }
-  if (canSnoozeSelection && actions.openSnoozeThreadsMenu) {
-    items.push({
-      id: "snooze",
-      label: `Snooze (${count})…`,
-      icon: icons.snooze,
-      ...(operate(selected, true) ? {} : { disabled: true }),
-      // Web clears the selection as the snooze starts, so cancelling the picker keeps it.
-      run: () => actions.openSnoozeThreadsMenu?.(ids(selected), input.clearSelection),
-    });
-  }
-  const regenerate = bulkTitleRegenerationItem({ supportedCount: supportedTitles.length, actionableCount: regeneratable.length });
-  if (regenerate !== null && actions.regenerateThreadTitles) {
-    items.push({
-      id: "regenerate-title",
-      label: regenerate.label,
-      icon: "↻",
-      ...(regenerate.disabled || !operate(regeneratable) ? { disabled: true } : {}),
-      run: () => {
-        input.clearSelection();
-        void actions.regenerateThreadTitles?.(ids(regeneratable));
-      },
-    });
-  }
-  if (markUnread.length > 0 && actions.markThreadsUnread) {
-    items.push({
-      id: "mark-unread",
-      label: `Mark unread (${markUnread.length})`,
-      icon: "✉",
-      run: () => {
-        actions.markThreadsUnread?.(ids(markUnread));
-        input.clearSelection();
-      },
-    });
-  }
   if (actions.deleteThreads) {
-    items.push({
+    remove.push({
       id: "delete",
       label: `Delete (${count})`,
       icon: "⌫",
@@ -299,5 +300,7 @@ export function buildSidebarBulkMenuItems(input: SidebarBulkMenuInput, actions: 
       run: () => void actions.deleteThreads?.(ids(selected)).then(input.afterDelete),
     });
   }
-  return items;
+  return [status, organize, remove]
+    .filter((group) => group.length > 0)
+    .flatMap((group, index) => group.map((item, at) => (index > 0 && at === 0 ? { ...item, separatorBefore: true as const } : item)));
 }

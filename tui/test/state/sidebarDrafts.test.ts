@@ -55,7 +55,7 @@ describe("a draft's row title (SidebarDraftRow preview)", () => {
     expect(draftAttachmentCounts({
       ...EMPTY_ATTACHMENTS_SNAPSHOT,
       drafts: { "draft:d1": { environmentId: "env", attachments: [{}, {}] }, t1: { environmentId: "env", attachments: [{}] } } as never,
-      preparing: { "draft:d1": [{ id: "i", name: "n" }], "draft:d2": [{ id: "j", name: "m" }] },
+      preparing: { "draft:d1": [{ id: "i", name: "n" }], "draft:d2": [{ id: "j", name: "m" }] } as never,
     })).toEqual({ d1: 3, d2: 1 });
   });
 });

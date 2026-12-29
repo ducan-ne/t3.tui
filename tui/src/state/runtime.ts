@@ -20,6 +20,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_CLIENT_SETTINGS,
   AuthSourceControlWriteScope,
   trimAsciiWhitespace,
   AuthOrchestrationReadScope,
@@ -89,9 +90,13 @@ import {
   visitViewLocation,
   type ViewLocation,
 } from "./viewHistory.ts";
+import { recentDraftKey, recordThreadVisit } from "./recentThreads.ts";
+import { readNewThreadProject } from "./newThreadProject.ts";
+import { launchThreadPopout, readThreadPopoutCommand, threadPopoutArgv } from "../platform/threadPopout.ts";
 import { mostRecentProject } from "./startupLaunch.ts";
 import { createOlderSettledShelfUpstream } from "./olderSettledShelf.ts";
 import { createQueuedRuns } from "./queuedRuns.ts";
+import { createPastedSecrets, pastedSecretsKey } from "./pastedSecrets.ts";
 import {
   composerAttachmentKey,
   composerAttachmentViews,
@@ -143,6 +148,7 @@ import type { ProviderAuthView } from "./providerAuthFlow.ts";
 import { createProviderSetup, providerSetupTargets, type ProviderSetupState } from "./providerRuntimeInstall.ts";
 import { createArchivedThreads, IDLE_ARCHIVED_THREADS, type ArchivedThreadsView } from "./archivedThreads.ts";
 import { createBranchToolbarController, type BranchToolbarPickerView } from "./branchToolbarController.ts";
+import { worktreeRepositoryIsGit } from "./branchToolbar.ts";
 import { createCloneAnnouncer, projectCloneRows as projectCloneRowsOf } from "./projectClones.ts";
 import { createProjectActions } from "./projectActions.ts";
 import {
@@ -196,6 +202,8 @@ import { draftSendGroup } from "./threadGroups.ts";
 import type { SidebarOptimisticDrop } from "./sidebarDrop.ts";
 import { createThreadReorder } from "./threadReorder.ts";
 import { createThreadUndoNotices, type ThreadUndoNoticeView } from "./threadUndoNotice.ts";
+import { createThreadNotifications, type ThreadToast } from "./threadNotifications.ts";
+import type { TerminalAlerts } from "../platform/terminalNotifications.ts";
 import { createRequestCardsMemo, sessionAllowsCommand, threadRequestCards, type ThreadRequestCards } from "./requestCards.ts";
 import {
   createSecretRequests,
@@ -302,6 +310,8 @@ function toTuiConnectionPhase(
 interface PersistedLayoutPrefs {
   readonly sidebarWidth?: number;
   readonly diffDrawerWidth?: number;
+  /** The right panel's width on each thread, used unless `sharedPanelWidth` is on. */
+  readonly diffDrawerWidths?: Readonly<Record<string, number>>;
 }
 
 function loadLayoutPrefs(path: string): PersistedLayoutPrefs {
@@ -315,6 +325,7 @@ function loadLayoutPrefs(path: string): PersistedLayoutPrefs {
       ...(typeof parsed.diffDrawerWidth === "number" && Number.isFinite(parsed.diffDrawerWidth)
         ? { diffDrawerWidth: parsed.diffDrawerWidth }
         : {}),
+      diffDrawerWidths: Object.fromEntries(Object.entries(parsed.diffDrawerWidths ?? {}).filter(([, width]) => Number.isFinite(width))),
     };
   } catch {
     return {};
@@ -335,6 +346,16 @@ function saveLayoutPrefs(path: string, prefs: PersistedLayoutPrefs): void {
   } catch {
     // Non-fatal: layout persists in-memory even if disk write fails
   }
+}
+
+/** Web `ChatView`: the right panel's width is the thread's own unless `sharedPanelWidth` is on; unsaved is the default. */
+function shownDiffDrawerWidth(ui: {
+  readonly diffDrawerWidth: number | undefined;
+  readonly diffDrawerWidths: Readonly<Record<string, number>>;
+  readonly activeThreadId: string | null;
+  readonly clientSettings: { readonly sharedPanelWidth: boolean };
+}): number | undefined {
+  return ui.clientSettings.sharedPanelWidth || ui.activeThreadId === null ? ui.diffDrawerWidth : ui.diffDrawerWidths[ui.activeThreadId];
 }
 
 function splitRawUnifiedDiffByFile(rawDiff: string): readonly DiffFileEntry[] {
@@ -452,7 +473,8 @@ const DEFAULT_APPROVAL_OPTIONS = [
   { id: "accept", decision: "accept", label: "Approve" },
 ] as const;
 
-function pendingApprovalFrom(value: unknown): PendingApprovalItem | null {
+/** `canRemember` is web's `canRememberApproval` (settings:write): without it a project-wide option is not offered. */
+function pendingApprovalFrom(value: unknown, canRemember: boolean): PendingApprovalItem | null {
   const requests = value as { readonly approvals?: ReadonlyArray<unknown> } | null;
   const first = unknownRecord(requests?.approvals?.[0]);
   if (first === null) return null;
@@ -462,8 +484,12 @@ function pendingApprovalFrom(value: unknown): PendingApprovalItem | null {
   const options = rawOptions.flatMap((raw, index) => {
     const option = unknownRecord(raw);
     if (option === null) return [];
+    const projectWide = option.scope === "project";
+    if (projectWide && !canRemember) return [];
     const decision = stringField(option, "decision", "id") ?? (index === 0 ? "accept" : "decline");
-    const label = stringField(option, "label") ?? decision;
+    const label = projectWide
+      ? formatMarkedText(T3State.ThreadRequestsState.PROJECT_APPROVAL_LABEL)
+      : (stringField(option, "label") ?? decision);
     return [{
       ...option,
       id: decision,
@@ -570,7 +596,10 @@ export interface TuiLiveServices {
   readonly orchestration: ReturnType<typeof T3State.OrchestrationState.createOrchestrationEnvironmentAtoms>;
   readonly filesystem: ReturnType<typeof T3State.FilesystemState.createFilesystemEnvironmentAtoms>;
   readonly terminal: ReturnType<typeof T3State.TerminalState.createTerminalEnvironmentAtoms>;
-  readonly pullRequests: ReturnType<typeof T3State.PullRequestsState.createPullRequestEnvironmentAtoms>;
+  readonly pullRequests: ReturnType<typeof T3State.PullRequestsState.createPullRequestEnvironmentAtoms<
+    never,
+    Layer.Error<ReturnType<typeof T3Connection.Connection.layerWithOptions>>
+  >>;
   readonly issues: ReturnType<typeof T3State.IssuesState.createIssueEnvironmentAtoms>;
   readonly vcs: ReturnType<typeof T3State.VcsState.createVcsEnvironmentAtoms>;
   readonly environmentCatalog: ReturnType<typeof T3State.ConnectionsState.createEnvironmentCatalogAtoms>;
@@ -886,6 +915,8 @@ export interface CreateLiveTuiStoreOptions extends DiscoverLocalT3ServerOptions 
   readonly onOpenExternalUrl?: (url: string) => void;
   /** Fits an image to the provider's byte limit before it joins a draft (web's `prepareImageForAttachment`); the native codec unless a test passes its own. */
   readonly prepareImage?: PrepareImageForAttachment;
+  /** The terminal thread alerts are written to; absent in headless runs. */
+  readonly terminalAlerts?: TerminalAlerts;
 }
 
 /**
@@ -918,14 +949,18 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         : { autoIssueLocalToken: options.autoIssueLocalToken }),
     }),
   );
-  const layerConnection = Layer.mergeAll(
-    T3State.ShellState.ShellSnapshotLoader.layer,
-    T3State.ThreadsState.BoundedThreadSnapshotLoader.layer,
-    T3State.ThreadsState.ThreadHistoryController.layer,
-    T3State.PullRequestsState.PullRequestDiffLoader.layer,
-  ).pipe(
+  const layerConnection = T3State.ClientState.layer().pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        T3State.ShellState.ShellSnapshotLoader.layer,
+        T3State.ThreadsState.BoundedThreadSnapshotLoader.layer,
+        T3State.ThreadsState.ThreadHistoryController.layer,
+        T3State.PullRequestsState.PullRequestDiffLoader.layer,
+      ),
+    ),
     Layer.provideMerge(T3Connection.Connection.layerWithOptions({
-      omitKeybindings: false,
+      keybindingsOverridesOnly: true,
+      sparseSettings: true,
       usageLimitSources: true,
       usageLimitsCommand: true,
       environmentThemes: true,
@@ -933,12 +968,13 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
       providerStatusDeltas: true,
+      modelCapabilityProfiles: true,
       directWebSocketHeaders: false,
       pingInterval: "10 seconds",
     })),
     Layer.provideMerge(layerHost),
   );
-  const runtime = Atom.runtime(layerConnection as Layer.Layer<any, any, any>);
+  const runtime = Atom.runtime(layerConnection);
   const catalog = createLocalCatalogAtoms(runtime);
   const session = T3State.SessionState.createEnvironmentSessionAtoms(runtime);
   const shell = T3State.ShellState.createEnvironmentShellAtoms(runtime);
@@ -947,14 +983,6 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     runtime,
     {
       initialConfigValueAtom: session.initialConfigValueAtom,
-      omitKeybindings: false,
-      usageLimitSources: true,
-      usageLimitsCommand: true,
-      environmentThemes: true,
-      hostPressure: true,
-      providerCatalogsOnDemand: true,
-      providerCatalogDigests: true,
-      providerStatusDeltas: true,
     },
   );
   const snapshotAtom = (environmentId: EnvironmentId) =>
@@ -978,7 +1006,6 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const commands = T3State.ThreadsState.createThreadEnvironmentAtoms(
     runtime,
     olderSettledUpstream.threadFamilies.snapshotAtom,
-    shell.statusAtom,
     shell.commandHistoryAtom,
   );
   const threads = T3State.ThreadsState.createEnvironmentThreadShellAtoms({
@@ -986,6 +1013,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     connectionPhaseAtom: (environmentId) =>
       Atom.make((get) => T3Connection.presentConnectionState(get(catalog.stateValueAtom(environmentId))).phase),
     snapshotAtom: commands.snapshotAtom,
+    shellStateAtom: shell.stateValueAtom,
+    threadFamilyAtom: olderSettledUpstream.threadFamilies.familyAtom,
     hiddenThreadTagsAtom: server.hiddenThreadTagsAtom,
     threadGroupsEnabledAtom: server.threadGroupsEnabledAtom,
   });
@@ -1038,6 +1067,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     sidebarWidth: initialLayoutPrefs.sidebarWidth as number | undefined,
     diffDrawerVisible: initial.diffDrawerVisible,
     diffDrawerWidth: initialLayoutPrefs.diffDrawerWidth as number | undefined,
+    diffDrawerWidths: initialLayoutPrefs.diffDrawerWidths ?? {},
     terminalDrawerVisible: false,
     terminalHeightRows: undefined as number | undefined,
     threadDetailsOpen: false,
@@ -1056,6 +1086,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       ? (initialClientSettings as { readonly usageRange?: "1d" | "7d" | "30d" | "90d" | "all" }).usageRange
       : "30d") as "1d" | "7d" | "30d" | "90d" | "all",
     statusMessage: undefined as string | undefined,
+    threadToast: null as ThreadToast | null,
     clientSettingsError: null as string | null,
     settingsNotice: null as SettingsNotice | null,
     keybindingsSaving: null as string | null,
@@ -1090,6 +1121,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   }).pipe(Atom.keepAlive);
   const composerDraftAtom = Atom.make("").pipe(Atom.keepAlive);
   const viewHistoryAtom = Atom.make(EMPTY_VIEW_HISTORY).pipe(Atom.keepAlive);
+  const threadVisitsAtom = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
   // Apart from the ui atom: every keystroke of an answer writes it, and the heavy projection must not rerun for that.
   const userInputAnswersAtom = Atom.make(NO_USER_INPUT_ANSWERS as UserInputAnswers).pipe(Atom.keepAlive);
   // Requests web's typing guard holds unseen; what the projection shows and what a send declines both leave them out.
@@ -1160,6 +1192,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       gateway: (id) => AsyncResult.getOrElse(get(server.mcpGatewayServers({ environmentId: id as EnvironmentId, input: {} })), () => null),
       canDismiss: (id) => sessionHasScope(sessionOf(id), AuthSettingsWriteScope),
       dismissed: (id) => get(server.settingsValueAtom(id as EnvironmentId))?.dismissedMcpSignIns,
+      tools: (id) => get(server.settingsValueAtom(id as EnvironmentId)) ?? undefined,
     });
     return memoRequestCards(threadRequestCards(environmentId, feedback, mcp));
   };
@@ -1207,6 +1240,10 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           settingsWriteAllowed: sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthSettingsWriteScope),
           providersManageAllowed: sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthProvidersManageScope),
           providerOperateAccess: resolveProviderOperateAccess(get(session.sessionStateAtom(environmentId))),
+          sessionState: (() => {
+            const current = get(session.sessionStateAtom(environmentId));
+            return current._tag === "Success" ? current.value : null;
+          })(),
           orchestrationReadAllowed: sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthOrchestrationReadScope),
           orchestrationOperateAllowed: sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthOrchestrationOperateScope),
           pinned: catalogValue.entries.get(environmentId)?.pinned === true,
@@ -1339,10 +1376,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     let activeRunActive = false;
     let canStopRun = false;
     let hasEarlierHistory = false;
+    let historyGaps: TuiAppState["historyGaps"];
     let historyLoading = false;
     let historyError: string | null = null;
     let pendingApproval: PendingApprovalItem | null = null;
     let pendingApprovalShown = false;
+    let forkAvailable = false;
     let pendingUserInput: PendingUserInputItem | null = null;
     let pendingSecretRequest: PendingSecretRequestView | null = null;
     let requestCards: ThreadRequestCards | null = null;
@@ -1464,6 +1503,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       canStopRun = activeRunActive && runStop?.state !== "stopping";
       const history = get(threadDetails.historyAtom(ref));
       hasEarlierHistory = Boolean(history?.hasMoreHistory);
+      historyGaps = history?.gaps;
       historyLoading = Boolean(history?.loading);
       historyError = history?.error ?? null;
 
@@ -1487,15 +1527,23 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       get(heldRequestIdsAtom);
       const idOf = (request: unknown) => stringField(unknownRecord(request) ?? {}, "requestId", "id") ?? "";
       const held = typingGuard.observe(ref.threadId, [...approvalList.map(idOf), ...inputList.map(idOf)]);
-      pendingApproval = pendingApprovalFrom({ approvals: held.has(idOf(approvalList[0])) ? [] : approvalList });
+      const canRemember = (environmentId: EnvironmentId) =>
+        sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthSettingsWriteScope);
+      pendingApproval = pendingApprovalFrom({ approvals: held.has(idOf(approvalList[0])) ? [] : approvalList }, canRemember(ref.environmentId));
       pendingApprovalShown = approvalList.some((approval) => !held.has(idOf(approval)));
       pendingUserInput = pendingInputFrom({ userInputs: held.has(idOf(inputList[0])) ? [] : inputList });
       const canOperate = (environmentId: EnvironmentId) =>
         sessionHasScope(get(session.sessionStateAtom(environmentId)), AuthOrchestrationOperateScope);
       if (pendingApproval !== null) pendingApproval = { ...pendingApproval, canRespond: canOperate(ref.environmentId) };
       if (pendingUserInput !== null) pendingUserInput = { ...pendingUserInput, canRespond: canOperate(ref.environmentId) };
+      // Web `forkEnabled`: a session that may operate the thread, with no request waiting on an answer.
+      forkAvailable =
+        canOperate(ref.environmentId) &&
+        approvalList.length === 0 &&
+        inputList.length === 0 &&
+        get(threadDetails.latestForkTargetAtom(ref)) !== null;
       childThreadApprovals = get(childThreadApprovalsAtom(ref)).flatMap((entry) => {
-        const approval = pendingApprovalFrom({ approvals: [entry.approval] });
+        const approval = pendingApprovalFrom({ approvals: [entry.approval] }, canRemember(ref.environmentId));
         return approval === null
           ? []
           : [{
@@ -1929,6 +1977,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       })(),
       canStopRun,
       hasEarlierHistory,
+      ...(historyGaps === undefined ? {} : { historyGaps }),
       historyLoading,
       historyError,
       threadDetailsOpen: ui.threadDetailsOpen,
@@ -1937,6 +1986,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       workspaceEntries,
       pendingApproval,
       ...(pendingApprovalShown ? { pendingApprovalShown } : {}),
+      ...(forkAvailable ? { forkAvailable } : {}),
       pendingUserInput,
       pendingSecretRequest,
       requestCards,
@@ -2034,7 +2084,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       sidebarVisible: ui.sidebarVisible,
       ...(ui.sidebarWidth === undefined ? {} : { sidebarWidth: ui.sidebarWidth }),
       diffDrawerVisible: ui.diffDrawerVisible,
-      ...(ui.diffDrawerWidth === undefined ? {} : { diffDrawerWidth: ui.diffDrawerWidth }),
+      ...(shownDiffDrawerWidth(ui) === undefined ? {} : { diffDrawerWidth: shownDiffDrawerWidth(ui) }),
       terminalDrawerVisible: ui.terminalDrawerVisible,
       ...(ui.terminalHeightRows === undefined ? {} : { terminalHeightRows: ui.terminalHeightRows }),
       modal: ui.modal,
@@ -2045,6 +2095,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       ...(ui.pendingThreadFind === null ? {} : { pendingThreadFind: ui.pendingThreadFind }),
       statusHint: initial.statusHint,
       ...(ui.statusMessage === undefined ? {} : { statusMessage: ui.statusMessage }),
+      ...(ui.threadToast === null ? {} : { threadToast: ui.threadToast }),
     };
   });
 
@@ -2086,22 +2137,39 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     return environmentId === undefined ? null : { key: attachmentKeyOf(current), environmentId };
   };
 
-  const stateAtom = Atom.make((get): TuiAppState => {
+  // Keys pasted into the composer (web's pending keys): kept in memory, never in the draft.
+  const pastedSecrets = createPastedSecrets({
+    registry,
+    state: () => registry.get(stateAtom),
+    canStore: (environmentId) =>
+      sessionHasScope(registry.get(session.sessionStateAtom(environmentId)), AuthOrchestrationOperateScope) &&
+      registry.get(server.configValueAtom(environmentId))?.pastedSecretFiles === true,
+    store: (request) => runProviderCommand(server.storePastedSecret as never, request),
+    write: (text) => actions.updateComposerDraft(text),
+    notify: (message) => updateUi((ui) => ({ ...ui, statusMessage: message })),
+    withdraw: (message) => updateUi((ui) => (ui.statusMessage === message ? { ...ui, statusMessage: undefined } : ui)),
+  });
+
+  const stateAtom: Atom.Atom<TuiAppState> = Atom.make((get): TuiAppState => {
     const heavy = get(heavyProjectionAtom);
     const key = attachmentKeyOf(heavy);
     const snapshot = get(composerAttachments.snapshotAtom);
     const answers = get(userInputAnswersAtom);
     // While a question is open the composer is its answer field; the thread's own draft waits in the atom.
     const answer = answerFieldText({ pendingUserInput: heavy.pendingUserInput, userInputAnswers: answers });
+    const composerDraft = answer ?? get(composerDraftAtom);
+    get(pastedSecrets.revisionAtom);
     return {
       ...heavy,
       userInputAnswers: answers,
-      composerDraft: answer ?? get(composerDraftAtom),
+      composerDraft,
+      composerSecrets: pastedSecrets.viewOf(pastedSecretsKey({ ...heavy, userInputAnswers: answers }), composerDraft),
       ...(answer === null ? {} : { stashedComposerDraft: get(composerDraftAtom) }),
       // A queued message open in the composer has no attachments of its own.
       composerAttachments: heavy.queuedRunEdit == null ? composerAttachmentViews(snapshot, key) : [],
       composerHeldSend: snapshot.held[key] === true,
       viewHistory: viewHistoryAvailability(get(viewHistoryAtom)),
+      threadVisits: get(threadVisitsAtom),
       draftAttachmentCounts: draftAttachmentCounts(snapshot),
     };
   });
@@ -2225,6 +2293,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   );
   // Typing only touches the lightweight draft atom; provider catalogs refresh when the heavy
   // projection changes or the composer trigger sigil (`@`, `/`, `$`) changes.
+  // A queued edit that ended or a question that was resolved hands its pending keys back to the thread's draft.
+  const stopPastedSecretsWatch = registry.subscribe(stateAtom, (next) => pastedSecrets.adopt(next));
   const stopCatalogRefresh = registry.subscribe(heavyProjectionAtom, () => queueProviderCatalogRefresh(), {
     immediate: true,
   });
@@ -2258,6 +2328,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly sidebarWidth: number | undefined;
     readonly diffDrawerVisible: boolean;
     readonly diffDrawerWidth: number | undefined;
+    readonly diffDrawerWidths: Readonly<Record<string, number>>;
     readonly terminalDrawerVisible: boolean;
     readonly terminalHeightRows: number | undefined;
     readonly threadDetailsOpen: boolean;
@@ -2274,6 +2345,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readonly activeEnvironmentId: string | undefined;
     readonly usageRange: "1d" | "7d" | "30d" | "90d" | "all";
     readonly statusMessage: string | undefined;
+    readonly threadToast: ThreadToast | null;
     readonly clientSettingsError: string | null;
     readonly settingsNotice: SettingsNotice | null;
     readonly keybindingsSaving: string | null;
@@ -2308,6 +2380,14 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   };
   const updateUi = (updater: (ui: UiState) => UiState) => {
     registry.update(uiAtom, updater);
+  };
+  const persistLayout = (ui: UiState): UiState => {
+    saveLayoutPrefs(layoutPrefsPath, {
+      ...(ui.sidebarWidth === undefined ? {} : { sidebarWidth: ui.sidebarWidth }),
+      ...(ui.diffDrawerWidth === undefined ? {} : { diffDrawerWidth: ui.diffDrawerWidth }),
+      diffDrawerWidths: ui.diffDrawerWidths,
+    });
+    return ui;
   };
   const settingsWrites = createSettingsWrites({
     persistServer: (request) =>
@@ -2429,6 +2509,28 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
   });
   const stopProviderUpdatesWatch = registry.subscribe(stateAtom, () => providerUpdates.syncPill(), { immediate: true });
+  const threadNotifications = createThreadNotifications({
+    registry,
+    environmentIds: () => enabledEnvironmentIds(registry.get(catalog.catalogValueAtom)),
+    shellStateAtom: (environmentId) => shell.stateValueAtom(environmentId),
+    threads,
+    settings: () => registry.get(uiAtom).clientSettings,
+    inProjectScope: (environmentId, projectId) =>
+      registry.get(activeProjectScopeAtom)?.has(`${environmentId}:${projectId}`) ?? true,
+    // Settings cover the thread, as web's settings route does.
+    isOnScreen: (environmentId, thread) => {
+      if ((state.activeView ?? "threads") !== "threads" || state.activeDraft != null || state.modal.kind === "settings") return false;
+      const active = state.rawThreadShells?.find((candidate) => candidate.id === state.activeThreadId);
+      if (active?.environmentId !== environmentId) return false;
+      if (active.id === thread.id) return true;
+      if (thread.lineage.sideChat !== true || !state.diffDrawerVisible) return false;
+      const surface = getRightPanelStoreForIntegrationKey(actions).activeSurface(rightPanelThreadKeyFor(state));
+      return surface?.kind === "thread" && surface.threadId === thread.id;
+    },
+    subscribe: (listener) => registry.subscribe(stateAtom, () => listener()),
+    alerts: options.terminalAlerts,
+    publish: (toast) => updateUi((ui) => ({ ...ui, threadToast: toast })),
+  });
   // Web's success toast for a finished clone: its message goes to the status line, once per attempt.
   const announceFinishedClones = createCloneAnnouncer();
   const stopCloneAnnouncements = registry.subscribe(
@@ -2448,7 +2550,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     copy: (text, label) => actions.copyToClipboard?.(text, label),
     publish: (view) => updateUi((ui) => ({ ...ui, providerAuth: view })),
   });
-  // The sign-in session lives as long as its dialog, or the Add provider wizard's sign-in step: any other modal closes it.
+  // The sign-in session lives as long as its dialog, or the Add provider dialog's ChatGPT account: any other modal closes it.
   const stopProviderAuthWatch = registry.subscribe(uiAtom, (ui) => {
     const wanted = ui.modal.kind === "provider-auth" || (ui.modal.kind === "add-provider" && ui.addProviderSignIn !== null);
     if (!wanted && providerAuth.view() !== null) providerAuth.close();
@@ -2460,11 +2562,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     notify: (notice) => updateUi((ui) => ({ ...ui, settingsNotice: notice })),
     publish: (setup) => updateUi((ui) => ({ ...ui, providerSetup: setup })),
   });
-  // The Setup sections read install and auth state while Settings is open, as web's editor does while mounted;
-  // the Add provider wizard's sign-in step reads those of the instance it created.
+  // The Setup sections read install and auth state while Settings is open, as web's editor does while mounted.
   const providerSetupTargetsAtom = Atom.make((get) => {
     const ui = get(uiAtom);
-    if (ui.modal.kind === "add-provider") return JSON.stringify(ui.addProviderSignIn === null ? [] : [ui.addProviderSignIn]);
     if (ui.modal.kind !== "settings") return "[]";
     return JSON.stringify(
       providerSetupTargets(
@@ -2497,7 +2597,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       registry.subscribe(archivedSnapshotsAtom(environmentKey), onChange, { immediate: true }),
     refresh: (environmentId) => registry.refresh(archivedSnapshotAtom(environmentId)),
     unarchive: (request) => runProviderCommand(commands.unarchive as never, request),
-    deleteThread: (request) => runProviderCommand(commands.delete as never, request),
+    // The sidebar's delete, so an archived thread's orphaned worktree is offered too.
+    deleteThread: (request) => threadActions.deleteThread({ environmentId: request.environmentId, threadId: request.input.threadId }),
     readSessionState: (environmentId) => registry.get(session.sessionStateAtom(environmentId)),
     confirmThreadDelete: () => registry.get(uiAtom).clientSettings.confirmThreadDelete,
     confirm: (request) => actions.confirm?.(request) ?? Promise.resolve(false),
@@ -2672,6 +2773,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     readGroupingSettings: () => registry.get(uiAtom).clientSettings,
     updateClientSettings: (patch) => actions.updateClientSettings?.(patch),
     readThreads: () => state.rawThreadShells ?? [],
+    snapshotSequence: (environmentId) =>
+      T3State.ShellState.shellSnapshotSequence(registry.get(shell.stateValueAtom(environmentId))),
     unloadedThreadCount: (members) =>
       unloadedProjectThreadCount({
         members,
@@ -2744,7 +2847,10 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   const visitCurrentViewLocation = () => {
     const replace = replaceNextViewVisit;
     replaceNextViewVisit = false;
-    registry.update(viewHistoryAtom, (history) => visitViewLocation(history, viewLocationOf(registry.get(uiAtom)), { replace }));
+    const location = viewLocationOf(registry.get(uiAtom));
+    registry.update(viewHistoryAtom, (history) => visitViewLocation(history, location, { replace }));
+    if (location.kind === "thread") registry.update(threadVisitsAtom, (visits) => recordThreadVisit(visits, location.threadId));
+    else if (location.kind === "draft") registry.update(threadVisitsAtom, (visits) => recordThreadVisit(visits, recentDraftKey(location.draft.draftId)));
   };
   visitCurrentViewLocation();
   const stopViewHistorySubscription = registry.subscribe(uiAtom, () => {
@@ -2901,6 +3007,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     writeDraft: (text) => registry.set(composerDraftAtom, text),
   });
   const userInputAnswers = createUserInputAnswers({
+    held: () => pastedSecrets.holdSend(),
     input: () => state.pendingUserInput,
     answers: () => registry.get(userInputAnswersAtom),
     setAnswers: (next) => registry.set(userInputAnswersAtom, next),
@@ -2938,6 +3045,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     canDismiss: (environmentId) =>
       sessionHasScope(registry.get(session.sessionStateAtom(environmentId as EnvironmentId)), AuthSettingsWriteScope),
     dismissed: (environmentId) => registry.get(server.settingsValueAtom(environmentId as EnvironmentId))?.dismissedMcpSignIns,
+    disabledServers: (environmentId) => registry.get(server.settingsValueAtom(environmentId as EnvironmentId))?.disabledAgentMcpServers,
     openExternalUrl: options.onOpenExternalUrl,
     copy: (text, label) => actions.copyToClipboard?.(text, label),
     notify: (message) => updateUi((ui) => ({ ...ui, statusMessage: message })),
@@ -2959,6 +3067,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
   };
 
   const upstreamVisitTracker = T3State.ThreadVisitsState.createThreadVisitTracker({
+    threadOpens: T3State.ThreadSearchState.appThreadOpens,
     threadShellAtom: threads.threadShellAtom,
     sessionGenerationAtom: (environmentId) =>
       T3State.RuntimeState.environmentSessionGenerationAtom(runtime, environmentId),
@@ -3194,9 +3303,24 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       activeDraft: null,
       activeDraftThreadId: null,
     }));
-    const project = mostRecentProject(registry.get(projects.projectsAtom), registry.get(threads.visibleThreadShellsAtom));
-    if (project !== null) openDraftForProject(project);
+    const project = mostRecentProject(
+      registry.get(projects.projectsAtom),
+      registry.get(threads.visibleThreadShellsAtom),
+      (environmentId) => connectedEnvironmentPhase(environmentId) === "connected",
+    );
+    if (project !== null) openDraftForProject(onReadyMachine(project));
   };
+
+
+  /** Web's `readNewThreadProject`, for the openings where the user named no machine. */
+  const onReadyMachine = <T extends { readonly id: string; readonly environmentId: string }>(target: T) =>
+    readNewThreadProject(target, {
+      projects: state.rawProjects ?? [],
+      settings: state.clientSettings ?? DEFAULT_CLIENT_SETTINGS,
+      connected: (environmentId) => connectedEnvironmentPhase(environmentId) === "connected",
+      hasScope: (environmentId, scope) => sessionHasScope(registry.get(session.sessionStateAtom(environmentId)), scope),
+      config: (environmentId) => registry.get(server.configValueAtom(environmentId)),
+    });
 
   /** Web's sidebar `navigateToThread` / `navigateToDraft` clear the thread selection; the sidebar reads this count. */
   const endSidebarSelection = () => updateUi((ui) => ({ ...ui, sidebarNavigations: ui.sidebarNavigations + 1 }));
@@ -3340,6 +3464,12 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         orchestration.threadFamily({ environmentId, input: { threadId } } as never),
         { refresh: true, reportFailure: false, reportDefect: false },
       ) as never,
+    archivedSnapshot: (environmentId) =>
+      T3State.RuntimeState.executeAtomQuery(registry, archivedSnapshotAtom(environmentId), {
+        refresh: true,
+        reportFailure: false,
+        reportDefect: false,
+      }) as never,
     removeWorktree: (request) => runProviderCommand(vcs.removeWorktree as never, request),
     refreshVcsStatus: (request) => runProviderCommand(vcs.refreshStatus as never, request),
     createProjectFromThread: (request) => runProviderCommand(projectCommands.createFromThread as never, request),
@@ -3369,7 +3499,10 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
           resolve(found);
         };
       }),
-    clearLocalThreadState: (ref) => composerAttachments.clear(ref.threadId),
+    clearLocalThreadState: (ref) => {
+      composerAttachments.clear(ref.threadId);
+      pastedSecrets.clear(ref.threadId);
+    },
     refreshArchived: (environmentId) => registry.refresh(archivedSnapshotAtom(environmentId)),
     undoNotices: threadUndoNotices,
   });
@@ -3488,7 +3621,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     createThread(projectId) {
       const project = state.projects.find((value) => value.id === projectId);
       if (project === undefined) return;
-      openDraftForProject(project);
+      openDraftForProject(onReadyMachine(project));
     },
     submitComposer(text) {
       void actions.submitComposerPayload?.({ text: text.trim() });
@@ -3612,6 +3745,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       openPage: mcpSignIn.openPage,
       copyLink: mcpSignIn.copyLink,
       dismiss: mcpSignIn.dismiss,
+      turnOff: mcpSignIn.turnOff,
     },
     providerAuth: providerAuth.actions,
     providerSetup: providerSetup.actions,
@@ -3665,23 +3799,17 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
     resizeSidebar(columns) {
       const clamped = Math.max(18, Math.min(56, Math.round(columns)));
-      updateUi((ui) => {
-        saveLayoutPrefs(layoutPrefsPath, {
-          sidebarWidth: clamped,
-          ...(ui.diffDrawerWidth === undefined ? {} : { diffDrawerWidth: ui.diffDrawerWidth }),
-        });
-        return { ...ui, sidebarWidth: clamped };
-      });
+      updateUi((ui) => persistLayout({ ...ui, sidebarWidth: clamped }));
     },
     resizeDiffDrawer(columns) {
       const clamped = Math.max(32, Math.min(120, Math.round(columns)));
-      updateUi((ui) => {
-        saveLayoutPrefs(layoutPrefsPath, {
-          ...(ui.sidebarWidth === undefined ? {} : { sidebarWidth: ui.sidebarWidth }),
-          diffDrawerWidth: clamped,
-        });
-        return { ...ui, diffDrawerWidth: clamped };
-      });
+      updateUi((ui) =>
+        persistLayout(
+          ui.clientSettings.sharedPanelWidth || ui.activeThreadId === null
+            ? { ...ui, diffDrawerWidth: clamped }
+            : { ...ui, diffDrawerWidths: { ...ui.diffDrawerWidths, [ui.activeThreadId]: clamped } },
+        ),
+      );
     },
     toggleTerminalDrawer() {
       updateUi((ui) => ({ ...ui, terminalDrawerVisible: !ui.terminalDrawerVisible }));
@@ -3704,23 +3832,25 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       if (registry.get(uiAtom).activeDraft?.draftId === draftId) openIndex({ replace: true });
       if (restore === undefined) {
         composerAttachments.clear(attachmentKey);
+        pastedSecrets.clear(attachmentKey);
         return;
       }
-      // Web's `discardComposerDraft`: Undo puts the draft back; the attachments are released on commit or when Undo fails.
+      // Web's `discardComposerDraft`: Undo puts the draft back, or is refused and stays offered; the attachments are
+      // released on commit.
       const claim = T3State.ThreadUndoState.begin("discard", `draft:${draftId}`);
-      const release = () => composerAttachments.clear(attachmentKey);
+      const release = () => {
+        composerAttachments.clear(attachmentKey);
+        pastedSecrets.clear(attachmentKey);
+      };
       threadUndoNotices.show({
         action: "Discarded",
         claim,
         failureTitle: "Failed to restore draft",
         undo: async () => {
           const restored = restore();
-          if (!restored.ok) {
-            release();
-            return { _tag: "Failure", cause: Cause.fail(new Error(restored.message)) } as never;
-          }
+          if (!restored.ok) return { _tag: "Refused", message: restored.message };
           discardedDrafts.delete(draftId);
-          return { _tag: "Success", value: undefined } as never;
+          return { _tag: "Success", value: undefined };
         },
         commit: release,
       });
@@ -3734,11 +3864,22 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     toggleThreadDetails() {
       updateUi((ui) => ({ ...ui, threadDetailsOpen: !ui.threadDetailsOpen }));
     },
-    loadEarlierHistory() {
+    loadEarlierHistory(gapSeamItemId) {
       const { thread } = activeRefs();
       if (thread === undefined) return;
-      const target = commandTarget({ threadId: thread.id as ThreadId });
+      const target = commandTarget({ threadId: thread.id as ThreadId, ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }) });
       voidCommand(commands.loadEarlierHistory as never, target);
+    },
+    async loadDeferredWork(anchorIds) {
+      const { thread } = activeRefs();
+      if (thread === undefined) return false;
+      const results = await Promise.all(
+        anchorIds.map((workAnchorId) => {
+          const target = commandTarget({ threadId: thread.id as ThreadId, workAnchorId });
+          return target === undefined ? undefined : runProviderCommand(commands.loadEarlierHistory as never, target);
+        }),
+      );
+      return results.every((result) => result?._tag === "Success" && (result.value as { readonly _tag?: string })._tag !== "error");
     },
     setInteractionMode(interactionMode) {
       updateComposerControls({ interactionMode });
@@ -3799,21 +3940,26 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
               () => null,
             ) as { readonly isRepo?: boolean; readonly refName?: string | null } | null)
           : null;
-      // Upstream ChatView.logic.ts:1515-1520: always send prepareWorktree + runSetupScript when envMode === "worktree"
-      // (a plain workspace folder can still hold nested git repos, where `HEAD` leaves each repo on its default branch).
-      const isGitRepo = vcsStatus?.isRepo !== false;
-      // Web `planComposerTurn`: a Git project's New worktree starts from the picked base branch, never a silent default;
-      // `HEAD` leaves each repository of a plain folder on its default branch.
-      if (input.envMode === "worktree" && worktreePath === null && isGitRepo && branch === null) {
+      // Web `planComposerTurn`: always send prepareWorktree + runSetupScript when envMode === "worktree" (a plain
+      // workspace folder can still hold nested git repos). A Git project starts from the picked base branch, never a
+      // silent default; before the checkout's status is known a server that can launch without a base gets none.
+      const isGitRepo = worktreeRepositoryIsGit(vcsStatus?.isRepo, registry.get(server.configValueAtom(projectEnvironmentId as EnvironmentId)));
+      if (input.envMode === "worktree" && worktreePath === null && isGitRepo === true && branch === null) {
         updateUi((ui) => ({ ...ui, statusMessage: "Select a base branch before sending in New worktree mode." }));
         return;
       }
-      const resolvedBaseBranch = isGitRepo ? (branch ?? "HEAD") : (input.plainProjectBaseBranch || "HEAD");
+      const plainBase = input.plainProjectBaseBranch || undefined;
       const prepareWorktree =
         input.envMode === "worktree" && worktreePath === null && workspaceRoot != null && workspaceRoot.length > 0
           ? {
               projectCwd: workspaceRoot,
-              baseBranch: resolvedBaseBranch,
+              ...(isGitRepo === false
+                ? { baseBranch: plainBase ?? "HEAD" }
+                : branch !== null
+                  ? { baseBranch: branch }
+                  : plainBase === undefined
+                    ? {}
+                    : { plainProjectBaseBranch: plainBase }),
               ...(input.startFromOrigin === true ? { startFromOrigin: true } : {}),
               ...(input.repositories === undefined ? {} : { repositories: input.repositories }),
             }
@@ -3826,58 +3972,40 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
             state.rawThreadShells ?? [],
           )
         : undefined;
-      if (input.initialPrompt !== undefined && input.initialPrompt.trim().length > 0) {
-        if (prepareWorktree !== undefined) worktreeSetupTracker.begin(`${projectEnvironmentId}:${threadId}`, { input });
-        registry.set(composerDraftAtom, "");
-        voidCommand(commands.startTurn as never, {
-          environmentId: projectEnvironmentId as EnvironmentId,
-          input: {
-            threadId,
-            message: {
-              messageId: randomUUID(),
-              role: "user",
-              text: input.providerText ?? input.initialPrompt,
-              attachments: [...(input.attachments ?? [])],
-              ...(input.context === undefined ? {} : { context: input.context }),
-            },
-            ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-            runtimeMode,
-            interactionMode,
-            dispatchMode: "auto",
-            bootstrap: {
-              createThread: {
-                projectId: projectId as ProjectId,
-                title: input.titleSeed ?? input.title ?? "New thread",
-                modelSelection,
-                runtimeMode,
-                interactionMode,
-                branch,
-                worktreePath,
-                createdAt: new Date().toISOString(),
-                ...(sendGroup === undefined ? {} : { group: sendGroup }),
-              },
-              ...(prepareWorktree === undefined ? {} : { prepareWorktree, runSetupScript: true }),
-            },
-          },
-        });
-        showCreatedThread(threadId, projectEnvironmentId, input.titleSeed ?? input.title, promotedDraftId);
-        return;
-      }
-      voidCommand(commands.create as never, {
+      if (prepareWorktree !== undefined) worktreeSetupTracker.begin(`${projectEnvironmentId}:${threadId}`, { input });
+      registry.set(composerDraftAtom, "");
+      voidCommand(commands.startTurn as never, {
         environmentId: projectEnvironmentId as EnvironmentId,
         input: {
           threadId,
-          projectId: projectId as ProjectId,
-          title: input.title ?? "New thread",
-          modelSelection,
+          message: {
+            messageId: randomUUID(),
+            role: "user",
+            text: input.providerText ?? input.initialPrompt,
+            attachments: [...(input.attachments ?? [])],
+            ...(input.context === undefined ? {} : { context: input.context }),
+          },
+          ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
           runtimeMode,
           interactionMode,
-          branch,
-          worktreePath,
-          ...(sendGroup === undefined ? {} : { group: sendGroup }),
+          dispatchMode: "auto",
+          bootstrap: {
+            createThread: {
+              projectId: projectId as ProjectId,
+              title: input.titleSeed ?? input.title ?? "New thread",
+              modelSelection,
+              runtimeMode,
+              interactionMode,
+              branch,
+              worktreePath,
+              createdAt: new Date().toISOString(),
+              ...(sendGroup === undefined ? {} : { group: sendGroup }),
+            },
+            ...(prepareWorktree === undefined ? {} : { prepareWorktree, runSetupScript: true }),
+          },
         },
       });
-      showCreatedThread(threadId, projectEnvironmentId, input.title, promotedDraftId);
+      showCreatedThread(threadId, projectEnvironmentId, input.titleSeed ?? input.title, promotedDraftId);
     },
     sendQueuedRun(runId) {
       void queuedRuns.send(runId);
@@ -3885,6 +4013,9 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     steerNextQueuedRun: (repeat) => queuedRuns.steerNext(repeat),
     cancelQueuedRun(runId) {
       void queuedRuns.remove(runId);
+    },
+    moveQueuedRun(runId, beforeRunId) {
+      void queuedRuns.move(runId, beforeRunId);
     },
     editQueuedRun(runId) {
       queuedRuns.beginEdit(runId);
@@ -3914,6 +4045,8 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       const context = settingsScopeContextOf(state, options?.mode ?? "scoped");
       updateUi((ui) => ({ ...ui, settingsNotice: null }));
       return settingsWrites.updateScoped(context.scope, context.environments, patch, {
+        targets: context.targets,
+        source: context.target,
         deviceOnly: context.mode === "deviceOnly",
         ...(options?.onFailed === undefined ? {} : { onFailed: options.onFailed }),
       });
@@ -4050,6 +4183,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         });
       },
     } satisfies ComposerAttachmentActions,
+    composerSecrets: pastedSecrets,
     setTuiThemePolarity(polarity) {
       try {
         const path = join(storagePaths.rootDir, "theme-polarity.json");
@@ -4119,7 +4253,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
         }));
         return;
       }
-      openDraftForProject(target);
+      openDraftForProject(onReadyMachine(target));
     },
     retargetDraftProject(draftId, projectId) {
       const target = state.projects.find((project) => project.id === projectId);
@@ -4144,6 +4278,22 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     },
     refreshProviderCatalogForTyping() {
       queueProviderCatalogRefresh(true);
+    },
+    async readSkillInstructions({ cwd, path }) {
+      const environmentId = defaultEnvironmentId() as EnvironmentId | undefined;
+      const result =
+        environmentId === undefined
+          ? null
+          : await T3State.RuntimeState.executeAtomQuery(
+              registry,
+              projectCommands.readFile({ environmentId, input: { cwd, relativePath: path } }) as never,
+              { refresh: true, reportFailure: false, reportDefect: false },
+            );
+      const instructions = result?._tag === "Success" ? T3Features.ProviderSkills.providerSkillInstructions(result.value as never) : null;
+      if (instructions === null) {
+        updateUi((ui) => ({ ...ui, statusMessage: "Couldn't insert skill instructions. Choose a complete, readable local skill file." }));
+      }
+      return instructions;
     },
     async revertCheckpoint(input) {
       const targetThread = state.threads.find((candidate) => candidate.id === input.threadId);
@@ -4701,8 +4851,36 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
     branchToolbar: branchToolbar.actions,
     projectSettings: projectSettings.actions,
     projectScripts,
+    openThreadToast() {
+      const toast = registry.get(uiAtom).threadToast;
+      if (toast === null) return;
+      threadNotifications.dismissToast();
+      actions.setActiveView?.("threads");
+      actions.selectThread(toast.parentThreadId ?? toast.threadId);
+      if (toast.parentThreadId === null) return;
+      getRightPanelStoreForIntegrationKey(actions).openThread(rightPanelThreadKeyFor(state), toast.threadId);
+      updateUi((ui) => ({ ...ui, diffDrawerVisible: true }));
+    },
     dismissThreadError() {
       updateUi((ui) => ({ ...ui, statusMessage: undefined }));
+    },
+    async forkLatest(consumeCommand) {
+      const { thread } = activeRefs();
+      const ref =
+        thread === undefined || !sessionHasScope(registry.get(session.sessionStateAtom(thread.environmentId as EnvironmentId)), AuthOrchestrationOperateScope)
+          ? null
+          : { environmentId: thread.environmentId as EnvironmentId, threadId: thread.id as ThreadId };
+      const target = await T3State.ThreadsState.resolveLatestForkTarget(
+        registry,
+        threadDetails.latestForkTargetAtom(ref),
+        commands.loadEarlierHistory,
+      );
+      if (state.activeThreadId !== (thread?.id ?? null)) return;
+      if (target === null || !("runId" in target) || target.runId === null) {
+        updateUi((ui) => ({ ...ui, statusMessage: formatMarkedText(T3State.ComposerDispatchState.FORK_UNAVAILABLE) }));
+      } else if (consumeCommand()) {
+        await actions.forkFromRun?.({ sourceThreadId: String(target.sourceThreadId), runId: target.runId });
+      }
     },
     clearSession() {
       const { thread } = activeRefs();
@@ -4723,6 +4901,15 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       } else {
         actions.stopActiveRun?.();
       }
+    },
+    popOutThread(threadId) {
+      const notify = (message: string) => updateUi((ui) => ({ ...ui, statusMessage: message }));
+      const command = readThreadPopoutCommand();
+      if (command === "") {
+        notify("Set Pop-out command in Settings to open threads in another terminal (for tmux: tmux new-window).");
+        return;
+      }
+      launchThreadPopout(command, threadPopoutArgv(threadId), (message) => notify(`Could not pop out the thread: ${message}`));
     },
     openEditor(targetPath) {
       const cwd = targetPath ?? state.activeDraft?.workspaceRoot ?? state.projects.find((p) => p.id === state.activeProjectId)?.workspaceRoot;
@@ -4865,6 +5052,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       stopCatalogRefresh();
       stopDraftTriggerWatch();
       stopAttachmentDraftWatch();
+      stopPastedSecretsWatch();
       typingGuard.dispose();
       composerAttachments.dispose();
       threadUndoNotices.dispose();
@@ -4873,6 +5061,7 @@ export function createLiveTuiStore(options: CreateLiveTuiStoreOptions = {}): Tui
       stopMcpSignInWatch();
       stopProviderUpdatesWatch();
       stopCloneAnnouncements();
+      threadNotifications.dispose();
       providerUpdates.stop();
       providerAuth.close();
       stopProviderSetupWatch();

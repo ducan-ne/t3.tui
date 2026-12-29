@@ -7,7 +7,6 @@ import { describe, expect, test } from "bun:test";
 
 import { DEFAULT_CLIENT_SETTINGS } from "../../src/t3-bridge/index.ts";
 import { deriveSidebarModel, type SidebarRawProject, type SidebarRawThread } from "../../src/state/sidebarProjection.ts";
-import { threadGroupOutlines } from "../../src/state/threadGroups.ts";
 import { flattenSidebarModelEntries } from "../../src/ui/sidebar.ts";
 import { createBaseState } from "../ui/testUtils.ts";
 
@@ -47,7 +46,7 @@ const shape = (entries: ReturnType<typeof entriesFor>) =>
   entries.map((entry) => (entry.kind === "group" ? `group:${entry.label}:${entry.outline.members.length}${entry.outline.partial ? "+" : ""}` : entry.kind === "thread" ? entry.thread.id : entry.kind === "section" ? `section:${entry.section}` : entry.kind));
 
 describe("group headings in the thread list", () => {
-  test("a heading precedes each group's first row, and a group's rows are adjacent where its newest thread sits", () => {
+  test("a heading precedes each group's first row, and the Active groups list before ungrouped threads", () => {
     const entries = entriesFor([
       rawThread("t1", { group: AUTH, updatedAt: "2026-01-05T00:00:00.000Z" }),
       rawThread("t2", { updatedAt: "2026-01-04T00:00:00.000Z" }),
@@ -55,7 +54,7 @@ describe("group headings in the thread list", () => {
       rawThread("t4", { group: BILLING, updatedAt: "2026-01-02T00:00:00.000Z" }),
     ]);
     expect(shape(entries).filter((value) => !value.startsWith("section") && value !== "empty")).toEqual([
-      "group:Auth:2", "t1", "t3", "t2", "group:Billing:1", "t4",
+      "group:Auth:2", "t1", "t3", "group:Billing:1", "t4", "t2",
     ]);
   });
 
@@ -84,23 +83,31 @@ describe("group headings in the thread list", () => {
 
   test("a folded group lists only the open thread, and the heading says it is folded", () => {
     const threads = [rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH }), rawThread("t3")];
-    const folded = entriesFor(threads, { collapsedGroupKeys: new Set(["ga"]) });
+    const folded = entriesFor(threads, { toggledGroupKeys: new Set(["ga"]) });
     expect(shape(folded).filter((value) => value.startsWith("t") || value.startsWith("group"))).toEqual(["group:Auth:2", "t3"]);
-    const open = entriesFor(threads, { collapsedGroupKeys: new Set(["ga"]), activeThreadId: "t2" });
+    const open = entriesFor(threads, { toggledGroupKeys: new Set(["ga"]), activeThreadId: "t2" });
     expect(shape(open).filter((value) => value.startsWith("t") || value.startsWith("group"))).toEqual(["group:Auth:2", "t2", "t3"]);
     const heading = folded.find((entry) => entry.kind === "group");
     expect(heading?.kind === "group" && heading.outline.collapsed).toBe(true);
   });
 
-  test("a folded heading carries the worst state hidden under it as its dot", () => {
-    const entries = entriesFor(
-      [rawThread("t1", { group: AUTH, hasPendingApprovals: true }), rawThread("t2", { group: AUTH })],
-      { collapsedGroupKeys: new Set(["ga"]) },
-    );
-    const heading = entries.find((entry) => entry.kind === "group");
-    expect(heading?.kind === "group" && heading.dot).toBe("attention");
-    const open = entriesFor([rawThread("t1", { group: AUTH, hasPendingApprovals: true })]).find((entry) => entry.kind === "group");
-    expect(open?.kind === "group" && open.dot).toBeNull();
+  test("a folded heading carries the most urgent member status in place of its count", () => {
+    const threads = [rawThread("t1", { group: AUTH, hasPendingApprovals: true }), rawThread("t2", { group: AUTH })];
+    const heading = entriesFor(threads, { toggledGroupKeys: new Set(["ga"]) }).find((entry) => entry.kind === "group");
+    expect(heading?.kind === "group" && heading.outline.status?.status).toBe("approval");
+    const open = entriesFor(threads).find((entry) => entry.kind === "group");
+    expect(open?.kind === "group" && open.outline.status).toBeNull();
+  });
+
+  test("Snoozed and Settled groups start folded, and a toggle unfolds them", () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const threads = [
+      rawThread("t1", { group: AUTH, snoozedUntil: until, snoozedAt: BASE }),
+      rawThread("t2", { group: BILLING, settledOverride: "settled", settledAt: BASE }),
+    ];
+    const rows = (options: Parameters<typeof entriesFor>[1]) => shape(entriesFor(threads, options)).filter((value) => value.startsWith("t") || value.startsWith("group"));
+    expect(rows({})).toEqual(["group:Auth:1", "group:Billing:1"]);
+    expect(rows({ toggledGroupKeys: new Set(["snoozed:ga", "settled:gb"]) })).toEqual(["group:Auth:1", "t1", "group:Billing:1", "t2"]);
   });
 
   test("Snoozed members that wake together show the shared wake label on the heading", () => {
@@ -124,7 +131,7 @@ describe("group headings in the thread list", () => {
 
   test("a search lists every thread and draws no headings, folded or not", () => {
     const threads = [rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH })];
-    const entries = entriesFor(threads, { collapsedGroupKeys: new Set(["ga"]), expandAll: true });
+    const entries = entriesFor(threads, { toggledGroupKeys: new Set(["ga"]), expandAll: true });
     expect(entries.some((entry) => entry.kind === "group")).toBe(false);
     expect(shape(entries).filter((value) => value.startsWith("t"))).toEqual(["t1", "t2"]);
   });
@@ -132,45 +139,5 @@ describe("group headings in the thread list", () => {
   test("project folders list their threads plain: groups appear in Pinned and the shelves only", () => {
     const entries = entriesFor([rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH })], {}, { inboxMode: false });
     expect(entries.some((entry) => entry.kind === "group")).toBe(false);
-  });
-});
-
-describe("a grouped row shows only what differs in the group (SidebarThreadGroup `differences`, Sidebar.tsx `layout={outline?.differences.layout ?? rowLayout}`)", () => {
-  const ids = (layout: { top: readonly { id: string }[]; bottom: readonly { id: string }[] }) => [layout.top.map((t) => t.id), layout.bottom.map((t) => t.id)];
-  const layoutOf = (entries: ReturnType<typeof entriesFor>, id: string) => {
-    const entry = entries.find((candidate) => candidate.kind === "thread" && candidate.thread.id === id);
-    return entry?.kind === "thread" ? entry.groupLayout : undefined;
-  };
-
-  test("members that share project, environment, model and pull request draw compact rows: the title alone", () => {
-    const entries = entriesFor([rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH })]);
-    expect(ids(layoutOf(entries, "t1")!)).toEqual([["title"], []]);
-    expect(layoutOf(entries, "t2")).toBe(layoutOf(entries, "t1"));
-  });
-
-  test("members that differ in two traits put them on the detail line (multiline)", () => {
-    const other = (id: string) => rawThread(id, { group: AUTH, environmentId: "env2", modelSelection: { instanceId: "codex", model: "gpt-6" } });
-    const entries = entriesFor([rawThread("t1", { group: AUTH }), other("t2")]);
-    expect(ids(layoutOf(entries, "t1")!)).toEqual([["projectIcon", "title"], ["environment", "agents"]]);
-  });
-
-  test("a single differing trait stays on the title line", () => {
-    const entries = entriesFor([rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH, modelSelection: { instanceId: "codex", model: "gpt-6" } })]);
-    const layout = layoutOf(entries, "t1")!;
-    expect(layout.bottom).toEqual([]);
-    expect(layout.top.map((token) => token.id)).toContain("agents");
-  });
-
-  test("an ungrouped row keeps the row layout setting", () => {
-    expect(layoutOf(entriesFor([rawThread("t1"), rawThread("t2", { group: AUTH })]), "t1")).toBeUndefined();
-  });
-
-  test("copies of one project on two machines do not differ (the logical project key)", () => {
-    const members = [rawThread("t1", { group: AUTH }), rawThread("t2", { group: AUTH, environmentId: "env2" })];
-    const same = threadGroupOutlines({ sections: [["active", members]] as never, collapsed: new Set(), activeKey: null, settledThreads: [], projects: new Map([["env:p1", "repo"], ["env2:p1", "repo"]]) });
-    const apart = threadGroupOutlines({ sections: [["active", members]] as never, collapsed: new Set(), activeKey: null, settledThreads: [] });
-    expect(same.get("env:t1")!.differences.project).toBe(false);
-    expect(same.get("env:t1")!.differences.environment).toBe(true);
-    expect(apart.get("env:t1")!.differences.project).toBe(true);
   });
 });

@@ -12,6 +12,7 @@ import type { AuthSessionState, EnvironmentId } from "../../src/t3-bridge/index.
 import {
   archivedThreadGroups,
   createArchivedThreads,
+  filterArchivedThreadGroups,
   IDLE_ARCHIVED_THREADS,
   type ArchivedSnapshotEntry,
   type ArchivedThreadSnapshotsState,
@@ -44,10 +45,11 @@ function wireThread(id: string, projectId: string, input: { createdAt: string; a
 
 function entry(
   environmentId: EnvironmentId,
-  projects: ReadonlyArray<{ id: string; title: string }>,
+  projects: ReadonlyArray<{ id: string; title: string; workspaceRoot?: string }>,
   threads: ReadonlyArray<ReturnType<typeof wireThread>>,
 ): ArchivedSnapshotEntry {
-  return { environmentId, snapshot: { projects, threads } } as unknown as ArchivedSnapshotEntry;
+  const rooted = projects.map((project) => ({ workspaceRoot: `/work/${project.id}`, ...project }));
+  return { environmentId, snapshot: { projects: rooted, threads } } as unknown as ArchivedSnapshotEntry;
 }
 
 const member = (environmentId: EnvironmentId, id: string) => ({ environmentId, id }) as never;
@@ -373,5 +375,41 @@ describe("archived threads controller", () => {
     expect(calls.filter((call) => (call as unknown[])[0] === "unarchive")).toHaveLength(2);
     release({ _tag: "Success", value: {} });
     await Promise.all([first, second]);
+  });
+});
+
+describe("filterArchivedThreadGroups (web ArchivedThreadsPanel `filteredGroups`)", () => {
+  const page = archivedThreadGroups({
+    snapshots: [
+      entry(ENV_A, [{ id: "p1", title: "Alpha", workspaceRoot: "/work/alpha-repo" }, { id: "p2", title: "Beta", workspaceRoot: "/work/beta" }], [
+        wireThread("t1", "p1", { createdAt: "2026-01-02T00:00:00.000Z", title: "Fix the login redirect" }),
+        wireThread("t2", "p1", { createdAt: "2026-01-01T00:00:00.000Z", title: "Bump dependencies" }),
+        wireThread("t3", "p2", { createdAt: "2026-01-03T00:00:00.000Z", title: "Draw charts" }),
+      ]),
+    ],
+    scope: allScope,
+    projectGroups: [],
+    environments: [{ environmentId: ENV_A, label: "Laptop" }],
+  });
+  const shown = (query: string) =>
+    filterArchivedThreadGroups(page, query).map((group) => [group.title, group.threads.map((thread) => String(thread.id)), group.firstRow]);
+
+  test("a blank query keeps everything in archive order", () => {
+    expect(shown("  ")).toEqual([["Alpha", ["t1", "t2"], 0], ["Beta", ["t3"], 2]]);
+  });
+
+  test("a thread title, a group title or a workspace path matches; other groups drop out", () => {
+    expect(shown("login")).toEqual([["Alpha", ["t1"], 0]]);
+    expect(shown("beta")).toEqual([["Beta", ["t3"], 0]]);
+    expect(shown("alpha-repo")).toEqual([["Alpha", ["t1", "t2"], 0]]);
+  });
+
+  test("a mistyped word is tried only when nothing matches strongly", () => {
+    expect(shown("dependancies")).toEqual([["Alpha", ["t2"], 0]]);
+    expect(shown("zzzz")).toEqual([]);
+  });
+
+  test("the environment's name matches only while the list spans environments", () => {
+    expect(shown("laptop")).toEqual([]);
   });
 });

@@ -47,6 +47,8 @@ export interface ProviderAutocompleteInput {
   readonly skills: readonly TuiProviderSkill[];
   readonly providerSlashCommands: readonly TuiProviderSlashCommand[];
   readonly localSlashCommands?: readonly T3ComposerAutocompleteInput[];
+  /** Offers `/fork` (web `forkAvailable`): the thread has a reply to branch from. */
+  readonly forkAvailable?: boolean;
   /** Defaults to `true` when undefined, matching T3 Code web. */
   readonly showSkillsInSlashMenu?: boolean;
   /** Optional hard cap; the popup scrolls, so callers normally leave it unset. */
@@ -88,6 +90,13 @@ export const WEB_BUILTIN_SLASH_COMMANDS: readonly T3ComposerAutocompleteSuggesti
   { value: "btw", label: "/btw", replacement: "/btw ", description: "Same as /side" },
   { value: "clear", label: "/clear", replacement: "/clear ", description: "Start a fresh session; earlier messages stay visible" },
 ];
+
+const FORK_SLASH_COMMAND: T3ComposerAutocompleteSuggestion = {
+  value: "fork",
+  label: "/fork",
+  replacement: "/fork ",
+  description: "Branch off from the last response",
+};
 
 function skillItem(skill: TuiProviderSkill, trigger: "/" | "$"): ProviderAutocompleteItem {
   const bare = skill.displayName?.trim() || skill.name;
@@ -135,7 +144,10 @@ export function buildProviderAutocompleteItems(input: ProviderAutocompleteInput)
 
   const seenLocal = new Set<string>();
   // Web's built-ins lead the menu; a host command with the same name never shadows them.
-  for (const local of [...WEB_BUILTIN_SLASH_COMMANDS, ...(input.localSlashCommands ?? []).map(normalizeSuggestion)]) {
+  const builtins = input.forkAvailable === true
+    ? [...WEB_BUILTIN_SLASH_COMMANDS.slice(0, -1), FORK_SLASH_COMMAND, ...WEB_BUILTIN_SLASH_COMMANDS.slice(-1)]
+    : WEB_BUILTIN_SLASH_COMMANDS;
+  for (const local of [...builtins, ...(input.localSlashCommands ?? []).map(normalizeSuggestion)]) {
     if (seenLocal.has(local.value)) continue;
     seenLocal.add(local.value);
     const label = labelOf(local);

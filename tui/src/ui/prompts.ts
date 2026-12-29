@@ -395,6 +395,16 @@ function renderChildApproval(
     },
     (prompt) => ApprovalPrompt.Content(prompt, rect),
   );
+  // Web's title names the child thread as a link to it. The box draws its title one cell in, behind a space.
+  const nameX = rect.x + 2 + widthOf("Approval needed from ");
+  renderPromptPressButton(
+    frame,
+    { x: nameX, y: rect.y, columns: Math.min(widthOf(entry.title), Math.max(0, rect.x + rect.columns - 2 - nameX)), rows: 1 },
+    `t3-child-approval-open-${entry.threadId}-${requestId}`,
+    entry.title,
+    () => actions.selectThread(entry.threadId),
+    frame.styles.style({ bold: true, underline: true }),
+  );
 }
 
 // ── User input ──────────────────────────────────────────────────────────────
@@ -716,6 +726,17 @@ export function secretRequestPromptRows(request: PendingSecretRequest): number {
   return Math.min(16, rows);
 }
 
+/** The mounted secret prompt as a paste target (web `fillPendingSecretRequest`), set on every draw. */
+let secretPasteTarget: { readonly requestId: string; readonly fill: (value: string) => boolean } | null = null;
+
+/** True when a paste of one API key and nothing else fills the empty field of the open secret request. */
+export function fillsSecretRequest(state: TuiAppState, pasted: string): boolean {
+  const request = state.pendingSecretRequest;
+  if (request == null || secretPasteTarget?.requestId !== request.id) return false;
+  const paste = T3Features.SecretRequest.detectPastedSecrets(pasted);
+  return paste !== null && paste.secrets.length === 1 && paste.text === "" && secretPasteTarget.fill(paste.secrets[0]!.value);
+}
+
 interface SecretRequestProps extends RootProps {
   readonly request: PendingSecretRequest;
   readonly styles: T3Styles;
@@ -854,6 +875,17 @@ const SecretRequestPrompt = definePrimitive({
       context.redraw();
       return true;
     }
+    /** Web `fill`: a key pasted elsewhere goes into the first empty masked field. */
+    function fill(pasted: string) {
+      if (busy() || source() !== null) return false;
+      const index = inputs().findIndex((input) => input.secret && !value(input.key).trim());
+      const input = inputs()[index];
+      if (input === undefined) return false;
+      state.values = { ...state.values, [input.key]: pasted };
+      state.field = index;
+      context.redraw();
+      return true;
+    }
     function navigate(key: Key) {
       sync();
       if (key.event === "release") return false;
@@ -882,7 +914,7 @@ const SecretRequestPrompt = definePrimitive({
       if (key.name === "enter" && key.alone) return submit();
       return false;
     }
-    return { request, inputs, source, value, complete, busy, submit, decline, toggleReveal, cycleSource, openLink, navigate, state: () => state };
+    return { request, inputs, source, value, complete, busy, submit, decline, toggleReveal, cycleSource, openLink, fill, navigate, state: () => state };
   },
   slots: (slot, Root) => {
     const Content = slot("content", {
@@ -904,6 +936,7 @@ const SecretRequestPrompt = definePrimitive({
         const request = content.api.request();
         const state = content.api.state();
         const item = request.item;
+        secretPasteTarget = { requestId: request.id, fill: (value) => content.api.fill(value) };
         const limit = y + rows;
         let row = y;
         const line = (value: string, style: number, at = x) => {
@@ -911,7 +944,10 @@ const SecretRequestPrompt = definePrimitive({
           row++;
         };
         line(item.label, styles.text);
-        if (item.reason.trim()) for (const part of wrap(item.reason, Math.max(4, columns - 1)).slice(0, 2)) line(part, styles.muted);
+        // A link written in the reason reads as its host there, as web shows it.
+        const parts = T3Features.SecretRequest.secretRequestReasonParts(item);
+        const reason = `${parts.before}${parts.link?.host ?? ""}${parts.after}`;
+        if (reason) for (const part of wrap(reason, Math.max(4, columns - 1)).slice(0, 2)) line(part, styles.muted);
         const link = T3Features.SecretRequest.secretRequestLink(item);
         if (link !== null) {
           line(`Open ${link.host}  (ctrl+o)`, styles.inputPrompt);

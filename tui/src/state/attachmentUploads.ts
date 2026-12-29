@@ -27,7 +27,6 @@ const { deletePendingAttachmentUpload, runAttachmentUploadCycle, verifyPersisted
 
 export type AttachmentUploadStatus = T3State.AttachmentUploadsState.AttachmentUploadStatus;
 
-export const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 export const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 const UPLOAD_CHUNK_BYTES = 256 * 1024;
 
@@ -216,7 +215,7 @@ export function createAttachmentUploads(deps: AttachmentUploadDeps) {
   const queue = createAttachmentUploadRegistry<UploadRequest>({
     key: requestKey,
     environmentId: (request) => request.environmentId,
-    concurrencyPerEnvironment: MAX_UPLOADS_PER_ENVIRONMENT,
+    concurrencyPerEnvironment: T3State.AttachmentUploadsState.ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
     upload: (request, onProgress) =>
       uploadAttachment(request, onProgress).pipe(
         Effect.catchDefect(() => fail("Upload failed")),

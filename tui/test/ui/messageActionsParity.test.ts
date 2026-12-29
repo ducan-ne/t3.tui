@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import * as DateTime from "effect/DateTime";
 import type { Line } from "tui";
 
 import { createNativeHighlightedMarkdown } from "../../src/diff/markdownHighlight.ts";
 import { getRightPanelStoreForIntegrationKey, rightPanelThreadKeyFor } from "../../src/state/rightPanelStore.ts";
+import { T3WorkLog } from "../../src/t3-bridge/index.ts";
+import { deriveThreadFeedProjection, toggleThreadFeedRunFold } from "../../src/state/feedProjection.ts";
+import { uiIcons } from "../../src/ui/icons.ts";
 import { formatDayAwareTimestamp } from "../../src/ui/threadFeed/render.ts";
 import { threadErrorBannerLines, unwrapThreadErrorMessage } from "../../src/ui/threadView.ts";
 import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
@@ -383,6 +387,7 @@ describe("draft hero and empty states", () => {
   test("a connected empty thread invites the first message without announcing a connection", () => {
     const harness = createHarness({ sidebarVisible: false, messages: [] });
     const screen = screenText(createUiTestApp(harness, { columns: 110, rows: 26 }));
+    expect(screen).toContain("No messages yet");
     expect(screen).toContain("Send a message to start the conversation.");
     expect(screen).not.toContain("Ask anything in the composer below.");
     expect(screen).not.toContain("Connected to T3 Code");
@@ -439,6 +444,18 @@ describe("user message blocks", () => {
     expect(formatDayAwareTimestamp("2026-01-01T12:00:00.000Z", "locale", now)).toStartWith("yesterday at ");
     expect(formatDayAwareTimestamp("2025-06-01T12:00:00.000Z", "locale", now)).toContain("2025");
     expect(formatDayAwareTimestamp("not a date")).toBe("");
+  });
+
+  test("a steer says whether the agent has read it, or that it never arrived", () => {
+    const steer = (id: string, status: string, intent = "steer") =>
+      message(id, "user", `note ${id}`, "run-1", { inputIntent: intent, projectedItem: { item: { type: "user_message", status, ordinal: 1 } } });
+    const shown = (entry: never) => screenText(createUiTestApp(feedHarness([entry]), { columns: 110, rows: 30 }));
+    expect(shown(steer("u1", "pending"))).toContain("Steer · waiting to be read");
+    expect(shown(steer("u2", "cancelled"))).toContain("Steer · Cancelled");
+    expect(shown(steer("u3", "failed", "turn_start"))).toContain("Not sent");
+    // A steer under another steer carries no label of its own.
+    const two = screenText(createUiTestApp(feedHarness([steer("u4", "completed"), steer("u5", "completed")]), { columns: 110, rows: 30 }));
+    expect(two.match(/Steer/g)).toHaveLength(1);
   });
 
   test("a steer message carries a Steer badge", () => {
@@ -573,25 +590,130 @@ describe("subagent groups and lifecycle events", () => {
   const subagent = (id: string, status: string, extra: Record<string, unknown> = {}) =>
     activity(id, "subagent", `Worker ${id}`, { prompt: "do it", status, childThreadId: `child-${id}`, ...extra }, { live: status === "running" });
 
-  test("several consecutive subagents fold into one collapsible group row", () => {
+  test("a batch of agents lists three, running ones first, with Show N more for the rest", () => {
     const harness = feedHarness([
-      group("g1", [subagent("a", "running"), subagent("b", "completed", { remoteChild: { label: "eu-worker" } })]),
+      group("g1", [
+        subagent("a", "completed"),
+        subagent("b", "completed"),
+        subagent("c", "completed", { remoteChild: { label: "eu-worker" } }),
+        subagent("d", "running"),
+        subagent("e", "failed"),
+      ]),
     ]);
     const app = createUiTestApp(harness, { columns: 120, rows: 40 });
-    expect(screenText(app)).toContain("▸ 2 subagents · 1 working · 1 finished");
-    expect(screenText(app)).not.toContain("Worker a");
-    clickLabel(app, "2 subagents");
-    const screen = screenText(app);
-    expect(screen).toContain("▾ 2 subagents");
-    expect(screen).toContain("Worker a");
-    expect(screen).toContain("on eu-worker");
+    const shown = () => ["a", "b", "c", "d", "e"].filter((id) => screenText(app).includes(`Worker ${id}`));
+    // The failed one always shows; the running one and two settled ones fill the limit, in launch order.
+    expect(shown()).toEqual(["a", "b", "d", "e"]);
+    clickLabel(app, "[Show 1 more]");
+    expect(shown()).toEqual(["a", "b", "c", "d", "e"]);
+    expect(screenText(app)).toContain("on eu-worker");
+    clickLabel(app, "[Show less]");
+    expect(shown()).toEqual(["a", "b", "d", "e"]);
   });
 
-  test("a lone subagent stays a plain card", () => {
-    const harness = feedHarness([group("g1", [subagent("a", "completed")])]);
+  test("an agent whose child thread waits on the user always shows and says what it needs", () => {
+    const shell = (id: string, kind: string) => ({
+      source: {
+        id, lineage: { relationshipToParent: "subagent" }, creationSource: "mcp", status: "running",
+        pendingRuntimeRequest: { kind }, pendingBackgroundTasks: [],
+      },
+      id,
+      title: `Worker ${id}`,
+      lineage: { relationshipToParent: "subagent", parentThreadId: "t1" },
+    });
+    const harness = feedHarness(
+      [group("g1", ["a", "b", "c", "d", "e"].map((id) => subagent(id, "completed")))],
+      { rawThreadShells: [shell("child-d", "command"), shell("child-e", "user_input")] as never },
+    );
     const screen = screenText(createUiTestApp(harness, { columns: 120, rows: 40 }));
-    expect(screen).toContain("Worker a");
-    expect(screen).not.toContain("subagents");
+    expect(screen).toContain("Needs approval");
+    expect(screen).toContain("Needs input");
+    expect(screen).toContain("Worker d");
+    expect(screen).toContain("Worker e");
+    expect(screen).not.toContain("more]");
+  });
+
+  test("an interrupted run names its reason and the thread whose agent stopped it", () => {
+    const harness = feedHarness(
+      [group("g1", [activity("stop", "run_interrupt_result", "Run interrupted", { message: "Stopped by user", runId: "run-1" })])],
+      {
+        activeThreadProjection: {
+          visibleTurnItems: [{ item: { type: "run_interrupt_request", runId: "run-1", stoppedBy: { threadId: "t2", title: "Old title" } } }],
+          thread: { id: "t1", lineage: { parentThreadId: null } },
+          subagents: [],
+          runs: [],
+          providerThreads: [],
+          providerTurns: [],
+          providerSessions: [],
+          plans: [],
+          turnItems: [],
+          checkpoints: [],
+          checkpointScopes: [],
+          nodes: [],
+          attempts: [],
+        } as never,
+      },
+    );
+    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
+    expect(screenText(app)).toContain("Run interrupted Stopped by user");
+    clickLabel(app, "↳ Fix diff renderer");
+    expect(harness.calls).toContainEqual(["selectThread", "t2"]);
+  });
+
+  test("a notice links the threads it is about and a command notice keeps its outcome", () => {
+    const command = `bun run ${"very-long-script-name ".repeat(8)}`.trim();
+    const harness = feedHarness([
+      group("g1", [
+        activity("n1", "notification", `Command "${command}" finished (exit 0)`, {
+          source: { kind: "command", commandCount: 1 },
+          outcome: "completed",
+          summary: `Command "${command}" finished (exit 0)`,
+          threads: [{ threadId: "t3" }],
+        }),
+      ]),
+    ]);
+    const app = createUiTestApp(harness, { columns: 100, rows: 30 });
+    expect(screenText(app)).toContain('…" finished (exit 0)');
+    clickLabel(app, "↳ Landing page copy");
+    expect(harness.calls).toContainEqual(["selectThread", "t3"]);
+  });
+
+  test("an answered question names the agent's thread that answered it", () => {
+    const harness = feedHarness([
+      group("g1", [activity("q1", "user_input_request", "Asked a question", { questions: [], answeredBy: { threadId: "t2" } })]),
+    ]);
+    expect(screenText(createUiTestApp(harness, { columns: 110, rows: 30 }))).toContain("answered by Fix diff renderer");
+  });
+
+  test("a truncated command offers the path of its saved output", () => {
+    const harness = feedHarness([
+      group("g1", [activity("cmd", "command_execution", "Ran build", { input: "bun run build", output: "ok", savedOutputPath: "/tmp/out.log" }, { canExpand: true })]),
+    ]);
+    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
+    clickLabel(app, "Ran build");
+    expect(screenText(app)).toContain("Output truncated");
+    clickLabel(app, "[Copy saved path]");
+    expect(app.copied().at(-1)).toBe("/tmp/out.log");
+  });
+
+  test("a long command shows its first four lines behind Show more", () => {
+    const input = Array.from({ length: 7 }, (_, row) => `echo step${row}`).join("\n");
+    const harness = feedHarness([group("g1", [activity("long-cmd", "command_execution", "Ran script", { input, output: "" }, { canExpand: true })])]);
+    const app = createUiTestApp(harness, { columns: 110, rows: 40 });
+    clickLabel(app, "Ran script");
+    expect(screenText(app)).toContain("echo step3");
+    expect(screenText(app)).not.toContain("echo step4");
+    clickLabel(app, "[Show more]");
+    expect(screenText(app)).toContain("echo step6");
+    clickLabel(app, "[Show less]");
+    expect(screenText(app)).not.toContain("echo step4");
+  });
+
+  test("a Home Screen widget says only the phone app can show it", () => {
+    const harness = feedHarness([{ type: "home-widget", id: "w1", createdAt: at, runId: null, widgetId: "w" } as never]);
+    const screen = screenText(createUiTestApp(harness, { columns: 130, rows: 30 }));
+    expect(screen).toContain("Home Screen widget");
+    expect(screen).toContain("Home Screen widgets aren't supported on this platform.");
   });
 
   test("interrupt, fork and thread-created events read as labelled rows with buttons", () => {
@@ -688,7 +810,8 @@ describe("thread error banner", () => {
   test("hides once dismissed and wraps within three rows", () => {
     const runtime = { lastError: '{"error":{"message":"boom"}}', lastErrorClass: "provider_error" } as never;
     const banner = threadErrorBannerLines(runtime, 60, undefined);
-    expect(banner?.rows[0]).toBe("✗ Runtime error · boom");
+    // Web's banner has no title, only the icon and the error.
+    expect(banner?.rows[0]).toBe("✗ boom");
     expect(banner?.usage).toBe(false);
     expect(threadErrorBannerLines(runtime, 60, banner?.raw)).toBeNull();
     const long = threadErrorBannerLines({ lastError: "word ".repeat(200) } as never, 40, undefined);
@@ -791,8 +914,8 @@ describe("markdown links and code block actions in the thread", () => {
     };
   }
 
-  test("a workspace file link opens the right panel by workspace-relative path", () => {
-    const harness = feedHarness([message("a1", "assistant", "See [app.ts](/work/t3code/src/app.ts#L7) now", "run-1")]);
+  test("with file links set to the side panel, a workspace file link opens it by workspace-relative path", () => {
+    const harness = feedHarness([message("a1", "assistant", "See [app.ts](/work/t3code/src/app.ts#L7) now", "run-1")], { clientSettings: { fileLinkOpenTarget: "panel" } as never });
     const app = createUiTestApp(harness, { columns: 110, rows: 30, renderOptions: nativeMarkdownOptions() });
     clickLabel(app, "app.ts");
     const surfaces = getRightPanelStoreForIntegrationKey(harness.actions).surfaces(rightPanelThreadKeyFor(harness.state));
@@ -827,5 +950,176 @@ describe("markdown links and code block actions in the thread", () => {
     const screen = screenText(createUiTestApp(ts, { columns: 110, rows: 30, renderOptions: nativeMarkdownOptions() }));
     expect(screen).not.toContain("[Run]");
     expect(screen).toContain("[Wrap]");
+  });
+});
+
+describe("work the server left out of a finished run", () => {
+  const base = (id: string, ordinal: number) => {
+    const time = DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`);
+    return {
+      id, threadId: "t1", runId: "run-9", nodeId: null, providerThreadId: null, providerTurnId: null, nativeItemRef: null,
+      parentItemId: null, ordinal, status: "completed", title: null, startedAt: time, completedAt: time, updatedAt: time,
+    };
+  };
+  // The command stands in for work the server has not sent.
+  const feed = T3WorkLog.ThreadFeed.buildThreadFeed(
+    [
+      { ...base("prompt", 1), type: "user_message", messageId: "prompt", createdBy: "user", creationSource: "web", inputIntent: "turn_start", text: "run checks", attachments: [] },
+      { ...base("anchor-1", 2), type: "command_execution", input: "vp check", deferredWork: { cursor: "c1", lastOrdinal: 2 } },
+      { ...base("reply", 3), type: "assistant_message", messageId: "reply", text: "Done", streaming: false },
+    ].map((item, position) => ({ position, visibility: "local", sourceThreadId: "t1", sourceItemId: item.id, item })) as never,
+  );
+
+  test("a fold that is already open loads its work when drawn, once", () => {
+    toggleThreadFeedRunFold("t2", "run-9" as never);
+    const harness = feedHarness(feed as never[], { activeThreadId: "t2" });
+    const loads: (readonly string[])[] = [];
+    harness.actions.loadDeferredWork = async (anchors) => {
+      loads.push(anchors);
+      return true;
+    };
+    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
+    app.frame.redraw();
+    app.settle();
+    expect(loads).toEqual([["anchor-1"]]);
+  });
+
+  test("opening the fold loads it, and a failed load offers a retry", async () => {
+    const harness = feedHarness(feed as never[], { activeThreadId: "t1" });
+    const loads: (readonly string[])[] = [];
+    let succeed = false;
+    harness.actions.loadDeferredWork = async (anchors) => {
+      loads.push(anchors);
+      return succeed;
+    };
+    const app = createUiTestApp(harness, { columns: 110, rows: 30 });
+    clickLabel(app, "Worked for");
+    await Promise.resolve();
+    app.frame.redraw();
+    app.settle();
+    expect(loads).toEqual([["anchor-1"]]);
+    expect(screenText(app)).toContain("Couldn't load work. Click to retry.");
+    succeed = true;
+    clickLabel(app, "Worked for");
+    expect(loads).toEqual([["anchor-1"], ["anchor-1"]]);
+  });
+});
+
+describe("finished run folds as web opens them", () => {
+  const fold = (runId: string) => ({ type: "run-fold", id: `run-fold:${runId}`, createdAt: at, runId, label: "Worked for 4s", expanded: false });
+
+  test("a run the user interrupted opens its own fold, and the next run closes it again", () => {
+    const projection = (runs: readonly unknown[]) =>
+      ({ visibleTurnItems: [], runs, messages: [], nodes: [], attempts: [], subagents: [], providerThreads: [], providerTurns: [], providerSessions: [], plans: [], turnItems: [], checkpoints: [], checkpointScopes: [], thread: { id: "t1", lineage: { parentThreadId: null } } }) as never;
+    const time = DateTime.makeUnsafe(at);
+    const run = (id: string, status: string, ordinal: number) => ({ id, status, ordinal, startedAt: time, completedAt: status === "running" ? null : time, requestedAt: time });
+    const open = (runs: readonly unknown[]) =>
+      deriveThreadFeedProjection({ activeThreadId: "fold-interrupt", activeThreadProjection: projection(runs), feedEntries: [], clientSettings: {} } as never).expansion.expandedRunIds.has("run-1" as never);
+    expect(open([run("run-1", "running", 1)])).toBe(false);
+    expect(open([run("run-1", "interrupted", 1)])).toBe(true);
+    expect(open([run("run-1", "interrupted", 1), run("run-2", "running", 2)])).toBe(false);
+  });
+});
+
+describe("error rows in the thread", () => {
+  const failed = (id: string, extra: Record<string, unknown>) =>
+    activity(id, "error", extra.title === undefined ? "Provider error" : String(extra.title), { status: "failed", ...extra }, { lifecycleStatus: "failed" });
+  const shown = (entry: never) => screenText(createUiTestApp(feedHarness([group("g-err", [entry])]), { columns: 130, rows: 30 }));
+
+  test("a provider error is headed by its own title, else Provider error, with the message below", () => {
+    const titled = shown(failed("e1", { title: "Sandbox refused", failure: { class: "provider_error", message: "exec denied" } }));
+    expect(titled).toContain("✗ Sandbox refused");
+    expect(titled).toContain("exec denied");
+    const plain = shown(failed("e2", { failure: { class: "provider_error", message: "stream closed" } }));
+    expect(plain).toContain("✗ Provider error");
+    expect(plain).not.toContain("Runtime error");
+  });
+
+  test("a usage limit says when to retry instead of repeating the provider's message", () => {
+    const screen = shown(failed("e3", { failure: { class: "usage_limit", message: "quota exhausted", resetAt: "2027-03-01T10:00:00.000Z" } }));
+    expect(screen).toContain("⚠ Usage limit reached. Retry after 3/1/2027");
+    expect(screen).not.toContain("quota exhausted");
+    expect(shown(failed("e4", { failure: { class: "usage_limit", message: "quota" } }))).toContain("⚠ Usage limit reached.");
+  });
+
+  test("a failed tool call is its own row, not an error banner", () => {
+    const screen = shown(activity("cmd-f", "command_execution", "Ran tests", { status: "failed" }, { lifecycleStatus: "failed" }));
+    expect(screen).toContain("Ran tests");
+    expect(screen).not.toContain("Runtime error");
+  });
+});
+
+describe("sent message display copy (TimelineUserMessageRow)", () => {
+  const nativeMarkdown: T3AppRenderOptions = {
+    renderMarkdownLines: (source, columns, frame, _highlighter, options) =>
+      createNativeHighlightedMarkdown(frame.styles, frame.theme).lines(source, columns, options),
+  };
+  const shown = (entry: never) => screenText(createUiTestApp(feedHarness([entry]), { columns: 130, rows: 30, renderOptions: nativeMarkdown }));
+
+  test("a pasted key's saved-file reference reads as a secret chip", () => {
+    const file = `/home/a/.t3/secrets/files/${"0123456789abcdef".repeat(2)}`;
+    const screen = shown(message("u1", "user", `use API_KEY (saved in \`${file}\`; read it inside commands and never print it) now`, "run-1"));
+    expect(screen).toContain("secret · API_KEY");
+    expect(screen).not.toContain("never print it");
+  });
+
+  test("a quoted file passage moves below the words", () => {
+    const record = { kind: "review-comment", contextId: "q1", sectionId: "file:src/a.ts", text: "", filePath: "src/a.ts" };
+    const screen = shown(
+      message("u2", "user", "[a.ts](t3-context://v1/review-comment/q1) why is this slow", "run-1", { context: { records: [record] } }),
+    );
+    const words = screen.indexOf("why is this slow");
+    expect(words).toBeGreaterThanOrEqual(0);
+    expect(screen.indexOf("a.ts", words)).toBeGreaterThan(words);
+    expect(screen.slice(0, words)).not.toContain("a.ts");
+  });
+
+  test("a steer from another agent says whether it was read, under its folded line", () => {
+    const screen = shown(
+      message("u3", "user", "stop that", "run-1", {
+        inputIntent: "steer",
+        createdBy: "agent",
+        senderThreadId: "t2",
+        projectedItem: { item: { type: "user_message", status: "pending", ordinal: 1 } },
+      }),
+    );
+    expect(screen).toContain("Agent message");
+    expect(screen).toContain("Steer · waiting to be read");
+  });
+});
+
+describe("rewinding to the start of a forked thread (hasThreadStartCheckpoint)", () => {
+  const item = (id: string, runId: string | null, ordinal: number, extra: Record<string, unknown>) => {
+    const time = DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`);
+    return {
+      id, threadId: "t1", runId, nodeId: null, providerThreadId: null, providerTurnId: null, nativeItemRef: null,
+      parentItemId: null, ordinal, status: "completed", title: null, startedAt: time, completedAt: time, updatedAt: time, ...extra,
+    };
+  };
+  const prompt = (id: string, runId: string, ordinal: number) =>
+    item(id, runId, ordinal, { type: "user_message", messageId: id, createdBy: "user", creationSource: "web", inputIntent: "turn_start", text: `say ${id}`, attachments: [] });
+  const rows = [prompt("u1", "run-1", 1), prompt("u2", "run-2", 2)].map((value) => ({ position: value.ordinal, visibility: "local", sourceThreadId: "t1", sourceItemId: value.id, item: value }));
+  const marker = item("fork-row", null, 3, { type: "fork", targetThreadId: "t1", source: { type: "thread", threadId: "t0" } });
+  const edits = (marked: boolean) => {
+    const visibleTurnItems = marked
+      ? [{ position: 0, visibility: "synthetic", sourceThreadId: "t1", sourceItemId: marker.id, item: marker }, ...rows]
+      : rows;
+    const projection = {
+      thread: { id: "t1", lineage: { parentThreadId: null } },
+      checkpoints: [
+        { id: "base", scopeId: "scope-1", status: "ready", ordinalWithinScope: 0, appRunOrdinal: null },
+        { id: "cp-1", scopeId: "scope-1", status: "ready", ordinalWithinScope: 1, appRunOrdinal: 1 },
+      ],
+      checkpointScopes: [{ id: "scope-1" }],
+      visibleTurnItems,
+      runs: [], messages: [], nodes: [], attempts: [], subagents: [], providerThreads: [], providerTurns: [], providerSessions: [], plans: [], turnItems: [],
+    };
+    const harness = feedHarness([], { ...twoTurns(), hasEarlierHistory: true, activeRunActive: false, activeThreadProjection: projection as never });
+    const screen = screenText(createUiTestApp(harness, { columns: 110, rows: 40 }));
+    return screen.split(`[${uiIcons().edit}]`).length - 1;
+  };
+  test("the first prompt is editable once the fork's marker shows the loaded runs start there", () => {
+    expect(edits(false)).toBe(1);
+    expect(edits(true)).toBe(2);
   });
 });

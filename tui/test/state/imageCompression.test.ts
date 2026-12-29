@@ -146,7 +146,7 @@ describe("image preparation (web imageCompression policy, native codec)", () => 
   });
 
   test("passes a type the codec does not fit (GIF, WebP) through when within budget, whatever its size", async () => {
-    const bytes = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 2, 3]);
+    const bytes = new Uint8Array(Buffer.from("R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==", "base64"));
     const result = await prepareImageForAttachment({ bytes, name: "anim.gif", mimeType: "image/gif" }, 1024);
     expect(result).toEqual({ ok: true, bytes, mimeType: "image/gif", name: "anim.gif", recompressed: false });
   });
@@ -235,6 +235,16 @@ describe("image preparation (web imageCompression policy, native codec)", () => 
     });
     const garbage = new Uint8Array(2048).fill(7);
     expect(await prepareImageForAttachment({ bytes: garbage, name: "junk.jpg", mimeType: "image/jpeg" }, 100)).toEqual({
+      ok: false,
+      reason: "unreadable",
+    });
+  });
+
+  test("a truncated image within budget is unreadable: a readable header is not proof (web isDecodableImage)", async () => {
+    const png = pngOf(gradientRgba(300, 300), 300, 300);
+    const truncated = png.slice(0, Math.floor(png.byteLength / 2));
+    expect(codec.readSize(truncated)).toEqual({ width: 300, height: 300 });
+    expect(await prepareImageForAttachment({ bytes: truncated, name: "cut.png", mimeType: "image/png" }, BIG_BUDGET)).toEqual({
       ok: false,
       reason: "unreadable",
     });

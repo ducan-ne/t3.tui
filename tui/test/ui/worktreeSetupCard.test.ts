@@ -87,6 +87,18 @@ describe("worktree setup card", () => {
     expect(text).toContain("bun install");
   });
 
+  test("while the project is checked there is no Cancel or Work locally, and Details names the project", () => {
+    const checking = snapshot({ stages: [stage("check-project", "running"), stage("checkout", "pending")] });
+    const { app } = mount({ snapshot: checking });
+    expect(screenText(app)).not.toContain("[Cancel]");
+    expect(screenText(app)).not.toContain("[Work locally]");
+    // Details stays as the last test of this thread left it.
+    const closed = app.find("[▸ Details]");
+    if (closed) app.click(closed.x + 2, closed.y);
+    app.settle();
+    expect(screenText(app)).toContain("Project /work/t3code");
+  });
+
   test("Cancel, Work locally and Open terminal each make web's call for this thread", () => {
     const { app, calls } = mount({ snapshot: snapshot() });
     for (const label of ["[Cancel]", "[Work locally]", "[Open terminal]"]) {

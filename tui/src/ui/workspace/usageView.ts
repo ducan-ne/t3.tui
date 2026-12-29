@@ -5,6 +5,7 @@ import {
   Table,
   text,
   truncate,
+  widthOf,
   type Frame,
   type PrimitiveContext,
   type Rect,
@@ -15,6 +16,8 @@ import {
   localUsageModelFilterSelection,
   selectLocalUsageModelFilter,
 } from "../../state/index.ts";
+import { mSource } from "gt-i18n";
+import * as T3Shared from "../../t3-bridge/shared.ts";
 import {
   activeEnvironmentId,
   environmentConnection,
@@ -64,6 +67,10 @@ function selectUsageRange(actions: TuiAppActions, range: UsageRange): void {
 /** `usage.cost`, `usage.tokens` and `usage.limits`: the metric the usage page shows for these actions. */
 export function selectUsageMetric(actions: TuiAppActions, metric: UsageMetric): void {
   usageMetrics.set(actions, metric);
+}
+
+export function selectedUsageMetric(actions: TuiAppActions): UsageMetric {
+  return usageMetrics.get(actions) ?? "cost";
 }
 
 /** `usage.period.*`: sets the window; the limits view has none, so there it does nothing (as on web). */
@@ -324,21 +331,25 @@ function metricCard(frame: Frame, rect: Rect, title: string, value: string, deta
   text(frame, rect.x, rect.y + 2, truncate(detail, rect.columns), styles.text, rect);
 }
 
-function cacheSavingsUsd(summary: unknown): number | undefined {
-  const record = summary !== null && typeof summary === "object" ? summary as Record<string, unknown> : undefined;
-  for (const holder of [record?.costQuality, record?.totals, record]) {
-    if (holder === null || typeof holder !== "object") continue;
-    const value = (holder as Record<string, unknown>).cacheSavingsUsd;
-    if (typeof value === "number" && Number.isFinite(value)) return value;
+/** Summed from the buckets with web's rule for when the figure is partial or unavailable. */
+function cacheSavingsLabel(summary: unknown): string {
+  const buckets = (summary as { readonly buckets?: unknown } | null)?.buckets;
+  const savings = new T3Shared.UsageMerge.CacheSavings();
+  if (Array.isArray(buckets)) {
+    for (const bucket of buckets) if (bucket?.totals) savings.add(bucket);
   }
-  return undefined;
+  return T3Shared.UsageFormatCopy.formatCacheSavings(
+    { cacheSavingsUsd: savings.amount, cacheSavingsStatus: savings.status } as never,
+    mSource,
+    "en-US",
+  );
 }
 
 function renderKpis(
   frame: Frame,
   rect: Rect,
   normalized: NormalizedUsageSummary,
-  savingsUsd: number | undefined,
+  savings: string,
   styles: T3Styles,
 ): void {
   const gap = 2;
@@ -346,7 +357,7 @@ function renderKpis(
   const cards = [
     ["Total Cost", formatMoney(normalized.totals.costUsd), `${normalized.totals.sessions.toLocaleString()} sessions · ${normalized.totals.records.toLocaleString()} records`],
     ["Total Tokens", formatTokens(normalized.totals.totalTokens), `${formatTokens(normalized.totals.inputTokens)} in · ${formatTokens(normalized.totals.outputTokens)} out`],
-    ["Cache Hit %", formatPercent(normalized.totals.cacheHitRatio), `Cache savings ${savingsUsd === undefined ? "—" : "$" + savingsUsd.toFixed(2)}`],
+    ["Cache Hit %", formatPercent(normalized.totals.cacheHitRatio), [`Cache savings ${savings}`, `Saved ${savings}`, savings].find((label) => widthOf(label) <= width) ?? savings],
     ["Active Window", `${normalized.totals.activeDays || normalized.daily.length}d`, `${normalized.totals.activeDays > 0 ? formatMoney(normalized.totals.costUsd / normalized.totals.activeDays) : formatMoney(0)}/day avg`],
   ] as const;
   cards.forEach(([title, value, detail], index) => {
@@ -523,7 +534,7 @@ export function renderUsageDashboard(
     text(frame, rect.x, rect.y + 5, "The usage payload was malformed; showing every valid row that could be read.", styles.muted, rect);
   }
 
-  renderKpis(frame, { x: rect.x, y: rect.y + 4, columns: rect.columns, rows: 3 }, normalized, cacheSavingsUsd(filteredUsageSummary), styles);
+  renderKpis(frame, { x: rect.x, y: rect.y + 4, columns: rect.columns, rows: 3 }, normalized, cacheSavingsLabel(filteredUsageSummary), styles);
   let y = rect.y + 8;
 
   const remaining = rect.y + rect.rows - y;

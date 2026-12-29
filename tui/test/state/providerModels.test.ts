@@ -1,146 +1,12 @@
-/**
- * The Models section's list, as web's ProviderModelsSection.tsx and ProviderInstanceCard.tsx build it.
- * Those helpers are private to web's components, so the expectations restate web's behaviour.
- */
+/** Which providers and models the composer's picker offers. The Providers page's model list is client-runtime's. */
 import { describe, expect, test } from "bun:test";
 
 import type { ServerProvider, ServerProviderModel, ServerSettings } from "../../src/t3-bridge/index.ts";
-import {
-  describeModelCapabilities,
-  filterModels,
-  groupModelsForDisplay,
-  listedModels,
-  modelCountsLabel,
-  movedModelOrder,
-  nextHiddenModelsForBulkToggle,
-  placedHiddenModels,
-  providerModelsForDisplay,
-  validateCustomModelSlug,
-} from "../../src/state/providerModels.ts";
 import { composerProviderPickerEntries } from "../../src/state/providerPickerVisibility.ts";
 
 const model = (slug: string, overrides: Partial<ServerProviderModel> = {}): ServerProviderModel =>
   ({ slug, name: slug.toUpperCase(), isCustom: false, capabilities: null, ...overrides }) as ServerProviderModel;
 const slugs = (list: readonly { readonly slug: string }[]) => list.map((entry) => entry.slug);
-
-describe("which models the editor lists", () => {
-  test("built-in models, then saved custom models the server does not report", () => {
-    const capabilities = { optionDescriptors: [] } as unknown as ServerProviderModel["capabilities"];
-    const live = [model("gpt"), model("mine", { isCustom: true, capabilities }), model("shared")];
-    const custom = [
-      { slug: "mine", name: "Mine", capabilities: null },
-      { slug: "shared", name: "Shared", capabilities: null },
-      { slug: "new", name: "new", capabilities: null },
-    ];
-    const display = providerModelsForDisplay(live, custom);
-    expect(display.map((entry) => [entry.slug, entry.name, entry.isCustom])).toEqual([
-      ["gpt", "GPT", false],
-      ["shared", "SHARED", false],
-      ["mine", "Mine", true],
-      ["new", "new", true],
-    ]);
-    // A saved entry without capabilities borrows the live custom model's.
-    expect(display[2]?.capabilities).toBe(capabilities);
-    expect(providerModelsForDisplay(undefined, [])).toEqual([]);
-  });
-
-  test("a favourite the provider no longer reports keeps a row so its star can be cleared", () => {
-    expect(listedModels([model("a")], ["gone", "a"]).map((entry) => [entry.slug, entry.name, entry.isCustom])).toEqual([
-      ["a", "A", false],
-      ["gone", "gone", false],
-    ]);
-  });
-});
-
-describe("grouping and order", () => {
-  const list = [model("a"), model("b"), model("c"), model("d"), model("mine", { isCustom: true })];
-
-  test("Favorites, then shown, then hidden, each in the saved order", () => {
-    const grouped = groupModelsForDisplay(list, {
-      favoriteModels: new Set(["d", "b"]),
-      hiddenModels: new Set(["a", "mine", "b"]),
-      modelOrder: ["mine", "c", "b", "d"],
-    });
-    // A favourite is never placed among the hidden; a custom model always shows in the picker.
-    expect(slugs(grouped)).toEqual(["b", "d", "mine", "c", "a"]);
-  });
-
-  test("a model toggled on its own keeps its place until the list regroups", () => {
-    const listed = listedModels(list, []);
-    // "a" was just hidden and "c" just shown: both stay where they were.
-    const held = new Map([
-      ["a", false],
-      ["c", true],
-    ]);
-    expect([...placedHiddenModels(listed, ["a", "b"], held)].sort()).toEqual(["b", "c"]);
-    expect([...placedHiddenModels(listed, ["a", "b"], new Map())].sort()).toEqual(["a", "b"]);
-  });
-
-  test("moving swaps neighbours within a group only", () => {
-    const favorites = new Set(["a"]);
-    const hidden = new Set(["d"]);
-    const display = groupModelsForDisplay(list, { favoriteModels: favorites, hiddenModels: hidden, modelOrder: [] });
-    expect(slugs(display)).toEqual(["a", "b", "c", "mine", "d"]);
-    expect(movedModelOrder(display, favorites, hidden, "c", -1)).toEqual(["a", "c", "b", "mine", "d"]);
-    expect(movedModelOrder(display, favorites, hidden, "mine", 1)).toBeNull();
-    expect(movedModelOrder(display, favorites, hidden, "b", -1)).toBeNull();
-    expect(movedModelOrder(display, favorites, hidden, "a", -1)).toBeNull();
-    expect(movedModelOrder(display, favorites, hidden, "d", 1)).toBeNull();
-    expect(movedModelOrder(display, favorites, hidden, "missing", 1)).toBeNull();
-  });
-});
-
-describe("bulk toggle, filter and counts", () => {
-  test("Disable all hides every built-in model; Enable all shows them, keeping other hidden slugs", () => {
-    const list = [model("a"), model("b"), model("mine", { isCustom: true })];
-    expect(nextHiddenModelsForBulkToggle(list, ["old"])).toEqual(["old", "a", "b"]);
-    expect(nextHiddenModelsForBulkToggle(list, ["a"])).toEqual(["a", "b"]);
-    expect(nextHiddenModelsForBulkToggle(list, ["b", "old", "a"])).toEqual(["old"]);
-  });
-
-  test("the filter matches name or slug in NFC lower case", () => {
-    const list = [model("gpt-5", { name: "GPT Five" }), model("café", { name: "Café Model" }), model("other")];
-    expect(slugs(filterModels(list, "  five "))).toEqual(["gpt-5"]);
-    expect(slugs(filterModels(list, "CAFÉ"))).toEqual(["café"]);
-    expect(slugs(filterModels(list, "   "))).toEqual(["gpt-5", "café", "other"]);
-  });
-
-  test("the count line pluralises and leaves out zero counts", () => {
-    expect(modelCountsLabel(1, 0, 0)).toBe("1 model");
-    expect(modelCountsLabel(12, 1, 3)).toBe("12 models · 1 favorite · 3 hidden");
-    expect(modelCountsLabel(2, 2, 0)).toBe("2 models · 2 favorites");
-  });
-});
-
-describe("adding a custom model", () => {
-  const list = [model("gpt-5"), model("mine", { isCustom: true })];
-  const custom = [{ slug: "mine" }];
-
-  test("each message web shows, in web's order", () => {
-    expect(validateCustomModelSlug("   ", list, custom)).toEqual({ error: "Enter a model slug." });
-    expect(validateCustomModelSlug("gpt-5", list, custom)).toEqual({ error: "That model is already built in." });
-    expect(validateCustomModelSlug("x".repeat(257), list, custom)).toEqual({ error: "Model slugs must be 256 characters or less." });
-    expect(validateCustomModelSlug("mine", list, custom)).toEqual({ error: "That custom model is already saved." });
-    expect(validateCustomModelSlug("  new-model ", list, custom)).toEqual({ slug: "new-model" });
-  });
-});
-
-describe("capability labels", () => {
-  const reasoning = { id: "reasoningEffort", label: "Effort", type: "select", options: [] };
-  const fast = { id: "fastMode", label: "Fast", type: "boolean" };
-  const tier = { id: "serviceTier", label: "Tier", type: "select", options: [{ id: "fast", label: "Fast" }] };
-  const caps = (...descriptors: unknown[]) => ({ optionDescriptors: descriptors }) as unknown as ServerProviderModel["capabilities"];
-
-  test("Fast mode from either descriptor, and No reasoning only where it tells something", () => {
-    expect(describeModelCapabilities(model("a", { capabilities: caps(fast, reasoning) }), true)).toEqual(["Fast mode"]);
-    expect(describeModelCapabilities(model("a", { capabilities: caps(tier) }), true)).toEqual(["Fast mode", "No reasoning"]);
-    expect(describeModelCapabilities(model("a", { capabilities: caps() }), false)).toEqual([]);
-    expect(describeModelCapabilities(model("default", { capabilities: caps() }), true)).toEqual([]);
-    expect(describeModelCapabilities(model("a", { isCustom: true, capabilities: caps() }), true)).toEqual([]);
-    expect(describeModelCapabilities(model("a"), true)).toEqual([]);
-  });
-});
-
 
 describe("composer picker visibility", () => {
   const provider = (instanceId: string, driver: string, overrides: Record<string, unknown> = {}): ServerProvider =>
@@ -269,5 +135,13 @@ describe("composer picker visibility", () => {
       projectId: null,
     });
     expect(entry).toMatchObject({ enabled: true, pickerReady: false });
+  });
+
+  describe("a live legacy Grok snapshot", () => {
+    test("stays selectable where settings would switch a Grok instance off, as web's picker keeps it", () => {
+      const grok = provider("grok", "grok", { availability: "available" });
+      const entries = composerProviderPickerEntries({ providers: [grok], settings: settings(), projectId: null });
+      expect(entries.map((entry) => String(entry.snapshot.instanceId))).toEqual(["grok"]);
+    });
   });
 });

@@ -118,6 +118,7 @@ describe("shortcut formatting and helpers", () => {
     expect(terminalNavigationShortcutData(dom({ key: "ArrowLeft", altKey: true }), "MacIntel")).toBe("\u001bb");
     expect(terminalNavigationShortcutData(dom({ key: "ArrowRight", metaKey: true }), "MacIntel")).toBe("\u0005");
     expect(isRichTextFormattingShortcut(dom({ key: "b", metaKey: true }))).toBe(true);
-    expect(isRichTextFormattingShortcut(dom({ key: "b", metaKey: true, shiftKey: true }))).toBe(false);
+    expect(isRichTextFormattingShortcut(dom({ key: "b", metaKey: true, shiftKey: true }))).toBe(true);
+    expect(isRichTextFormattingShortcut(dom({ key: "e", metaKey: true, shiftKey: true }))).toBe(false);
   });
 });

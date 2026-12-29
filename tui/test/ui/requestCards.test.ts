@@ -84,6 +84,8 @@ const mcpNotice = (overrides: Partial<McpNoticeView> = {}): McpNoticeView => ({
   allowed: true,
   signedIn: false,
   summary: "https://mcp.linear.app/mcp",
+  canTurnOff: false,
+  turnedOff: false,
   dismissible: true,
   ...overrides,
 });
@@ -104,6 +106,7 @@ function mount(items: readonly unknown[], cards: Partial<ThreadRequestCards> = {
   const mcpSignIn: McpActions = {
     begin: async (target) => void calls.push(["begin", target]),
     dismiss: async (request) => void calls.push(["dismiss", request]),
+    turnOff: async (request) => void calls.push(["turnOff", request]),
     retry: async () => void calls.push(["retry"]),
     cancel: () => void calls.push(["cancel"]),
     setCallbackUrl: () => undefined,
@@ -278,6 +281,16 @@ describe("MCP sign-in action on a notice row (McpSignInAction)", () => {
     ]);
   });
 
+  test("the agent's own server offers Turn off instead, and reads Turned off once it is", () => {
+    const offered = mount([plain()], { mcp: view({ canTurnOff: true, dismissible: false }) });
+    expect(screenText(offered.app)).not.toContain("Don't ask again");
+    press(offered.app, "[Turn off]");
+    expect(offered.calls).toEqual([["turnOff", { environmentId: "env", server: "notion" }]]);
+    const off = screenText(mount([plain()], { mcp: view({ turnedOff: true }) }).app);
+    expect(off).toContain("Turned off");
+    expect(off).not.toContain("[Sign in]");
+  });
+
   test("Don't ask again is not offered when it cannot be written or the server is already listed", () => {
     expect(screenText(mount([plain()], { mcp: view({ dismissible: false }) }).app)).not.toContain("Don't ask again");
   });
@@ -311,6 +324,7 @@ describe("the sign-in dialog (McpSignInDialog)", () => {
     const mcpSignIn: McpActions = {
       begin: async () => undefined,
       dismiss: async () => undefined,
+      turnOff: async () => undefined,
       retry: async () => void calls.push(["retry"]),
       cancel: () => void calls.push(["cancel"]),
       setCallbackUrl: (value) => (calls.push(["callback", value]), set({ callbackUrl: value })),

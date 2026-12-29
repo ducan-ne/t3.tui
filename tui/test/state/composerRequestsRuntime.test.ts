@@ -394,3 +394,22 @@ describe("the typing guard holds a request that arrives while the user types (us
     expect(store.getState().pendingApproval).toBeNull();
   });
 });
+
+describe("project-wide approval options (web `ComposerPendingApprovalActions`)", () => {
+  const options = [
+    { decision: "decline", label: "Decline" },
+    { decision: "acceptForSession", label: "Always allow in the whole repo", scope: "project" },
+    { decision: "accept", label: "Approve" },
+  ];
+  const offered = (permissions: readonly string[]) => {
+    const { store } = mounted({ approvals: [approval("a", { options })], userInputs: [] }, { permissions });
+    return store.getState().pendingApproval!.options.map((option) => option.label);
+  };
+
+  test("is offered, under web's own label, only to a session that may change settings", () => {
+    expect(offered(["orchestration:operate", "settings:write"])).toEqual(["Decline", "Always allow in this project", "Approve"]);
+    live!.cleanup();
+    live = null;
+    expect(offered(["orchestration:operate"])).toEqual(["Decline", "Approve"]);
+  });
+});

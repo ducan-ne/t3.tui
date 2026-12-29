@@ -198,6 +198,7 @@ describe("Wave 4 integrated app shell", () => {
     harness.setState((state) => ({
       ...state,
       diffDrawerVisible: false,
+      clientSettings: { ...state.clientSettings, fileLinkOpenTarget: "panel" } as never,
       messages: [{
         id: "wave4-links",
         role: "assistant",

@@ -99,15 +99,21 @@ describe("the notice", () => {
     expect(store.getState().draftAttachmentCounts ?? {}).toEqual({});
   });
 
-  test("a draft with new content cannot be restored: 'Failed to restore draft', the message, and the attachments are released", async () => {
+  test("a draft with new content refuses the undo: 'Failed to restore draft', the notice and the attachments stay", async () => {
     const { store } = await mountedWithAttachment();
-    store.actions.forgetDraft?.("d1", () => ({ ok: false, message: "The draft has new content." }));
+    let refusals = 1;
+    store.actions.forgetDraft?.("d1", () => (refusals-- > 0 ? { ok: false, message: "The draft has new content." } : { ok: true }));
     await settle();
     expect(store.actions.undoThreadAction?.()).toBe(true);
     await settle();
     expect(store.getState().statusMessage).toContain("Failed to restore draft");
     expect(store.getState().statusMessage).toContain("The draft has new content.");
-    expect(store.getState().draftAttachmentCounts ?? {}).toEqual({});
+    expect(store.getState().threadUndoNotice).toMatchObject({ action: "Discarded", count: 1 });
+    expect(store.getState().draftAttachmentCounts).toEqual({ d1: 1 });
+    expect(store.actions.undoThreadAction?.()).toBe(true);
+    await settle();
+    expect(store.getState().threadUndoNotice).toBeNull();
+    expect(store.getState().draftAttachmentCounts).toEqual({ d1: 1 });
   });
 
   test("a draft that cannot be restored at all is released at once, with no notice", async () => {

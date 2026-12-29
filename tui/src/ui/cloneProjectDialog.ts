@@ -228,7 +228,7 @@ export function renderCloneProjectDialog(frame: Frame, state: TuiAppState, actio
     const result = await actions.startProjectClone({
       environmentId: view.environmentId,
       remoteUrl: view.remoteUrl,
-      destinationPath: view.destination.trim(),
+      destinationPath: view.destination,
       ...(modal.draftId === undefined ? {} : { draftId: modal.draftId }),
     });
     view.pending = false;

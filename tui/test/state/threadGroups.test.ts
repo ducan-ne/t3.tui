@@ -1,5 +1,5 @@
 /**
- * Thread group layout and editing helpers: `sidebarOutlines` and `collapseKey` (`components/sidebar/SidebarThreadGroup.tsx`),
+ * Thread group layout and editing helpers: `sidebarOutlines` and the heading status (`components/sidebar/SidebarThreadGroup.tsx`),
  * `joinableGroups` and the dialog's lists (`components/ThreadGroupDialog.tsx`), `draftSendGroup` (`lib/draftThreadGroup.ts`),
  * `titleRegenerationToast` (`components/threadTitleRegenerationToast.ts`).
  */
@@ -8,21 +8,17 @@ import * as Cause from "effect/Cause";
 
 import { titleRegenerationNotice } from "../../src/state/threadGroupActions.ts";
 import {
-  MAX_COLLAPSED_GROUPS,
-  collapseKey,
-  dialogGroups,
   dialogJoinList,
   draftSendGroup,
-  groupHeadingDot,
   groupHeadingId,
   groupMenuItemSpecs,
   joinableGroups,
+  listedThreadGroups,
   namedGroup,
   outlineGroupId,
   outlineSection,
   shellThreadKey,
   threadGroupOutlines,
-  toggleCollapsedGroup,
   ungroupedChanges,
 } from "../../src/state/threadGroups.ts";
 
@@ -34,7 +30,7 @@ const shell = (id: string, overrides: Record<string, unknown> = {}) =>
   ({
     environmentId: "env", id, projectId: "p", title: id, createdAt: BASE, updatedAt: BASE, archivedAt: null,
     lineage: { parentThreadId: null }, modelSelection: { instanceId: "codex", model: "gpt-5" }, snoozedUntil: null,
-    settledOverride: "active", latestRun: null, runtime: null, pendingBackgroundTasks: [], ...overrides,
+    settledOverride: "active", latestRun: null, runtime: null, pendingBackgroundTasks: [], pullRequests: [], ...overrides,
   }) as never;
 
 describe("heading ids", () => {
@@ -47,29 +43,6 @@ describe("heading ids", () => {
   });
 });
 
-describe("folding (collapseKey, toggleGroup)", () => {
-  test("Pinned and Active share the bare group id; Snoozed and Settled keep section-scoped keys", () => {
-    expect(collapseKey("pinned", "ga")).toBe("ga");
-    expect(collapseKey("active", "ga")).toBe("ga");
-    expect(collapseKey("snoozed", "ga")).toBe("group:snoozed:ga");
-    expect(collapseKey("settled", "ga")).toBe("group:settled:ga");
-  });
-
-  test("toggling folds, then unfolds", () => {
-    const folded = toggleCollapsedGroup([], "active", "ga");
-    expect(folded).toEqual(["ga"]);
-    expect(toggleCollapsedGroup(folded, "pinned", "ga")).toEqual([]);
-  });
-
-  test("the list is capped at MAX_COLLAPSED_GROUPS, newest kept", () => {
-    const many = Array.from({ length: MAX_COLLAPSED_GROUPS }, (_, index) => `g${index}`);
-    const next = toggleCollapsedGroup(many, "active", "fresh");
-    expect(next).toHaveLength(MAX_COLLAPSED_GROUPS);
-    expect(next.at(-1)).toBe("fresh");
-    expect(next[0]).toBe("g1");
-  });
-});
-
 describe("outlines (sidebarOutlines)", () => {
   const sections = [
     ["pinned", [shell("p1", { group: A }), shell("p2", { group: A })]],
@@ -78,9 +51,10 @@ describe("outlines (sidebarOutlines)", () => {
   ] as const;
   const input = (overrides: Partial<Parameters<typeof threadGroupOutlines>[0]> = {}) => ({
     sections: sections as never,
-    collapsed: new Set<string>(),
+    toggled: new Set<string>(),
     activeKey: null,
     settledThreads: [shell("d1", { group: B }), shell("d2", { group: B })],
+    loadedThreads: [],
     ...overrides,
   });
 
@@ -100,11 +74,30 @@ describe("outlines (sidebarOutlines)", () => {
     expect(threadGroupOutlines(input()).get("env:s1")!.partial).toBe(false);
   });
 
-  test("the open thread's group is active; a folded group is collapsed under its section's key", () => {
-    const outlines = threadGroupOutlines(input({ activeKey: "env:p2", collapsed: new Set(["ga", "group:settled:gb"]) }));
-    expect(outlines.get("env:p1")).toMatchObject({ active: true, collapsed: true });
-    expect(outlines.get("env:s1")).toMatchObject({ active: false, collapsed: false });
-    expect(outlines.get("env:d1")!.collapsed).toBe(true);
+  test("the open thread's group is active; Pinned starts open and the parked shelves start folded, until toggled", () => {
+    const plain = threadGroupOutlines(input({ activeKey: "env:p2" }));
+    expect(plain.get("env:p1")).toMatchObject({ active: true, collapsed: false });
+    expect(plain.get("env:s1")).toMatchObject({ active: false, collapsed: true });
+    expect(plain.get("env:d1")!.collapsed).toBe(true);
+    const toggled = threadGroupOutlines(input({ toggled: new Set(["ga", "settled:gb"]) }));
+    expect(toggled.get("env:p1")!.collapsed).toBe(true);
+    expect(toggled.get("env:s1")!.collapsed).toBe(true);
+    expect(toggled.get("env:d1")!.collapsed).toBe(false);
+  });
+
+  test("a heading takes the group's icon from any loaded member", () => {
+    const icon = { kind: "emoji", emoji: "🔐" };
+    const outlines = threadGroupOutlines(input({ loadedThreads: [shell("x", { group: { ...A, icon } })] as never }));
+    expect(outlines.get("env:p1")!.group).toEqual({ ...A, icon } as never);
+    expect(outlines.get("env:s1")!.group).toEqual(B);
+  });
+
+  test("a heading counts its members' distinct pull requests", () => {
+    const pr = (number: number) => ({ repository: "o/r", number, url: `https://github.com/o/r/pull/${number}`, title: "t", state: "open" });
+    const outlines = threadGroupOutlines(input({
+      sections: [["pinned", [shell("p1", { group: A, linkedPullRequest: pr(1) }), shell("p2", { group: A, linkedPullRequest: pr(1) }), shell("p3", { group: A, linkedPullRequest: pr(2) })]]] as never,
+    }));
+    expect(outlines.get("env:p1")!.pullRequestCount).toBe(2);
   });
 
   test("Snoozed members that wake together share the wake time; different times share none", () => {
@@ -116,14 +109,14 @@ describe("outlines (sidebarOutlines)", () => {
     expect(threadGroupOutlines(input()).get("env:p1")!.sharedWakeAt).toBeNull();
   });
 
-  test("a folded heading's dot is the worst state under it; an open heading has none", () => {
+  test("a folded heading takes the most urgent member status; an open or quiet one has none", () => {
     const failing = shell("f1", { group: A, runtime: { status: "failed", lastError: "x", activeRunId: null, providerInstanceId: "codex", providerName: null, updatedAt: BASE } });
-    const folded = threadGroupOutlines({ sections: [["pinned", [failing]]] as never, collapsed: new Set(["ga"]), activeKey: null, settledThreads: [] }).get("env:f1")!;
-    const open = threadGroupOutlines({ sections: [["pinned", [failing]]] as never, collapsed: new Set(), activeKey: null, settledThreads: [] }).get("env:f1")!;
-    expect(groupHeadingDot(open)).toBeNull();
-    expect(groupHeadingDot(folded)).toBe("failed");
-    const waiting = threadGroupOutlines({ sections: [["pinned", [failing, shell("w1", { group: A, hasPendingApprovals: true })]]] as never, collapsed: new Set(["ga"]), activeKey: null, settledThreads: [] }).get("env:w1")!;
-    expect(groupHeadingDot(waiting)).toBe("attention");
+    const of = (members: readonly unknown[], toggled: readonly string[]) =>
+      threadGroupOutlines(input({ sections: [["pinned", members]] as never, toggled: new Set(toggled) })).get("env:f1")!.status;
+    expect(of([failing], [])).toBeNull();
+    expect(of([failing], ["ga"])).toEqual({ status: "failed", unread: false, goal: false });
+    expect(of([failing, shell("w1", { group: A, hasPendingApprovals: true })], ["ga"])!.status).toBe("approval");
+    expect(of([failing, shell("w1", { group: A, hasPendingUserInput: true }), shell("w2", { group: A, hasPendingApprovals: true })], ["ga"])!.status).toBe("input");
   });
 
   test("shellThreadKey is the scoped key actions parse", () => {
@@ -139,6 +132,11 @@ describe("joining and leaving (ThreadGroupDialog.tsx)", () => {
     expect(joinableGroups([all[2]!], all, enabled)).toEqual([A, B]);
     expect(joinableGroups([all[0]!], all, enabled)).toEqual([B]);
     expect(joinableGroups([all[0]!, all[1]!], all, enabled)).toEqual([A, B]);
+  });
+
+  test("a group whose members all settled is not offered", () => {
+    const settled = [shell("t1", { group: A, settledOverride: "settled" }), shell("t2")];
+    expect(joinableGroups([settled[1]!], settled, enabled)).toEqual([]);
   });
 
   test("an archived thread's group is not offered", () => {
@@ -161,18 +159,19 @@ describe("joining and leaving (ThreadGroupDialog.tsx)", () => {
     ]);
   });
 
-  test("the dialog lists the visible groups in thread order and joins a typed name, ignoring case", () => {
-    const groups = dialogGroups(all, new Set());
+  test("the dialog lists the groups by name, and a typed name joins one, ignoring case", () => {
+    const groups = listedThreadGroups(all);
     expect(groups).toEqual([A, B]);
-    expect(namedGroup(groups, "  auth ")).toEqual(A);
+    expect(namedGroup(groups, "AUTH")).toEqual(A);
     expect(namedGroup(groups, "billing!")).toBeUndefined();
   });
 
-  test("the Add dialog lists groups that do not hold every thread and contain the typed text", () => {
-    const groups = [A, B];
-    expect(dialogJoinList(groups, [{ group: A }], "")).toEqual([B]);
+  test("the Add dialog lists groups that do not hold every thread and contain the typed text, accents aside", () => {
+    const groups = [A, B, { id: "gd", name: "Déjà vu" }];
+    expect(dialogJoinList(groups, [{ group: A }], "").map((group) => group.id)).toEqual(["gb", "gd"]);
     expect(dialogJoinList(groups, [{ group: null }], "bil")).toEqual([B]);
-    expect(dialogJoinList(groups, [{ group: A }, { group: null }], " AUTH")).toEqual([A]);
+    expect(dialogJoinList(groups, [{ group: A }, { group: null }], "AUTH")).toEqual([A]);
+    expect(dialogJoinList(groups, [{ group: null }], "deja").map((group) => group.id)).toEqual(["gd"]);
   });
 
   test("the menu's entries: one to open the dialog with no groups to join, else each group and New group…", () => {

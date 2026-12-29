@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ActiveDraftViewState, CreateThreadOptionsInput } from "../../src/ui/types.ts";
+import { invokeTuiKeybindingCommand } from "../../src/platform/keybindingHandlers.ts";
 import { clickComposer, createParityHarness, mountParityApp } from "../parity/harness.ts";
 
 type Sent = { readonly payload: { readonly text: string; readonly dispatchMode?: unknown }; readonly options: unknown };
@@ -71,6 +72,36 @@ describe("send and next thread (composer.sendAndNextThread)", () => {
     const { harness, sent } = sendHarness();
     const app = typeAndPress(harness, "ship it", "ctrl+enter");
     expect(sent).toEqual([{ payload: expect.objectContaining({ text: "ship it", dispatchMode: "auto" }), options: { intent: "next" } }]);
+    app.dispose();
+  });
+});
+
+describe("send and next stays while the thread looks like it means the queue (web `readSendAndNextChord`)", () => {
+  test("a thread that still owes a queued message is not left by Mod+Enter", () => {
+    const { harness, sent } = sendHarness({ activeQueueWorkflow: { queuedRuns: [{ run: { id: "r1" }, text: "later", attachments: [] }] } as never });
+    const app = typeAndPress(harness, "ship it", "ctrl+enter");
+    expect(sent.map((entry) => entry.options)).toEqual([{ intent: "foreground" }]);
+    app.dispose();
+  });
+
+  test("a draft written while a turn ran is not sent away when the turn ends under it", () => {
+    const { harness, sent } = sendHarness({ composerRunning: true, activeRunActive: true });
+    const app = mountParityApp(harness, { columns: 130, rows: 30 });
+    clickComposer(app);
+    app.type("after this");
+    app.frame.redraw();
+    app.settle();
+    harness.setState((state) => ({ ...state, composerRunning: false, activeRunActive: false }));
+    app.frame.redraw();
+    app.settle();
+    app.press("ctrl+enter");
+    expect(sent.map((entry) => entry.options)).toEqual([{ intent: "foreground" }]);
+    // The next draft is a new one: with nothing owed, Mod+Enter moves on again.
+    app.frame.redraw();
+    app.settle();
+    app.type("and this");
+    app.press("ctrl+enter");
+    expect(sent.map((entry) => entry.options).at(-1)).toEqual({ intent: "next" });
     app.dispose();
   });
 });
@@ -150,5 +181,68 @@ describe("the Send pill", () => {
     app.click(pill!.x + 3, pill!.y);
     expect(sent.map((entry) => [entry.payload.dispatchMode, entry.options]).at(-1)).toEqual(["steer", { intent: "foreground" }]);
     app.dispose();
+  });
+});
+
+describe("Esc (web's default `thread.stop` chord)", () => {
+  const stopsAfterEscape = (running: boolean, typed: string) => {
+    const harness = createParityHarness({ composerRunning: running, activeRunActive: running, canStopRun: running });
+    let stops = 0;
+    harness.actions.stopActiveRun = () => {
+      stops += 1;
+    };
+    const app = mountParityApp(harness, { columns: 130, rows: 30 });
+    clickComposer(app);
+    if (typed !== "") app.type(typed);
+    app.frame.redraw();
+    app.settle();
+    app.press("escape");
+    app.dispose();
+    return stops;
+  };
+
+  test("stops the running turn from an empty composer only, and is left alone when nothing runs", () => {
+    expect(stopsAfterEscape(true, "")).toBe(1);
+    expect(stopsAfterEscape(true, "half a thought")).toBe(0);
+    expect(stopsAfterEscape(false, "")).toBe(0);
+    const idle = createParityHarness();
+    expect(invokeTuiKeybindingCommand("thread.stop", idle.state, idle.actions)).toBe(false);
+  });
+});
+
+describe("/fork (web `useComposerSend`: fork the latest reply instead of sending)", () => {
+  test("runs the fork and clears the command once the runtime takes it", () => {
+    const { harness, sent } = sendHarness();
+    let forks = 0;
+    harness.actions.forkLatest = async (consumeCommand) => {
+      forks += 1;
+      consumeCommand();
+    };
+    const app = typeAndPress(harness, "/fork", "enter");
+    expect(forks).toBe(1);
+    expect(sent).toEqual([]);
+    expect(harness.state.composerDraft).toBe("");
+    app.dispose();
+  });
+
+  test("keeps the command when nothing can be forked, and is listed only when a reply can be", () => {
+    const { harness, sent } = sendHarness();
+    harness.actions.forkLatest = async () => {};
+    const app = typeAndPress(harness, "/fork", "enter");
+    expect(sent).toEqual([]);
+    expect(harness.state.composerDraft).toBe("/fork");
+    app.dispose();
+    const listed = (forkAvailable: boolean) => {
+      const next = sendHarness({ forkAvailable });
+      const view = mountParityApp(next.harness, { columns: 130, rows: 34 });
+      clickComposer(view);
+      view.type("/for");
+      view.frame.redraw();
+      view.settle();
+      const screen = view.screen().join("\n");
+      view.dispose();
+      return screen.includes("Branch off from");
+    };
+    expect([listed(true), listed(false)]).toEqual([true, false]);
   });
 });

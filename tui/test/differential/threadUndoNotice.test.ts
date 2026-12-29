@@ -19,7 +19,7 @@ import {
   type ThreadUndoAction,
   type ThreadUndoNoticeView,
 } from "../../src/state/threadUndoNotice.ts";
-import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
+import { importWebLogic, redirectWebImports, registerWebUiStubs } from "./webLogic.ts";
 
 /** The web module under test, typed loosely: tsc must not pull the web app's sources into this workspace. */
 type Web = {
@@ -33,6 +33,7 @@ let web: Web;
 beforeAll(async () => {
   await importWebLogic("worktreeCleanup.ts");
   registerWebUiStubs();
+  redirectWebImports((specifier) => (/components\/ui\/toast$/.test(specifier) ? path.join(import.meta.dir, "stubs", "toast.ts") : undefined));
   web = await importWebLogic<Web>("hooks/showThreadUndoNotice.ts");
 });
 
@@ -213,6 +214,22 @@ async function script(driver: Driver, name: string): Promise<{ observations: Obs
       look("shown");
       break;
     }
+    case "a refused undo stays in the notice": {
+      const a = entry("Discarded", "discard", "k1");
+      let refusals = 1;
+      const undo = a.entry.undo;
+      driver.show({
+        ...a.entry,
+        undo: async () => (refusals-- > 0 ? { _tag: "Refused" as const, message: "The draft has new content." } : undo()),
+      });
+      driver.undoLatest();
+      await sleep();
+      look("refused");
+      events.push(`again: ${driver.undoLatest()}`);
+      await sleep();
+      look("restored");
+      break;
+    }
     default:
       throw new Error(name);
   }
@@ -227,10 +244,11 @@ const SCRIPTS = [
   "five seconds expire the notice",
   "a new notice claims the shortcut until another key",
   "a claim that is no longer current shows nothing",
+  "a refused undo stays in the notice",
 ];
 
 afterEach(() => {
-  for (const kind of ["settle", "snooze", "pin", "archive"]) for (const key of ["k1", "k2", "k3"]) ThreadUndo.invalidate(kind, key);
+  for (const kind of ["settle", "snooze", "pin", "archive", "discard"]) for (const key of ["k1", "k2", "k3"]) ThreadUndo.invalidate(kind, key);
 });
 
 describe("the notice state machine", () => {
@@ -243,7 +261,7 @@ describe("the notice state machine", () => {
       } finally {
         webDrive.dispose();
       }
-      for (const kind of ["settle", "snooze", "pin", "archive"]) for (const key of ["k1", "k2", "k3"]) ThreadUndo.invalidate(kind, key);
+      for (const kind of ["settle", "snooze", "pin", "archive", "discard"]) for (const key of ["k1", "k2", "k3"]) ThreadUndo.invalidate(kind, key);
       const tui = tuiDriver();
       let actual: Awaited<ReturnType<typeof script>>;
       try {

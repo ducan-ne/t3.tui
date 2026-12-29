@@ -37,6 +37,11 @@ export const TUI_DEFAULT_KEYBINDING_RULES: readonly TuiKeybindingRule[] = [
   { key: "alt+n", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "alt+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "alt+e", command: "composer.effort", when: "!terminalFocus" },
+  // Web's ctrl+shift+, / . are not deliverable; these are the same keys with Alt (the second form is what kitty's protocol reports).
+  { key: "alt+<", command: "composer.decreaseEffort", when: "!terminalFocus" },
+  { key: "alt+shift+,", command: "composer.decreaseEffort", when: "!terminalFocus" },
+  { key: "alt+>", command: "composer.increaseEffort", when: "!terminalFocus" },
+  { key: "alt+shift+.", command: "composer.increaseEffort", when: "!terminalFocus" },
   { key: "alt+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "alt+v", command: "composer.branch", when: "!terminalFocus" },
   { key: "alt+;", command: "composer.host", when: "!terminalFocus" },

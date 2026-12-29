@@ -976,6 +976,7 @@ function runComposerTruthTable(): number {
                   steersDuringCompaction: false,
                 };
                 const resolution = resolveComposerSubmission({
+      fork: false,
                   prompt,
                   sendShortcut,
                   key,

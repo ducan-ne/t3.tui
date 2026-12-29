@@ -1,7 +1,7 @@
 /**
  * The Add provider dialog (tui/src/ui/addProviderDialog.ts) driven end to end through the harness: the
  * keys and clicks a user uses, and the instance each path hands to `actions.providerInstances.create`.
- * The wizard's rules are covered in test/state/addProviderWizard.test.ts and test/differential.
+ * The dialog's rules are covered in test/state/addProviderWizard.test.ts.
  */
 import { describe, expect, test } from "bun:test";
 
@@ -48,7 +48,7 @@ interface MountOptions {
   readonly config?: ServerConfig;
   readonly returnTo?: "settings";
   readonly manage?: boolean;
-  readonly createResult?: boolean;
+  readonly createError?: string;
   readonly agents?: readonly Record<string, unknown>[];
   readonly columns?: number;
   readonly rows?: number;
@@ -81,13 +81,13 @@ function mount(options: MountOptions = {}) {
   };
   Object.assign(harness.actions, {
     providerInstances: {
-      create: async (environmentId: string, instanceId: string, instance: unknown, createOptions: unknown) => {
-        calls.push(["create", environmentId, instanceId, instance, createOptions]);
-        return options.createResult ?? true;
+      create: async (environmentId: string, instanceId: string, instance: unknown) => {
+        calls.push(["create", environmentId, instanceId, instance]);
+        return options.createError === undefined ? { created: true } : { created: false, error: options.createError };
       },
       addChatGptAccount: async (environmentId: string, instanceId: string, instance: unknown) => {
         calls.push(["addChatGptAccount", environmentId, instanceId, instance]);
-        return options.createResult ?? true;
+        return options.createError === undefined ? { created: true } : { created: false, error: options.createError };
       },
     },
     addProviderWizard: {
@@ -99,7 +99,7 @@ function mount(options: MountOptions = {}) {
   });
   const app = createUiTestApp(harness, {
     columns: options.columns ?? 110,
-    rows: options.rows ?? 34,
+    rows: options.rows ?? 40,
     renderOptions: { onOpenExternalUrl: (url) => opened.push(url) },
   });
   app.frame.redraw();
@@ -152,146 +152,125 @@ const creates = (calls: readonly Call[]) => calls.filter((call) => call[0] === "
 const erase = (count: number) => Array.from({ length: count }, () => "backspace");
 
 describe("Add provider dialog", () => {
-  test("opens on the provider step with the featured drivers, the steps and Codex's footer", async () => {
-    const { app } = mount();
+  test("opens on the Provider step: every provider with what is already added, the agents, Cancel and Next", async () => {
+    const { app, calls } = mount({ rows: 60 });
     await flush(app);
     const screen = screenText(app);
-    expect(screen).toContain("Add provider");
     expect(screen).toContain("Add an account or configure a provider on Laptop.");
-    expect(screen).toContain("1 Provider");
-    expect(screen).toContain("2 Identity");
-    expect(screen).toContain("3 Config");
-    expect(screen).toContain("(●) Codex");
-    expect(screen).toContain("( ) Claude");
-    expect(screen).toContain("[Connect a ChatGPT account instead]");
-    expect(screen).toContain("[Show more ▾]");
+    expect(screen).toContain("[1 Provider]");
+    expect(screen).toContain("[2 Details]");
+    expect(screen).toMatch(/\( \) Codex +Added/);
+    expect(screen).toMatch(/\( \) Claude +Added/);
+    // The first provider not set up yet is selected.
+    expect(screen).toMatch(/\(●\) /);
+    expect(screen).toContain("More agents");
+    expect(screen).toContain("Agents from the ACP Registry, an open list of coding agents.");
+    expect(screen).toContain("Set up manually [Run a local command] [Enter a registry ID]");
+    expect(screen).toContain("Search ACP Registry");
+    expect(screen).toContain("Goose [About] [Choose]");
     expect(screen).toContain("[Cancel]");
-    expect(screen).toContain("[Configure manually]");
-    expect(screen).toContain("[Sign in to Codex]");
+    expect(screen).toContain("[Next]");
+    expect(screen).not.toContain("Show more");
+    expect(calls.filter((call) => call[0] === "search")).toEqual([["search", "env", ""]]);
   });
 
-  test("Provider → Identity → Config → Add instance creates the instance and returns to Settings", async () => {
+  test("Next opens Details; Enter in the name adds the provider, closes to Settings and starts no sign-in", async () => {
     const { app, harness, calls } = mount({ returnTo: "settings" });
     await flush(app);
     await click(app, "( ) Claude");
-    expect(screenText(app)).toContain("(●) Claude");
-    expect(screenText(app)).toContain("[Next]");
-    await click(app, "[Next]");
-
-    // Identity: the label starts as the driver's own; replace it, then check the derived id.
-    expect(screenText(app)).toContain("Instance ID");
-    await key(app, ...erase(6));
-    await type(app, "Work");
-    expect(screenText(app)).toContain("claudeAgent_work");
-    await key(app, "down", "down");
-    await type(app, "#12ab34");
-    await key(app, "enter");
-    await click(app, "[Next]");
-
-    // Config: the editor's Runtime fields.
-    expect(screenText(app)).toContain("Binary path");
-    expect(screenText(app)).toContain("Launch arguments");
-    await type(app, "/opt/claude");
-    await key(app, "down", "down", "down");
-    expect(screenText(app)).toContain("Compact idle threads: ‹ Use default ›");
-    await key(app, "right");
-    expect(screenText(app)).toContain("Compact idle threads: ‹ When you return ›");
-    await click(app, "[Add instance]");
-
-    expect(creates(calls)).toEqual([
-      [
-        "create",
-        "env",
-        "claudeAgent_work",
-        {
-          driver: "claudeAgent",
-          enabled: true,
-          displayName: "Work",
-          accentColor: "#12ab34",
-          config: { binaryPath: "/opt/claude", idleCompaction: "onReturn" },
-        },
-        { announceAs: "Claude" },
-      ],
-    ]);
-    expect(harness.calls.at(-1)).toEqual(["setModal", { kind: "settings" }]);
-  });
-
-  test("Sign in to Codex creates an existing-setup instance and stays open on the wizard's sign-in step", async () => {
-    const { app, calls } = mount({ returnTo: "settings" });
-    await flush(app);
-    await click(app, "[Sign in to Codex]");
-    expect(creates(calls)).toEqual([
-      [
-        "create",
-        "env",
-        "codex_2",
-        { driver: "codex", enabled: true, displayName: "Codex", config: { setupMode: "existing" } },
-        {},
-      ],
-    ]);
-    expect(calls).toContainEqual(["created", "env", "codex_2"]);
-    expect(calls).toContainEqual(["watchSignIn", "env", "codex_2"]);
-    expect(calls.some((call) => call[0] === "openProviderAuth")).toBe(false);
-    expect(screenText(app)).toContain("Add provider");
-    expect(screenText(app)).toContain("[Skip for now]");
-  });
-
-  test("an invalid instance id blocks Next with web's message", async () => {
-    const { app } = mount();
-    await flush(app);
-    await click(app, "( ) OpenCode");
-    await click(app, "[Next]");
-    await key(app, "down");
-    await key(app, ...erase(10));
-    await type(app, "9x");
     await click(app, "[Next]");
     const screen = screenText(app);
-    expect(screen).toContain("Instance ID must start with a letter and use only letters, digits, '-', or '_'.");
-    expect(screen).toContain("[Next]");
-    expect(screen).not.toContain("Binary path");
+    expect(screen).toContain("[1 Provider: Claude]");
+    expect(screen).toContain("Claude 2");
+    expect(screen).toContain("Accent color");
+    expect(screen).toContain("Optional marker shown in the picker.");
+    expect(screen).toContain("[▸ Advanced]");
+    expect(screen).not.toContain("Instance ID");
+    expect(screen).toContain("[Back]");
+    // The name is focused, so typing replaces nothing until it is erased.
+    await key(app, ...erase(8));
+    await type(app, "Work");
+    await key(app, "enter");
+    expect(creates(calls)).toEqual([["create", "env", "claudeAgent_work", { driver: "claudeAgent", enabled: true, displayName: "Work" }]]);
+    expect(harness.calls.at(-1)).toEqual(["setModal", { kind: "settings" }]);
+    expect(calls).toContainEqual(["created", "env", "claudeAgent_work"]);
+    expect(calls.some((call) => call[0] === "watchSignIn")).toBe(false);
   });
 
-  test("Enter in the label field advances and Back returns", async () => {
-    const { app } = mount();
-    await flush(app);
-    await click(app, "( ) OpenCode");
-    await click(app, "[Next]");
-    await key(app, "enter");
-    expect(screenText(app)).toContain("Server URL");
-    await click(app, "[Back]");
-    expect(screenText(app)).toContain("Instance ID");
-  });
-
-  test("a secret field is masked and Clear drops it", async () => {
-    const { app, calls } = mount();
-    await flush(app);
-    await click(app, "( ) OpenCode");
-    await click(app, "[Next]");
-    await key(app, "enter");
-    await key(app, "down", "down");
-    expect(screenText(app)).toContain("Server password");
-    await type(app, "hunter2");
-    expect(screenText(app)).not.toContain("hunter2");
-    await key(app, "enter");
-    expect(screenText(app)).toContain("[Clear Server password]");
-    await click(app, "[Clear Server password]");
-    expect(screenText(app)).not.toContain("[Clear Server password]");
-    await click(app, "[Add instance]");
-    expect(creates(calls)[0]![3]).toEqual({ driver: "opencode", enabled: true, displayName: "OpenCode" });
-  });
-
-  test("a text value its schema rejects shows the message and is not stored", async () => {
-    const { app, calls } = mount();
+  test("Advanced holds the instance id and the provider's settings", async () => {
+    const { app, calls } = mount({ returnTo: "settings", rows: 60 });
     await flush(app);
     await click(app, "( ) Claude");
     await click(app, "[Next]");
-    await key(app, "enter");
-    await key(app, "down", "down");
-    await type(app, "300k");
-    await key(app, "enter");
-    expect(screenText(app)).toContain("Enter a valid value. It was not saved.");
-    await click(app, "[Add instance]");
+    await click(app, "[▸ Advanced]");
+    const screen = screenText(app);
+    expect(screen).toContain("Instance ID");
+    expect(screen).toContain("How settings files refer to this provider. It can't be changed later.");
+    expect(screen).toContain("Command");
+    expect(screen).toContain("Launch arguments");
+    await clickField(app, "Program to run, as a name or a full path.");
+    await type(app, "/opt/claude");
+    await click(app, "[Add provider]");
+    expect((creates(calls)[0]![3] as { config?: unknown }).config).toEqual({ binaryPath: "/opt/claude" });
+  });
+
+  test("an id typed wrong says so at once, and Add opens Advanced on it", async () => {
+    const { app, calls } = mount({ rows: 60 });
+    await flush(app);
+    await click(app, "( ) OpenCode");
+    await click(app, "[Next]");
+    await click(app, "[▸ Advanced]");
+    await clickField(app, "How settings files refer to this provider.");
+    await key(app, ...erase(12));
+    await type(app, "9x");
+    expect(screenText(app)).toContain("Start the ID with a letter, then use only letters, digits, '-', or '_'.");
+    await click(app, "[▾ Advanced]");
+    await click(app, "[Add provider]");
+    expect(screenText(app)).toContain("Start the ID with a letter");
+    expect(creates(calls)).toEqual([]);
+  });
+
+  test("Back returns to the Provider step with the choice still selected, keeping the draft", async () => {
+    const { app } = mount({ rows: 60 });
+    await flush(app);
+    await click(app, "( ) OpenCode");
+    await click(app, "[Next]");
+    await key(app, ...erase(12));
+    await type(app, "Mine");
+    await click(app, "[Back]");
+    expect(screenText(app)).toContain("(●) OpenCode");
+    await click(app, "[2 Details]");
+    expect(screenText(app)).toContain("❯ Mine");
+  });
+
+  test("a secret setting is masked and Clear drops it", async () => {
+    const { app, calls } = mount({ rows: 60 });
+    await flush(app);
+    await click(app, "( ) OpenCode");
+    await click(app, "[Next]");
+    await click(app, "[▸ Advanced]");
+    await clickField(app, "Only if that server asks for one.");
+    await type(app, "hunter2");
+    expect(screenText(app)).not.toContain("hunter2");
+    await key(app, "up");
+    expect(screenText(app)).toContain("[Clear Server password]");
+    await click(app, "[Clear Server password]");
+    expect(screenText(app)).not.toContain("[Clear Server password]");
+    await click(app, "[Add provider]");
     expect((creates(calls)[0]![3] as { config?: unknown }).config).toBeUndefined();
+  });
+
+  test("a value a setting rejects is not stored and holds the add back", async () => {
+    const { app, calls } = mount({ rows: 60 });
+    await flush(app);
+    await click(app, "( ) Claude");
+    await click(app, "[Next]");
+    await click(app, "[▸ Advanced]");
+    await clickField(app, "From 100,000 to 1,000,000 tokens.");
+    await type(app, "300k");
+    await click(app, "[Add provider]");
+    expect(screenText(app)).toContain("Enter a valid value. It was not saved.");
+    expect(creates(calls)).toEqual([]);
   });
 
   test("a policy that pins a config key shows it inert with the reason", async () => {
@@ -299,205 +278,168 @@ describe("Add provider dialog", () => {
       {},
       { managedPolicy: { organization: "Acme", limits: { providers: { lockedInstanceFields: { claudeAgent: ["config.binaryPath"] } } } } },
     );
-    const { app } = mount({ config });
+    const { app } = mount({ config, rows: 60 });
     await flush(app);
     await click(app, "( ) Claude");
     await click(app, "[Next]");
-    await key(app, "enter");
+    await click(app, "[▸ Advanced]");
     const screen = screenText(app);
-    expect(screen).toContain("Binary path: —  Managed by Acme.");
-    expect(screen).toContain("CLAUDE_CONFIG_DIR path");
+    expect(screen).toContain("Command: —  Managed by Acme.");
+    expect(screen).toContain("Config folder");
   });
 
-  test("Cancel closes to the page that opened it, or to nothing", async () => {
+  test("Cancel closes to the page that opened it, or to nothing; Esc does too", async () => {
     const settings = mount({ returnTo: "settings" });
     await flush(settings.app);
     await click(settings.app, "[Cancel]");
     expect(settings.harness.calls.at(-1)).toEqual(["setModal", { kind: "settings" }]);
-
-    const plain = mount();
-    await flush(plain.app);
-    await key(plain.app, "escape");
-    expect(plain.harness.calls.at(-1)).toEqual(["setModal", { kind: "none" }]);
+    const none = mount();
+    await flush(none.app);
+    await key(none.app, "escape");
+    expect(none.harness.calls.at(-1)).toEqual(["setModal", { kind: "none" }]);
   });
 
-  test("without providers:manage the add button is disabled and nothing is created", async () => {
+  test("without providers:manage the dialog says so and Add provider is disabled", async () => {
     const { app, calls } = mount({ manage: false });
     await flush(app);
     await click(app, "( ) Claude");
     await click(app, "[Next]");
-    await key(app, "enter");
-    await click(app, "[Add instance]");
+    expect(screenText(app)).toContain("This session can view providers but can't change their settings.");
+    await click(app, "[Add provider]");
     expect(creates(calls)).toEqual([]);
   });
 
-  test("a failed create keeps the dialog open", async () => {
-    const { app, harness, calls } = mount({ createResult: false });
+  test("a failed add shows the reason in the dialog, which stays open", async () => {
+    const { app, harness } = mount({ createError: "revision conflict" });
     await flush(app);
-    await click(app, "[Sign in to Codex]");
-    expect(creates(calls)).toHaveLength(1);
-    expect(harness.state.modal.kind).toBe("add-provider");
-    expect(screenText(app)).toContain("[Sign in to Codex]");
+    await click(app, "( ) Claude");
+    await click(app, "[Next]");
+    await click(app, "[Add provider]");
+    expect(screenText(app)).toContain("revision conflict");
+    expect(screenText(app)).toContain("[Add provider]");
+    expect(harness.calls.filter((call) => call[0] === "setModal")).toEqual([]);
+  });
+
+  test("Codex says it uses the CLI's sign-in, and offers a ChatGPT account instead", async () => {
+    const { app } = mount();
+    await flush(app);
+    await click(app, "( ) Codex");
+    await click(app, "[Next]");
+    expect(screenText(app)).toContain("Uses the Codex CLI on Laptop and its sign-in.");
+    await click(app, "[Connect a ChatGPT account instead]");
+    const screen = screenText(app);
+    expect(screen).toContain("Use Codex CLI instead");
+    expect(screen).toContain("With a ChatGPT account, T3 Code installs its own copy of Codex");
+    expect(screen).not.toContain("Accent color");
+    expect(screen).toContain("[Continue]");
+    await click(app, "[Use the Codex CLI]");
+    expect(screenText(app)).toContain("Accent color");
   });
 });
 
-describe("Show more: ACP Registry and other drivers", () => {
-  async function openMore(options: MountOptions = {}) {
-    const mounted = mount(options);
-    await flush(mounted.app);
-    await click(mounted.app, "[Show more ▾]");
-    return mounted;
-  }
-
-  test("lists the more drivers, the registry search and its results", async () => {
-    const { app, calls } = await openMore();
-    const screen = screenText(app);
-    expect(screen).toContain("[Show less ▴]");
-    expect(screen).toContain("( ) fx");
-    expect(screen).toContain("Kiro [Early Access]");
-    expect(screen).toContain("── Or choose from ACP Registry ──");
-    expect(screen).toContain("Search ACP Registry");
-    expect(screen).toContain("[Enter manually]");
-    expect(screen).toContain("[Local ACP command]");
-    expect(screen).toContain("Goose");
-    expect(screen).toContain("An agent that works through tasks");
-    expect(calls).toContainEqual(["search", "env", ""]);
-  });
-
-  test("typing a query and pressing Enter searches the registry; About opens the agent's page", async () => {
-    const { app, calls, opened } = await openMore();
+describe("agents from the ACP Registry", () => {
+  test("Enter searches at once, About opens the agent's page, Esc clears the query before it closes", async () => {
+    const { app, calls, opened, harness } = mount({ rows: 60 });
+    await flush(app);
     await clickField(app, "Search ACP Registry");
-    await type(app, "goo");
+    await type(app, "goose");
     await key(app, "enter");
-    expect(calls.filter((call) => call[0] === "search").map((call) => call[2])).toContain("goo");
+    expect(calls).toContainEqual(["search", "env", "goose"]);
     await click(app, "[About]");
     expect(opened).toEqual(["https://goose.example/docs"]);
+    await clickField(app, "Search ACP Registry");
+    await key(app, "escape");
+    expect(harness.calls.filter((call) => call[0] === "setModal")).toEqual([]);
+    expect(screenText(app)).toContain("Search agents…");
+    await key(app, "escape");
+    expect(harness.calls.at(-1)).toEqual(["setModal", { kind: "none" }]);
   });
 
-  test("a driver under Show more is selected and created like a featured one", async () => {
-    const { app, calls } = await openMore();
-    await click(app, "( ) fx");
-    expect(screenText(app)).toContain("(●) fx");
-    await click(app, "[Next]");
-    await key(app, "enter");
-    await click(app, "[Add instance]");
-    expect(creates(calls)).toEqual([["create", "env", "fx", { driver: "fx", enabled: true, displayName: "fx" }, { announceAs: "fx" }]]);
-  });
-
-  test("Add prepares the agent and continues to its identity step, which creates it and signs in", async () => {
-    const { app, calls, opened } = await openMore({ returnTo: "settings" });
-    await click(app, "[Add]");
+  test("Choose downloads the agent and opens its Details; Add provider creates it and closes", async () => {
+    const { app, calls, harness, opened } = mount({ returnTo: "settings", rows: 60 });
+    await flush(app);
+    await click(app, "[Choose]");
     expect(calls).toContainEqual(["prepare", "env", "goose"]);
     const screen = screenText(app);
     expect(screen).toContain("Goose");
-    expect(screen).toContain("v1.2.1 · npx");
-    expect(screen).toContain("[Docs]");
-    expect(screen).toContain("[Continue to sign-in]");
-    await click(app, "[Docs]");
-    expect(opened).toEqual(["https://goose.example/docs"]);
-    await click(app, "[Continue to sign-in]");
-    expect(creates(calls)).toEqual([
-      [
-        "create",
-        "env",
-        "acpRegistry_goose",
-        {
-          driver: "acpRegistry",
-          enabled: true,
-          displayName: "Goose",
-          config: {
-            agentId: "goose",
-            distribution: "auto",
-            registryIconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/goose.svg",
-          },
-        },
-        {},
-      ],
+    expect(screen).toContain("Version 1.2.1");
+    await click(app, "[Source]");
+    expect(opened).toEqual(["https://github.com/example/goose"]);
+    await click(app, "[Add provider]");
+    expect(creates(calls)[0]!.slice(2)).toEqual([
+      "acpRegistry_goose",
+      {
+        driver: "acpRegistry",
+        enabled: true,
+        displayName: "Goose",
+        config: { agentId: "goose", distribution: "auto", registryIconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/goose.svg" },
+      },
     ]);
-    expect(calls).toContainEqual(["created", "env", "acpRegistry_goose"]);
-    expect(calls).toContainEqual(["watchSignIn", "env", "acpRegistry_goose"]);
-    expect(calls.some((call) => call[0] === "openProviderAuth")).toBe(false);
-    expect(screenText(app)).toContain("3 Sign in");
+    expect(harness.calls.at(-1)).toEqual(["setModal", { kind: "settings" }]);
+    expect(calls.some((call) => call[0] === "watchSignIn")).toBe(false);
   });
 
-  test("an agent that is already added shows Added and cannot be added again", async () => {
-    const config = serverConfig({
-      providerInstances: { acpRegistry_goose: { driver: "acpRegistry", config: { source: "registry", agentId: "goose" } } },
-    });
-    const { app, calls } = await openMore({ config });
-    expect(screenText(app)).toContain("[Added]");
-    await click(app, "[Added]");
-    expect(calls.filter((call) => call[0] === "prepare")).toEqual([]);
+  test("an agent that is already added reads Added and cannot be chosen", async () => {
+    const config = serverConfig({ providerInstances: { goose: { driver: "acpRegistry", config: { agentId: "goose" } } } });
+    const { app } = mount({ config, rows: 60 });
+    await flush(app);
+    expect(screenText(app)).toContain("Goose [About] Added");
+    expect(screenText(app)).not.toContain("[Choose]");
   });
 
-  test("Next without choosing an agent shows web's message", async () => {
-    const { app } = await openMore();
-    await click(app, "[Enter manually]");
-    await click(app, "[Search registry]");
-    await click(app, "[Next]");
-    expect(screenText(app)).toContain("Select an ACP or configure one manually.");
-  });
-
-  test("Local ACP command: executable, arguments and variables go into the created instance", async () => {
-    const { app, calls } = await openMore();
-    await click(app, "[Local ACP command]");
-    const screen = screenText(app);
-    expect(screen).toContain("Local ACP command");
-    expect(screen).toContain("Run an installed ACP executable on Laptop.");
-    expect(screen).toContain("Executable");
-    expect(screen).toContain("[Search registry]");
-
-    await clickField(app, "Executable name or path on this environment.");
+  test("Run a local command: command, arguments and variables go into the created instance", async () => {
+    const { app, calls } = mount({ returnTo: "settings", rows: 70 });
+    await flush(app);
+    await click(app, "[Run a local command]");
+    expect(screenText(app)).toContain("[1 Provider: Local command]");
+    await type(app, "DeepSeek");
+    await click(app, "[Add provider]");
+    expect(screenText(app)).toContain("Enter the command that starts the agent.");
+    // The command is what is missing, so it is focused.
     await type(app, "dsh");
-    await key(app, "enter");
     await click(app, "[Add argument]");
     await clickField(app, "Argument 1");
-    await type(app, "--stdio");
-    await key(app, "enter");
-    await key(app, "down", "down", "down", "enter");
+    await type(app, "--acp");
+    await click(app, "[▸ Advanced]");
+    expect(screenText(app)).toContain("Set each time this provider starts, for example an API key or a base URL.");
+    await click(app, "[Add variable]");
     await clickField(app, "Environment variable name 1");
     await type(app, "DSH_TOKEN");
-    await key(app, "enter");
-    await clickField(app, "Environment variable value 1");
+    await key(app, "down");
     await type(app, "s3cret");
-    await key(app, "enter");
     expect(screenText(app)).not.toContain("s3cret");
-    await click(app, "[Next]");
-    expect(screenText(app)).toContain("[Add instance]");
-    await click(app, "[Add instance]");
-    expect(creates(calls)).toEqual([
-      [
-        "create",
-        "env",
-        "acpRegistry_local_acp",
-        {
-          driver: "acpRegistry",
-          enabled: true,
-          displayName: "Local ACP",
-          config: { source: "local", commandArgs: ["--stdio"], commandPath: "dsh" },
-          environment: [{ name: "DSH_TOKEN", value: "s3cret", sensitive: true }],
-        },
-        { announceAs: "ACP Registry" },
-      ],
-    ]);
+    await click(app, "[Add provider]");
+    expect(creates(calls)[0]![3]).toEqual({
+      driver: "acpRegistry",
+      enabled: true,
+      displayName: "DeepSeek",
+      config: { source: "local", commandPath: "dsh", commandArgs: ["--acp"] },
+      environment: [{ name: "DSH_TOKEN", value: "s3cret", sensitive: true, valueRedacted: false }],
+    });
   });
 
-  test("a policy that leaves out the ACP Registry hides the search and its divider", async () => {
-    const config = serverConfig({}, { managedPolicy: { organization: "Acme", limits: { providers: { allowedDrivers: ["codex", "fx"] } } } });
-    const { app } = await openMore({ config });
-    const screen = screenText(app);
-    expect(screen).toContain("( ) fx");
-    expect(screen).not.toContain("Search ACP Registry");
-    expect(screen).not.toContain("ACP Registry ──");
-    expect(screen).not.toContain("Claude");
+  test("a policy that leaves out the ACP Registry hides the agents", async () => {
+    const config = serverConfig({}, { managedPolicy: { organization: "Acme", limits: { providers: { allowedDrivers: ["codex", "claudeAgent"] } } } });
+    const { app } = mount({ config });
+    await flush(app);
+    expect(screenText(app)).not.toContain("More agents");
+    expect(screenText(app)).not.toContain("Set up manually");
   });
 });
+
+/** Codex's Details step, switched to a ChatGPT account, then Continue: the Add ChatGPT account screen. */
+async function openChatGpt(app: TestApp): Promise<void> {
+  await click(app, "( ) Codex");
+  await click(app, "[Next]");
+  await click(app, "[Connect a ChatGPT account instead]");
+  await click(app, "[Continue]");
+}
 
 describe("Connect a ChatGPT account instead", () => {
   test("names the account, creates a managed Codex instance and stays open on its sign-in", async () => {
     const { app, calls } = mount({ returnTo: "settings" });
     await flush(app);
-    await click(app, "[Connect a ChatGPT account instead]");
+    await openChatGpt(app);
     const screen = screenText(app);
     expect(screen).toContain("Add ChatGPT account");
     expect(screen).toContain("Account name");
@@ -525,18 +467,18 @@ describe("Connect a ChatGPT account instead", () => {
   test("until the new account is in the provider list the dialog says the managed setup is being prepared", async () => {
     const { app, calls } = mount();
     await flush(app);
-    await click(app, "[Connect a ChatGPT account instead]");
+    await openChatGpt(app);
     await key(app, "enter");
     expect(calls.some((candidate) => candidate[0] === "addChatGptAccount")).toBe(true);
     await flush(app);
-    expect(screenText(app)).toContain("Codex runtime");
-    expect(screenText(app)).toContain("Preparing managed setup.");
+    expect(screenText(app)).toContain("ChatGPT account");
+    expect(screenText(app)).toContain("Preparing sign-in.");
   });
 
   test("the dialog closes itself once the new account connects with its plan shared", async () => {
     const { app, calls, harness } = mount({ returnTo: "settings" });
     await flush(app);
-    await click(app, "[Connect a ChatGPT account instead]");
+    await openChatGpt(app);
     await key(app, "enter");
     const [call] = calls.filter((candidate) => candidate[0] === "addChatGptAccount");
     const instanceId = call![2] as string;
@@ -575,7 +517,7 @@ describe("Connect a ChatGPT account instead", () => {
       },
     });
     await flush(app);
-    await click(app, "[Connect a ChatGPT account instead]");
+    await openChatGpt(app);
     await key(app, "enter");
     const [call] = calls.filter((candidate) => candidate[0] === "addChatGptAccount");
     const instanceId = call![2] as string;
@@ -623,7 +565,7 @@ describe("Connect a ChatGPT account instead", () => {
   test("Cancel closes the dialog", async () => {
     const { app, harness } = mount();
     await flush(app);
-    await click(app, "[Connect a ChatGPT account instead]");
+    await openChatGpt(app);
     await click(app, "[Cancel]");
     expect(harness.calls.at(-1)).toEqual(["setModal", { kind: "none" }]);
   });

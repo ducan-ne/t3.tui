@@ -1,7 +1,8 @@
 /**
  * The sidebar's thread search through the real sidebar UI: web's `Sidebar.tsx` search (`useThreadSearch` message
  * search on the server, the "Searching thread messages…" line, result rows, ArrowUp / ArrowDown / Enter) and
- * `SidebarThreadHeader` (Recent searches, Clear search history), as `Sidebar.search.browser.test.tsx` drives them.
+ * the recent searches the empty, focused field lists (`SidebarRecentSearches`, Clear search history), as
+ * `Sidebar.search.browser.test.tsx` drives them.
  */
 import { describe, expect, test } from "bun:test";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -182,20 +183,22 @@ describe("recent searches (SidebarThreadHeader)", () => {
     await typeQuery(app, "alpha");
     app.press("escape");
     expect(history.queries()).toEqual(["alpha"]);
-    expect(sidebar(app)).not.toContain("⌕ alpha");
-    focusSearch(app);
+    // The field (the list's first row) is empty.
+    expect(app.screen()[2]).not.toContain("alpha");
+    // The field keeps focus, so it now lists the recent searches.
+    expect(sidebar(app)).toContain("Clear search history");
     app.type("nothing");
     app.press("enter");
     expect(history.queries()).toEqual(["nothing", "alpha"]);
   });
 
-  test("up in an empty field lists them, newest first, ending with Clear search history; choosing one searches it", async () => {
-    const { app, history } = mounted({ state: { threads: [thread("a", "Alpha"), thread("b", "Beta")] } });
+  test("the empty field, once focused, lists them newest first over the threads, ending with Clear search history", async () => {
+    const { app, history } = mounted({ state: { threads: [thread("a", "Alpha one"), thread("b", "Beta one")] } });
     history.remember("alpha");
     history.remember("beta");
     focusSearch(app);
-    app.press("up");
     const text = sidebar(app);
+    expect(text).not.toContain("Alpha one");
     expect(text.indexOf("beta")).toBeGreaterThan(-1);
     expect(text.indexOf("beta")).toBeLessThan(text.indexOf("alpha"));
     expect(text.indexOf("alpha")).toBeLessThan(text.indexOf("Clear search history"));
@@ -206,23 +209,43 @@ describe("recent searches (SidebarThreadHeader)", () => {
     app.frame.redraw();
     app.settle();
     expect(sidebar(app)).toContain("⌕ alpha");
-    expect(sidebar(app)).toContain("Alpha");
+    expect(sidebar(app)).toContain("Alpha one");
   });
 
-  test("Clear search history empties it and the field", () => {
+  test("the arrows highlight a recent search, wrapping, and Enter searches it", () => {
     const { app, history } = mounted();
     history.remember("alpha");
+    history.remember("beta");
     focusSearch(app);
-    app.press("up");
+    app.press("down");
+    app.press("down");
+    app.press("enter");
+    expect(sidebar(app)).toContain("⌕ alpha");
+    expect(sidebar(app)).not.toContain("Clear search history");
+  });
+
+  test("Escape leaves the recent searches and brings the threads back", () => {
+    const { app, history } = mounted({ state: { threads: [thread("a", "Alpha one")] } });
+    history.remember("zzz");
+    focusSearch(app);
+    app.press("escape");
+    expect(app.focused()).not.toBe("t3-sidebar-filter/field");
+    expect(sidebar(app)).toContain("Alpha one");
+  });
+
+  test("Clear search history empties it and lists the threads again", () => {
+    const { app, history } = mounted({ state: { threads: [thread("a", "Alpha one")] } });
+    history.remember("alpha");
+    focusSearch(app);
     const clear = app.find("Clear search history");
     expect(clear).not.toBeNull();
     app.click(clear!.x, clear!.y);
     expect(history.queries()).toEqual([]);
-    app.press("up");
     expect(sidebar(app)).not.toContain("Clear search history");
+    expect(sidebar(app)).toContain("Alpha one");
   });
 
-  test("with nothing remembered, up does not open a list", () => {
+  test("with nothing remembered, the focused field keeps the threads listed", () => {
     const { app } = mounted();
     focusSearch(app);
     app.press("up");

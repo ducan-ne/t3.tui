@@ -26,6 +26,7 @@ import {
   isProjectScopedSettingKey,
   listProjectOverrides,
   overrideChangesField,
+  pickSettingField,
   scopedSettingsAreMixed,
   scopedSettingsSource,
   resolveScopedSettingsTargets,
@@ -36,6 +37,7 @@ import {
   type ResolvedSettingsScope,
   type ScopedSettingsEnvironment,
   type ScopedSettingsTarget,
+  type SettingField,
   type SettingsScopeGroup,
   type SettingsScopeSearch,
 } from "./scopedSettings.ts";
@@ -56,6 +58,8 @@ export interface SettingsScopeContext {
   /** The environments the scope selects, connected or not. */
   readonly environments: readonly ScopedSettingsEnvironment[];
   readonly connectedEnvironments: readonly ScopedSettingsEnvironment[];
+  /** No selected environment is ready yet, but one is on its way. */
+  readonly configPending: boolean;
   /** Supplies display values, never the set of write targets. */
   readonly environment: ScopedSettingsEnvironment | null;
   readonly targets: readonly ScopedSettingsTarget[];
@@ -184,8 +188,8 @@ export interface SettingsRowScopeInput {
   readonly settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting an administrator can lock. */
   readonly managedPaths?: readonly string[];
-  /** The field of an object setting this row edits. */
-  readonly settingField?: string;
+  /** The fields of an object setting this row edits. */
+  readonly settingField?: SettingField;
 }
 
 export interface SettingsRowScopeState {
@@ -206,13 +210,7 @@ function settingValueForLayer(settings: ServerSettings, key: keyof ServerSetting
   return key === "idleCompaction" || key === "compactIdleThreads" ? globalIdleCompaction(settings) : settings[key];
 }
 
-function pickSettingField(value: unknown, field: string | undefined): unknown {
-  return field !== undefined && typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)[field]
-    : value;
-}
-
-export function isEnvironmentSettingCustomized(settings: ServerSettings, key: keyof ServerSettings, field?: string): boolean {
+export function isEnvironmentSettingCustomized(settings: ServerSettings, key: keyof ServerSettings, field?: SettingField): boolean {
   return !Equal.equals(
     pickSettingField(settingValueForLayer(settings, key), field),
     pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
@@ -244,23 +242,30 @@ export function settingsRowScopeState(
   const isProjectScope = context.scope.kind === "project" || context.scope.kind === "checkout";
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-  const deviceReadOnly = isProjectScope && input.devicePreference === true;
+  const deviceReadOnly = isProjectScope && input.devicePreference === true && context.mode !== "deviceOnly";
   const mixed = scopedSettingsAreMixed(context.targets, settingKeys);
   const environmentSettingsById = new Map(
     context.connectedEnvironments.flatMap((environment) =>
       environment.serverConfig ? [[environment.environmentId, environment.serverConfig.settings] as const] : [],
     ),
   );
-  const keySource = isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
-  const source =
-    keySource === "project" &&
-    !context.targets.some((target) =>
-      scopedKeys.some((key) =>
-        overrideChangesField(target.settings[key], environmentSettingsById.get(target.environmentId)?.[key], field),
-      ),
-    )
-      ? "environment"
-      : keySource;
+  // A project override that leaves this row's fields alone is inherited for this row.
+  const source = isProjectScope
+    ? scopedSettingsSource(
+        context.targets.map((target) => ({
+          sources: Object.fromEntries(
+            scopedKeys.map((key) => [
+              key,
+              target.sources[key] === "project" &&
+              !overrideChangesField(target.settings[key], environmentSettingsById.get(target.environmentId)?.[key], field)
+                ? "environment"
+                : target.sources[key],
+            ]),
+          ) as ScopedSettingsTarget["sources"],
+        })),
+        scopedKeys,
+      )
+    : null;
   const unavailable = serverScoped && (!canWriteSettings || context.connectedEnvironments.length === 0);
   const inheritedFrom =
     source === "environment" && context.scope.environmentIds.length === 1
@@ -291,13 +296,15 @@ export function settingsRowScopeState(
     managedBy !== undefined
       ? `Managed by ${managedBy}.`
       : unavailable
-        ? !canWriteSettings && connected.length > 0
-          ? lacking.length > 0
+        ? connected.length === 0
+          ? context.configPending
+            ? "Loading…"
+            : "Reconnect the selected environment to change this setting."
+          : lacking.length > 0
             ? `This connection lacks permission to change settings on ${lacking.join(", ")}.`
             : "This connection lacks permission to change settings on the selected environment."
-          : "Reconnect the selected environment to change this setting."
         : environmentWide
-          ? "Environment-wide setting. Select an environment to change it."
+          ? "Environment-wide setting. Select All projects to change it."
           : deviceReadOnly
             ? "Saved on this device. Select All projects to change it."
             : null;

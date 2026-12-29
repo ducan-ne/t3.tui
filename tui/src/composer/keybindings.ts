@@ -301,6 +301,8 @@ function bindingIndexesByKey(keybindings: ResolvedKeybindingsConfig): ReadonlyMa
   return indexesByKey;
 }
 
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(T3Shared.KeybindingMatching.EVENT_CODE_SHORTCUT_KEYS));
+
 function matchShortcutCommand(
   events: readonly ShortcutEventLike[],
   keybindings: ResolvedKeybindingsConfig,
@@ -325,7 +327,18 @@ function matchShortcutCommand(
     if (indexes) candidates.push(...indexes);
   }
   if (candidates.length === 0) return null;
-  candidates.sort((left, right) => right - left);
+  // A typed symbol ranks first, then the bracket a Shift-typed brace stands for; the US position is only a
+  // fallback (a JIS "[" key sits at BracketRight and must not resolve to "]").
+  const typed = events.map((event) => {
+    const key = T3Shared.KeybindingMatching.normalizeEventKey(event.key);
+    const bracket = T3Shared.KeybindingMatching.shiftedBracketKey(event);
+    return { symbol: SHORTCUT_SYMBOL_KEYS.has(key) || bracket !== undefined ? key : undefined, bracket };
+  });
+  const typedRank = (index: number) => {
+    const key = keybindings[index]?.shortcut.key;
+    return typed.some((event) => key === event.symbol) ? 2 : typed.some((event) => key === event.bracket) ? 1 : 0;
+  };
+  candidates.sort((left, right) => typedRank(right) - typedRank(left) || right - left);
   const matchesKey = (binding: ResolvedKeybindingRule) => {
     const modifierShortcut = T3Shared.Keybindings.resolveShortcutForComposerModifier(binding, true);
     return matchesEvent(binding.shortcut) || (modifierShortcut !== binding.shortcut && matchesEvent(modifierShortcut));
@@ -610,11 +623,12 @@ export function isRichTextBoldShortcut(
   );
 }
 
-/** Mod+B, Mod+I and Mod+E, the mark chords rich-text composers conventionally bind. */
+/** Mod+B, Mod+I, Mod+E and Mod+Shift+S, B and I: the mark chords web's rich-text composer binds. */
 export function isRichTextFormattingShortcut(input: ShortcutInput): boolean {
   const event = shortcutEventLike(input);
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
   const keys = T3Shared.KeybindingMatching.resolveEventKeys(event);
+  if (event.shiftKey) return keys.has("s") || keys.has("b") || keys.has("i");
   return keys.has("b") || keys.has("i") || keys.has("e");
 }
 

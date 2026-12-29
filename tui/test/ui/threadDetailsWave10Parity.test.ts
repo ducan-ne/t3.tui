@@ -107,7 +107,7 @@ function stubActions(overrides: Partial<TuiAppActions> = {}): TuiAppActions {
 }
 
 describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Project Parity", () => {
-  test("1. Usage quota bars filter to active provider, cap at 3 + '+N more', and card never reaches composer", () => {
+  test("1. Usage quota bars filter to active provider, group under it, and card never reaches composer", () => {
     const state = baseState({
       clientSettings: {
         threadDetailsItems: { usage: true },
@@ -132,12 +132,12 @@ describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Proj
 
     const model = deriveThreadDetailsModel(state);
     expect(model.blocks.usage).not.toBeNull();
-    expect(model.blocks.usage!.windows).toHaveLength(3);
+    expect(model.blocks.usage!.windows).toHaveLength(4);
     expect(model.blocks.usage!.windows.every((w) => w.provider === "codex")).toBe(true);
-    expect(model.blocks.usage!.extraCount).toBe(1);
+    expect(model.blocks.usage!.provider).toBe("codex");
 
     const rows = buildThreadDetailsPanelRows(state);
-    expect(rows.some((r) => r.id === "usage:more" && r.label === "+1 more")).toBe(true);
+    expect(rows.find((r) => r.id === "usage:group")?.label).toBe("codex");
     expect(rows.some((r) => r.label.includes("Claude"))).toBe(false);
 
     // Card height leaves clearance for bottom composer
@@ -255,6 +255,8 @@ describe("Wave 10 Track 2 — Thread Details, Thread Find, New Thread & Add Proj
         { id: "term-1", title: "zsh", isServer: true, kind: "server" },
       ],
       activeVcsStatus: { isRepo: true, refName: "main" },
+      // Git actions are off until the user turns them on.
+      clientSettings: { threadDetailsItems: { gitActions: true } } as unknown as TuiAppState["clientSettings"],
     });
 
     const model = deriveThreadDetailsModel(state);

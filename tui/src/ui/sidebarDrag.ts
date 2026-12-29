@@ -41,8 +41,8 @@ export type SidebarDrag =
       readonly kind: "sweep";
       readonly action: ThreadSweepAction;
       readonly origin: string;
-      /** The last row the pointer passed. */
-      readonly over: string;
+      /** The last row the pointer passed; null while it is off the list, where nothing is swept. */
+      readonly over: string | null;
       readonly started: boolean;
     };
 
@@ -111,7 +111,7 @@ export function dropInput(entries: readonly SidebarEntry[]): Pick<ThreadDropRequ
     } else if (entry.kind === "group") {
       const { outline } = entry;
       groups.set(outline.group.id, outline.group);
-      sections[outline.section].push({ kind: "group", key: outline.id, section: outline.section, group: outline.group.id });
+      sections[outline.section].push({ kind: "group", key: outline.id, section: outline.section, group: outline.group.id, ...(outline.collapsed ? { collapsed: true as const } : {}) });
       for (const member of outline.members) {
         const key = scopedThreadKeyOf(member.environmentId, member.id);
         grouped.add(key);
@@ -235,7 +235,6 @@ export function dragOver(holder: SidebarDragHolder, value: string | null): boole
   const drag = holder.current;
   if (drag === null) return false;
   if (drag.kind === "sweep") {
-    if (value === null) return true;
     holder.current = { ...drag, over: value, started: drag.started || value !== drag.origin };
     return true;
   }
@@ -253,7 +252,8 @@ export function releaseDrag(holder: SidebarDragHolder, entries: readonly Sidebar
   if (!drag.started) return { kind: "click", drag };
   if (drag.kind === "sweep") {
     const origin = threadEntry(entries, drag.origin);
-    const threadIds = sweepThreadIds(entries, drag.origin, drag.over);
+    // A release off the list backs out of the press: it applies nothing.
+    const threadIds = drag.over === null ? [] : sweepThreadIds(entries, drag.origin, drag.over);
     return origin?.section === undefined || threadIds.length === 0 ? { kind: "none" } : { kind: "sweep", action: drag.action, threadIds, section: origin.section };
   }
   const request = value === null ? null : dropRequest(entries, drag.source, value);
@@ -291,7 +291,7 @@ export function dragMarkFor(drag: SidebarDrag | null, entries: readonly SidebarE
   if (drag === null || !drag.started) return null;
   if (drag.kind === "sweep") {
     const entry = threadEntry(entries, value);
-    if (entry === undefined || !sweepThreadIds(entries, drag.origin, drag.over).includes(entry.thread.id)) return null;
+    if (drag.over === null || entry === undefined || !sweepThreadIds(entries, drag.origin, drag.over).includes(entry.thread.id)) return null;
     return { highlight: true, target: false, verb: SWEEP_VERB[drag.action] };
   }
   const preview = dropPreview(drag, entries);

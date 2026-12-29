@@ -1,63 +1,8 @@
-/** The TUI's text generator helpers (tui/src/state/textGenerators.ts) against web's apps/web/src/textGenerators.ts, fed the same inputs. */
+/** Which instances the task picker offers, compared with web's providerInstances.ts. The generator helpers are client-runtime's. */
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
 
-import {
-  isProviderPickerReady,
-  nextTextGeneratorId,
-  TEXT_GENERATOR_PRESETS,
-  textGeneratorDisplayName,
-} from "../../src/state/textGenerators.ts";
-import { deriveTextGeneratorWizard, openTextGeneratorWizard } from "../../src/state/textGeneratorWizard.ts";
-import { importWebLogic, redirectWebImports } from "./webLogic.ts";
-
-const depsStub = path.join(import.meta.dir, "stubs/textGeneratorsDeps.ts");
-redirectWebImports((specifier, importer) =>
-  /^(gt-react|@effect\/atom-react|\.\/rpc\/atomRegistry|\.\/state\/query|\.\/state\/server|\.\/providerInstances)$/.test(specifier) &&
-  importer.endsWith("apps/web/src/textGenerators.ts")
-    ? depsStub
-    : undefined,
-);
-
-const web = await importWebLogic<{
-  TEXT_GENERATOR_PRESETS: typeof TEXT_GENERATOR_PRESETS;
-  textGeneratorDisplayName: typeof textGeneratorDisplayName;
-  nextTextGeneratorId: typeof nextTextGeneratorId;
-  textGeneratorBrand(config: { kind: string; baseUrl: string }): string;
-}>("textGenerators.ts");
-
-const config = (overrides: Record<string, unknown> = {}) =>
-  ({ kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1", apiKey: "", enabled: true, ...overrides }) as never;
-
-describe("text generator helpers match web", () => {
-  test("the service presets", () => {
-    expect(TEXT_GENERATOR_PRESETS.map(({ id, kind, baseUrl }) => ({ id, kind, baseUrl }))).toEqual(
-      web.TEXT_GENERATOR_PRESETS.map(({ id, kind, baseUrl }) => ({ id, kind, baseUrl })),
-    );
-    expect(TEXT_GENERATOR_PRESETS.map((preset) => preset.label)).toEqual(web.TEXT_GENERATOR_PRESETS.map((preset) => preset.label));
-  });
-
-  test("the display name for labelled, preset, hosted and malformed configs", () => {
-    const configs = [
-      config({ label: "Work" }),
-      config(),
-      config({ baseUrl: "https://openrouter.ai/api/v1" }),
-      config({ kind: "anthropic", baseUrl: "https://api.anthropic.com/v1" }),
-      config({ kind: "anthropic", baseUrl: "https://api.openai.com/v1" }),
-      config({ baseUrl: "http://localhost:11434/v1" }),
-      config({ baseUrl: "not a url" }),
-    ];
-    for (const entry of configs) expect([entry, textGeneratorDisplayName(entry)]).toEqual([entry, web.textGeneratorDisplayName(entry)]);
-  });
-
-  test("the next id skips settings, live providers and driver defaults", () => {
-    const settings = { providerInstances: { "openai-2": { driver: "codex" } }, textGenerators: { openai: config(), "openai-3": config() } } as never;
-    const providers = [{ instanceId: "openai-4" }, { instanceId: "mine" }] as never;
-    for (const base of ["openai", "codex", "mine", "fresh", "claudeAgent"]) {
-      expect([base, nextTextGeneratorId(base, settings, providers)]).toEqual([base, web.nextTextGeneratorId(base, settings, providers)]);
-    }
-  });
-});
+import { isProviderPickerReady } from "../../src/state/textGenerators.ts";
+import { importWebLogic } from "./webLogic.ts";
 
 const webInstances = await importWebLogic<{
   deriveProviderInstanceEntries(providers: readonly unknown[]): readonly unknown[];
@@ -88,26 +33,6 @@ describe("the task picker offers the instances web's picker does", () => {
       const provider = { status: "ready", ...base, ...overrides } as never;
       const [entry] = webInstances.deriveProviderInstanceEntries([provider]);
       expect([overrides, isProviderPickerReady(provider)]).toEqual([overrides, webInstances.isProviderInstancePickerReady(entry)]);
-    }
-  });
-});
-
-describe("the wizard's Base URL field matches web", () => {
-  test("an existing generator asks for its URL unless web's brand is a preset service (TextGeneratorsSettings.tsx showBaseUrl)", () => {
-    const configs = [
-      config(),
-      config({ baseUrl: "https://openrouter.ai/api/v1" }),
-      config({ baseUrl: "https://eu.openrouter.ai/api/v1" }),
-      config({ kind: "anthropic", baseUrl: "https://api.anthropic.com/v1" }),
-      config({ kind: "anthropic", baseUrl: "http://localhost:4000" }),
-      config({ baseUrl: "http://localhost:11434/v1" }),
-      config({ baseUrl: "http://my-ollama.lan/v1" }),
-      config({ baseUrl: "https://llm.example.com/v1" }),
-    ];
-    for (const entry of configs) {
-      const wizard = openTextGeneratorWizard({ id: "x", config: entry });
-      const webShows = !["openai", "anthropic", "openrouter"].includes(web.textGeneratorBrand(entry));
-      expect([entry, deriveTextGeneratorWizard(wizard, { textGenerators: { x: entry } } as never).showBaseUrl]).toEqual([entry, webShows]);
     }
   });
 });

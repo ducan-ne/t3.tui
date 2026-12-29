@@ -4,13 +4,13 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
   composerImageDedupKey,
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -24,14 +24,14 @@ const webCompression = await importWebLogic<any>("lib/imageCompression.ts");
 
 const names = [
   "shot.png", "photo.JPG", "photo.jpeg", "anim.gif", "pic.webp", "pic.bmp", "pic.avif", "pic.tiff", "drawing.svg", "raw.DNG", "live.heic", "live.HEIF",
-  "notes.txt", "clip.mp4", "clip.ts", "archive", ".png", "a.png.txt", "",
+  "photo.jfif", "notes.txt", "clip.mp4", "clip.ts", "archive", ".png", "a.png.txt", "",
 ];
 const types = [
   "", "image/png", "IMAGE/PNG", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/svg+xml", "image/heic", "image/heif", "image/dng", "image/x-adobe-dng",
-  "application/octet-stream", "text/plain", "video/mp4", "video/mp2t", "application/pdf",
+  "application/octet-stream", "binary/octet-stream", "application/unknown", "image/jpg", "image/x-dng", "text/plain", "video/mp4", "video/mp2t", "video/vnd.dlna.mpeg-tts", "application/pdf",
 ];
 /** Web's resolver in the test's source language: the i18n stub's `msg` is plain text, client-runtime's is a message. */
-const resolveMessage = (message: unknown) => (typeof message === "string" ? message : mFallback(message as never));
+const resolveMessage = (message: unknown) => (typeof message === "string" ? message : mSource(message as never));
 const files = names.flatMap((name) => types.map((type) => ({ name, type })));
 
 describe("classification matches web", () => {
@@ -69,10 +69,10 @@ const connections = [
 ];
 
 describe("limits match web", () => {
-  test("environmentFileAttachmentBytes follows the route", () => {
+  test("environmentFileUploadLimit follows the route", () => {
     for (const config of configs) {
       for (const connection of connections) {
-        expect([config, connection, environmentFileAttachmentBytes(config as never, connection as never)]).toEqual([config, connection, web.environmentFileAttachmentBytes(config, connection)]);
+        expect([config, connection, environmentFileUploadLimit(config as never, connection as never)]).toEqual([config, connection, web.environmentFileUploadLimit(config, connection)]);
       }
     }
   });
@@ -89,12 +89,25 @@ describe("limits match web", () => {
         const file = { name: "big.bin", sizeBytes, ...extra };
         for (const limit of [null, 100]) expect(fileFitsUploadLimit(file, limit, "env-a")).toBe(web.fileFitsUploadLimit(file, limit, "env-a"));
         for (const state of states) {
-          const input = { ...state, files: [file], environmentId: "env-a" };
+          const input = { ...state, files: [file], environmentId: "env-a", indirectRoute: null };
           expect([input, fileAttachmentCapabilityBlockReason(input)]).toEqual([input, web.fileAttachmentCapabilityBlockReason(input, resolveMessage)]);
         }
       }
     }
-    expect(fileAttachmentCapabilityBlockReason({ ...states[0]!, files: [], environmentId: "env-a" })).toBe(web.fileAttachmentCapabilityBlockReason({ ...states[0]!, files: [], environmentId: "env-a" }));
+    const none = { ...states[0]!, files: [], environmentId: "env-a", indirectRoute: null };
+    expect(fileAttachmentCapabilityBlockReason(none)).toBe(web.fileAttachmentCapabilityBlockReason(none));
+  });
+
+  test("a file over an indirect route's limit names the connection that takes it", () => {
+    const limit = 50 * 1024 * 1024;
+    for (const indirectRoute of [null, "t3-connect", "other"] as const) {
+      for (const sizeBytes of [limit + 1, 6 * 1024 * 1024 * 1024]) {
+        for (const maxFileAttachmentBytes of [limit, 1000]) {
+          const input = { attachmentUploadsCapabilityKnown: true, supportsAttachmentUploads: true, maxFileAttachmentBytes, files: [{ name: "big.bin", sizeBytes }], environmentId: "env-a", indirectRoute };
+          expect([input, fileAttachmentCapabilityBlockReason(input)]).toEqual([input, web.fileAttachmentCapabilityBlockReason(input, resolveMessage)]);
+        }
+      }
+    }
   });
 });
 

@@ -8,7 +8,7 @@ export function msg(first: unknown, ...values: unknown[]): string | ((strings: T
   return (strings: Template, ...rest: unknown[]) => render(strings, rest);
 }
 /** A message already resolved to source text. */
-export const mFallback = (message: unknown): string => (typeof message === "string" ? message : JSON.stringify(message));
+export const mSource = (message: unknown): string => (typeof message === "string" ? message : JSON.stringify(message));
 /** `part` templates render like `msg` ones. */
 export const part = (strings: Template, ...values: unknown[]): string => render(strings, values);
 /** Picks the `one` form for a count of 1, else `other`. */
@@ -16,13 +16,15 @@ export const plural = (value: { readonly count: number }, forms: { readonly one?
   count: value.count === 1 ? (forms.one ?? forms.other) : forms.other,
 });
 /** Web's message resolver hook: a message here is already its source text. */
-export const useMessages = () => mFallback;
+export const useMessages = () => mSource;
 /** Picks the form named by `value`, else `other`. */
 export const select = (value: string, forms: Readonly<Record<string, string>>): string => forms[value] ?? forms.other ?? "";
 /** Hooks and components web modules import beside the message helpers; inert here. */
-export const useGT = () => (first: unknown) => mFallback(first);
+export const useGT = () => (first: unknown) => mSource(first);
 export const T = () => null;
 export const GTProvider = () => null;
 export const useLocale = () => "en";
+export const getLocale = () => "en";
 export const useDefaultLocale = () => "en";
 export const useLocales = () => ["en"];
+export const getMessages = async () => mSource;

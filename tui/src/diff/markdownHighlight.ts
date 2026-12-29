@@ -53,6 +53,7 @@ import { T3State } from "../t3-bridge/index.ts";
 import {
   CodexArtifactTemplates,
   CodexArtifactTemplatesCopy,
+  CodexFileCitations,
   FileLinks,
   InlineSkills,
   MarkdownFrontmatter,
@@ -70,6 +71,9 @@ export interface ChatMarkdownLinesOptions extends NativeMarkdownLinesOptions {
   readonly skills?: readonly T3MarkdownInlineSkill[];
   readonly resolveThreadLink?: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
   readonly threadLinkVersion?: string;
+  readonly homeDirectory?: string;
+  readonly windowsDrivePaths?: boolean;
+  readonly appOrigins?: readonly string[];
 }
 
 export interface ChatMarkdownRenderer extends NativeHighlightedMarkdown {
@@ -110,6 +114,16 @@ interface InlinePiece {
   readonly block?: { readonly columns: number; readonly rows: number };
 }
 
+/** What the thread's server says about its machine and address, which decides where links lead. */
+type MarkdownLinkHost = Pick<ChatMarkdownLinesOptions, "homeDirectory" | "windowsDrivePaths" | "appOrigins">;
+
+function linkTargetHost(host: MarkdownLinkHost) {
+  return {
+    ...(host.homeDirectory === undefined ? {} : { homeDirectory: host.homeDirectory }),
+    ...(host.appOrigins === undefined ? {} : { appOrigins: host.appOrigins }),
+  };
+}
+
 interface RenderContext {
   readonly styles: Styles;
   readonly theme: Theme;
@@ -117,6 +131,7 @@ interface RenderContext {
   readonly polarity: TerminalPolarity;
   readonly graphics: boolean;
   readonly workspaceCwd?: string;
+  readonly host: MarkdownLinkHost;
   readonly parentSuffixByPath: ReadonlyMap<string, string>;
   readonly skills: readonly T3MarkdownInlineSkill[];
   readonly highlightBackend: HighlightBackend | null;
@@ -381,15 +396,9 @@ function rewriteCodexInlineDirectives(markdown: string): string {
       if (name === "followup") {
         return label && attributes.prompt?.trim() ? label : source;
       }
-      const path = attributes.path?.trim();
-      if (!path) return source;
-      const line = attributes.line_range_start ?? attributes.line;
-      const endLine = attributes.line_range_end;
-      const position = line && /^\d+$/.test(line)
-        ? `:${line}${endLine && /^\d+$/.test(endLine) && Number(endLine) > Number(line) ? `-${endLine}` : ""}`
-        : "";
-      const text = label || PathShared.fileBasename(path) || path;
-      return `[${escapeMarkdownLinkLabel(text)}](${path}${position})`;
+      // Web names a citation after its file, whatever the directive wrote, so it draws as a file chip.
+      const citation = CodexFileCitations.resolveCodexFileCitationLink(attributes);
+      return citation === null ? source : `[${escapeMarkdownLinkLabel(citation.label)}](${citation.href})`;
     },
   );
 }
@@ -412,7 +421,6 @@ function renderArtifactCard(
   const line: Line = [{ text: "┃ ", style }, { text: label, style }];
   const actionLabel = truncate("[Use template]", Math.max(0, width - 2), "…");
   const actionLine: Line = clipLineToWidth([{ text: "┃ ", style }, { text: actionLabel, style: actionStyle }], width);
-  const prompt = CodexArtifactTemplates.codexArtifactTemplateUsePrompt(template);
   const endCol = Math.min(width, 2 + widthOf(actionLabel));
   return {
     lines: [line, actionLine],
@@ -422,7 +430,7 @@ function renderArtifactCard(
           line: 1,
           startCol: 2,
           endCol,
-          target: { kind: "artifact-template", prompt, label: template.displayName },
+          target: { kind: "artifact-template", template, label: template.displayName },
         }]
       : [],
   };
@@ -435,10 +443,11 @@ function resolveTarget(span: T3MarkdownSpan, context: RenderContext): T3Markdown
       label: span.text,
       ...(context.workspaceCwd === undefined ? {} : { workspaceCwd: context.workspaceCwd }),
       parentSuffixByPath: context.parentSuffixByPath,
+      ...linkTargetHost(context.host),
     });
   }
   if (span.code === true) {
-    return resolveT3InlineCodeLinkTarget(span.text, context.workspaceCwd, context.parentSuffixByPath);
+    return resolveT3InlineCodeLinkTarget(span.text, context.workspaceCwd, context.parentSuffixByPath, context.host);
   }
   return { kind: "none" };
 }
@@ -496,6 +505,7 @@ function mediaPieces(span: T3MarkdownSpan, context: RenderContext): InlinePiece[
     label,
     ...(context.workspaceCwd === undefined ? {} : { workspaceCwd: context.workspaceCwd }),
     parentSuffixByPath: context.parentSuffixByPath,
+    ...linkTargetHost(context.host),
   });
   if (MarkdownLinks.shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
     const target = resolveLink(span.imageAlt ?? span.text);
@@ -602,7 +612,14 @@ function piecesForSpan(span: T3MarkdownSpan, context: RenderContext): InlinePiec
     return [{ text: `◈ ${target.contextKind} · ${label}`, input: targetInput({ ...base, bold: true }, target, span.href), target }];
   }
   if (target.kind === "workspace-file") {
+    // A link with words of its own reads as those words; a path, a file name or no label is a chip.
+    if (span.href && span.code !== true && !MarkdownLinks.isMarkdownFileLinkLabel(span.text, span.href)) {
+      return [{ text: span.text, input: targetInput(base, target, span.href), target }];
+    }
     return [filePiece(target, { ...base, bold: span.code === true }, span.href, context)];
+  }
+  if (target.kind === "workflow-run") {
+    return [{ text: span.text || target.label, input: targetInput(base, target, span.href), target }];
   }
   if (target.kind === "external-url") {
     const label = span.text || target.url;
@@ -1185,13 +1202,13 @@ function renderBlocks(blocks: readonly T3MarkdownBlock[], width: number, context
   return combineOutputs(outputs);
 }
 
-function collectFilePaths(blocks: readonly T3MarkdownBlock[], workspaceCwd: string | undefined, out = new Set<string>()): Set<string> {
+function collectFilePaths(blocks: readonly T3MarkdownBlock[], workspaceCwd: string | undefined, host: MarkdownLinkHost, out = new Set<string>()): Set<string> {
   const scanSpans = (spans: readonly T3MarkdownSpan[]) => {
     for (const span of spans) {
       const target = span.href
-        ? resolveT3MarkdownLinkTarget({ href: span.href, label: span.text, ...(workspaceCwd === undefined ? {} : { workspaceCwd }) })
+        ? resolveT3MarkdownLinkTarget({ href: span.href, label: span.text, ...(workspaceCwd === undefined ? {} : { workspaceCwd }), ...linkTargetHost(host) })
         : span.code === true
-          ? resolveT3InlineCodeLinkTarget(span.text, workspaceCwd)
+          ? resolveT3InlineCodeLinkTarget(span.text, workspaceCwd, undefined, host)
           : { kind: "none" as const };
       if (target.kind === "workspace-file") out.add(target.path);
     }
@@ -1199,7 +1216,7 @@ function collectFilePaths(blocks: readonly T3MarkdownBlock[], workspaceCwd: stri
   for (const block of blocks) {
     if (block.kind === "details") {
       scanSpans(block.summary);
-      collectFilePaths(block.blocks, workspaceCwd, out);
+      collectFilePaths(block.blocks, workspaceCwd, host, out);
       continue;
     }
     switch (block.kind) {
@@ -1209,10 +1226,10 @@ function collectFilePaths(blocks: readonly T3MarkdownBlock[], workspaceCwd: stri
         break;
       case "blockquote":
       case "footnote":
-        collectFilePaths(block.blocks, workspaceCwd, out);
+        collectFilePaths(block.blocks, workspaceCwd, host, out);
         break;
       case "list":
-        for (const item of block.items) collectFilePaths(item.blocks, workspaceCwd, out);
+        for (const item of block.items) collectFilePaths(item.blocks, workspaceCwd, host, out);
         break;
       case "table":
         for (const cell of block.header) scanSpans(cell);
@@ -1326,7 +1343,7 @@ export function createNativeHighlightedMarkdown(
     if (ast === null || ast === undefined) {
       return fallbackRenderer.render(source, width, renderOptions);
     }
-    const paths = collectFilePaths(ast.blocks, renderOptions.workspaceCwd);
+    const paths = collectFilePaths(ast.blocks, renderOptions.workspaceCwd, renderOptions);
     const parentSuffixByPath = FileLinks.buildFileLinkParentSuffixByPath([...paths]);
     const context: RenderContext = {
       styles,
@@ -1335,6 +1352,7 @@ export function createNativeHighlightedMarkdown(
       polarity,
       graphics: renderOptions.graphics === true,
       ...(renderOptions.workspaceCwd === undefined ? {} : { workspaceCwd: renderOptions.workspaceCwd }),
+      host: renderOptions,
       parentSuffixByPath,
       skills: renderOptions.skills ?? [],
       highlightBackend,
@@ -1368,7 +1386,7 @@ export function createNativeHighlightedMarkdown(
       const detailsKey = JSON.stringify(renderOptions.detailsOpenState ?? {});
       const graphicsKey = renderOptions.graphics === true ? 1 : 0;
       const threadLinkVersion = renderOptions.threadLinkVersion ?? "";
-      const key = `${codeActionSignature()}\0${width}\0${streaming ? 1 : 0}\0${polarity}\0${graphicsKey}\0${threadLinkVersion}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
+      const key = `${codeActionSignature()}\0${width}\0${streaming ? 1 : 0}\0${polarity}\0${graphicsKey}\0${threadLinkVersion}\0${callbackId}\0${copyState}\0${renderOptions.workspaceCwd ?? ""}\0${renderOptions.homeDirectory ?? ""}\0${renderOptions.windowsDrivePaths ?? ""}\0${renderOptions.appOrigins?.join(" ") ?? ""}\0${renderOptions.messageId ?? ""}\0${renderOptions.copyScope ?? ""}\0${detailsKey}\0${skillKey}\0${source}`;
       const cached = cache.get(key);
       if (cached !== undefined) {
         hits += 1;

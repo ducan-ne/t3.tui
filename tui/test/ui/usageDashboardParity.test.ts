@@ -80,4 +80,19 @@ describe("usage dashboard parity", () => {
     expect(screen).not.toContain("Input tokens:");
     expect(screen.indexOf("sonnet")).toBeLessThan(screen.indexOf("gpt-5"));
   });
+
+  test("cache savings sum the buckets and say when they are partial or unavailable, as on web", () => {
+    const render = (buckets: readonly object[], columns = 160) => {
+      const harness = createHarness({ activeView: "usage", usageSummary: { ...summary, buckets } } as never);
+      return screenText(createUiTestApp(harness, { columns, rows: 36, renderOptions: { renderWorkspaceView: (frame, rect, state, actions) => renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame)) } }));
+    };
+    const priced = { ...summary.buckets[0]!, cacheSavingsUsd: 1.25, pricedCachedInputTokens: 300, costSource: "modelPriced", unpricedRecords: 0 };
+    const unpriced = { ...summary.buckets[1]!, cacheSavingsUsd: 0, pricedCachedInputTokens: 0, costSource: "unpriced", unpricedRecords: 1 };
+    expect(render([priced])).toContain("Cache savings $1.25");
+    expect(render([priced])).not.toContain("(partial)");
+    expect(render([priced, unpriced])).toContain("Cache savings $1.25 (partial)");
+    expect(render([unpriced])).toContain("Cache savings Unavailable");
+    // A narrow card drops words from the label before it loses the qualifier.
+    expect(render([priced, unpriced], 120)).toContain("$1.25 (partial)");
+  });
 });

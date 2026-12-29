@@ -16,24 +16,25 @@ import {
 } from "../../src/t3-bridge/index.ts";
 import {
   addCommandArgument,
-  clearSecretField,
   commitTextField,
-  configuredCommandArgs,
-  deriveProviderSettingsFields,
   editCommandArgument,
-  isLocalAcpConfig,
-  managedInstanceLocks,
-  newEnvironmentDraftRow,
   nextConfigForSelect,
-  nextProviderConfigWithFieldValue,
-  publishEnvironmentRows,
-  readProviderConfigBoolean,
-  readProviderConfigString,
   readSecretState,
-  readSelectValue,
   removeCommandArgument,
   withCommandArguments,
 } from "../../src/state/providerSettingsFields.ts";
+import { T3Providers } from "../../src/t3-bridge/index.ts";
+
+const {
+  configuredCommandArgs,
+  deriveProviderSettingsFields,
+  nextProviderConfigWithFieldValue,
+  readProviderConfigBoolean,
+  readProviderConfigString,
+  readSelectValue,
+} = T3Providers.ProviderSettingsForm;
+const { managedInstanceLocks } = T3Providers.ProviderInstanceSettings;
+const { makeEnvironmentDraftRow, publishEnvironmentRows } = T3Providers.ProviderEnvironmentVariables;
 
 const { providerClients } = T3Features.ProviderClients;
 const definition = (driver: string) => providerClients.get(ProviderDriverKind.make(driver))!;
@@ -83,12 +84,12 @@ describe("field descriptors of the shipped drivers", () => {
 
   test("codex lists its four text fields in schema order", () => {
     expect(summary("codex")).toEqual([
-      ["binaryPath", "text", "Binary path", "omit"],
-      ["homePath", "text", "CODEX_HOME path", "omit"],
-      ["shadowHomePath", "text", "Shadow home path", "omit"],
+      ["binaryPath", "text", "Command", "omit"],
+      ["homePath", "text", "Config folder", "omit"],
+      ["shadowHomePath", "text", "Account folder", "omit"],
       ["launchArgs", "text", "Launch arguments", "omit"],
     ]);
-    expect(field("codex", "binaryPath").description).toBe("Path to the Codex binary used by this instance.");
+    expect(field("codex", "binaryPath").description).toBe("Program to run, as a name or a full path.");
     expect(field("codex", "binaryPath").placeholder).toBe("codex");
   });
 
@@ -110,16 +111,13 @@ describe("field descriptors of the shipped drivers", () => {
   test("a local ACP instance shows only its source and executable, relabelled", () => {
     const local = deriveProviderSettingsFields(definition("acpRegistry"), { source: "local" });
     expect(local.map((entry) => entry.key)).toEqual(["source", "commandPath"]);
-    expect(local[1]).toMatchObject({ label: "Executable", description: "Executable name or path on this environment.", placeholder: "e.g. dsh" });
+    expect(local[1]).toMatchObject({ label: "Command", description: "Program to run, as a name or a full path.", placeholder: "e.g. dsh" });
     expect(deriveProviderSettingsFields(definition("acpRegistry"), {}).map((entry) => entry.key)).toEqual([
       "source",
       "agentId",
       "commandPath",
       "authMethodId",
     ]);
-    expect(isLocalAcpConfig(definition("acpRegistry"), { source: "local" })).toBe(true);
-    expect(isLocalAcpConfig(definition("acpRegistry"), { source: "registry" })).toBe(false);
-    expect(isLocalAcpConfig(definition("codex"), { source: "local" })).toBe(false);
   });
 
   test("a visibleWhen field stays hidden while empty and its controller is off, but shows once configured", () => {
@@ -191,8 +189,8 @@ describe("how each control reads and writes the config", () => {
     expect(readSecretState({ serverPassword: reference }, password)).toEqual({ reference, configured: true });
     expect(readSecretState({ serverPassword: "••••" }, password)).toEqual({ reference: undefined, configured: true });
     expect(readSecretState({}, password)).toEqual({ reference: undefined, configured: false });
-    expect(clearSecretField({ serverPassword: "x", binaryPath: "b" }, password)).toEqual({ binaryPath: "b" });
-    expect(clearSecretField({ serverPassword: "x" }, password)).toBeUndefined();
+    expect(nextProviderConfigWithFieldValue({ serverPassword: "x", binaryPath: "b" }, password, "")).toEqual({ binaryPath: "b" });
+    expect(nextProviderConfigWithFieldValue({ serverPassword: "x" }, password, "")).toBeUndefined();
   });
 
   test("readProviderConfigString only reads strings", () => {
@@ -244,15 +242,15 @@ describe("managedInstanceLocks (web state/managedPolicy.ts)", () => {
 
 describe("publishEnvironmentRows (web ProviderEnvironmentSection)", () => {
   test("a blank new row is skipped, a named row is published trimmed", () => {
-    expect(publishEnvironmentRows([newEnvironmentDraftRow(), { name: " API_KEY ", value: "x", sensitive: true }])).toEqual([
+    expect(publishEnvironmentRows([makeEnvironmentDraftRow(), { id: "row", name: " API_KEY ", value: "x", sensitive: true }])).toEqual([
       { name: "API_KEY", value: "x", sensitive: true },
     ]);
   });
 
   test("a bad name holds back every edit until it is fixed", () => {
-    expect(publishEnvironmentRows([{ name: "1BAD", value: "x", sensitive: true }])).toBeNull();
-    expect(publishEnvironmentRows([{ name: "OK", value: "x", sensitive: false }, { name: "", value: "v", sensitive: true }])).toBeNull();
-    expect(publishEnvironmentRows([{ name: "", value: "", sensitive: false }])).toBeNull();
+    expect(publishEnvironmentRows([{ id: "row", name: "1BAD", value: "x", sensitive: true }])).toBeNull();
+    expect(publishEnvironmentRows([{ id: "row", name: "OK", value: "x", sensitive: false }, { id: "row", name: "", value: "v", sensitive: true }])).toBeNull();
+    expect(publishEnvironmentRows([{ id: "row", name: "", value: "", sensitive: false }])).toBeNull();
     expect(publishEnvironmentRows([])).toEqual([]);
   });
 });

@@ -171,7 +171,7 @@ describe("the group menu (SidebarThreadGroup menu)", () => {
     const { harness, app } = mounted();
     rightClick(app, "▾ Auth");
     const menu = app.screen().join("\n");
-    const order = ["New thread in group", "Pin group", "Settle group", "Snooze group…", "Rename group", "Ungroup threads"].map((label) => menu.indexOf(label));
+    const order = ["New thread in group", "Pin group", "Settle group", "Snooze group…", "Edit group", "Ungroup threads"].map((label) => menu.indexOf(label));
     expect(order.every((at) => at > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     click(app, "Settle group");
@@ -191,17 +191,17 @@ describe("the group menu (SidebarThreadGroup menu)", () => {
     expect(sidebar(app)[heading.y]).toContain("[⋯]");
     const trigger = sidebar(app)[heading.y]!.indexOf("[⋯]");
     app.click(trigger + 1, heading.y);
-    expect(screenText(app)).toContain("Rename group");
+    expect(screenText(app)).toContain("Edit group");
     void harness;
   });
 
-  test("Pin group, Rename group and Ungroup threads call their actions", () => {
+  test("Pin group, Edit group and Ungroup threads call their actions", () => {
     const { harness, app } = mounted();
     rightClick(app, "▾ Auth");
     click(app, "Pin group");
     expect(callsOf(harness, "pinThreadGroup")).toEqual([[["alpha", "beta"], true, "Auth"]]);
     rightClick(app, "▾ Auth");
-    click(app, "Rename group");
+    click(app, "Edit group");
     expect(callsOf(harness, "openThreadGroupDialog")).toEqual([[{ kind: "rename", group: AUTH }]]);
     rightClick(app, "▾ Auth");
     click(app, "Ungroup threads");
@@ -251,7 +251,7 @@ describe("the group menu (SidebarThreadGroup menu)", () => {
     const { harness, app } = mounted();
     harness.actions.canOperateThreads = () => false;
     rightClick(app, "▾ Auth");
-    click(app, "Rename group");
+    click(app, "Edit group");
     click(app, "Ungroup threads");
     click(app, "Pin group");
     expect(callsOf(harness, "openThreadGroupDialog")).toEqual([]);
@@ -281,6 +281,20 @@ describe("the group menu (SidebarThreadGroup menu)", () => {
   });
 });
 
+/** The state of an open thread, whose summary the header reads. */
+const openThread = (id: string, title: string): Partial<TuiAppState> => ({
+  activeThreadId: id,
+  threads: [{ id, projectId: rawProject.id, environmentId: "env", title, status: "idle", updatedAt: BASE, unreadCount: 0 }] as never,
+});
+
+/** Opens the thread header's menu from the top bar's thread crumb. */
+function openHeaderMenu(app: ReturnType<typeof createUiTestApp>, title: string): void {
+  const x = app.screen()[0]!.indexOf(title);
+  expect(x).toBeGreaterThanOrEqual(0);
+  app.click(x, 0);
+  app.settle();
+}
+
 describe("the thread menu's group items (buildGroupMenuItems)", () => {
   test("with no group to join, Add to group… opens the dialog for the thread", () => {
     const { harness, app } = mounted([rawThread("gamma", { title: "Gamma" })]);
@@ -290,28 +304,43 @@ describe("the thread menu's group items (buildGroupMenuItems)", () => {
     expect(callsOf(harness, "openThreadGroupDialog")).toEqual([[{ kind: "add", threadIds: ["gamma"] }]]);
   });
 
-  test("with groups, each is an entry that joins it with the thread's current group as expectedGroup, then New group…", () => {
+  test("a row's menu opens the dialog rather than listing the groups (buildSidebarThreadMenuItems)", () => {
     const { harness, app } = mounted(THREADS());
     click(app, "Gamma");
     app.press("m");
+    expect(screenText(app)).not.toContain("Add to group: Auth");
+    click(app, "Add to group…");
+    expect(callsOf(harness, "openThreadGroupDialog")).toEqual([[{ kind: "add", threadIds: ["gamma"] }]]);
+  });
+
+  test("with groups, the header menu has an entry that joins each with the thread's current group as expectedGroup, then New group…", () => {
+    const { harness, app } = mounted(THREADS(), openThread("gamma", "Gamma"));
+    openHeaderMenu(app, "Gamma");
     expect(screenText(app)).toContain("Add to group: Auth");
     click(app, "Add to group: Auth");
     expect(callsOf(harness, "setThreadGroups")).toEqual([[[{ threadId: "gamma", group: AUTH, expectedGroup: null }]]]);
-    app.press("m");
+    openHeaderMenu(app, "Gamma");
     click(app, "New group…");
     expect(callsOf(harness, "openThreadGroupDialog")).toEqual([[{ kind: "add", threadIds: ["gamma"] }]]);
   });
 
-  test("a grouped thread offers Move to group and Remove from group, which sets the group to null", () => {
+  test("a grouped thread's row offers Move to group… and Remove from group, which sets the group to null", () => {
     const { harness, app } = mounted([...THREADS(), rawThread("delta", { title: "Delta", group: BILLING, updatedAt: "2026-01-01T06:00:00.000Z" })]);
     click(app, "Alpha");
     app.press("m");
-    expect(screenText(app)).toContain("Move to group: Billing");
+    expect(screenText(app)).toContain("Move to group…");
+    click(app, "Remove from group");
+    expect(callsOf(harness, "setThreadGroups")).toEqual([[[{ threadId: "alpha", group: null, expectedGroup: AUTH }]]]);
+  });
+
+  test("a grouped thread's header menu moves it to another group", () => {
+    const { harness, app } = mounted(
+      [...THREADS(), rawThread("delta", { title: "Delta", group: BILLING, updatedAt: "2026-01-01T06:00:00.000Z" })],
+      openThread("alpha", "Alpha"),
+    );
+    openHeaderMenu(app, "Alpha");
     click(app, "Move to group: Billing");
     expect(callsOf(harness, "setThreadGroups")).toEqual([[[{ threadId: "alpha", group: BILLING, expectedGroup: AUTH }]]]);
-    app.press("m");
-    click(app, "Remove from group");
-    expect(callsOf(harness, "setThreadGroups")[1]).toEqual([[{ threadId: "alpha", group: null, expectedGroup: AUTH }]]);
   });
 
   test("no group items while Thread groups is off for the thread's machine", () => {
@@ -326,8 +355,8 @@ describe("the thread menu's group items (buildGroupMenuItems)", () => {
     const { harness, app } = mounted(THREADS(), {}, { canOperate: false, canTriage: false });
     click(app, "Gamma");
     app.press("m");
-    click(app, "Add to group: Auth");
-    expect(callsOf(harness, "setThreadGroups")).toEqual([]);
+    click(app, "Add to group…");
+    expect(callsOf(harness, "openThreadGroupDialog")).toEqual([]);
   });
 });
 
@@ -397,7 +426,7 @@ describe("the bulk menu (handleMultiSelectContextMenu)", () => {
     expect(screenText(app)).toContain("Delete (2)");
     app.press("escape");
     rightClick(app, "Beta");
-    expect(screenText(app)).toContain("Pin thread");
+    expect(screenText(app)).toContain("★  Pin");
     expect(screenText(app)).not.toContain("Delete (2)");
   });
 
@@ -553,14 +582,14 @@ describe("the group dialog (ThreadGroupDialog)", () => {
     expect(callsOf(harness, "submitThreadGroupDialog")).toEqual([[AUTH]]);
   });
 
-  test("Rename group starts with the group's name, and Save sends the same id under the new name", () => {
+  test("Edit group starts with the group's name, and Save sends the same id under the new name", () => {
     const dialog = session({ kind: "rename", threads: [], group: AUTH, name: "Auth" });
     const { harness, app } = opened(dialog);
     harness.actions.submitThreadGroupDialog = (_sent, target) => {
       harness.calls.push(["submitThreadGroupDialog", target]);
       return Promise.resolve();
     };
-    expect(screenText(app)).toContain("Rename group");
+    expect(screenText(app)).toContain("Edit group");
     expect(screenText(app)).toContain("[Save]");
     app.press("end");
     app.type(" v2");
@@ -663,34 +692,18 @@ describe("tests never touch the config directory", () => {
   });
 });
 
-describe("rows in a group show only what differs (groupDifferences)", () => {
-  test("members that share every trait draw one line each, while an ungrouped row keeps its project and machine lines", () => {
+describe("rows in a group draw the row layout setting", () => {
+  test("a grouped row keeps its project and machine lines, as an ungrouped row does", () => {
     const { app } = mounted();
     const rows = sidebar(app);
-    const alpha = rows.findIndex((row) => row.includes("Alpha"));
-    const beta = rows.findIndex((row) => row.includes("Beta"));
-    expect(beta - alpha).toBe(2);
-    expect(rows.slice(alpha, beta).join("\n")).not.toContain("Laptop");
-    const gamma = rows.findIndex((row) => row.includes("Gamma"));
-    expect(rows.slice(gamma - 1, gamma + 2).join("\n")).toContain("Repo");
-  });
-
-  test("members that differ in two traits show them on a detail line", () => {
-    const { app } = mounted([
-      rawThread("alpha", { title: "Alpha", group: AUTH, updatedAt: "2026-01-03T00:00:00.000Z" }),
-      rawThread("beta", { title: "Beta", group: AUTH, updatedAt: "2026-01-02T00:00:00.000Z", modelSelection: { instanceId: "codex", model: "gpt-6" } }),
-      rawThread("gamma", { title: "Gamma", group: AUTH, updatedAt: "2026-01-01T00:00:00.000Z", modelSelection: { instanceId: "codex", model: "gpt-6" }, environmentId: "env2" }),
-    ], {
-      environments: [
-        { environmentId: "env", label: "Laptop", phase: "connected", orchestrationOperateAllowed: true },
-        { environmentId: "env2", label: "Server", phase: "connected", orchestrationOperateAllowed: true },
-      ],
-    });
-    const rows = sidebar(app);
-    const alpha = rows.findIndex((row) => row.includes("Alpha"));
-    const gamma = rows.findIndex((row) => row.includes("Gamma"));
-    expect(gamma - alpha).toBeGreaterThan(4);
-    expect(rows.slice(alpha, gamma + 3).join("\n")).toContain("Server");
+    const linesOf = (title: string) => {
+      const at = rows.findIndex((row) => row.includes(title));
+      return rows.slice(at - 1, at + 2).join("\n");
+    };
+    for (const title of ["Alpha", "Beta", "Gamma"]) {
+      expect(linesOf(title)).toContain("Repo");
+      expect(linesOf(title)).toContain("Laptop");
+    }
   });
 });
 
