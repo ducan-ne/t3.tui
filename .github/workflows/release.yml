@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 env:
-  PORFFOR_VERSION: alpha-27
+  PORFFOR_VERSION: alpha-30
 
 jobs:
   ci:

@@ -97,7 +97,7 @@ bun run build:porf     # build the native binary at tui/dist/t3-tui (needs Porff
 
 ### Native build
 
-`bun run build:porf` bundles the app with Rolldown and compiles it to a native binary with `porf native`, statically linking the native libraries from `bun run build:highlights` (Rust) and `bun run build:vt` (zig) into the single file `tui/dist/t3-tui`. Release builds use Porffor `alpha-27` (set `PORF_BIN` to point at a specific `porf`). Porffor statically links OpenSSL, libuv, brotli and zstd, so their development packages must be installed on the build machine (`brew install openssl libuv brotli zstd` or the `-dev` packages on Linux). A release build takes 10+ minutes.
+`bun run build:porf` bundles the app with Rolldown and compiles it to a native binary with `porf native`, statically linking the native libraries from `bun run build:highlights` (Rust) and `bun run build:vt` (zig) into the single file `tui/dist/t3-tui`. Release builds use Porffor `alpha-30` (set `PORF_BIN` to point at a specific `porf`). Porffor statically links OpenSSL, libuv, brotli and zstd, so their development packages must be installed on the build machine (`brew install openssl libuv brotli zstd` or the `-dev` packages on Linux). A release build takes 10+ minutes.
 
 ### Layout
 
