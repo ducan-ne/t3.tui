@@ -9,7 +9,6 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import {
-  GitCommandError,
   T3Shared,
   T3State,
   trimAsciiWhitespace,
@@ -19,18 +18,25 @@ import {
 } from "../t3-bridge/index.ts";
 
 export const { deriveLocalBranchNameFromRemoteRef, refSearchMatches, sanitizeNewRefName } = T3Shared.GitShared;
-export const { mergeBranchRefPages } = T3State.VcsState;
+export const { mergeBranchRefPages, resolveDefaultWorktreeBaseBranch } = T3State.VcsState;
+export const { resolveCheckoutBranch } = T3State.CheckoutBranch;
 
 export type EnvMode = "local" | "worktree";
 
-const isGitCommandError = (value: unknown): value is GitCommandError => value instanceof GitCommandError;
-
 /** Web `toBranchActionErrorMessage`: a toast shows a Git failure's detail, not its operation and cwd prefix. */
 export function toBranchActionErrorMessage(error: unknown): string {
-  if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
-  }
-  return T3State.ClientErrors.thrownErrorMessage(error) ??"An error occurred.";
+  return T3State.ClientErrors.gitCommandErrorDetail(error) ?? T3State.ClientErrors.thrownErrorMessage(error) ?? "An error occurred.";
+}
+
+/**
+ * Web `useComposerSend`'s `projectIsGitRepo`: unknown until the checkout's status arrives, except that a server
+ * which requires a base in every worktree launch is treated as a repository.
+ */
+export function worktreeRepositoryIsGit(
+  knownIsGitRepo: boolean | undefined,
+  serverConfig: { readonly environment: { readonly capabilities: { readonly worktreeLaunchWithoutBaseRef?: boolean } } } | null | undefined,
+): boolean | undefined {
+  return knownIsGitRepo ?? (serverConfig?.environment.capabilities.worktreeLaunchWithoutBaseRef === true ? undefined : true);
 }
 
 /** Web `offersWorkspaceModes`: whether a new thread may choose between Current checkout and New worktree. */
@@ -116,21 +122,14 @@ export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
-  /** `null` when the checkout has a detached HEAD, `undefined` until its status is known. */
-  currentGitBranch: string | null | undefined;
+  /** From `resolveCheckoutBranch`: `null` when the checkout has a detached HEAD. */
+  currentGitBranch: string | null;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
-    return activeThreadBranch ?? currentGitBranch ?? null;
+    return activeThreadBranch ?? currentGitBranch;
   }
-  return currentGitBranch === undefined ? activeThreadBranch : currentGitBranch;
-}
-
-/** The base a New worktree thread gets without the user picking one. Only a listed ref qualifies. */
-export function resolveDefaultWorktreeBaseBranch(
-  refs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "current">>,
-): string | null {
-  return (refs.find((ref) => ref.isDefault) ?? refs.find((ref) => ref.current))?.name ?? null;
+  return currentGitBranch;
 }
 
 export function resolveBranchTriggerLabel(input: {
@@ -150,12 +149,15 @@ export function resolveBranchTriggerLabel(input: {
   return resolvedActiveBranch;
 }
 
-/** Keeps a picked ref's worktree claim only when a read in that worktree finds it checked out. */
+/** Keeps a picked ref's worktree claim only when a read in that worktree still finds it held there. */
 export function resolveConfirmedSelectedRef(
   listedRef: VcsRef,
   freshRead: { readonly refs: ReadonlyArray<VcsRef> } | null,
 ): VcsRef {
-  const checkedOut = freshRead?.refs.some((ref) => ref.name === listedRef.name && !ref.isRemote && ref.current) ?? false;
+  const checkedOut =
+    freshRead?.refs.some(
+      (ref) => ref.name === listedRef.name && !ref.isRemote && (ref.current || ref.worktreePath === listedRef.worktreePath),
+    ) ?? false;
   return checkedOut ? listedRef : { ...listedRef, worktreePath: null };
 }
 
@@ -301,12 +303,12 @@ export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
-  isGitRepo: boolean;
+  workspaceModesOffered: boolean;
   showEnvironmentIndicator: boolean;
 }): boolean {
   return (
     input.hasActiveProject &&
-    (input.isDraftHeroState || (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
+    (input.isDraftHeroState || (input.persistInActiveThreads && (input.workspaceModesOffered || input.showEnvironmentIndicator)))
   );
 }
 

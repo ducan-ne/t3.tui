@@ -4,7 +4,7 @@
  * CodexSetupSection's managed ChatGPT card (continue, open page, paste the final localhost URL, cancel,
  * disconnect, change account, use a different account), as a list of items over the live state in
  * `ProviderAuthView` that runs `ProviderAuthActions`. The sign-in dialog (providerAuthDialog.ts) and the Add
- * provider wizard's sign-in step (addProviderDialog.ts) each lay the same items out in their own frame.
+ * provider dialog's ChatGPT account screen (addProviderDialog.ts) each lay the same items out in their own frame.
  */
 import { type Frame, paint, type Rect, text, truncate, widthOf } from "tui";
 
@@ -18,7 +18,9 @@ import {
   type ProviderAuthView,
 } from "../state/providerAuthFlow.ts";
 import type { ProviderAuthActions } from "../state/providerAuth.ts";
-import { T3Shared } from "../t3-bridge/index.ts";
+import { mSource } from "gt-i18n";
+
+import { T3Providers, T3Shared } from "../t3-bridge/index.ts";
 import type { T3Styles } from "./theme.ts";
 
 export type BodyTone = "text" | "muted" | "danger" | "warning" | "success";
@@ -94,6 +96,8 @@ export interface AuthBodyContext {
   readonly body: AuthBodyState;
   readonly actions: ProviderAuthActions;
   readonly environmentLabel: string;
+  /** The environment to name in the account row (`signInPlace`). */
+  readonly signInPlace: string | null;
   readonly open: (url: string) => void;
   readonly redraw: () => void;
   /** Web's `onSignInCancelled`: the Add ChatGPT account dialog closes when its sign-in is cancelled. */
@@ -133,7 +137,7 @@ function genericPlan(context: AuthBodyContext): { readonly title: string; readon
     provider,
     auth,
     queryError: view.authError,
-    environmentLabel: context.environmentLabel,
+    environment: context.signInPlace,
     readOnly: view.readOnly,
     pending: view.pending,
   });
@@ -142,34 +146,7 @@ function genericPlan(context: AuthBodyContext): { readonly title: string; readon
   const items: BodyItem[] = [];
   const email = provider.auth.email?.trim();
 
-  if (body.mode === "confirm-logout") {
-    return {
-      title: `Sign out · ${name}`,
-      items: [
-        {
-          kind: "text",
-          text: `Sign out of ${name} on ${context.environmentLabel}? This stops running threads that share this sign-in. Thread history is kept.`,
-          tone: "text",
-        },
-        { kind: "gap" },
-        {
-          kind: "buttons",
-          buttons: [
-            {
-              id: "logout-confirm",
-              label: "Sign out",
-              tone: "danger",
-              run: () => {
-                body.mode = "main";
-                void actions.logout();
-              },
-            },
-            { id: "logout-back", label: "Cancel", tone: "muted", run: () => (body.mode = "main") },
-          ],
-        },
-      ],
-    };
-  }
+  if (body.mode === "confirm-logout") return signOutPlan(context, name, provider);
 
   items.push({ kind: "text", text: `Environment: ${context.environmentLabel}`, tone: "muted" });
   if (signedIn && !active && email) {
@@ -191,7 +168,7 @@ function genericPlan(context: AuthBodyContext): { readonly title: string; readon
   if (status.statusMessage) items.push({ kind: "text", text: status.statusMessage, tone: "warning" });
 
   // Controls row.
-  const methods = auth?.methods ?? [];
+  const methods = T3Providers.ChatGptAccounts.signInChoices(auth?.methods ?? []);
   if (!active && methods.length > 1) {
     const selected = methods.some((method) => method.id === body.methodId) ? body.methodId : "";
     const ids = ["", ...methods.map((method) => method.id)];
@@ -225,7 +202,9 @@ function genericPlan(context: AuthBodyContext): { readonly title: string; readon
       run: () => void actions.signIn(body.methodId),
     });
   }
-  if (!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)) {
+  const signOutBlocked = T3Providers.ProviderSignIn.providerSignOutBlocked(provider);
+  if (!active && signedIn && signOutBlocked) items.push({ kind: "text", text: mSource(signOutBlocked), tone: "muted" });
+  if (!active && signedIn && !signOutBlocked && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)) {
     buttons.push({
       id: "sign-out",
       label: "Sign out",
@@ -300,6 +279,38 @@ function genericPlan(context: AuthBodyContext): { readonly title: string; readon
   return { title: `Sign in · ${name}`, items };
 }
 
+/** The question before signing out: it stops the threads that share the sign-in. */
+function signOutPlan(
+  context: AuthBodyContext,
+  name: string,
+  provider: Parameters<typeof T3Providers.ProviderSignIn.providerSignOutNote>[0],
+): { readonly title: string; readonly items: BodyItem[] } {
+  const { body, actions, environmentLabel } = context;
+  const question = `Sign out of ${name} on ${environmentLabel}? This stops running threads that share this sign-in. Thread history is kept.`;
+  return {
+    title: `Sign out · ${name}`,
+    items: [
+      { kind: "text", text: [question, signOutNote(provider, environmentLabel)].filter(Boolean).join(" "), tone: "text" },
+      { kind: "gap" },
+      {
+        kind: "buttons",
+        buttons: [
+          {
+            id: "logout-confirm",
+            label: "Sign out",
+            tone: "danger",
+            run: () => {
+              body.mode = "main";
+              void actions.logout();
+            },
+          },
+          { id: "logout-back", label: "Cancel", tone: "muted", run: () => (body.mode = "main") },
+        ],
+      },
+    ],
+  };
+}
+
 /** The managed ChatGPT card of CodexSetupSection.tsx. */
 function managedPlan(context: AuthBodyContext): { readonly title: string; readonly items: BodyItem[] } {
   const { view, body, actions } = context;
@@ -307,13 +318,14 @@ function managedPlan(context: AuthBodyContext): { readonly title: string; readon
   const name = provider?.displayName ?? "Codex";
   const title = `ChatGPT account · ${name}`;
   if (provider?.setup?.canAuthenticate !== true) {
-    return { title, items: [{ kind: "text", text: "Preparing sign-in.", tone: "muted" }] };
+    return { title, items: [{ kind: "text", text: "Preparing sign-in…", tone: "muted" }] };
   }
-  const status = managedCodexStatus(view);
+  const status = managedCodexStatus(view, context.signInPlace);
   const auth = view.auth;
   const items: BodyItem[] = [];
-  const profiles = (auth?.methods ?? []).filter((method) => method.id.startsWith("chatgpt-profile:"));
+  const profiles = T3Providers.ChatGptAccounts.savedChatGptAccounts(auth?.methods);
 
+  if (body.mode === "confirm-logout" && view.provider !== null) return signOutPlan(context, name, view.provider);
   if (body.mode === "account-picker") {
     const selected =
       body.pickerSelection === "chatgpt-change-account"
@@ -373,7 +385,7 @@ function managedPlan(context: AuthBodyContext): { readonly title: string; readon
       ],
     });
     if (view.error) items.push({ kind: "text", text: view.error, tone: "danger" });
-    return { title: "Reconnect ChatGPT", items };
+    return { title: status.authenticated ? "Switch ChatGPT account" : "Reconnect ChatGPT", items };
   }
 
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
@@ -427,16 +439,16 @@ function managedPlan(context: AuthBodyContext): { readonly title: string; readon
     }
     buttons.push({
       id: "change-account",
-      label: "Change account",
+      label: "Switch account",
       disabled: unavailable || status.busy,
       run: () => (body.mode = "account-picker"),
     });
     buttons.push({
       id: "disconnect",
-      label: "Disconnect",
+      label: "Sign out",
       tone: "muted",
       disabled: unavailable || status.busy,
-      run: () => void actions.logout(),
+      run: () => (body.mode = "confirm-logout"),
     });
   } else {
     buttons.push({
@@ -460,7 +472,7 @@ function managedPlan(context: AuthBodyContext): { readonly title: string; readon
     // web's ChatGptUsageButton under the account row.
     items.push({
       kind: "buttons",
-      buttons: [{ id: "manage-usage", label: "Manage usage ↗", tone: "muted", run: () => context.open(T3Shared.UsageLimits.CHATGPT_USAGE_URL) }],
+      buttons: [{ id: "manage-usage", label: "ChatGPT usage ↗", tone: "muted", run: () => context.open(T3Shared.UsageLimits.CHATGPT_USAGE_URL) }],
     });
   }
   if (auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.")) {
@@ -605,4 +617,10 @@ export function drawAuthTerminal(
   if (focused && snapshot.cursor.visible && snapshot.cursor.y < area.rows && snapshot.cursor.x < area.columns) {
     frame.cursor = { x: area.x + snapshot.cursor.x, y: area.y + snapshot.cursor.y };
   }
+}
+
+/** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */
+function signOutNote(provider: Parameters<typeof T3Providers.ProviderSignIn.providerSignOutNote>[0], environment: string): string | null {
+  const note = T3Providers.ProviderSignIn.providerSignOutNote(provider, environment);
+  return note === null || typeof note === "string" ? note : mSource(note);
 }

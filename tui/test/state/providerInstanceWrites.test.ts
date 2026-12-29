@@ -14,7 +14,6 @@ import {
 } from "../../src/t3-bridge/index.ts";
 import {
   createProviderInstanceWrites,
-  resetTurnsProviderOff,
   type ProviderCommandResult,
   type ProviderInstanceWriteDependencies,
   type ProviderInstanceWriteRequest,
@@ -98,6 +97,13 @@ function fixture(options: {
 
 const codex = { driver: driver("codex") } as ProviderInstanceConfig;
 
+const row = (instanceId: string, instance: ProviderInstanceConfig, isDefault = false) => ({
+  instanceId: id(instanceId),
+  driver: instance.driver,
+  explicitInstance: instance,
+  isDefault,
+});
+
 describe("saving an instance edit (web updateInstance / persistInstance)", () => {
   test("sends one upsert of the whole instance with an empty patch", async () => {
     const { writes, requests, notices } = fixture();
@@ -144,7 +150,7 @@ describe("saving an instance edit (web updateInstance / persistInstance)", () =>
     expect(notices).toEqual([
       {
         level: "error",
-        title: "Could not update provider instance",
+        title: "Could not save provider settings",
         description: "This environment does not support this setting. Update T3 Code on it.",
       },
     ]);
@@ -153,45 +159,51 @@ describe("saving an instance edit (web updateInstance / persistInstance)", () =>
   test("a failed save is reported with the server's message; an interrupted one is not", async () => {
     const failed = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.fail(new Error("revision conflict")) }) });
     expect(await failed.writes.update(env, id("codex"), codex, { ...codex, displayName: "x" } as ProviderInstanceConfig)).toBe(false);
-    expect(failed.notices).toEqual([{ level: "error", title: "Could not update provider instance", description: "revision conflict" }]);
+    expect(failed.notices).toEqual([{ level: "error", title: "Could not save provider settings", description: "revision conflict" }]);
 
     const interrupted = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.interrupt(), interrupted: true }) });
     await interrupted.writes.update(env, id("codex"), codex, { ...codex, displayName: "x" } as ProviderInstanceConfig);
     expect(interrupted.notices).toEqual([]);
   });
 
-  test("the setup section's Enable never touches the text generation selection", async () => {
-    const { writes, requests } = fixture({ providers: [provider("codex", "codex")] });
-    await writes.enable(env, id("codex"), { ...codex, enabled: true });
-    expect(requests[0]?.input).toEqual({
-      patch: {},
-      providerInstanceMutation: { operation: "upsert", instanceId: id("codex"), instance: { ...codex, enabled: true } },
-    });
+  test("a second edit made before the first one landed keeps both (web's rebaseProviderInstance)", async () => {
+    const { writes, requests } = fixture();
+    const first = writes.update(env, id("codex"), codex, { ...codex, displayName: "Work" } as ProviderInstanceConfig);
+    const second = writes.update(env, id("codex"), codex, { ...codex, accentColor: "#3366ff" } as ProviderInstanceConfig);
+    await Promise.all([first, second]);
+    expect(requests[1]?.input.providerInstanceMutation).toMatchObject({ instance: { displayName: "Work", accentColor: "#3366ff" } });
   });
 });
 
 describe("adding an instance (web AddProviderInstanceDialog handleSave)", () => {
   const work = { driver: driver("codex"), enabled: true, displayName: "Work", config: { setupMode: "existing" } } as ProviderInstanceConfig;
 
-  test("creates it and, when asked, announces it as the wizard's success toast", async () => {
+  const open = { dialogClosed: () => false };
+  const closed = { dialogClosed: () => true };
+  const failure = () => ({ _tag: "Failure" as const, cause: Cause.fail(new Error("revision conflict")) });
+
+  test("creates it and announces it", async () => {
     const { writes, requests, notices } = fixture();
-    expect(await writes.create(env, id("codex_work"), work, { announceAs: "Codex" })).toBe(true);
+    expect(await writes.create(env, id("codex_work"), work, open)).toEqual({ created: true });
     expect(requests).toEqual([
       { environmentId: env, input: { patch: {}, providerInstanceMutation: { operation: "create", instanceId: id("codex_work"), instance: work } } },
     ]);
-    expect(notices).toEqual([{ level: "success", title: "Provider instance added", description: "Codex instance 'codex_work' was added." }]);
+    expect(notices).toEqual([{ level: "success", title: "Work added" }]);
   });
 
   test("needs providers:manage before anything is sent", async () => {
     const { writes, requests } = fixture({ session: granted("settings:write") });
-    expect(await writes.create(env, id("codex_work"), work)).toBe(false);
+    expect(await writes.create(env, id("codex_work"), work, open)).toEqual({ created: false, error: null });
     expect(requests).toEqual([]);
   });
 
-  test("reports every failure, an interrupted one included", async () => {
-    const { writes, notices } = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.interrupt(), interrupted: true }) });
-    expect(await writes.create(env, id("codex_work"), work)).toBe(false);
-    expect(notices.map((notice) => notice.title)).toEqual(["Could not add provider instance"]);
+  test("a failure goes back to the open dialog, and is a toast once it has closed", async () => {
+    const shown = fixture({ mutate: failure });
+    expect(await shown.writes.create(env, id("codex_work"), work, open)).toEqual({ created: false, error: "revision conflict" });
+    expect(shown.notices).toEqual([]);
+    const gone = fixture({ mutate: failure });
+    expect(await gone.writes.create(env, id("codex_work"), work, closed)).toEqual({ created: false, error: null });
+    expect(gone.notices).toEqual([{ level: "error", title: "Could not add Work", description: "revision conflict" }]);
   });
 });
 
@@ -206,20 +218,24 @@ describe("adding a ChatGPT account (web AddCodexAccountDialog createAccount)", (
   test("sends the environment's instance map with the account added, as one settings patch", async () => {
     const opencode = { driver: driver("opencode"), enabled: false } as ProviderInstanceConfig;
     const { writes, requests, notices } = fixture({ settings: { providerInstances: { [id("opencode")]: opencode } } });
-    expect(await writes.addChatGptAccount(env, id("codex_1"), account)).toBe(true);
+    expect(await writes.addChatGptAccount(env, id("codex_1"), account, { dialogClosed: () => false })).toEqual({ created: true });
     expect(requests).toEqual([
       { environmentId: env, input: { patch: { providerInstances: { [id("opencode")]: opencode, [id("codex_1")]: account } } } },
     ]);
     expect(notices).toEqual([]);
   });
 
-  test("needs providers:manage, and a failure is not reported because web only logs it", async () => {
+  test("needs providers:manage; a failure goes back to the open dialog, and is a toast once it has closed", async () => {
     const denied = fixture({ session: granted("settings:write") });
-    expect(await denied.writes.addChatGptAccount(env, id("codex_1"), account)).toBe(false);
+    expect(await denied.writes.addChatGptAccount(env, id("codex_1"), account, { dialogClosed: () => false })).toEqual({ created: false, error: null });
     expect(denied.requests).toEqual([]);
-    const failed = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.fail(new Error("conflict")) }) });
-    expect(await failed.writes.addChatGptAccount(env, id("codex_1"), account)).toBe(false);
-    expect(failed.notices).toEqual([]);
+    const failure = () => ({ _tag: "Failure" as const, cause: Cause.fail(new Error("conflict")) });
+    const shown = fixture({ mutate: failure });
+    expect(await shown.writes.addChatGptAccount(env, id("codex_1"), account, { dialogClosed: () => false })).toEqual({ created: false, error: "conflict" });
+    expect(shown.notices).toEqual([]);
+    const gone = fixture({ mutate: failure });
+    await gone.writes.addChatGptAccount(env, id("codex_1"), account, { dialogClosed: () => true });
+    expect(gone.notices.map((notice) => notice.title)).toEqual(["Could not add ChatGPT - Work"]);
   });
 });
 
@@ -227,55 +243,55 @@ describe("deleting and resetting instances", () => {
   test("a deleted registry agent's managed binary is uninstalled; a local one's is not", async () => {
     const agent = { driver: driver("acpRegistry"), config: { source: "registry", agentId: " gemini-cli " } } as ProviderInstanceConfig;
     const { writes, requests, uninstalls } = fixture();
-    expect(await writes.remove(env, id("gemini"), agent)).toBe(true);
+    expect(await writes.remove(env, row("gemini", agent))).toBe(true);
     expect(requests[0]?.input).toEqual({ patch: {}, providerInstanceMutation: { operation: "remove", instanceId: id("gemini") } });
     expect(uninstalls).toEqual([{ environmentId: env, input: { agentId: "gemini-cli" } }]);
 
     const local = fixture();
-    await local.writes.remove(env, id("mine"), { driver: driver("acpRegistry"), config: { source: "local", agentId: "x" } } as ProviderInstanceConfig);
-    await local.writes.remove(env, id("other"), { driver: driver("codex") } as ProviderInstanceConfig);
+    await local.writes.remove(env, row("mine", { driver: driver("acpRegistry"), config: { source: "local", agentId: "x" } } as ProviderInstanceConfig));
+    await local.writes.remove(env, row("other", { driver: driver("codex") } as ProviderInstanceConfig));
     expect(local.uninstalls).toEqual([]);
   });
 
   test("a cleanup failure is a warning, the delete still counts", async () => {
     const agent = { driver: driver("acpRegistry"), config: { agentId: "gemini-cli" } } as ProviderInstanceConfig;
     const { writes, notices } = fixture({ uninstall: { _tag: "Failure", cause: Cause.fail("disk") } });
-    expect(await writes.remove(env, id("gemini"), agent)).toBe(true);
+    expect(await writes.remove(env, row("gemini", agent))).toBe(true);
     expect(notices).toEqual([
-      { level: "warning", title: "Provider deleted, but managed files remain", description: "Managed binary cleanup failed." },
+      { level: "success", title: "Removed ACP Registry" },
+      { level: "warning", title: "Provider removed, but its installed files remain", description: "Managed binary cleanup failed." },
     ]);
   });
 
   test("a failed delete names the operation and skips the cleanup", async () => {
     const agent = { driver: driver("acpRegistry"), config: { agentId: "gemini-cli" } } as ProviderInstanceConfig;
     const { writes, notices, uninstalls } = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.fail(new Error("busy")) }) });
-    expect(await writes.remove(env, id("gemini"), agent)).toBe(false);
-    expect(notices).toEqual([{ level: "error", title: "Could not delete provider instance", description: "busy" }]);
+    expect(await writes.remove(env, row("gemini", agent))).toBe(false);
+    expect(notices).toEqual([{ level: "error", title: "Could not remove provider", description: "busy" }]);
     expect(uninstalls).toEqual([]);
   });
 
-  test("an interrupted delete is reported too, unlike the other writes", async () => {
+  test("an interrupted delete is silent, like the other writes", async () => {
     const { writes, notices } = fixture({
       mutate: () => ({ _tag: "Failure", cause: Cause.interrupt(), interrupted: true }),
     });
-    expect(await writes.remove(env, id("codex_work"), codex)).toBe(false);
-    expect(notices.map((notice) => notice.title)).toEqual(["Could not delete provider instance"]);
+    expect(await writes.remove(env, row("codex_work", codex))).toBe(false);
+    expect(notices).toEqual([]);
     const update = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.interrupt(), interrupted: true }) });
     expect(await update.writes.update(env, id("codex"), codex, { ...codex, displayName: "x" } as ProviderInstanceConfig)).toBe(false);
     expect(update.notices).toEqual([]);
   });
 
-  test("resetting a default slot removes its stored instance", async () => {
-    const { writes, requests, notices } = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.fail(new Error("nope")) }) });
-    expect(await writes.resetDefault(env, driver("claudeAgent"))).toBe(false);
-    expect(requests[0]?.input.providerInstanceMutation).toEqual({ operation: "remove", instanceId: id("claudeAgent") });
-    expect(notices.map((notice) => notice.title)).toEqual(["Could not reset provider instance"]);
-  });
+  test("resetting a default slot removes its stored instance, and says which way it went", async () => {
+    const claude = { driver: driver("claudeAgent") } as ProviderInstanceConfig;
+    const done = fixture();
+    expect(await done.writes.remove(env, row("claudeAgent", claude, true))).toBe(true);
+    expect(done.requests[0]?.input.providerInstanceMutation).toEqual({ operation: "remove", instanceId: id("claudeAgent") });
+    expect(done.notices).toEqual([{ level: "success", title: "Claude reset to its defaults" }]);
 
-  test("the reset confirm says it also turns the provider off only when the defaults are off", () => {
-    expect(resetTurnsProviderOff({ providerInstances: { [id("opencode")]: { driver: driver("opencode"), enabled: true } } }, driver("opencode"))).toBe(true);
-    expect(resetTurnsProviderOff({ providerInstances: { [id("codex")]: { driver: driver("codex"), enabled: true } } }, driver("codex"))).toBe(false);
-    expect(resetTurnsProviderOff({ providerInstances: {} }, driver("opencode"))).toBe(false);
+    const failed = fixture({ mutate: () => ({ _tag: "Failure", cause: Cause.fail(new Error("nope")) }) });
+    expect(await failed.writes.remove(env, row("claudeAgent", claude, true))).toBe(false);
+    expect(failed.notices).toEqual([{ level: "error", title: "Could not reset provider", description: "nope" }]);
   });
 });
 
@@ -369,7 +385,7 @@ describe("saving custom models (web useCustomModelSaves)", () => {
     const stored = { driver: driver("codex"), config: { customModels: ["alpha"] } } as ProviderInstanceConfig;
     expect(await writes.saveCustomModels(env, id("codex"), stored, [alpha, beta])).toBe(false);
     expect(writes.customModels(env, id("codex"), stored)).toEqual([alpha]);
-    expect(notices.map((notice) => notice.title)).toEqual(["Could not update provider instance"]);
+    expect(notices.map((notice) => notice.title)).toEqual(["Could not save provider settings"]);
   });
 
   test("Antigravity has no custom models", () => {

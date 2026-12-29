@@ -32,17 +32,16 @@ export function publishedSidebarRowOrder(actions: TuiAppActions): readonly Sideb
   return published.get(actions);
 }
 
-/** Web's `resolveAdjacentThreadId`: the row before or after the current one, none past either end. */
+/** Web's `resolveAdjacentThreadId`: the row before or after the current one, wrapping past either end. */
 export function resolveAdjacentRowKey(input: {
   readonly keys: readonly string[];
   readonly currentKey: string | null;
   readonly direction: "previous" | "next";
 }): string | null {
   const { keys, currentKey, direction } = input;
-  if (keys.length === 0) return null;
-  if (currentKey === null) return direction === "previous" ? (keys.at(-1) ?? null) : (keys[0] ?? null);
-  const currentIndex = keys.indexOf(currentKey);
-  if (currentIndex === -1) return null;
-  if (direction === "previous") return currentIndex > 0 ? (keys[currentIndex - 1] ?? null) : null;
-  return currentIndex < keys.length - 1 ? (keys[currentIndex + 1] ?? null) : null;
+  const currentIndex = currentKey === null ? -1 : keys.indexOf(currentKey);
+  if (currentIndex === -1) return direction === "previous" ? (keys.at(-1) ?? null) : (keys[0] ?? null);
+  if (keys.length === 1) return null;
+  const step = direction === "previous" ? -1 : 1;
+  return keys[(currentIndex + step + keys.length) % keys.length] ?? null;
 }

@@ -9,7 +9,7 @@ import { renderT3App } from "../src/ui/index.ts";
 describe("t3.tui base scaffold smoke tests", () => {
   test("t3-bridge resolves @t3tools/* workspace packages cleanly", () => {
     expect(typeof T3Connection.Connection.layerWithOptions).toBe("function");
-    expect(typeof T3Shared.ComposerTrigger.detectComposerPullRequestTrigger).toBe("function");
+    expect(typeof T3Shared.ComposerTrigger.detectComposerTrigger).toBe("function");
     expect(typeof T3Shared.ToolActivity.classifyToolActivity).toBe("function");
     expect(typeof T3State.ShellState).toBe("object");
     expect(typeof T3WorkLog.ToolPresentation.extractToolActivityPresentation).toBe("function");

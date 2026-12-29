@@ -70,15 +70,15 @@ describe("the list a drop is planned against (dropInput, web's sidebarListItems)
     const group = { id: "g", name: "G" };
     const threads = THREADS.map((thread) => (["act-two", "act-three"].includes(String(thread.id)) ? ({ ...thread, group } as SidebarRawThread) : thread));
     const state = { ...createHarness().state, projects: [], threads: [], rawProjects: [project], rawThreadShells: threads, clientSettings: DEFAULT_CLIENT_SETTINGS } as TuiAppState;
-    const entries = flattenSidebarModelEntries(deriveSidebarModel(state, { inboxMode: true }), { collapsedGroupKeys: new Set(["g"]), activeThreadId: "act-two" });
+    const entries = flattenSidebarModelEntries(deriveSidebarModel(state, { inboxMode: true }), { toggledGroupKeys: new Set(["g"]), activeThreadId: "act-two" });
     expect(entries.map((entry) => entry.value)).toContain("group:active:g");
     expect(entries.map((entry) => entry.value)).not.toContain("thread:act-three");
     const { items, groups } = dropInput(entries);
     expect(items.filter((item) => item.kind !== "marker" && item.section === "active")).toEqual([
-      { kind: "thread", key: key("act-one"), section: "active" },
-      { kind: "group", key: "group:active:g", section: "active", group: "g" },
+      { kind: "group", key: "group:active:g", section: "active", group: "g", collapsed: true },
       { kind: "thread", key: key("act-two"), section: "active", group: "g" },
       { kind: "thread", key: key("act-three"), section: "active", group: "g", hidden: true },
+      { kind: "thread", key: key("act-one"), section: "active" },
     ]);
     expect(groups.get("g")).toEqual(group);
   });

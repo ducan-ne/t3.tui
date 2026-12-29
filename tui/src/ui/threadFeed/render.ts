@@ -3,18 +3,18 @@ import { truncate, widthOf, wrap } from "tui";
 
 import {
   resolveThreadFeedCommandOutput,
+  threadFeedRunWorkFailed,
   threadFeedUpstream,
   type ThreadFeedProjection,
 } from "../../state/feedProjection.ts";
 import { collectProviderSkillsAndCommands } from "../../state/providerSkills.ts";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   buildNewThreadLink,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   sanitizeLinkedPrompt,
 } from "@t3tools/shared/promptLinks";
 
-import { T3Shared, T3State, T3WorkLog, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
+import { T3Features, T3Shared, T3State, T3WorkLog, type EnvironmentId, type ThreadId, type TurnItemId } from "../../t3-bridge/index.ts";
 import { resolveLocalImage, subagentAvatarStatus } from "../graphics/fileIcons.ts";
 import { uiIcons } from "../icons.ts";
 import type { T3Styles } from "../theme.ts";
@@ -34,7 +34,8 @@ import type {
   TuiAppActions,
   TuiAppState,
 } from "../types.ts";
-import type { FeedImageOverlay, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
+import { appendHistoryGap, historyGapsByEntry } from "./historyGap.ts";
+import type { FeedImageOverlay, FeedMessageSpan, ThreadFeedAction, ThreadFeedActionRow, ThreadFeedLines } from "./types.ts";
 import { isMessageCopied, markdownDetailsStateRecord } from "./types.ts";
 
 type FeedEntry = ThreadFeedProjection["entries"][number];
@@ -219,6 +220,11 @@ export function workLogIconGlyph(name: string): string {
   return WORK_LOG_ICON_GLYPHS[name] ?? "•";
 }
 
+function workspaceRootForState(state: TuiAppState): string | undefined {
+  const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
+  return state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId))?.workspaceRoot ?? undefined;
+}
+
 function workspaceCwdForState(state: TuiAppState): string | undefined {
   const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId);
   const project = state.projects.find((candidate) => candidate.id === (thread?.projectId ?? state.activeProjectId));
@@ -244,7 +250,21 @@ interface AssistantMarkdownContext {
   readonly skills: readonly { readonly name: string; readonly displayName?: string }[];
   readonly resolveThreadLink: (threadId: string, environmentId?: string) => ResolvedThreadLinkMetadata | undefined;
   readonly threadLinkVersion: string;
+  readonly linkHost: Pick<RenderMarkdownLineOptions, "homeDirectory" | "windowsDrivePaths" | "appOrigins">;
   readonly messageActions: MessageActionContext;
+  /** Steers grouped under an earlier steer, which already carries the label (web's `continuesSteer`). */
+  readonly continuedSteers: ReadonlySet<string>;
+}
+
+function continuedSteersOf(entries: ThreadFeedProjection["entries"]): ReadonlySet<string> {
+  const continued = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    const previous = entries[index - 1];
+    if (entry.type !== "message" || previous?.type !== "message") continue;
+    const grouping = T3WorkLog.UserMessagePresentation.resolveUserMessageGrouping(entry.message as never, previous.message as never, undefined);
+    if (grouping.continuesSteer) continued.add(String(entry.message.id));
+  }
+  return continued;
 }
 
 function hashString(value: string): string {
@@ -269,6 +289,18 @@ function findSubagent(
       (ids.childThreadId !== undefined && subagent.childThreadId === ids.childThreadId) ||
       (ids.subagentId !== undefined && subagent.id === ids.subagentId),
   );
+}
+
+/** What the thread's server says about its machine and address, which decides where links lead. */
+function markdownLinkHost(state: TuiAppState): AssistantMarkdownContext["linkHost"] {
+  const config = state.serverConfig;
+  const origin = state.connection.serverOrigin;
+  const drivePaths = config?.environment?.capabilities.windowsDrivePaths;
+  return {
+    ...(config?.homeDirectory === undefined ? {} : { homeDirectory: config.homeDirectory }),
+    ...(drivePaths === undefined ? {} : { windowsDrivePaths: drivePaths }),
+    ...(origin === undefined ? {} : { appOrigins: [origin] }),
+  };
 }
 
 /** Resolves a thread id seen in markdown to its title and provider, from the thread list, shells, and subagents. */
@@ -347,23 +379,38 @@ function deriveRevertTargets(input: BuildThreadFeedLinesInput): ReadonlyMap<stri
   for (const checkpoint of summaries) {
     if (checkpoint.status !== "stale") turnCountByRunId.set(String(checkpoint.runId), checkpoint.checkpointTurnCount);
   }
+  // Web's `hasThreadStartCheckpoint`: with history still to load, only a fork's marker shows the local runs start here.
   const threadStartAvailable =
-    state.hasEarlierHistory !== true && (revertProjection === null ? false : findRevertCheckpoint(revertProjection, 0) !== undefined);
+    revertProjection !== null &&
+    findRevertCheckpoint(revertProjection, 0) !== undefined &&
+    (state.hasEarlierHistory !== true ||
+      (state.activeThreadProjection?.visibleTurnItems ?? []).some(
+        (row) => row.visibility === "synthetic" && row.item.type === "fork" && row.item.targetThreadId === state.activeThreadProjection?.thread.id,
+      ));
   const unsettledRunId =
     projection.activeWorkStartedAt !== null && projection.latestRun !== null ? String(projection.latestRun.runId) : null;
   const targetByRunId = new Map<string, number | undefined>();
   const targets = new Map<string, RevertTarget>();
+  const historyGaps = state.historyGaps ?? [];
+  let nextGap = 0;
   let previousRunId: string | null = null;
   for (const entry of projection.feed) {
     if (entry.type !== "message") continue;
     const { message } = entry;
     if ((message as { visibility?: string }).visibility === "inherited") continue;
+    // The run before the first one past a gap is among the skipped rows.
+    const ordinal = message.projectedItem?.item.ordinal;
+    if (ordinal !== undefined && nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) {
+      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
+      previousRunId = null;
+      targetByRunId.clear();
+    }
     if (message.runId === null || message.runId === undefined) continue;
     const runId = String(message.runId);
     if (!targetByRunId.has(runId)) {
       targetByRunId.set(
         runId,
-        previousRunId === null ? (threadStartAvailable ? 0 : undefined) : turnCountByRunId.get(previousRunId),
+        previousRunId === null ? (nextGap === 0 && threadStartAvailable ? 0 : undefined) : turnCountByRunId.get(previousRunId),
       );
       previousRunId = runId;
     }
@@ -405,6 +452,8 @@ function assistantMarkdownContext(input: BuildThreadFeedLinesInput): AssistantMa
   return {
     cwd,
     skills,
+    continuedSteers: continuedSteersOf(input.projection.entries),
+    linkHost: markdownLinkHost(input.state),
     detailsOpenState: markdownDetailsStateRecord(),
     resolveThreadLink: createThreadLinkResolver(input.state),
     threadLinkVersion: threadLinkVersionOf(input.state),
@@ -509,6 +558,7 @@ function markdownRows(
     detailsOpenState,
     resolveThreadLink,
     threadLinkVersion,
+    ...markdownContext.linkHost,
     ...(cwd === undefined ? {} : { workspaceCwd: cwd }),
     ...(skills.length === 0 ? {} : { skills }),
   });
@@ -537,6 +587,33 @@ function appendFoldedMessage(
   if (expanded) appendPlain(out, body, Math.max(4, input.columns - 4), input.styles.text, "  │ ");
 }
 
+/** Web's `UserMessageDeliveryMarker`: what became of a steer, or of a message that never went out. */
+function deliveryLabel(markdownContext: AssistantMarkdownContext, message: FeedMessage): string | null {
+  const delivery = T3WorkLog.UserMessagePresentation.resolveUserMessageDelivery({
+    intent: message.inputIntent,
+    status: messageItemStatus(message) as never,
+    continuesSteer: markdownContext.continuedSteers.has(String(message.id)),
+  });
+  if (delivery === null) return null;
+  const problem = delivery.state === "failed" ? "Not sent" : delivery.state === "cancelled" ? "Cancelled" : null;
+  const steer = delivery.isSteer ? (delivery.state === "unread" ? "Steer · waiting to be read" : "Steer") : null;
+  return [steer, problem].filter((part) => part !== null).join(" · ");
+}
+
+/**
+ * The display copy of a sent message, as web draws it: a saved key's file reference reads as a secret chip, and
+ * quoted file passages follow the words. The prompt itself, and what Copy takes, keep their text.
+ */
+function userDisplayText(message: FeedMessage, text: string): string {
+  const { text: words, quotes } = T3WorkLog.UserMessagePresentation.splitUserMessageFileQuotes(text, message.context?.records);
+  const references = T3Shared.ComposerContextReferences.collectComposerContextReferences(text);
+  const quoted = quotes.map(({ start }) => {
+    const reference = references.find((candidate) => candidate.start === start);
+    return reference === undefined ? "" : text.slice(reference.start, reference.end);
+  });
+  return [T3Features.SecretRequest.linkPastedSecretReferences(words).text, ...quoted].filter((part) => part.trim()).join("\n\n");
+}
+
 function appendMessage(
   out: Line[],
   actions: ThreadFeedActionRow[],
@@ -553,15 +630,17 @@ function appendMessage(
   const badges: string[] = [];
 
   if (message.role === "user") {
-    const presentation = resolveUserMessagePresentation(message as never);
+    const presentation = T3WorkLog.UserMessagePresentation.resolveUserMessagePresentation(message as never);
     if (presentation.attribution === "automation" || presentation.attribution === "agent" || presentation.attribution === "t3code") {
       const label =
         presentation.attribution === "automation" ? "Automation" : presentation.attribution === "t3code" ? "T3 Code" : "Agent message";
       appendFoldedMessage(out, actions, input, `automation:${messageId}`, label, presentation.text);
+      const delivered = deliveryLabel(markdownContext, message);
+      if (delivered !== null) appendInlineActions(out, actions, styles, { badges: [delivered], actions: [] });
       out.push([]);
       return;
     }
-    const rows = markdownRows(input, markdownContext, message, presentation.text, Math.max(4, width - 2));
+    const rows = markdownRows(input, markdownContext, message, userDisplayText(message, presentation.text), Math.max(4, width - 2));
     const expanded = input.projection.expansion.expandedUserMessageIds.has(messageId);
     const tall = rows.length > USER_MESSAGE_COLLAPSE_ROWS;
     out.push(...userBlockLines(tall && !expanded ? rows.slice(0, USER_MESSAGE_COLLAPSE_ROWS) : rows, styles));
@@ -573,9 +652,8 @@ function appendMessage(
         },
       ]);
     }
-    if (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") {
-      badges.push(message.inputIntent === "steer" ? "Steer" : "Steer (promoted)");
-    }
+    const delivered = deliveryLabel(markdownContext, message);
+    if (delivered !== null) badges.push(delivered);
   } else if (message.role === "assistant") {
     const settledEmpty = !message.streaming && message.text.trim() === "" && status !== "running" && status !== "pending" && status !== "waiting";
     const rows = indented(markdownRows(input, markdownContext, message, message.text, width));
@@ -718,7 +796,9 @@ function appendRunFold(
   const start = out.length;
   const working = entry.workingSince !== undefined;
   const chevron = working ? "•" : entry.expanded ? "▾" : "▸";
-  const label = truncate(entry.label, Math.max(4, input.columns - 8));
+  const deferred = entry.deferredWorkItemIds;
+  const failed = deferred !== undefined && threadFeedRunWorkFailed(input.state.activeThreadId ?? "__no-thread__", entry.runId);
+  const label = truncate(failed ? `${entry.label} · Couldn't load work. Click to retry.` : entry.label, Math.max(4, input.columns - 8));
   const used = widthOf(label) + 5;
   out.push(
     spans(
@@ -727,7 +807,10 @@ function appendRunFold(
       [` ${"─".repeat(Math.max(0, input.columns - used))}`, input.styles.paneBorder],
     ),
   );
-  if (!working) recordAction(actions, out, start, { kind: "toggle-run-fold", runId: entry.runId });
+  if (!working) {
+    recordAction(actions, out, start, { kind: "toggle-run-fold", runId: entry.runId });
+  }
+  if (entry.expanded && deferred !== undefined && !failed) out.push(line("  Loading work history…", input.styles.muted));
   out.push([]);
 }
 
@@ -868,6 +951,14 @@ function isSubagentLike(activity: FeedActivity): boolean {
   return typeof item.childThreadId === "string" && item.childThreadId.length > 0;
 }
 
+/** What a child thread waits on this user for, which web names on the agent's row (`subagentRequest`). */
+function childRequest(state: TuiAppState, childThreadId: string | undefined): "Needs approval" | "Needs input" | null {
+  if (childThreadId === undefined) return null;
+  const shell = state.rawThreadShells?.find((candidate) => String(candidate.id) === childThreadId);
+  const request = shell === undefined ? null : T3State.ThreadsState.subagentRequest(shell.source as never);
+  return request === null ? null : request === "approval" ? "Needs approval" : "Needs input";
+}
+
 function elapsedLabel(fromIso: string): string {
   const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(fromIso)) / 1000));
   if (Number.isNaN(seconds)) return "";
@@ -893,7 +984,8 @@ function appendSubagentCard(
     ? outcome === "cancelled" || outcome === "interrupted"
     : rawStatus === "cancelled" || rawStatus === "interrupted";
   const idle = !notification && rawStatus === "idle";
-  const updated = notification && (outcome === "updated" || outcome === "unknown");
+  // Web's `NOTIFICATION_OUTCOME_STATUS`: these two outcomes report no status, so they draw no dot.
+  const unreported = notification && (outcome === "updated" || outcome === "unknown");
   const active = !notification && (activity.live === true || rawStatus === "running" || rawStatus === "waiting" || rawStatus === "pending");
   const sourceChildThreadId = stringField(item, "childThreadId") ?? stringField(item.source, "childThreadId");
   const knownSubagents = [
@@ -920,8 +1012,11 @@ function appendSubagentCard(
   const progress = singleLinePreview(stringField(item, "progress"));
   const preview = active ? progress || result : result || progress;
   const childThreadId = sourceChildThreadId ?? stringField(matched, "childThreadId");
+  const attention = notification ? null : childRequest(input.state, childThreadId);
 
-  const statusText = active
+  const statusText = attention !== null
+    ? attention
+    : active
     ? "Working"
     : failed
       ? "Failed"
@@ -929,10 +1024,10 @@ function appendSubagentCard(
         ? "Stopped"
         : idle
           ? "Idle · resumable"
-          : updated
+          : outcome === "updated"
             ? "Updated"
             : "Finished";
-  const statusStyle = active ? styles.status.working : failed ? styles.status.error : styles.muted;
+  const statusStyle = attention !== null ? styles.approval : active ? styles.status.working : failed ? styles.status.error : styles.muted;
   const timeText = active
     ? elapsedLabel(activity.createdAt)
     : T3Shared.MessageTimestamp.formatMessageTimestamp(activity.createdAt);
@@ -945,7 +1040,7 @@ function appendSubagentCard(
   const right = rightParts.join("");
   const rightWidth = widthOf(right);
 
-  const avatarStatus = updated
+  const avatarStatus = unreported
     ? undefined
     : failed
       ? "failed"
@@ -966,8 +1061,8 @@ function appendSubagentCard(
     : [
         { text: "  ", style: 0 },
         {
-          text: updated ? uiIcons().thread : "●",
-          style: updated
+          text: unreported ? uiIcons().thread : "●",
+          style: unreported
             ? styles.muted
             : failed
               ? styles.status.error
@@ -977,7 +1072,7 @@ function appendSubagentCard(
                   ? styles.muted
                   : styles.status.settled,
         },
-        { text: updated ? " " : ` ${uiIcons().thread} `, style: styles.muted },
+        { text: unreported ? " " : ` ${uiIcons().thread} `, style: styles.muted },
       ];
   const leadWidth = lead.reduce((sum, span) => sum + widthOf(span.text), 0);
   if (frame.graphics === true) {
@@ -1013,16 +1108,34 @@ function appendSubagentCard(
   }
 }
 
-function appendFailureBanner(out: Line[], input: BuildThreadFeedLinesInput, activity: FeedActivity): void {
+/** When a usage limit lifts, in the viewer's time, naming the zone as web does. */
+function retryAfterLabel(resetAt: string, timestampFormat: TimestampFormat = "locale"): string {
+  const date = new Date(resetAt);
+  const time = timeFormatter(timestampFormat).format(date);
+  const day = calendarDayIndex(date) === calendarDayIndex(new Date()) ? "" : `${dayFormatter(false).format(date)} `;
+  return `${day}${time} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+}
+
+/** Web's failed provider error row: its title, then the message; a usage limit says only when to retry. */
+function appendProviderFailure(out: Line[], input: BuildThreadFeedLinesInput, activity: FeedActivity): void {
   const failure = objectField(itemOf(activity), "failure");
-  const message = stringField(failure, "message") ?? activity.detail ?? activity.summary;
-  const usage = objectField(failure, "class") === "usage_limit";
-  out.push(line(`  ${usage ? "⚠ Usage limit reached" : "✗ Runtime error"}`, usage ? input.styles.approval : input.styles.status.error));
-  if (message) appendPlain(out, message, Math.max(4, input.columns - 4), input.styles.muted, "  │ ");
+  const width = Math.max(4, input.columns - 4);
+  if (objectField(failure, "class") === "usage_limit") {
+    const resetAt = stringField(failure, "resetAt");
+    const label = resetAt === undefined
+      ? "Usage limit reached."
+      : `Usage limit reached. Retry after ${retryAfterLabel(resetAt, input.state.clientSettings?.timestampFormat)}.`;
+    appendPlain(out, `⚠ ${label}`, width, input.styles.approval);
+    return;
+  }
+  appendPlain(out, `✗ ${activity.summary}`, width, input.styles.status.error);
+  const message = stringField(failure, "message");
+  if (message) appendPlain(out, message, width, input.styles.muted, "  │ ");
 }
 
 const INSPECTABLE_ITEMS = new Set(["command_execution", "file_change", "file_search", "web_search", "dynamic_tool", "reasoning"]);
 const INSPECTOR_OUTPUT_ROWS = 12;
+const COMMAND_COLLAPSE_ROWS = 4;
 const INSPECTOR_LIST_ROWS = 8;
 
 function isExpandable(activity: FeedActivity): boolean {
@@ -1066,10 +1179,22 @@ function appendInspector(
     return start;
   };
   let diffRow: number | null = null;
+  let savedOutput: { readonly row: number; readonly path: string } | null = null;
+  let commandToggle: { readonly row: number; readonly disclosureId: string } | null = null;
   switch (item.type) {
     case "command_execution": {
       const command = stringField(item, "input");
-      if (command) addLines([`$ ${command}`], styles.toolSummary);
+      if (command) {
+        // Web's `ShellCommandBlock`: a long command shows its first lines behind Show more.
+        const rows = plain(`$ ${command.trim()}`, room, styles.toolSummary);
+        const disclosureId = `command:${activity.id}`;
+        const expanded = input.projection.expansion.expandedDisclosureIds.has(disclosureId);
+        body.push(...(expanded ? rows : rows.slice(0, COMMAND_COLLAPSE_ROWS)));
+        if (rows.length > COMMAND_COLLAPSE_ROWS) {
+          commandToggle = { row: body.length, disclosureId };
+          body.push(line(expanded ? "[Show less]" : "[Show more]", styles.accent));
+        }
+      }
       const live = commandOutputOf(input.state, activity);
       const outputText = live?.output.text || (typeof item.output === "string" ? item.output : "");
       if (outputText) {
@@ -1082,6 +1207,11 @@ function appendInspector(
         body.push(line("output streaming…", styles.muted));
       } else if (item.outputOmitted === true) {
         body.push(line("output not loaded", styles.muted));
+      }
+      const savedPath = stringField(item, "savedOutputPath");
+      if (savedPath !== undefined) {
+        savedOutput = { row: body.length, path: savedPath };
+        body.push(spans(["Output truncated  ", styles.muted], ["[Copy saved path]", styles.accent]));
       }
       const exitCode = typeof item.exitCode === "number" ? item.exitCode : undefined;
       if (exitCode !== undefined) {
@@ -1161,6 +1291,24 @@ function appendInspector(
     const row = first + (diffRow - first);
     actions.push({ action: { kind: "open-diff" }, start: row, rows: 1, column: 4, columns: widthOf("[Open diff]") });
   }
+  if (commandToggle !== null) {
+    actions.push({
+      action: { kind: "toggle-disclosure", disclosureId: commandToggle.disclosureId },
+      start: first + commandToggle.row,
+      rows: 1,
+      column: 4,
+      columns: widthOf("[Show more]"),
+    });
+  }
+  if (savedOutput !== null) {
+    actions.push({
+      action: { kind: "copy-text", text: savedOutput.path, label: "Saved output path" },
+      start: first + savedOutput.row,
+      rows: 1,
+      column: 4 + widthOf("Output truncated  "),
+      columns: widthOf("[Copy saved path]"),
+    });
+  }
 }
 
 /** Last prompt the user typed before this point, for `[Retry]`. */
@@ -1176,6 +1324,73 @@ function threadTitleOf(state: TuiAppState, threadId: string | undefined): string
   return state.threads.find((thread) => thread.id === threadId)?.title ?? state.rawThreadShells?.find((shell) => String(shell.id) === threadId)?.title;
 }
 
+interface ThreadReference {
+  readonly threadId: string;
+  readonly environmentId?: string | undefined;
+  readonly title?: string | null | undefined;
+}
+
+function activeEnvironmentId(state: TuiAppState): string | undefined {
+  return state.threads.find((thread) => thread.id === state.activeThreadId)?.environmentId;
+}
+
+/** Web's `ThreadNameLink`: the thread's name, which opens it. A thread of a linked environment only shows its name. */
+function appendThreadLink(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  reference: ThreadReference,
+  lead = "↳ ",
+): void {
+  const title = threadTitleOf(input.state, reference.threadId) ?? (reference.title?.trim() || "Open thread");
+  const label = `${lead}${truncate(title, Math.max(4, input.columns - 6 - widthOf(lead)))}`;
+  if (reference.environmentId !== undefined && reference.environmentId !== activeEnvironmentId(input.state)) {
+    out.push(line(`    ${label}`, input.styles.muted));
+    return;
+  }
+  const row = out.length;
+  out.push(line(`    ${label}`, input.styles.accent));
+  actions.push({ action: { kind: "open-child-thread", threadId: reference.threadId as ThreadId }, start: row, rows: 1, column: 4, columns: widthOf(label) });
+}
+
+/** The agent that asked for the stop, when a person did not. */
+function stoppedByOf(state: TuiAppState, runId: string | undefined): ThreadReference | undefined {
+  if (runId === undefined) return undefined;
+  for (const row of state.activeThreadProjection?.visibleTurnItems ?? []) {
+    const item = row.item;
+    if (item.type === "run_interrupt_request" && item.runId === runId && item.stoppedBy) return item.stoppedBy;
+  }
+  return undefined;
+}
+
+/** The threads a row names: what a notice is about, who answered, or what a tool call acted on. */
+function appendRelatedThreads(
+  out: Line[],
+  actions: ThreadFeedActionRow[],
+  input: BuildThreadFeedLinesInput,
+  activity: FeedActivity,
+): void {
+  const item = activity.projectedItem.item;
+  if (item.type === "notification") {
+    for (const reference of item.threads ?? []) appendThreadLink(out, actions, input, reference);
+  } else if (item.type === "user_input_request") {
+    if (item.answeredBy) appendThreadLink(out, actions, input, item.answeredBy, "answered by ");
+  } else {
+    const environmentId = activeEnvironmentId(input.state);
+    if (environmentId === undefined) return;
+    const reference = T3WorkLog.ItemDetail.threadActionReference(item, environmentId as EnvironmentId);
+    if (reference !== null) appendThreadLink(out, actions, input, reference);
+  }
+}
+
+/** A one-row work log label; a finished command's notice keeps its outcome however long the command is. */
+function workLabel(activity: FeedActivity, fallback: string, room: number): string {
+  const label = activity.summary || activity.workEntry.label || fallback;
+  const item = activity.projectedItem.item;
+  const command = item.type === "notification" && item.summary === label ? T3Shared.ToolActivity.commandNotificationLabel(item) : undefined;
+  return command === undefined ? truncate(label, room) : `${truncate(command.label, Math.max(4, room - widthOf(command.suffix)))}${command.suffix}`;
+}
+
 /** V2 lifecycle items read as a labelled row with an optional button instead of a tool call. */
 function appendLifecycleEvent(
   out: Line[],
@@ -1189,7 +1404,10 @@ function appendLifecycleEvent(
   const button = (label: string, action: ThreadFeedAction | null) => (action === null ? [] : [{ label, action } satisfies InlineAction]);
   switch (kind) {
     case "run_interrupt_result": {
-      out.push(spans(["  ■ ", styles.approval], ["Run interrupted", styles.approval]));
+      const reason = T3State.ContractLabels.runStopReasonLabel(stringField(item, "message") ?? "");
+      appendPlain(out, reason ? `■ Run interrupted ${reason}` : "■ Run interrupted", Math.max(4, input.columns - 2), styles.approval);
+      const stoppedBy = stoppedByOf(input.state, stringField(item, "runId"));
+      if (stoppedBy !== undefined) appendThreadLink(out, actions, input, stoppedBy);
       const prompt = lastUserPrompt(input);
       appendInlineActions(out, actions, styles, button("[Retry]", prompt === undefined ? null : { kind: "retry-prompt", prompt }));
       return true;
@@ -1234,15 +1452,15 @@ function appendActivity(
   }
   if (appendLifecycleEvent(out, actions, input, activity, kind)) return;
   if (appendFeedbackRequestCard(out, actions, input, activity.projectedItem) || appendMcpSignInCard(out, actions, input, activity.projectedItem)) return;
-  if (kind === "runtime.error" || activity.lifecycleStatus === "failed") {
-    appendFailureBanner(out, input, activity);
-    if (!activity.detail) return;
+  if (kind === "error" && itemOf(activity).status === "failed") {
+    appendProviderFailure(out, input, activity);
+    return;
   }
 
   const active = activity.live === true || activity.lifecycleStatus === "inProgress";
   const icon = active ? statusGlyph("working", input.frame) : activity.lifecycleStatus === "failed" ? "✗" : "✓";
   const iconStyle = active ? input.styles.status.working : activity.lifecycleStatus === "failed" ? input.styles.status.error : input.styles.status.settled;
-  const label = truncate(activity.summary || activity.workEntry.label || kind, Math.max(4, input.columns - 12));
+  const label = workLabel(activity, kind, Math.max(4, input.columns - 12));
   const expandable = isExpandable(activity);
   const expanded = expandable && input.projection.expansion.expandedWorkEntryIds.has(activity.id);
   const start = out.length;
@@ -1256,6 +1474,7 @@ function appendActivity(
     ),
   );
   if (expandable) recordAction(actions, out, start, { kind: "toggle-work-entry", workEntryId: activity.id });
+  appendRelatedThreads(out, actions, input, activity);
   appendMcpSignInAction(out, actions, input, activity.projectedItem);
   if (expanded) {
     appendInspector(out, actions, input, activity);
@@ -1270,19 +1489,14 @@ function appendActivity(
   }
 }
 
-type SubagentRunStatus = "working" | "failed" | "stopped" | "finished";
+/** Web's `INLINE_AGENT_LIMIT`: agents shown before `Show N more`. */
+const INLINE_AGENT_LIMIT = 3;
 
-function subagentRunStatus(activity: FeedActivity): SubagentRunStatus {
-  const item = itemOf(activity);
-  const notification = item.type === "notification";
-  const raw = notification ? String(item.outcome ?? "") : String(item.status ?? "");
-  if (!notification && (activity.live === true || raw === "running" || raw === "waiting" || raw === "pending")) return "working";
-  if (raw === "failed") return "failed";
-  if (raw === "cancelled" || raw === "interrupted") return "stopped";
-  return "finished";
-}
-
-function appendSubagentGroup(
+/**
+ * A batch of agents, as web lists them: those that failed, wait or need the user always show, then running ones
+ * before settled ones up to the limit, each at its launch position.
+ */
+function appendSubagentRun(
   out: Line[],
   actions: ThreadFeedActionRow[],
   overlays: FeedImageOverlay[],
@@ -1290,28 +1504,30 @@ function appendSubagentGroup(
   groupId: string,
   members: readonly FeedActivity[],
 ): void {
-  const disclosureId = `subagents:${groupId}:${members[0]?.id ?? ""}`;
+  const disclosureId = `agents:${groupId}:${members[0]?.id ?? ""}`;
   const expanded = input.projection.expansion.expandedDisclosureIds.has(disclosureId);
-  const counts = new Map<SubagentRunStatus, number>();
+  const pinned: FeedActivity[] = [];
+  const running: FeedActivity[] = [];
+  const settled: FeedActivity[] = [];
   for (const member of members) {
-    const status = subagentRunStatus(member);
-    counts.set(status, (counts.get(status) ?? 0) + 1);
+    const item = itemOf(member);
+    const status = String(item.status ?? "");
+    if (item.type !== "subagent" || status === "failed" || status === "waiting" || childRequest(input.state, stringField(item, "childThreadId")) !== null) {
+      pinned.push(member);
+    } else {
+      (member.live === true || status === "running" || status === "pending" ? running : settled).push(member);
+    }
   }
-  const summary = (["working", "failed", "stopped", "finished"] as const)
-    .filter((status) => (counts.get(status) ?? 0) > 0)
-    .map((status) => `${counts.get(status)} ${status}`)
-    .join(" · ");
-  const working = (counts.get("working") ?? 0) > 0;
-  const start = out.length;
-  out.push(
-    spans(
-      [`  ${expanded ? "▾" : "▸"} `, input.styles.accent],
-      [`${members.length} subagents`, input.styles.toolTitle],
-      [` · ${summary}`, working ? input.styles.status.working : (counts.get("failed") ?? 0) > 0 ? input.styles.status.error : input.styles.muted],
-    ),
-  );
-  recordAction(actions, out, start, { kind: "toggle-disclosure", disclosureId });
-  if (expanded) for (const member of members) appendSubagentCard(out, actions, overlays, input, member);
+  const routine = [...running, ...settled];
+  const shown = new Set([...pinned, ...(expanded ? routine : routine.slice(0, INLINE_AGENT_LIMIT))]);
+  for (const member of members) {
+    if (shown.has(member)) appendSubagentCard(out, actions, overlays, input, member);
+  }
+  const more = routine.length - INLINE_AGENT_LIMIT;
+  if (more <= 0) return;
+  appendInlineActions(out, actions, input.styles, [
+    { label: expanded ? "[Show less]" : `[Show ${more} more]`, action: { kind: "toggle-disclosure", disclosureId } },
+  ]);
 }
 
 function appendActivityGroup(
@@ -1347,7 +1563,7 @@ function appendActivityGroup(
     let end = index;
     while (end < activities.length && isSubagentLike(activities[end]!)) end += 1;
     const run = activities.slice(index, end);
-    if (run.length > 1) appendSubagentGroup(out, actions, overlays, input, entry.id, run);
+    if (run.length > 1) appendSubagentRun(out, actions, overlays, input, entry.id, run);
     else appendActivity(out, actions, overlays, input, activity);
     index = end;
   }
@@ -1388,6 +1604,13 @@ function appendMcpApp(out: Line[], actions: ThreadFeedActionRow[], input: BuildT
   out.push([]);
 }
 
+/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
+function appendHomeWidget(out: Line[], input: BuildThreadFeedLinesInput): void {
+  out.push(spans(["▦ ", input.styles.toolKind], ["Home Screen widget", input.styles.toolTitle]));
+  appendPlain(out, "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.", Math.max(4, input.columns - 4), input.styles.muted);
+  out.push([]);
+}
+
 function appendViewedImages(
   out: Line[],
   overlays: FeedImageOverlay[],
@@ -1414,7 +1637,7 @@ export function emptyThreadNoticeLines(state: TuiAppState, styles: T3Styles): Li
   if (phase === "connected") {
     return state.activeThreadId === null
       ? [line("Pick a thread to continue", styles.text), line("Select an existing thread or create a new one to get started.", styles.muted)]
-      : [line("Send a message to start the conversation.", styles.muted)];
+      : [line("No messages yet", styles.text), line("Send a message to start the conversation.", styles.muted)];
   }
   const status = phase === "error" || phase === "disconnected" ? "Not connected to T3 Code" : `${phase[0]?.toUpperCase()}${phase.slice(1)} to T3 Code…`;
   return [
@@ -1449,6 +1672,7 @@ function appendWorktreeSetup(out: Line[], actions: ThreadFeedActionRow[], input:
     detailsOpen: isWorktreeSetupDetailsOpen(threadKey),
     canOpenTerminal: input.state.activeThreadId === String(snapshot.threadId) && snapshot.setupScript !== null,
     canWorkLocally: setup.canWorkLocally,
+    projectRoot: workspaceRootForState(input.state),
   };
   // A working row carries a background setup as a chip; the card shows only without one.
   const hasWorkingRow = input.projection.entries.some((entry) => entry.type === "thinking");
@@ -1475,7 +1699,8 @@ function entrySignature(
     case "message": {
       const { revertTargets, canEdit } = markdownContext.messageActions;
       const revert = revertTargets.get(String(entry.message.id));
-      return revert === undefined ? `${canEdit}` : `${canEdit}:${revert.turnCount}:${revert.checkpointId ?? ""}:${revert.scopeId ?? ""}`;
+      const continued = markdownContext.continuedSteers.has(String(entry.message.id));
+      return revert === undefined ? `${canEdit}:${continued}` : `${canEdit}:${continued}:${revert.turnCount}:${revert.checkpointId ?? ""}:${revert.scopeId ?? ""}`;
     }
     case "thinking":
       return entry.runId !== null && input.projection.latestRun?.runId === entry.runId && input.projection.activeWorkStartedAt !== null
@@ -1530,6 +1755,9 @@ function renderEntry(
     case "mcp-app":
       appendMcpApp(out, actions, input, entry);
       break;
+    case "home-widget":
+      appendHomeWidget(out, input);
+      break;
     case "viewed-images":
       appendViewedImages(out, overlays, input, entry);
       break;
@@ -1544,12 +1772,18 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
   const out: Line[] = [];
   const actions: ThreadFeedActionRow[] = [];
   const overlays: FeedImageOverlay[] = [];
+  const messages: FeedMessageSpan[] = [];
   const markdownContext = assistantMarkdownContext(input);
   const cache = input.entryCache;
   let lastPrompt: { readonly value: string | undefined } | null = null;
   const lastPromptOnce = () => (lastPrompt ??= { value: lastUserPrompt(input) }).value;
   const setupAt = input.state.worktreeSetup == null ? -1 : worktreeSetupInsertIndex(input.projection.entries);
+  const gaps = historyGapsByEntry(input.state.historyGaps, input.projection.entries);
+  const appendGaps = (entryId: string | null) => {
+    for (const seam of gaps.get(entryId) ?? []) appendHistoryGap(out, actions, input.state, seam, input.columns, input.styles);
+  };
   for (const [entryIndex, entry] of input.projection.entries.entries()) {
+    appendGaps(entry.id);
     if (entryIndex === setupAt) appendWorktreeSetup(out, actions, input);
     const signature = cache === undefined ? null : entrySignature(input, markdownContext, entry, lastPromptOnce);
     const cached = signature === null ? undefined : cache?.get(entry);
@@ -1561,15 +1795,20 @@ export function buildThreadFeedLines(input: BuildThreadFeedLinesInput): ThreadFe
       if (signature !== null) cache?.set(entry, { signature, value: rendered });
     }
     const base = out.length;
+    if (entry.type === "message") {
+      messages.push({ messageId: String(entry.message.id), role: entry.message.role, text: entry.message.text, start: base, rows: rendered.lines.length });
+    }
     for (const row of rendered.lines) out.push(row);
     for (const action of rendered.actions) actions.push(base === 0 ? action : { ...action, start: action.start + base });
     for (const overlay of rendered.overlays) overlays.push(base === 0 ? overlay : { ...overlay, line: overlay.line + base });
   }
   if (setupAt === input.projection.entries.length) appendWorktreeSetup(out, actions, input);
+  appendGaps(null);
   while (out.length && (out[out.length - 1]?.length ?? 0) === 0) out.pop();
   return {
     lines: out.length ? out : emptyThreadNoticeLines(input.state, input.styles),
     actionRows: actions,
     imageOverlays: overlays,
+    messages,
   };
 }

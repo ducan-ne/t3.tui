@@ -1,20 +1,21 @@
 /**
  * The page's usage sources: CLIProxyAPI hubs and HTTP quota endpoints (web UsageProviderSettings.tsx and
- * AddUsageLimitSourceDialog.tsx). Web's add dialog is a short form, so it opens inline here: its fields,
- * Cancel and Add are rows under the Add buttons, and Remove asks for a second Enter. The form lives in the
- * page state under "usage-sources" (in memory only; the key is never written anywhere but the patch).
+ * AddUsageLimitSourceDialog.tsx), with client-runtime's ids, names and input checks. Web's add dialog is a
+ * short form, so it opens inline here: its fields, Cancel and Add are rows under the Add buttons, and Remove
+ * asks for a second Enter. The form lives in the page state under "usage-sources" (in memory only; the key is
+ * never written anywhere but the patch).
  */
-import {
-  addUsageSourcePatch,
-  canSaveUsageSource,
-  describeUsageSource,
-  removeUsageSourcePatch,
-  type UsageSourceKind,
-} from "../../state/usageSources.ts";
+import { T3Providers, type ServerSettingsPatch } from "../../t3-bridge/index.ts";
 import type { SettingRow } from "./catalog.ts";
 import { info, row, section, type PageContext } from "./providerPage.ts";
 
+const { usageSourceId, usageSourceName, usageSourceKindLabel, usageSourceUrlProblem, usageSourceKeyProblem, usageSourceWithUrl, usageSourceUrlTaken } =
+  T3Providers.UsageSources;
+type UsageSourceKind = T3Providers.UsageSources.UsageSourceKind;
+
 const SECTION_KEY = "usage-sources";
+
+const patchSource = (id: string, source: object | null): ServerSettingsPatch => ({ usageLimitSources: { [id]: source } }) as ServerSettingsPatch;
 
 interface UsageSourcesPageState {
   /** The environment the form belongs to: web's section remounts per environment. */
@@ -44,7 +45,9 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
   const { actions, environmentId, view } = context;
   const sources = context.settings.usageLimitSources;
   const state = readState(context);
-  const rows: SettingRow[] = [section("usage-providers", "Usage providers")];
+  const rows: SettingRow[] = [
+    section("usage-providers", "Usage providers", "Other places to read subscription limits from. They show in Usage → Limits."),
+  ];
 
   if (!context.readOnly) {
     const open = (kind: UsageSourceKind) => {
@@ -56,7 +59,7 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
         id: "providers:action:usage-source-add-hub",
         label: "Add hub",
         valueText: "Add",
-        description: "Show the quota of the accounts a CLIProxyAPI hub pools.",
+        description: "Limits of every account a hub pools.",
         searchTerms: ["usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add"],
         run: () => open("cliproxy"),
       }),
@@ -64,7 +67,7 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
         id: "providers:action:usage-source-add-http",
         label: "Add HTTP source",
         valueText: "Add",
-        description: "Read quotas from an HTTP endpoint.",
+        description: "Limits your own endpoint reports as JSON.",
         searchTerms: ["usage sources http quota endpoint bearer token add"],
         run: () => open("http"),
       }),
@@ -74,9 +77,15 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
   if (!context.readOnly && state.adding !== null) rows.push(...addForm(context, state, state.adding));
 
   const entries = Object.entries(sources);
-  if (entries.length === 0) rows.push(info("usage-sources-empty", "No usage sources configured."));
+  if (entries.length === 0) rows.push(info("usage-sources-empty", "No usage sources yet"));
+  const readings = context.summary?.serverConfig?.usageLimitSources;
   for (const [id, source] of entries) {
-    const { title, description } = describeUsageSource(source);
+    const title = usageSourceName(source);
+    // What the environment could not read, else what the source is.
+    const failure = source.enabled ? readings?.find((reading) => reading.id === id)?.error : undefined;
+    const description = [source.enabled ? null : "Off", failure ?? `${usageSourceKindLabel(source.kind)} · ${source.url}`]
+      .filter(Boolean)
+      .join(" · ");
     if (context.readOnly) {
       rows.push(row({ id: `providers:usage-source:${id}`, kind: "info", label: title, description, searchTerms: [title, description, "usage source"] }));
       continue;
@@ -88,7 +97,12 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
           label: title,
           valueText: "Remove",
           description,
-          searchTerms: [title, description, "usage source remove"],
+          searchTerms: [title, description, "usage source remove enable disable"],
+          secondary: {
+            key: "s",
+            label: source.enabled ? "On" : "Off",
+            run: () => void actions.updateEnvironmentSettings?.(patchSource(id, { ...source, enabled: !source.enabled }), environmentId),
+          },
           run: () => {
             writeState(context, { ...state, removing: id });
             view.focusRow(`providers:usage-source-confirm:${id}`);
@@ -108,7 +122,7 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
         description: "Confirm",
         run: () => {
           writeState(context, { ...state, removing: null });
-          void actions.updateEnvironmentSettings?.(removeUsageSourcePatch(id), environmentId);
+          void actions.updateEnvironmentSettings?.(patchSource(id, null), environmentId);
         },
       }),
       row({
@@ -130,10 +144,17 @@ export function usageSourceRows(context: PageContext): SettingRow[] {
 function addForm(context: PageContext, state: UsageSourcesPageState, kind: UsageSourceKind): SettingRow[] {
   const { environmentId, environmentLabel, view } = context;
   const http = kind === "http";
-  const draft = { kind, url: state.url, key: state.key, label: state.label };
+  const url = state.url.trim();
+  const key = state.key.trim();
+  const sources = context.settings.usageLimitSources;
+  const taken = usageSourceWithUrl(sources, { kind, url }, undefined);
+  const problem =
+    usageSourceUrlProblem(url) ??
+    (taken === undefined ? null : usageSourceUrlTaken(taken)) ??
+    usageSourceKeyProblem(kind, { value: key, stored: false, refused: false, leftBehind: false });
   const set = (patch: Partial<UsageSourcesPageState>) => writeState(context, { ...state, ...patch });
   const close = () => writeState(context, IDLE(environmentId));
-  const canSave = canSaveUsageSource(draft);
+  const canSave = problem === null;
   return [
     section(
       "usage-source-form",
@@ -177,11 +198,21 @@ function addForm(context: PageContext, state: UsageSourcesPageState, kind: Usage
       id: FORM_ID("save"),
       label: http ? "Add source" : "Add hub",
       valueText: "Save",
-      description: canSave ? undefined : http ? "Enter an http(s) URL without credentials." : "Enter the hub URL and its management key.",
+      ...(problem === null ? {} : { description: problem }),
       ...(canSave
         ? {
             run: () => {
-              void context.actions.updateEnvironmentSettings?.(addUsageSourcePatch(draft, context.settings.usageLimitSources), environmentId);
+              const label = state.label.trim();
+              void context.actions.updateEnvironmentSettings?.(
+                patchSource(usageSourceId(url, sources, kind), {
+                  kind,
+                  ...(label ? { label } : {}),
+                  url,
+                  managementKey: key,
+                  enabled: true,
+                }),
+                environmentId,
+              );
               close();
               view.focusRow(http ? "providers:action:usage-source-add-http" : "providers:action:usage-source-add-hub");
             },

@@ -74,7 +74,7 @@ describe("settings full parity", () => {
   test("appearance exposes the web Interface section and keeps TUI-only controls out", () => {
     const { app } = openCategory("appearance");
     expect(screenText(app)).toContain("Settings / Appearance");
-    for (const expected of ["Interface", "Chat width", "Word wrap", "Math rendering"]) {
+    for (const expected of ["Interface", "Chat width", "Word wrap", "Render math"]) {
       expect(screenText(app)).toContain(expected);
     }
     scrollRowsToBottom(app);
@@ -124,6 +124,8 @@ describe("settings full parity", () => {
       expect(screenText(app)).toContain(expected);
     }
     app.press("tab");
+    app.press("down");
+    app.press("down");
     app.press("enter");
     expect(harness.calls.find(([name]) => name === "updateClientSettings")?.[1]).toMatchObject({
       inAppNotificationsEnabled: expect.any(Boolean),
@@ -170,10 +172,10 @@ describe("settings full parity", () => {
     expect(harness.calls.filter(([name]) => name === "keybindings.save")).toHaveLength(savedCount);
   });
 
-  test("maintenance exposes only the background activity profile", () => {
+  test("maintenance exposes only the background activity rows", () => {
     const { app } = openCategory("maintenance");
     expect(screenText(app)).toContain("Settings / Maintenance");
-    for (const expected of ["Background activity", "Background activity profile"]) {
+    for (const expected of ["Background activity", "Keep awake while agents work"]) {
       expect(screenText(app)).toContain(expected);
     }
     expect(screenText(app)).not.toContain("Usage History Retention Days");

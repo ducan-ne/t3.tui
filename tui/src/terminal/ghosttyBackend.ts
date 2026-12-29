@@ -22,7 +22,7 @@ interface NativeSymbolTable {
   readonly t3_vt_free: FfiFunction;
   readonly t3_vt_resize: FfiFunction;
   readonly t3_vt_feed: FfiFunction;
-  readonly t3_vt_scroll_viewport?: FfiFunction;
+  readonly t3_vt_scroll_viewport: FfiFunction;
   readonly t3_vt_snapshot_json: FfiFunction;
   readonly t3_vt_free_snapshot: FfiFunction;
 }
@@ -40,7 +40,7 @@ interface NativeRuntime {
   readonly dispose: (handle: unknown) => void;
   readonly resize: (handle: unknown, cols: number, rows: number) => number;
   readonly feed: (handle: unknown, bytes: Uint8Array) => void;
-  readonly scrollViewport?: (handle: unknown, delta: number) => void;
+  readonly scrollViewport: (handle: unknown, delta: number) => void;
   readonly snapshotJson: (handle: unknown) => string | null;
 }
 
@@ -115,13 +115,13 @@ function createBunRuntime(ffi: BunFfiLike, libraryPath: string): NativeRuntime |
       t3_vt_free_snapshot: { args: ["ptr", "usize"], returns: "void" },
     });
     const symbols = library.symbols;
-    if (["t3_vt_new", "t3_vt_free", "t3_vt_resize", "t3_vt_feed", "t3_vt_snapshot_json", "t3_vt_free_snapshot"].some((name) => typeof symbols[name as keyof NativeSymbolTable] !== "function")) return null;
+    if (["t3_vt_new", "t3_vt_free", "t3_vt_resize", "t3_vt_feed", "t3_vt_scroll_viewport", "t3_vt_snapshot_json", "t3_vt_free_snapshot"].some((name) => typeof symbols[name as keyof NativeSymbolTable] !== "function")) return null;
     return {
       create: (cols, rows) => symbols.t3_vt_new!(cols, rows),
       dispose: (handle) => symbols.t3_vt_free!(handle),
       resize: (handle, cols, rows) => Number(symbols.t3_vt_resize!(handle, cols, rows)),
       feed: (handle, bytes) => symbols.t3_vt_feed!(handle, bytes, bytes.byteLength),
-      ...(typeof symbols.t3_vt_scroll_viewport === "function" ? { scrollViewport: (handle: unknown, delta: number) => symbols.t3_vt_scroll_viewport!(handle, -delta) } : {}),
+      scrollViewport: (handle, delta) => symbols.t3_vt_scroll_viewport!(handle, -delta),
       snapshotJson: (handle) => {
         const outLength = createUint64OutParam();
         const pointer = symbols.t3_vt_snapshot_json!(handle, outLength);
@@ -151,13 +151,13 @@ function createPorfforRuntime(ffi: PorfforNodeFfi, libraryPath: string): NativeR
       t3_vt_free_snapshot: { arguments: ["pointer", "uint64"], return: "void" },
     });
     const functions = library.functions;
-    if (["t3_vt_new", "t3_vt_free", "t3_vt_resize", "t3_vt_feed", "t3_vt_snapshot_json", "t3_vt_free_snapshot"].some((name) => typeof functions[name as keyof NativeSymbolTable] !== "function")) return null;
+    if (["t3_vt_new", "t3_vt_free", "t3_vt_resize", "t3_vt_feed", "t3_vt_scroll_viewport", "t3_vt_snapshot_json", "t3_vt_free_snapshot"].some((name) => typeof functions[name as keyof NativeSymbolTable] !== "function")) return null;
     return {
       create: (cols, rows) => functions.t3_vt_new!(cols, rows),
       dispose: (handle) => functions.t3_vt_free!(handle),
       resize: (handle, cols, rows) => Number(functions.t3_vt_resize!(handle, cols, rows)),
       feed: (handle, bytes) => functions.t3_vt_feed!(handle, bytes, uint64Argument(bytes.byteLength)),
-      ...(typeof functions.t3_vt_scroll_viewport === "function" ? { scrollViewport: (handle: unknown, delta: number) => functions.t3_vt_scroll_viewport!(handle, int64Argument(-delta)) } : {}),
+      scrollViewport: (handle, delta) => functions.t3_vt_scroll_viewport!(handle, int64Argument(-delta)),
       snapshotJson: (handle) => {
         const outLength = createUint64OutParam();
         const pointer = functions.t3_vt_snapshot_json!(handle, outLength);
@@ -213,6 +213,9 @@ export class GhosttyVtTerminalEmulator implements TerminalEmulator {
   private readonly runtime: NativeRuntime;
   private handle: unknown;
   private disposed = false;
+  /** The primary screen's scrolled rows. The library does not report it, so it is counted here. */
+  private offset = 0;
+  private alternate = false;
 
   constructor(runtime: NativeRuntime, options: TerminalEmulatorOptions) {
     this.runtime = runtime;
@@ -225,7 +228,18 @@ export class GhosttyVtTerminalEmulator implements TerminalEmulator {
   write(chunk: string | Uint8Array): void {
     if (this.disposed) return;
     const bytes = typeof chunk === "string" ? textEncoder.encode(chunk) : chunk;
+    // A scrolled viewport stays on its rows, so it falls further behind as output adds rows.
+    const before = this.offset > 0 ? this.snapshot() : null;
     this.runtime.feed(this.handle, bytes);
+    if (before === null) return;
+    const after = this.snapshot();
+    if (after.alternateScreen) return;
+    const added = before.alternateScreen ? 0 : Math.max(0, after.scrollbackLines - before.scrollbackLines);
+    this.offset = Math.min(after.scrollbackLines, this.offset + added);
+  }
+
+  get viewportOffset(): number {
+    return this.alternate ? 0 : this.offset;
   }
 
   resize(cols: number, rows: number): void {
@@ -239,7 +253,31 @@ export class GhosttyVtTerminalEmulator implements TerminalEmulator {
   }
 
   scrollViewport(delta: number): void {
-    if (!this.disposed) this.runtime.scrollViewport?.(this.handle, delta);
+    if (this.disposed) return;
+    this.runtime.scrollViewport(this.handle, delta);
+    const { alternateScreen, scrollbackLines } = this.snapshot();
+    if (!alternateScreen) this.offset = Math.max(0, Math.min(scrollbackLines, this.offset + delta));
+  }
+
+  history(): readonly string[] {
+    const current = this.snapshot();
+    const { scrollbackLines, rows } = current;
+    const text = (line: TerminalScreenLine) => line.map((span) => span.text).join("");
+    if (this.disposed || scrollbackLines === 0) return current.lines.map(text);
+    // Only the viewport can be read: page it from the top, then put it back.
+    const offset = this.offset;
+    const total = scrollbackLines + rows;
+    const lines: string[] = [];
+    this.runtime.scrollViewport(this.handle, scrollbackLines);
+    while (lines.length < total) {
+      const page = this.snapshot().lines;
+      // The last page stops at the bottom, so it repeats rows already read.
+      lines.push(...page.slice(Math.max(0, rows - (total - lines.length))).map(text));
+      this.runtime.scrollViewport(this.handle, -rows);
+    }
+    this.runtime.scrollViewport(this.handle, -scrollbackLines);
+    if (offset > 0) this.runtime.scrollViewport(this.handle, offset);
+    return lines;
   }
 
   snapshot(): TerminalScreenSnapshot {
@@ -247,6 +285,7 @@ export class GhosttyVtTerminalEmulator implements TerminalEmulator {
     if (json !== null) {
       try {
         const parsed = JSON.parse(json) as NativeSnapshot;
+        this.alternate = parsed.alternateScreen ?? false;
         return {
           backendName: this.backendName,
           cols: parsed.cols ?? this.cols,

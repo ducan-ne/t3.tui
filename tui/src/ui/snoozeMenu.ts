@@ -25,6 +25,8 @@ export interface SnoozeMenuThreadContext {
   readonly id: string;
   readonly title: string;
   readonly snoozedUntil?: string | null;
+  /** The thread woke from a snooze and was not opened since: the menu leads with Dismiss (web `SnoozeMenu`). */
+  readonly woke?: boolean;
   /** Integrators pass upstream `canSnooze`; omitted means allowed. */
   readonly canSnooze?: boolean;
 }
@@ -36,7 +38,8 @@ export type SnoozeMenuItem =
       readonly label: string;
       readonly detail: string;
     }
-  | { readonly kind: "custom"; readonly id: "custom"; readonly label: "Custom…"; readonly detail: string };
+  | { readonly kind: "custom"; readonly id: "custom"; readonly label: "Custom…"; readonly detail: string }
+  | { readonly kind: "dismiss-woke"; readonly id: "dismiss-woke"; readonly label: "Dismiss Woke notification"; readonly detail: string };
 
 export type SnoozeTimestampFormat = "locale" | "12-hour" | "24-hour";
 export type SnoozeCustomMode = "date" | "duration";
@@ -189,6 +192,7 @@ export interface SnoozeMenuProps extends RootProps {
   readonly now?: () => Date;
   readonly returnFocusId?: string;
   readonly onSnooze: (threadId: string, snoozedUntil: string) => void;
+  readonly onDismissWoke?: (threadId: string) => void;
   /** `Edit snooze options`: the host opens Settings → Threads (`actions.openSettingsCategory("threads")`). */
   readonly onEditSnoozeOptions?: () => void;
 }
@@ -211,12 +215,15 @@ export const SnoozeMenu = definePrimitive({
   api: (context, state): SnoozeMenuApi => {
     const now = () => context.props().now?.() ?? new Date();
     const items = () => {
-      const { clientSettings, timestampFormat } = context.props();
-      return buildSnoozeMenuItems({
+      const { clientSettings, timestampFormat, onDismissWoke } = context.props();
+      const presets = buildSnoozeMenuItems({
         clientSettings,
         now: now(),
         ...(timestampFormat === undefined ? {} : { timestampFormat }),
       });
+      return state.thread?.woke === true && onDismissWoke !== undefined
+        ? [{ kind: "dismiss-woke", id: "dismiss-woke", label: "Dismiss Woke notification", detail: "" } satisfies SnoozeMenuItem, ...presets]
+        : presets;
     };
     const current = () => {
       const all = items();
@@ -276,6 +283,11 @@ export const SnoozeMenu = definePrimitive({
       execute(id, frame) {
         const thread = state.thread;
         if (thread === null) return false;
+        if (id === "dismiss-woke") {
+          context.props().onDismissWoke?.(thread.id);
+          finish(frame);
+          return true;
+        }
         if (id === "custom") {
           state.editingCustom = true;
           state.customFocusPlaced = false;
@@ -420,7 +432,7 @@ export const SnoozeMenu = definePrimitive({
       let y = body.y;
       for (const menuItem of rows) {
         if (y >= body.y + body.rows) break;
-        if (menuItem.kind === "custom" && rows.length > 1) {
+        if ((menuItem.kind === "custom" && rows.length > 1) || rows[rows.indexOf(menuItem) - 1]?.kind === "dismiss-woke") {
           text(content.frame, body.x, y, "─".repeat(body.columns), styles.surfaces.popover.rule, body);
           y += 1;
           if (y >= body.y + body.rows) break;
@@ -585,7 +597,10 @@ export function renderSnoozeMenu(
   SnoozeMenu.Root(frame, { id: props.id ?? "t3-snooze-menu", ...props }, (root) => {
     menu(root.api);
     if (!root.api.isOpen()) return;
-    const rect = snoozeMenuRect(boundary, root.api.anchor(), root.api.items().length, root.api.isEditingCustom());
+    // Dismiss adds a rule under it.
+    const items = root.api.items();
+    const rows = items.length + (items[0]?.kind === "dismiss-woke" ? 1 : 0);
+    const rect = snoozeMenuRect(boundary, root.api.anchor(), rows, root.api.isEditingCustom());
     renderOverlayBackdrop(frame, "t3-snooze-menu-backdrop", () => root.api.close(frame), {
       label: "Dismiss snooze menu",
       onKey: (key) => {

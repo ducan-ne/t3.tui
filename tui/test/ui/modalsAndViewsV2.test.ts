@@ -855,16 +855,35 @@ describe("wave 10 workspace views", () => {
     state: "open",
     author: "octo",
     updatedAt: "2026-02-20T00:00:00.000Z",
-    checksState: "success",
+    checksState: "passing",
     additions: 20,
     deletions: 3,
     labels: ["bug", "p1"],
-    reviewDecision: "APPROVED",
+    reviewDecision: "approved",
     ...overrides,
   });
   const viewOptions = (opened: string[] = []): T3AppRenderOptions => ({
     renderWorkspaceView: (frame, rect, state, actions) =>
       renderWorkspaceView(frame, rect, state, actions, createT3Styles(frame), { onOpenExternalUrl: (url) => opened.push(url) }),
+  });
+
+  test("pull requests: an open row says the one thing it waits on, in web's order", () => {
+    const rowText = (overrides: Record<string, unknown>) => {
+      const harness = createV2Harness({ activeView: "pull-requests", pullRequestEntries: [prEntry({ baseBranch: "main", ...overrides })] } as never);
+      return screenText(createUiTestApp(harness, { columns: 140, rows: 30, renderOptions: viewOptions() }));
+    };
+    const everything = { checksState: "failing", mergeability: "conflicting", reviewDecision: "changes-requested", isDraft: true, viewerReviewRequested: true };
+    expect(rowText(everything)).toContain("Checks failing");
+    expect(rowText({ ...everything, checksState: "pending" })).toContain("Conflicts with main");
+    expect(rowText({ ...everything, checksState: "pending", mergeability: "mergeable" })).toContain("Changes requested");
+    const draft = { checksState: "pending", reviewDecision: "review-required", isDraft: true, viewerReviewRequested: true };
+    expect(rowText(draft)).toContain("Draft");
+    expect(rowText({ ...draft, isDraft: false })).toContain("Your review");
+    expect(rowText({ ...draft, isDraft: false, viewerReviewRequested: false })).toContain("Checks running");
+    expect(rowText({ checksState: undefined, reviewDecision: "review-required" })).toContain("Review required");
+    expect(rowText({ checksState: undefined, reviewDecision: "approved" })).toContain("Approved");
+    expect(rowText({ reviewDecision: undefined })).toContain("Checks passing");
+    expect(rowText({ reviewDecision: undefined })).not.toContain("Review required");
   });
 
   test("pull requests: filter header, glyph, review decision, checks, diff size, labels, and Refresh", () => {
@@ -874,8 +893,7 @@ describe("wave 10 workspace views", () => {
     const screen = screenText(app);
     for (const chip of ["[All]", "[Reviewing]", "[Authored]", "[Open]", "[Closed]", "[Merged]", "[Sort: Updated]", "[Refresh]"]) expect(screen).toContain(chip);
     expect(screen).toContain("● #128 Projected pull request");
-    expect(screen).toContain("review approved");
-    expect(screen).toContain("checks success");
+    expect(screen).toContain("Ready to merge");
     expect(screen).toContain("+20 -3");
     expect(screen).toContain("[bug] [p1]");
     expect(screen).not.toContain("Old merged change");
@@ -987,10 +1005,9 @@ describe("wave 10 usage view", () => {
     sinceDay: "2026-02-01",
     untilDay: "2026-02-07",
     timeZone: "UTC",
-    costQuality: { cacheSavingsUsd: 1.25 },
     buckets: [
-      { day: "2026-02-01", provider: "claude", model: "sonnet", costUsd: 2, records: 2, sessions: 3, totals: { uncachedInputTokens: 700, cachedInputTokens: 300, cacheCreationTokens: 100, outputTokens: 200, reasoningTokens: 0 } },
-      { day: "2026-02-02", provider: "codex", model: "gpt-5", costUsd: 1, records: 1, sessions: 1, totals: { uncachedInputTokens: 500, cachedInputTokens: 500, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 } },
+      { day: "2026-02-01", provider: "claude", model: "sonnet", costUsd: 2, cacheSavingsUsd: 1.25, pricedCachedInputTokens: 300, unpricedRecords: 0, costSource: "modelPriced", records: 2, sessions: 3, totals: { uncachedInputTokens: 700, cachedInputTokens: 300, cacheCreationTokens: 100, outputTokens: 200, reasoningTokens: 0 } },
+      { day: "2026-02-02", provider: "codex", model: "gpt-5", costUsd: 1, cacheSavingsUsd: 0, pricedCachedInputTokens: 500, unpricedRecords: 0, costSource: "modelPriced", records: 1, sessions: 1, totals: { uncachedInputTokens: 500, cachedInputTokens: 500, cacheCreationTokens: 0, outputTokens: 100, reasoningTokens: 0 } },
     ],
     sources: [],
     pricing: {},

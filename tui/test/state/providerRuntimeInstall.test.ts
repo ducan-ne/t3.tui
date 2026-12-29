@@ -11,9 +11,6 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createProviderSetup,
-  downloadProgress,
-  installActionLabel,
-  installationStatusMessage,
   providerSetupKey,
   providerSetupTargets,
   type ProviderSetupState,
@@ -224,56 +221,5 @@ describe("setup targets (which instances ProviderSettingsPanel gives an install-
       providerSetupTargets([{ environmentId: ENV, providers, settings: settings(config) }]).map((target) => target.instanceId);
     expect(keys({ setupMode: "managed" })).toEqual(["antigravity", "claudeAgent", "codex"]);
     expect(keys({ setupMode: "existing" })).toEqual(["antigravity", "claudeAgent"]);
-  });
-});
-
-describe("runtime wording (ProviderSetupSection.tsx)", () => {
-  const status = (installation: ProviderInstallState | null, overrides: Record<string, unknown> = {}) =>
-    installationStatusMessage({ name: "Antigravity", installation, installed: false, usesCustomBinary: false, enabled: true, ...overrides });
-
-  test("status line per phase", () => {
-    expect(status(null)).toBe("Checking Antigravity.");
-    expect(status(install({ phase: "downloading", downloadedBytes: 1_500_000, totalBytes: null }))).toBe("Downloading 1.5 MB.");
-    expect(status(install({ phase: "downloading", downloadedBytes: 1_500_000, totalBytes: 3_000_000 }))).toBe("Downloading 1.5 MB of 3.0 MB.");
-    expect(status(install({ phase: "extracting" }))).toBe("Extracting Antigravity.");
-    expect(status(install({ phase: "verifying" }))).toBe("Checking Antigravity.");
-    expect(status(install(), { installed: true })).toBe("Installed.");
-    expect(status(install({ totalBytes: 41_200_000 }))).toBe("42 MB download.");
-    expect(status(install())).toBe("Not installed.");
-    expect(status(install(), { usesCustomBinary: true })).toBe("The configured Antigravity binary is unavailable.");
-    expect(status(install(), { usesCustomBinary: true, enabled: false })).toBe("The configured Antigravity binary has not been checked.");
-  });
-
-  test("install button label and visibility", () => {
-    const label = (installation: ProviderInstallState | null, overrides: Record<string, unknown> = {}) =>
-      installActionLabel({
-        name: "Antigravity",
-        provider: provider(),
-        installation,
-        installed: false,
-        usesCustomBinary: false,
-        managedRuntime: false,
-        ...overrides,
-      });
-    expect(label(install())).toBe("Install Antigravity");
-    expect(label(install({ phase: "failed" }))).toBe("Retry installation");
-    expect(label(install({ phase: "cancelled" }))).toBe("Retry installation");
-    expect(label(install(), { installed: true })).toBeNull();
-    expect(label(install(), { installed: true, managedRuntime: true })).toBe("Install managed runtime");
-    expect(label(install({ installedVersion: "1.0.0", version: "1.0.0" }), { installed: true, managedRuntime: true })).toBe("Reinstall Antigravity");
-    expect(label(install({ installedVersion: "1.0.0", version: "1.1.0" }), { installed: true, managedRuntime: true })).toBe("Update Antigravity");
-    // The vendor scripts cannot reinstall a CLI they installed.
-    expect(
-      label(install({ installedVersion: "1.0.0" }), { installed: true, provider: provider({ driver: "claudeAgent" }) }),
-    ).toBeNull();
-    expect(label(install(), { usesCustomBinary: true })).toBeNull();
-    expect(label(install({ phase: "downloading" }))).toBeNull();
-    expect(label(install(), { provider: provider({ setup: { canAuthenticate: true, canInstall: false } }) })).toBeNull();
-  });
-
-  test("the progress bar fills with the downloaded share and only shows for a known size", () => {
-    expect(downloadProgress(install({ phase: "downloading", downloadedBytes: 5, totalBytes: 10 }), 10)).toBe("█████░░░░░ 50%");
-    expect(downloadProgress(install({ phase: "downloading", downloadedBytes: 5, totalBytes: null }))).toBeNull();
-    expect(downloadProgress(install({ phase: "extracting", downloadedBytes: 5, totalBytes: 10 }))).toBeNull();
   });
 });

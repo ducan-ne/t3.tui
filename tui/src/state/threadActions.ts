@@ -87,6 +87,8 @@ export interface ThreadActionsDependencies {
   readonly serverConfig: (environmentId: EnvironmentId) => ThreadActionsServerConfig | null;
   readonly worktreeThreadIds: (environmentId: EnvironmentId, worktreePath: string) => Promise<Result<{ readonly threadIds: readonly string[] }>>;
   readonly threadFamily: (environmentId: EnvironmentId, threadId: ThreadId) => Promise<Result<{ readonly threads: readonly Shell[] }>>;
+  /** `orchestration.archivedShellSnapshot`, fetched fresh. */
+  readonly archivedSnapshot: (environmentId: EnvironmentId) => Promise<Result<ArchivedSnapshot>>;
   readonly removeWorktree: (request: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string; readonly path: string; readonly force: boolean } }) => Promise<Result>;
   readonly refreshVcsStatus: (request: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } }) => Promise<Result>;
   readonly createProjectFromThread: (request: { readonly environmentId: EnvironmentId; readonly input: { readonly threadId: ThreadId } }) => Promise<Result>;
@@ -198,6 +200,12 @@ export function commandFailureMessage(result: Result<unknown>): string {
   return T3State.ClientErrors.thrownErrorMessage(error) ?? "An error occurred.";
 }
 
+/** An environment's archived threads and their projects; the rows do not name their environment. */
+export interface ArchivedSnapshot {
+  readonly threads: readonly Shell[];
+  readonly projects: readonly { readonly id: string; readonly workspaceRoot: string }[];
+}
+
 export interface ThreadActionsController {
   /** The thread entries of `TuiAppActions`. */
   readonly actions: Pick<
@@ -210,6 +218,7 @@ export interface ThreadActionsController {
     | "unsnoozeThread"
     | "renameThread"
     | "markThreadUnread"
+    | "toggleThreadRead"
     | "regenerateThreadTitle"
     | "dismissWoke"
     | "reorderPinnedThread"
@@ -341,8 +350,14 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
             return sendPin(ref, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":
             return reorderActiveThread(ref, step.orderKey);
-          case "snooze":
-            return gated("snooze", ref, { snoozedUntil: step.snoozedUntil }, triagePermitted);
+          case "snooze": {
+            const result = await ThreadUndo.restoreSnooze(plan, step, async () => {
+              const sent = await gated("snooze", ref, { snoozedUntil: step.snoozedUntil }, triagePermitted);
+              return sent as never;
+            });
+            if (result === "wake") return unsnoozeThread(ref);
+            return result === "skip" ? success(undefined) : (result as unknown as Result<any>);
+          }
         }
       },
       (result) => result._tag === "Success",
@@ -354,6 +369,12 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     const wokeAt = T3State.ThreadSettledState.threadWokeAt(shell as never, { now: nowIso() });
     if (wokeAt === null || !configLoaded(ref.environmentId)) return;
     void deps.command("visit", { environmentId: ref.environmentId, input: { threadId: ref.threadId, visitedAt: wokeAt } });
+  };
+
+  /** The environment's archive as it is now; null when it cannot be read. */
+  const readArchivedSnapshot = async (environmentId: EnvironmentId): Promise<ArchivedSnapshot | null> => {
+    const result = await deps.archivedSnapshot(environmentId);
+    return result._tag === "Success" ? result.value : null;
   };
 
   async function unarchiveThread(ref: Ref, options: { readonly navigate?: boolean } = {}): Promise<Result> {
@@ -403,7 +424,10 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
   async function deleteThread(target: Ref, options: { readonly deletedThreadKeys?: ReadonlySet<string> } = {}): Promise<Result> {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
-    const thread = readShell(target);
+    const liveThread = readShell(target);
+    const archivedSnapshot = liveThread === null ? await readArchivedSnapshot(target.environmentId) : null;
+    const archivedThread = archivedSnapshot?.threads.find((shell) => shell.id === target.threadId) ?? null;
+    const thread = liveThread ?? (archivedThread === null ? null : ({ ...archivedThread, environmentId: target.environmentId } as Shell));
     const environmentConfig = config(target.environmentId);
     if (thread === null) {
       let threads: readonly Pick<Shell, "id" | "lineage">[] = shells().filter((shell) => shell.environmentId === target.environmentId);
@@ -427,10 +451,18 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
       return result;
     }
     const environmentThreads = shells().filter((shell) => shell.environmentId === target.environmentId);
+    const liveThreadIds = new Set(environmentThreads.map((shell) => shell.id));
+    const archivedShells = (snapshot: ArchivedSnapshot | null): readonly Shell[] =>
+      (snapshot?.threads ?? []).map((shell) => ({ ...shell, environmentId: target.environmentId }) as Shell);
+    const knownThreads = [
+      ...environmentThreads,
+      ...(archivedThread === null ? [] : archivedShells(archivedSnapshot).filter((shell) => !liveThreadIds.has(shell.id))),
+    ];
     const state = deps.state();
-    const threadProject = state.rawProjects?.find(
-      (project) => project.environmentId === target.environmentId && project.id === thread.projectId,
-    ) ?? null;
+    const threadProject =
+      state.rawProjects?.find((project) => project.environmentId === target.environmentId && project.id === thread.projectId) ??
+      (archivedThread === null ? undefined : archivedSnapshot?.projects.find((project) => project.id === thread.projectId)) ??
+      null;
     const deletedIds = options.deletedThreadKeys !== undefined && options.deletedThreadKeys.size > 0
       ? new Set<string>(
           [...options.deletedThreadKeys].flatMap((threadKey) => {
@@ -444,7 +476,7 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
         ? await deps.threadFamily(target.environmentId, target.threadId)
         : null;
     const entries: readonly Pick<Shell, "id" | "lineage">[] =
-      family?._tag === "Success" ? [...environmentThreads, ...family.value.threads] : environmentThreads;
+      family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
     const removedIds = new Set<string>(deletedIds);
     const visited = new Set<string>([String(target.threadId), ...removedIds]);
     // Mirrors Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
@@ -457,17 +489,39 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
         }
       }
     }
-    const survivingThreads = environmentThreads.filter((entry) => entry.id === target.threadId || !removedIds.has(String(entry.id)));
+    const survivingThreads = knownThreads.filter((entry) => entry.id === target.threadId || !removedIds.has(String(entry.id)));
     const environmentProjects = (state.rawProjects ?? []).filter((project) => project.environmentId === target.environmentId);
-    const findOrphanedWorktreePath = async (candidates: ReadonlyArray<Pick<Shell, "id" | "worktreePath">>) => {
-      const worktreePath = getOrphanedWorktreePathForThread(
+    const orphanedAmong = (
+      candidates: ReadonlyArray<Pick<Shell, "id" | "worktreePath">>,
+      projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+    ) =>
+      getOrphanedWorktreePathForThread(
         candidates.map((candidate) => ({ id: String(candidate.id), worktreePath: candidate.worktreePath })),
         String(target.threadId),
-        environmentProjects,
+        projects,
       );
+    const findOrphanedWorktreePath = async (candidates: ReadonlyArray<Pick<Shell, "id" | "worktreePath">>) => {
+      const knownProjects = [...environmentProjects, ...(archivedThread === null ? [] : (archivedSnapshot?.projects ?? []))];
+      const worktreePath = orphanedAmong(candidates, knownProjects);
+      if (worktreePath === null) return null;
       // A shell that leaves idle subagent children out cannot prove nobody else uses the worktree, so the server's
       // list decides. A failed read keeps the worktree.
-      if (worktreePath === null || environmentConfig?.shellThreadFamilies !== true) return worktreePath;
+      if (environmentConfig?.shellThreadFamilies !== true) {
+        // Without that list, deleting an archived thread re-reads the archive, so a concurrent archive on another
+        // client keeps its checkout.
+        if (archivedThread === null) return worktreePath;
+        const fresh = await readArchivedSnapshot(target.environmentId);
+        if (fresh === null) return null;
+        const surviving = (shell: Shell) => shell.id !== target.threadId && !removedIds.has(String(shell.id));
+        return orphanedAmong(
+          [
+            ...candidates,
+            ...shells().filter((shell) => shell.environmentId === target.environmentId && surviving(shell)),
+            ...archivedShells(fresh).filter(surviving),
+          ],
+          [...knownProjects, ...fresh.projects],
+        );
+      }
       const occupants = await deps.worktreeThreadIds(target.environmentId, worktreePath);
       return occupants._tag === "Success" &&
         !occupants.value.threadIds.some((threadId) => threadId !== target.threadId && !removedIds.has(threadId))
@@ -509,7 +563,8 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
       }
     }
 
-    if (thread.runtime !== null) await deps.command("stopSession", { environmentId: target.environmentId, input: { threadId: target.threadId } });
+    // Not awaited: a thread's commands run in order, and the delete hides the row at once.
+    if (thread.runtime !== null) void deps.command("stopSession", { environmentId: target.environmentId, input: { threadId: target.threadId } });
 
     const shouldNavigateToFallback = isRoute(target);
     const draftBefore = deps.state().activeDraft != null;
@@ -528,9 +583,9 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     deps.refreshArchived(target.environmentId);
     deps.clearLocalThreadState(target);
     // The server deletes the thread's side chats with it.
-    for (const entry of environmentThreads) {
-      if (entry.lineage.sideChat !== true || entry.lineage.parentThreadId !== target.threadId) continue;
-      deps.clearLocalThreadState({ environmentId: target.environmentId, threadId: entry.id as ThreadId });
+    const sideChats = entries.filter((entry) => entry.lineage.sideChat === true && entry.lineage.parentThreadId === target.threadId);
+    for (const id of new Set(sideChats.map((entry) => entry.id))) {
+      deps.clearLocalThreadState({ environmentId: target.environmentId, threadId: id as ThreadId });
     }
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
@@ -547,6 +602,9 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
       ...shells().filter(
         (shell) => shell.environmentId === target.environmentId && shell.id !== target.threadId && !removedIds.has(String(shell.id)),
       ),
+      ...(archivedThread === null
+        ? []
+        : archivedShells(archivedSnapshot).filter((shell) => shell.id !== target.threadId && !removedIds.has(String(shell.id)))),
     ]);
     if (stillOrphaned === null) return deleteResult;
 
@@ -567,7 +625,9 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     const cleanupFailure = removeResult._tag === "Failure" ? removeResult : refreshResult?._tag === "Failure" ? refreshResult : null;
     if (cleanupFailure !== null) {
       const removalFailed = removeResult._tag === "Failure";
-      const message = commandFailureMessage(cleanupFailure);
+      const message =
+        T3State.ClientErrors.gitCommandErrorDetail(T3State.RuntimeState.squashAtomCommandFailure(cleanupFailure as never)) ??
+        commandFailureMessage(cleanupFailure);
       deps.notify(
         removalFailed ? "Failed to delete worktree" : "Worktree deleted, but Git status refresh failed",
         removalFailed ? `Could not remove ${displayWorktreePath ?? orphanedWorktreePath}. ${message}` : message,
@@ -634,6 +694,8 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     if (thread !== null && !T3State.ThreadSettledState.canSnooze(thread as never, { now: nowIso() })) {
       return failure(new ThreadSnoozeBlockedError({ environmentId: ref.environmentId, threadId: ref.threadId }));
     }
+    // Read before the snooze replaces it: Undo puts an earlier wake time back.
+    const undoPlan = ThreadUndo.planThreadUndo("snooze", thread as never, { now: nowIso() });
     const action = ThreadUndo.begin("snooze", keyOf(ref));
     const result = await gated("snooze", ref, { snoozedUntil }, triagePermitted);
     if (result._tag !== "Success") {
@@ -643,8 +705,8 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     deps.undoNotices.show({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(ref, ThreadUndo.planThreadUndo("snooze")),
-      failureTitle: "Failed to wake thread",
+      undo: () => runUndoPlan(ref, undoPlan),
+      failureTitle: undoPlan[0].action === "snooze" ? "Failed to undo snooze" : "Failed to wake thread",
     });
     return result;
   }
@@ -805,7 +867,7 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
       canSnoozeNow: T3State.ThreadSettledState.canSnooze(thread as never, { now }),
       isRegeneratingTitle: thread.titleRegeneration != null,
       isRunning: !T3State.ModelsState.threadRuntimeCanArchive(thread.runtime),
-      hasCompletedRun: canMarkLatestRunUnread(thread.latestRun as never),
+      hasCompletedRun: canMarkLatestRunUnread(thread.latestRun as never, thread.source),
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       canTurnIntoProject: canTurnThreadIntoProject(ref, thread),
     };
@@ -814,7 +876,7 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
   /** Web `canTurnThreadIntoProject`: a No project thread that already has its own folder, on a server that can promote it. */
   const canTurnThreadIntoProject = (ref: Ref, thread: Shell): boolean => {
     const environmentConfig = config(ref.environmentId);
-    if (!thread.worktreePath || environmentConfig?.environment?.capabilities?.threadProjectFromScratch !== true) return false;
+    if (!thread.worktreePath || thread.lineage.sideChat || environmentConfig?.environment?.capabilities?.threadProjectFromScratch !== true) return false;
     const project = deps.state().rawProjects?.find(
       (candidate) => candidate.environmentId === ref.environmentId && candidate.id === thread.projectId,
     );
@@ -893,8 +955,34 @@ export function createThreadActions(deps: ThreadActionsDependencies): ThreadActi
     },
     markThreadUnread(threadId) {
       const ref = refById(threadId);
-      if (ref === null || !configLoaded(ref.environmentId)) return;
-      void deps.command("markUnread", { environmentId: ref.environmentId, input: { threadId: ref.threadId } });
+      // The server refuses a read-only client, whose row must not change and then go back.
+      if (ref === null || !configLoaded(ref.environmentId) || !operateGranted(ref.environmentId)) return;
+      void deps.command("markUnread", { environmentId: ref.environmentId, input: { threadId: ref.threadId } }).then((result) =>
+        reportFailure("Could not mark thread unread", result),
+      );
+    },
+    /** Web's `thread.toggleRead`: false when the open thread has no result of its own to mark, so the key passes on. */
+    toggleThreadRead(threadId) {
+      const ref = refById(threadId);
+      const thread = ref === null ? null : readShell(ref);
+      if (
+        ref === null ||
+        thread === null ||
+        !configLoaded(ref.environmentId) ||
+        !operateGranted(ref.environmentId) ||
+        !canMarkLatestRunUnread(thread.latestRun as never, thread.source) ||
+        !T3State.ModelsState.threadRuntimeCanArchive(thread.runtime)
+      ) {
+        return false;
+      }
+      if (T3State.ThreadStatusState.hasUnseenCompletion(thread)) {
+        const completedAt = thread.latestRun?.completedAt ?? thread.updatedAt;
+        const visitedAt = Date.parse(thread.updatedAt) > Date.parse(completedAt) ? thread.updatedAt : completedAt;
+        void deps.command("visit", { environmentId: ref.environmentId, input: { threadId: ref.threadId, visitedAt } });
+      } else {
+        this.markThreadUnread?.(threadId);
+      }
+      return true;
     },
     regenerateThreadTitle(threadId) {
       const ref = refById(threadId);

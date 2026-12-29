@@ -15,7 +15,7 @@ import {
   type ServerSettingsPatch,
 } from "../../src/t3-bridge/index.ts";
 import * as Tui from "../../src/state/scopedSettings.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 // The web modules are typed by their TUI counterparts: importing their own types would pull the
 // web app's sources into the TUI typecheck.
@@ -26,7 +26,6 @@ type WebScoped = Pick<
   | "resolveScopedSettingsTargets"
   | "scopedSettingsAreMixed"
   | "scopedSettingsSource"
-  | "scopedIdleCompaction"
   | "planScopedSettingsPatch"
   | "planScopedSettingsClear"
   | "listProjectOverrides"
@@ -34,6 +33,9 @@ type WebScoped = Pick<
   | "applyPendingScopedWrites"
   | "settlePendingScopedWrites"
   | "createScopedSettingsWriter"
+  | "narrowSettingsScope"
+  | "pickSettingField"
+  | "overrideChangesField"
 >;
 type WebScope = Pick<TuiScoped, "resolveSettingsScope">;
 interface WebAxis {
@@ -58,6 +60,8 @@ interface WebGrouping {
   }): Tui.SettingsScopeGroup[];
 }
 
+// The planner asks web's `versionSkew`, which pulls in React storage hooks.
+registerWebUiStubs();
 const web = await importWebLogic<WebScoped>("components/settings/scopedSettings.ts");
 const webScope = await importWebLogic<WebScope>("components/settings/settingsScope.ts");
 const webAxis = await importWebLogic<WebAxis>("components/settings/settingsScopeAxis.ts");
@@ -329,7 +333,6 @@ describe("settings targets match web", () => {
         expect(Tui.scopedSettingsAreMixed(tuiTargets, keys)).toBe(web.scopedSettingsAreMixed(webTargets, keys));
         expect(Tui.scopedSettingsSource(tuiTargets, keys)).toBe(web.scopedSettingsSource(webTargets, keys));
       }
-      expect(Tui.scopedIdleCompaction(tuiTargets)).toEqual(web.scopedIdleCompaction(webTargets));
     });
   }
 });
@@ -349,6 +352,7 @@ describe("settings write plans match web", () => {
       for (const [keys, field] of [
         [["branchNamePrefix"], undefined],
         [["sourceControlWritingStyle"], "customInstructions"],
+        [["sourceControlWritingStyle"], ["customInstructions", "mode"]],
         [["sourceControlWritingStyle", "pullRequestMergeMethod"], undefined],
         [["defaultAutoPull"], undefined],
       ] as const) {
@@ -364,6 +368,7 @@ describe("settings write plans match web", () => {
       [["branchNamePrefix"], undefined],
       [["sourceControlWritingStyle"], "customInstructions"],
       [["sourceControlWritingStyle"], "mode"],
+      [["sourceControlWritingStyle"], ["mode", "followChangeRequestTemplates"]],
       [["defaultAutoPull", "defaultRuntimeMode"], undefined],
       [["guestSharingEnabled"], undefined],
     ] as const) {
@@ -375,6 +380,18 @@ describe("settings write plans match web", () => {
       );
     }
   });
+});
+
+describe("narrowing a scope to the targets that take a write matches web", () => {
+  for (const { search, tui, web: webResolved } of scopes) {
+    test(JSON.stringify(search), () => {
+      const targets = Tui.resolveScopedSettingsTargets(tui, environments.filter(Tui.isConnectedWithConfig));
+      const kept = targets.slice(0, 1);
+      expect(scopeShape(Tui.narrowSettingsScope(tui, kept))).toEqual(
+        scopeShape(web.narrowSettingsScope(webResolved, kept)),
+      );
+    });
+  }
 });
 
 describe("pending writes match web", () => {
@@ -460,6 +477,24 @@ describe("the scoped writer sends what web sends", () => {
       });
     }
   }
+
+  test("a server as new as this client that drops a key has retired it", async () => {
+    const newer = environments.map((environment) =>
+      environment.serverConfig
+        ? { ...environment, serverConfig: { ...environment.serverConfig, environment: { serverVersion: "9999.0.0" } } }
+        : environment,
+    );
+    const { tui, web: webResolved } = scopes[0]!;
+    const patch: Tui.ScopedSettingsPatch = { branchNamePrefix: "retired" };
+    const tuiServer = fakeServer(dropsUnknown);
+    const webServer = fakeServer(dropsUnknown);
+    const tuiOutcome = await Tui.createScopedSettingsWriter(tuiServer.read)(
+      newer, (current) => Tui.planScopedSettingsPatch(tui, current, patch), tuiServer.persist, () => {});
+    const webOutcome = await web.createScopedSettingsWriter(webServer.read)(
+      newer as never, (current) => web.planScopedSettingsPatch(webResolved, current, patch as never), webServer.persist as never, () => {});
+    expect(tuiOutcome.failedEnvironments[0]?.message).toContain("no longer exists");
+    expect(tuiOutcome).toEqual(webOutcome as never);
+  });
 
   test("queued saves replan from the newest response while echoes arrive late", async () => {
     const { applyServerSettingsPatch } = await import("@t3tools/shared/serverSettings");

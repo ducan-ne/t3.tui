@@ -197,8 +197,8 @@ describe("check for updates (useCheckProviderUpdates)", () => {
     });
     await updates.check();
     expect(f.requests).toEqual([
-      { method: "server.refreshProviders", request: { environmentId: ENV, input: { refreshModels: true } } },
-      { method: "server.refreshProviders", request: { environmentId: OTHER, input: { refreshModels: true } } },
+      { method: "server.refreshProviders", request: { environmentId: ENV, input: { refreshModels: true, omitProviders: false } } },
+      { method: "server.refreshProviders", request: { environmentId: OTHER, input: { refreshModels: true, omitProviders: false } } },
     ]);
     expect(f.notices).toEqual([]);
   });

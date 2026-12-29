@@ -1,6 +1,7 @@
 /**
- * The sidebar's folded thread groups. Web keeps the ids in localStorage (`t3code:sidebar:collapsed-groups`, a list capped
- * at `MAX_COLLAPSED_GROUPS`, `SidebarThreadGroup.tsx`); the TUI keeps the same list in its own config directory.
+ * The thread groups toggled from how their section starts (folded in Pinned and Active, unfolded in Snoozed and
+ * Settled). Web keeps the list in localStorage (`t3code:sidebar:collapsed-groups`, `SidebarThreadGroup.tsx`); the TUI
+ * keeps the same list in its own config directory. The keys and the cap are client-runtime's `toggleThreadGroupCollapse`.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

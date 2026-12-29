@@ -38,6 +38,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
+  T3Providers,
 } from "../t3-bridge/index.ts";
 import type { AsyncResult } from "effect/reactivity";
 import type { ProviderCommandResult } from "./providerInstanceWrites.ts";
@@ -115,9 +116,7 @@ export function emptyAcpSessionsView(scope: AcpSessionsScope): AcpSessionsView {
 }
 
 /** Web's `needsImport`. */
-export function acpSessionNeedsImport(session: AcpRegistrySession): boolean {
-  return session.importedThreadId === null || session.nativeHistoryPending === true;
-}
+export const acpSessionNeedsImport = T3Providers.AcpSessions.needsAcpSessionImport;
 
 /** The draft web starts a provider's form from. */
 export function acpProviderDraft(provider: AcpRegistryConfigurableProvider): AcpProviderDraft {

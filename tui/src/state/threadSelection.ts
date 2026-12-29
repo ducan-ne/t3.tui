@@ -6,6 +6,8 @@
 export interface ThreadSelectionState {
   readonly selectedThreadKeys: ReadonlySet<string>;
   readonly anchorThreadKey: string | null;
+  /** What the last range from this anchor added, so the next one can replace it. */
+  readonly rangeThreadKeys: ReadonlySet<string>;
 }
 
 export interface ThreadSelection {
@@ -30,7 +32,7 @@ export function getThreadKeysToDeselectAfterDelete(
 }
 
 export function createThreadSelection(): ThreadSelection {
-  let current: ThreadSelectionState = { selectedThreadKeys: EMPTY_SET, anchorThreadKey: null };
+  let current: ThreadSelectionState = { selectedThreadKeys: EMPTY_SET, anchorThreadKey: null, rangeThreadKeys: EMPTY_SET };
   return {
     state: () => current,
 
@@ -45,41 +47,38 @@ export function createThreadSelection(): ThreadSelection {
         next.add(threadKey);
       }
       const keptAnchor = current.anchorThreadKey === threadKey ? null : current.anchorThreadKey;
+      const anchorThreadKey = next.has(threadKey) ? threadKey : keptAnchor;
       current = {
         selectedThreadKeys: next,
-        anchorThreadKey: next.has(threadKey) ? threadKey : keptAnchor,
+        anchorThreadKey,
+        rangeThreadKeys: anchorThreadKey === current.anchorThreadKey ? current.rangeThreadKeys : EMPTY_SET,
       };
     },
 
     rangeSelectTo(threadKey, orderedThreadKeys, openThreadKey = null) {
       const anchor = current.selectedThreadKeys.size === 0 ? openThreadKey : current.anchorThreadKey;
-      if (anchor === null) {
-        const next = new Set(current.selectedThreadKeys);
-        next.add(threadKey);
-        current = { selectedThreadKeys: next, anchorThreadKey: threadKey };
-        return;
-      }
-      const anchorIndex = orderedThreadKeys.indexOf(anchor);
+      const next = new Set(current.selectedThreadKeys);
+      for (const key of current.rangeThreadKeys) next.delete(key);
+      const anchorIndex = anchor === null ? -1 : orderedThreadKeys.indexOf(anchor);
       const targetIndex = orderedThreadKeys.indexOf(threadKey);
       if (anchorIndex === -1 || targetIndex === -1) {
-        const next = new Set(current.selectedThreadKeys);
         next.add(threadKey);
-        current = { selectedThreadKeys: next, anchorThreadKey: threadKey };
+        current = { selectedThreadKeys: next, anchorThreadKey: threadKey, rangeThreadKeys: EMPTY_SET };
         return;
       }
       const start = Math.min(anchorIndex, targetIndex);
       const end = Math.max(anchorIndex, targetIndex);
-      const next = new Set(current.selectedThreadKeys);
-      for (let index = start; index <= end; index += 1) {
-        const key = orderedThreadKeys[index];
-        if (key !== undefined) next.add(key);
-      }
-      current = { selectedThreadKeys: next, anchorThreadKey: anchor };
+      const added = orderedThreadKeys.slice(start, end + 1).filter((key) => !next.has(key));
+      current = {
+        selectedThreadKeys: new Set([...next, ...added]),
+        anchorThreadKey: anchor,
+        rangeThreadKeys: new Set(added),
+      };
     },
 
     clearSelection() {
       if (current.selectedThreadKeys.size === 0 && current.anchorThreadKey === null) return;
-      current = { selectedThreadKeys: EMPTY_SET, anchorThreadKey: null };
+      current = { selectedThreadKeys: EMPTY_SET, anchorThreadKey: null, rangeThreadKeys: EMPTY_SET };
     },
 
     removeFromSelection(threadKeys) {
@@ -93,7 +92,7 @@ export function createThreadSelection(): ThreadSelection {
       if (!changed) return;
       const anchorThreadKey =
         current.anchorThreadKey !== null && toRemove.has(current.anchorThreadKey) ? null : current.anchorThreadKey;
-      current = { selectedThreadKeys: next, anchorThreadKey };
+      current = { selectedThreadKeys: next, anchorThreadKey, rangeThreadKeys: anchorThreadKey === null ? EMPTY_SET : current.rangeThreadKeys };
     },
 
     hasSelection: () => current.selectedThreadKeys.size > 0,

@@ -180,6 +180,41 @@ int t3_vt_scroll_viewport(void *handle, intptr_t delta) {
   return ghostty_terminal_scroll_viewport(vt->terminal, behavior);
 }
 
+typedef struct {
+  GhosttyStyle style;
+  uint8_t text[256];
+  size_t len;
+} CellText;
+
+/* Reads what a cell draws. A cell nothing was written to is a space; the second half of a wide character has no text. */
+static bool read_cell(GhosttyRenderStateRowCells cells, uint16_t x, CellText *out) {
+  if (ghostty_render_state_row_cells_select(cells, x) != GHOSTTY_SUCCESS) return false;
+  out->style = (GhosttyStyle){0};
+  ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &out->style);
+  GhosttyBuffer utf8 = {out->text, sizeof(out->text), 0};
+  if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &utf8) == GHOSTTY_SUCCESS && utf8.len > 0) {
+    out->len = utf8.len;
+    return true;
+  }
+  GhosttyCell raw = 0;
+  GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+  ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw);
+  ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+  out->text[0] = ' ';
+  out->len = wide == GHOSTTY_CELL_WIDE_SPACER_TAIL ? 0 : 1;
+  /* Erasing with a background color keeps the color in the cell, not in its style. */
+  GhosttyCellContentTag content = GHOSTTY_CELL_CONTENT_CODEPOINT;
+  ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &content);
+  if (content == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+    out->style.bg_color.tag = GHOSTTY_STYLE_COLOR_PALETTE;
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_PALETTE, &out->style.bg_color.value.palette);
+  } else if (content == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+    out->style.bg_color.tag = GHOSTTY_STYLE_COLOR_RGB;
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_RGB, &out->style.bg_color.value.rgb);
+  }
+  return true;
+}
+
 uint8_t *t3_vt_snapshot_json(void *handle, size_t *out_len) {
   T3Vt *vt = (T3Vt *)handle;
   if (!vt || !out_len) return NULL;
@@ -220,15 +255,11 @@ uint8_t *t3_vt_snapshot_json(void *handle, size_t *out_len) {
       json_append(&json, "[");
       if (have_cells && ghostty_render_state_row_get(row_iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells) == GHOSTTY_SUCCESS) {
         int32_t last_significant = -1;
+        CellText cell;
         for (uint16_t x = 0; x < cols; x += 1) {
-          if (ghostty_render_state_row_cells_select(cells, x) != GHOSTTY_SUCCESS) break;
-          GhosttyStyle probe = {0};
-          ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &probe);
-          uint8_t probe_storage[256];
-          GhosttyBuffer probe_utf8 = {probe_storage, sizeof(probe_storage), 0};
-          ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &probe_utf8);
-          if ((probe_utf8.len != 1 || probe_utf8.ptr[0] != ' ') || probe.flags != 0 ||
-              probe.fg_color.tag != GHOSTTY_STYLE_COLOR_NONE || probe.bg_color.tag != GHOSTTY_STYLE_COLOR_NONE) {
+          if (!read_cell(cells, x, &cell)) break;
+          if (cell.len > 1 || (cell.len == 1 && cell.text[0] != ' ') || cell.style.flags != 0 ||
+              cell.style.fg_color.tag != GHOSTTY_STYLE_COLOR_NONE || cell.style.bg_color.tag != GHOSTTY_STYLE_COLOR_NONE) {
             last_significant = (int32_t)x;
           }
         }
@@ -236,29 +267,17 @@ uint8_t *t3_vt_snapshot_json(void *handle, size_t *out_len) {
         bool has_span = false;
         GhosttyStyle current = {0};
         for (int32_t x = 0; x <= last_significant; x += 1) {
-          if (ghostty_render_state_row_cells_select(cells, (uint16_t)x) != GHOSTTY_SUCCESS) break;
-          GhosttyStyle style = {0};
-          ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
-          uint8_t utf8_storage[256];
-          GhosttyBuffer utf8 = {utf8_storage, sizeof(utf8_storage), 0};
-          GhosttyResult text_result = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &utf8);
-          const uint8_t empty = ' ';
-          const uint8_t *text = &empty;
-          size_t len = 1;
-          if (text_result == GHOSTTY_SUCCESS) {
-            if (utf8.len == 0) continue;
-            text = utf8.ptr;
-            len = utf8.len;
-          }
-          if (!open || !same_style(&current, &style)) {
+          if (!read_cell(cells, (uint16_t)x, &cell)) break;
+          if (cell.len == 0) continue;
+          if (!open || !same_style(&current, &cell.style)) {
             if (open) json_close_span(&json, &current);
             if (has_span) json_append(&json, ",");
             json_open_span(&json);
-            current = style;
+            current = cell.style;
             open = true;
             has_span = true;
           }
-          for (size_t i = 0; i < len; i += 1) json_text_byte(&json, text[i]);
+          for (size_t i = 0; i < cell.len; i += 1) json_text_byte(&json, cell.text[i]);
         }
         if (open) json_close_span(&json, &current);
       }

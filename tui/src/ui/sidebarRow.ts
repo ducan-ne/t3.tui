@@ -171,6 +171,8 @@ export function sidebarStatusPresentation(
       return { label: "Approval", glyph: "!", style: "waiting_approval" };
     case "input":
       return { label: "Input", glyph: "◉", style: "waiting_input" };
+    case "action":
+      return { label: "Needs you", glyph: "◉", style: "waiting_input" };
     case "request":
       return { label: useLegacyWord ? "Input" : "Request", glyph: "◉", style: "waiting_input" };
     case "failed":
@@ -860,7 +862,6 @@ function drawTokenLine(
     readonly titleText?: string;
     readonly rightReserve?: number;
     readonly includePin?: boolean;
-    readonly onTimeRect?: (rect: Rect) => void;
   },
 ): number {
   const laid = layoutTokenLine(
@@ -889,7 +890,6 @@ function drawTokenLine(
     );
   for (const { segment, index } of drawOrder) {
     const segmentX = laid.positions[index] ?? x;
-    if (segment.token.id === "time") input.onTimeRect?.({ x: segmentX, y, columns: segment.width, rows: 1 });
     drawSegment(frame, segmentX, y, segment, thread, context, { ...input, clip: lineClip });
   }
   return laid.titleStartX;
@@ -907,8 +907,6 @@ export interface DrawSidebarThreadCardInput {
   readonly clip?: Rect;
   readonly variant?: SidebarThreadRowVariant;
   readonly disableHover?: boolean;
-  /** Reports where the status/time label was drawn (the host makes `Woke` clickable). */
-  readonly onStatusRect?: (rect: Rect) => void;
 }
 
 function pointerInRect(frame: Frame, rect: Rect, rows: number, clip: Rect, disableHover = false): boolean {
@@ -958,13 +956,12 @@ function rightStatusLabel(thread: ThreadSummary, context: SidebarThreadCardConte
   return timeText(thread, context);
 }
 
-/** The hover buttons for a row: settle/snooze, un-settle, or wake. `Woke` rows keep their clickable label instead. */
+/** The hover buttons for a row: settle/snooze, un-settle, or wake. A `Woke` row's snooze button offers Dismiss. */
 export function sidebarThreadQuickActions(
   thread: ThreadSummary,
   available: SidebarQuickActionAvailability,
   nowMs = Date.now(),
 ): readonly SidebarQuickAction[] {
-  if (thread.woke === true) return [];
   const icons = uiIcons();
   const wakeAt = validTimestampMs(thread.snoozedUntil);
   if (wakeAt !== null && wakeAt > nowMs) {
@@ -1141,7 +1138,6 @@ function drawSlimOrFolderRow(
         width: widthOf(rightBase),
         truncatable: false,
       };
-      input.onStatusRect?.({ x: statusX, y, columns: Math.min(widthOf(rightBase), Math.max(0, triggerX - statusX - 1)), rows: 1 });
       drawMatches(
         frame,
         statusX,
@@ -1232,7 +1228,6 @@ export function drawSidebarThreadCard(
     const statusX = showActionTrigger
       ? rect.x + rect.columns - 4 - statusWidth
       : contentX + contentColumns - statusWidth;
-    input.onStatusRect?.({ x: statusX, y: rect.y, columns: statusWidth, rows: 1 });
     text(
       frame,
       statusX,
@@ -1267,7 +1262,6 @@ export function drawSidebarThreadCard(
           surface,
           clip,
           includePin,
-          ...(input.onStatusRect === undefined ? {} : { onTimeRect: input.onStatusRect }),
           ...(titleText === undefined ? {} : { titleText }),
           ...(lineReserve > 0 ? { rightReserve: lineReserve } : {}),
         },

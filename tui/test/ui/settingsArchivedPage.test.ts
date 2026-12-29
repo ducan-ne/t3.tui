@@ -58,7 +58,7 @@ const SNAPSHOTS = [
   {
     environmentId: "env-a",
     snapshot: {
-      projects: [{ id: "p1", title: "Alpha project" }],
+      projects: [{ id: "p1", title: "Alpha project", workspaceRoot: "/work/alpha" }],
       threads: [
         wireThread("t-new", "p1", "Fix flaky test", isoAgo(3 * 86_400_000), isoAgo(5 * MINUTE)),
         wireThread("t-old", "p1", "Old spike", isoAgo(20 * 86_400_000), isoAgo(2 * 3_600_000)),
@@ -110,6 +110,7 @@ function focusFirstThread(app: ReturnType<typeof openArchive>) {
   app.press("tab");
   app.press("down");
   app.press("down");
+  app.press("down");
 }
 
 describe("Settings › Archive page", () => {
@@ -142,7 +143,7 @@ describe("Settings › Archive page", () => {
         SNAPSHOTS[0],
         {
           environmentId: "env-b",
-          snapshot: { projects: [{ id: "q1", title: "Beta project" }], threads: [wireThread("b1", "q1", "Remote chore", isoAgo(86_400_000), isoAgo(MINUTE))] },
+          snapshot: { projects: [{ id: "q1", title: "Beta project", workspaceRoot: "/work/beta" }], threads: [wireThread("b1", "q1", "Remote chore", isoAgo(86_400_000), isoAgo(MINUTE))] },
         },
       ],
     });
@@ -205,7 +206,20 @@ describe("Settings › Archive page", () => {
     expect(failed).toContain("Failed to load archived threads.");
     const empty = screenText(openArchive(archivedHarness({ snapshots: [] })));
     expect(empty).toContain("No archived threads");
-    expect(empty).toContain("Archived threads will appear here.");
+    expect(empty).toContain("Threads you archive stay here and can be restored at any time.");
+  });
+
+  test("typing in the search keeps the matching threads, and Esc clears it", () => {
+    const app = openArchive(archivedHarness());
+    app.press("tab");
+    app.press("down");
+    app.press("down");
+    app.press("enter");
+    app.type("spike");
+    expect(screenText(app)).toContain("Old spike");
+    expect(screenText(app)).not.toContain("Fix flaky test");
+    app.press("escape");
+    expect(screenText(app)).toContain("Fix flaky test");
   });
 
   test("a view of another scope is not shown: the page loads until the runtime follows the scope", () => {

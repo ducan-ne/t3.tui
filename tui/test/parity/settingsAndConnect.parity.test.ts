@@ -24,7 +24,7 @@ describe("settings and connection parity", () => {
   test("navigates to Appearance, Diffs & pull requests, and TUI without legacy resize controls", () => {
     const { app } = openSettingsCategory("Appearance");
     const appearanceScreen = screenText(app);
-    for (const expected of ["Settings / Appearance", "Chat width", "Word wrap", "Math rendering"]) {
+    for (const expected of ["Settings / Appearance", "Chat width", "Word wrap", "Render math"]) {
       expect(appearanceScreen).toContain(expected);
     }
     for (const legacy of ["Sidebar width", "Show terminal drawer", "Unified diff", "Theme Polarity"]) {
@@ -61,7 +61,7 @@ describe("settings and connection parity", () => {
     harness.actions.updateClientSettings = (patch) => {
       harness.calls.push(["updateClientSettings", patch]);
     };
-    const width = app.find("‹ Comfortable ›");
+    const width = app.find("‹ Comfortable (default) ›");
     expect(width).not.toBeNull();
     app.click(width!.x + 3, width!.y);
     expect(harness.calls.some(([name, patch]) => name === "updateClientSettings" && (patch as { chatWidth?: string }).chatWidth === "wide")).toBe(true);

@@ -34,13 +34,16 @@ import {
 } from "../platform/keybindings.ts";
 import { renderAddProjectDialog } from "./addProjectDialog.ts";
 import { renderAttachDialog, renderAttachmentPreviewDialog } from "./attachDialog.ts";
+import { renderFilePreviewDialog } from "./filePreviewDialog.ts";
 import { renderBranchToolbarDialog } from "./branchToolbar.ts";
 import { renderAddProviderDialog } from "./addProviderDialog.ts";
 import { renderCustomModelEditorDialog } from "./customModelEditorDialog.ts";
 import { renderKeybindingEditorDialog } from "./keybindingEditorDialog.ts";
 import { renderProjectScriptEditorDialog } from "./projectScriptEditor.ts";
 import { renderThreadGroupDialog } from "./threadGroupDialog.ts";
+import { renderPastedSecretDialog } from "./pastedSecretDialog.ts";
 import { renderKeybindingWhenDialog } from "./keybindingWhenDialog.ts";
+import { renderRecentThreadSwitcher } from "./recentThreadSwitcher.ts";
 import { renderTextGeneratorModelsDialog } from "./textGeneratorModelsDialog.ts";
 import { renderChatGptWelcomeDialog } from "./chatGptWelcomeDialog.ts";
 import { renderProviderAuthDialog } from "./providerAuthDialog.ts";
@@ -256,6 +259,17 @@ export function buildCommandPaletteActions(state: TuiAppState, actions: TuiAppAc
       run: () => actions.quit(),
     },
   ];
+
+  if (actions.updateClientSettings) {
+    const grouped = state.clientSettings?.boringSidebarEnabled === true;
+    commands.push({
+      value: "command:toggle-boring-sidebar",
+      label: grouped ? "Turn off boring sidebar" : "Turn on boring sidebar",
+      detail: "group by project",
+      keywords: ["toggle boring sidebar group by project folders"],
+      run: () => actions.updateClientSettings?.({ boringSidebarEnabled: !grouped }),
+    });
+  }
 
   if (actions.toggleTerminalDrawer) {
     commands.push({
@@ -1318,6 +1332,7 @@ export function renderActiveModal(
   else if (state.modal.kind === "clone-project") renderCloneProjectDialog(frame, state, actions, styles);
   else if (state.modal.kind === "attach") renderAttachDialog(frame, state, actions, styles);
   else if (state.modal.kind === "attachment-preview") renderAttachmentPreviewDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "file-preview") renderFilePreviewDialog(frame, state, actions, styles, options);
   else if (state.modal.kind === "branch-toolbar") renderBranchToolbarDialog(frame, state, actions, styles);
   else if (state.modal.kind === "provider-auth") renderProviderAuthDialog(frame, state, actions, styles, options);
   else if (state.modal.kind === "mcp-sign-in") renderMcpSignInDialog(frame, state, actions, styles);
@@ -1326,7 +1341,9 @@ export function renderActiveModal(
   else if (state.modal.kind === "custom-model-editor") renderCustomModelEditorDialog(frame, state, actions, styles);
   else if (state.modal.kind === "text-generator-models") renderTextGeneratorModelsDialog(frame, state, actions, styles);
   else if (state.modal.kind === "keybinding-editor") renderKeybindingEditorDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "recent-threads") renderRecentThreadSwitcher(frame, state, actions, styles, options);
   else if (state.modal.kind === "keybinding-when") renderKeybindingWhenDialog(frame, state, actions, styles);
   else if (state.modal.kind === "project-script-editor") renderProjectScriptEditorDialog(frame, state, actions, styles);
   else if (state.modal.kind === "thread-group-dialog") renderThreadGroupDialog(frame, state, actions, styles);
+  else if (state.modal.kind === "pasted-secret") renderPastedSecretDialog(frame, state, actions, styles);
 }

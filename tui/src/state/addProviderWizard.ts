@@ -1,102 +1,141 @@
 /**
- * The Add provider wizard's state and actions, ported from apps/web/src/components/settings/
- * AddProviderInstanceDialog.tsx (the wizard), AcpRegistrySearchStep.tsx (`useAcpRegistrySearch`) and
- * AddCodexAccountDialog.tsx (the "Connect a ChatGPT account instead" screen).
+ * The Add provider dialog's state, as web's AddProviderInstanceDialog.tsx keeps it: a Provider step (a
+ * built-in provider or an agent from the ACP Registry), one Details step, and the Add ChatGPT account screen
+ * (AddCodexAccountDialog.tsx) a Codex add can switch to. What a choice is named, which id it gets, what is
+ * wrong with it and the instance it creates come from client-runtime, as in web. ui/addProviderDialog.ts
+ * draws it.
  *
- * `createAddProviderWizard` holds one open dialog's state; `deriveAddProviderView` derives what the
- * dialog shows from it and from the environment (existing instances, managed policy, session scope).
- * The wizard's writes go through `deps.create` (`actions.providerInstances.create`), which sends the
- * `create` provider-instance mutation; a ChatGPT account goes through `deps.addChatGptAccount`, the
- * settings patch web's AddCodexAccountDialog sends. After a create that continues to sign-in the wizard
- * stays open on its sign-in step (ProviderWizardAuthenticationStep.tsx) for the new instance:
- * `deps.watchSignIn` has the runtime watch that instance's sign-in and install state while the step
- * shows, `deps.signInSource` reads it, and the footer's Done / Skip for now closes the wizard.
+ * Web opens this dialog from Settings with `signInAfterAdding={false}`, the TUI's only entry: a provider is
+ * created, selected on the page and the dialog closes. Signing in happens on the provider's own page.
  */
+import * as Schema from "effect/Schema";
+import { mSource } from "gt-i18n";
+
 import {
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
-  resolveOfficialAcpRegistryIconUrl,
+  isManagedDriverAllowed,
+  ProviderDriverKind,
+  ProviderInstanceId,
   T3Features,
+  T3Providers,
   T3Shared,
   type AcpRegistrySearchAgent,
   type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
+  type ServerProvider,
+  type ServerSettings,
 } from "../t3-bridge/index.ts";
 import type { AcpRegistryPrepareOutcome, AcpRegistrySearchOutcome } from "./acpRegistry.ts";
-import {
-  ACP_REGISTRY_DRIVER,
-  ACP_REGISTRY_WIZARD_STEPS,
-  acpSelectionError as deriveAcpSelectionError,
-  ADD_PROVIDER_WIZARD_STEPS,
-  buildProviderInstance,
-  CODEX_DRIVER_KIND,
-  deriveWizardInstanceId,
-  initialWizardDriver,
-  LOCAL_ACP_WIZARD_STEPS,
-  multipleAccountsNote,
-  registryResultAgents,
-  reservedInstanceIds,
-  resolveAcpRegistryWizardNavigation,
-  resolveWizardNavigation,
-  trimmedConfigString,
-  updateProviderIdentityDraft,
-  validateInstanceId,
-  wizardDriverOptions,
-  type ProviderIdentityDraft,
-  type WizardDriverOptions,
-  type WizardNavigation,
-} from "./addProviderLogic.ts";
-import {
-  deriveProviderSettingsFields,
-  managedInstanceLocks,
-  publishEnvironmentRows,
-  type EnvironmentDraftRow,
-  type ManagedInstanceLocks,
-  type ProviderSettingsFieldModel,
-} from "./providerSettingsFields.ts";
 import type { ProviderAuthAutoStart } from "./providerAuth.ts";
-import { deriveSignInStep, type SignInSource, type SignInStep } from "./providerWizardSignIn.ts";
+
+const {
+  NewProvider,
+  AcpAgents,
+  ProviderSettingsForm,
+  ProviderInstanceSettings,
+  ProviderEnvironmentVariables,
+} = T3Providers;
 
 type ProviderClientDefinition = (typeof T3Features.ProviderClients.providerClients.definitions)[number];
+type EnvironmentDraftRow = T3Providers.ProviderEnvironmentVariables.EnvironmentDraftRow;
+type ProviderSettingsFieldModel = ReturnType<typeof ProviderSettingsForm.deriveProviderSettingsFields>[number];
 
 export const REGISTRY_SEARCH_DEBOUNCE_MS = 300;
-export const DEFAULT_CHATGPT_ACCOUNT_NAME = "Personal";
 
-/** What the wizard reads of the environment it adds a provider to; read afresh on every use. */
+const CODEX = ProviderDriverKind.make("codex");
+const ACP = ProviderDriverKind.make("acpRegistry");
+const ACP_DEFINITION = T3Features.ProviderClients.providerClients.get(ACP)!;
+
+/** Every built-in provider, the featured ones first. */
+const PROVIDER_OPTIONS: ReadonlyArray<ProviderClientDefinition> = [
+  ...NewProvider.NEW_PROVIDER_DEFINITIONS.filter((option) => option.featured !== false),
+  ...NewProvider.NEW_PROVIDER_DEFINITIONS.filter((option) => option.featured === false),
+];
+
+/** The agent form's fields that must be filled in, apart from the ones that go under Advanced. */
+const pickAcpFields = (...keys: ReadonlyArray<string>) => ({
+  driverKind: ACP,
+  settingsSchema: Schema.Struct(Object.fromEntries(keys.map((key) => [key, ACP_DEFINITION.settingsSchema.fields[key]!]))),
+});
+const ACP_COMMAND_FORM = pickAcpFields("commandPath");
+const ACP_ID_FORM = pickAcpFields("agentId");
+const ACP_ID_ADVANCED_FORM = pickAcpFields("commandPath", "authMethodId");
+
+/** What is being added: a built-in provider, or one of the three ways to add another agent. */
+export type AddProviderChoice =
+  | { readonly kind: "provider"; readonly driver: ProviderDriverKind }
+  | { readonly kind: "agent"; readonly agent: AcpRegistrySearchAgent }
+  | { readonly kind: "command" }
+  | { readonly kind: "agentId" };
+
+export const choiceKey = (choice: AddProviderChoice): string =>
+  choice.kind === "provider" ? choice.driver : choice.kind === "agent" ? `agent:${choice.agent.id}` : choice.kind;
+
+export interface AddProviderDraft {
+  /** Null while the name is the suggested one. */
+  readonly label: string | null;
+  readonly accentColor: string;
+  /** Null while the ID follows the name. */
+  readonly instanceIdOverride: string | null;
+  readonly config: Record<string, unknown> | undefined;
+  /** The variables of a local command as typed, and the part of them that is publishable. */
+  readonly environmentRows: ReadonlyArray<EnvironmentDraftRow>;
+  readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
+}
+
+const newDraft = (choice: AddProviderChoice): AddProviderDraft => ({
+  label: null,
+  accentColor: "",
+  instanceIdOverride: null,
+  config:
+    choice.kind === "agent"
+      ? AcpAgents.acpRegistryAgentConfig(choice.agent)
+      : choice.kind === "command"
+        ? { source: "local", commandArgs: [] }
+        : undefined,
+  environmentRows: [],
+  environment: [],
+});
+
+/** What the dialog reads of the environment it adds a provider to; read afresh on every use. */
 export interface AddProviderEnvironment {
   readonly environmentLabel: string;
-  readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>>;
+  readonly settings: Pick<ServerSettings, "providerInstances">;
   readonly managedPolicy: ManagedPolicySummary | undefined;
   /** The session holds `providers:manage`. */
   readonly canManage: boolean;
-  /** The environment's live providers, for the multiple-accounts note. */
-  readonly providers?: ReadonlyArray<{ readonly driver: string; readonly auth: { readonly status: string } }>;
+  readonly providers: ReadonlyArray<ServerProvider>;
 }
+
+/** A create's answer. `error` is why it failed, or null when nothing needs saying here. */
+export type ProviderWriteOutcome = { readonly created: true } | { readonly created: false; readonly error: string | null };
 
 export interface AddProviderDeps {
   readonly environment: () => AddProviderEnvironment;
-  /** `actions.providerInstances.create`: resolves whether the instance was created, reporting failures itself. */
+  /** `actions.providerInstances.create`, which toasts the success, and a failure once the dialog is gone. */
   readonly create: (
     instanceId: string,
     instance: ProviderInstanceConfig,
-    options: { readonly announceAs?: string },
-  ) => Promise<boolean>;
-  /** `actions.providerInstances.addChatGptAccount`: resolves whether the account's instance was saved. */
-  readonly addChatGptAccount: (instanceId: string, instance: ProviderInstanceConfig) => Promise<boolean>;
-  /** web's `onCreated`: the page behind the wizard selects the new instance. */
+    options: { readonly dialogClosed: () => boolean },
+  ) => Promise<ProviderWriteOutcome>;
+  /** `actions.providerInstances.addChatGptAccount`, likewise. */
+  readonly addChatGptAccount: (
+    instanceId: string,
+    instance: ProviderInstanceConfig,
+    options: { readonly dialogClosed: () => boolean },
+  ) => Promise<ProviderWriteOutcome>;
+  /** Web's `onCreated`: the page behind the dialog opens the new instance. */
   readonly created: (instanceId: string) => void;
-  /**
-   * The runtime watches this instance's sign-in and install state while the sign-in step shows; null stops it.
-   * `autoStart` starts the managed Codex setup on its own, as the Add ChatGPT account dialog does.
-   */
+  /** The runtime runs the new ChatGPT account's sign-in while its screen shows; null stops it. */
   readonly watchSignIn: (instanceId: string | null, options?: { readonly autoStart?: ProviderAuthAutoStart }) => void;
-  /** The created instance's live provider and sign-in flow state, read afresh on every use. */
-  readonly signInSource: (instanceId: string) => SignInSource;
-  /** Closes the wizard (back to the page that opened it). */
+  /** An instance's live snapshot. */
+  readonly provider: (instanceId: string) => ServerProvider | undefined;
+  /** Closes the dialog (back to the page that opened it). */
   readonly close: () => void;
   /** The ACP Registry calls; absent while the TUI is not connected. */
   readonly acpRegistry?: {
-    readonly search: (query: string) => Promise<AcpRegistrySearchOutcome>;
+    readonly search: (query: string, options?: { readonly refresh?: boolean }) => Promise<AcpRegistrySearchOutcome>;
     readonly prepare: (agentId: string) => Promise<AcpRegistryPrepareOutcome>;
   };
   readonly randomUUID: () => string;
@@ -108,168 +147,207 @@ export interface AddProviderDeps {
 export interface RegistryState {
   /** What the search box holds. */
   readonly text: string;
+  /** The query of the search that ran last. */
+  readonly submitted: string;
   readonly results: readonly AcpRegistrySearchAgent[] | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly preparingId: string | null;
-  readonly prepareError: string | null;
+  readonly prepareError: { readonly agentId: string; readonly message: string } | null;
 }
 
 export interface AddProviderState {
   readonly screen: "wizard" | "chatgpt";
-  readonly step: number;
-  readonly driver: string;
-  readonly showMore: boolean;
-  readonly identityByDriver: Readonly<Record<string, ProviderIdentityDraft>>;
-  readonly configByDriver: Readonly<Record<string, Record<string, unknown>>>;
-  readonly selectedAcp: AcpRegistrySearchAgent | null;
-  readonly isManualAcpConfiguration: boolean;
-  /** The variables list of a local ACP instance as typed, and the part of it that is publishable. */
-  readonly environmentRows: readonly EnvironmentDraftRow[];
-  readonly localEnvironment: readonly ProviderInstanceEnvironmentVariable[];
-  readonly hasAttemptedSubmit: boolean;
+  readonly step: 0 | 1;
+  /** The provider the Provider step has selected, which Back returns to after an agent was opened. */
+  readonly selectedDriver: ProviderDriverKind;
+  readonly choice: AddProviderChoice;
+  readonly drafts: Readonly<Record<string, AddProviderDraft>>;
+  readonly codexAccount: "cli" | "chatgpt";
+  readonly advancedOpen: boolean;
+  /** Add was tried, so problems show. */
+  readonly attempted: boolean;
   readonly saving: boolean;
-  /** The id of the instance this wizard created; the wizard is done once it is set. */
-  readonly createdInstanceId: string | null;
+  readonly saveError: string | null;
   readonly registry: RegistryState;
-  readonly chatgpt: { readonly name: string; readonly pending: boolean };
+  readonly chatgpt: {
+    readonly name: string;
+    readonly pending: boolean;
+    readonly error: string | null;
+    /** The account's instance once it was created; its sign-in then shows. */
+    readonly instanceId: string | null;
+  };
 }
 
-export type FooterButtonId = "back" | "configure-manually" | "sign-in-codex" | "next" | "add" | "finish";
+export type FooterButtonId = "cancel" | "back" | "next" | "add";
 
 export interface FooterButton {
   readonly id: FooterButtonId;
   readonly label: string;
   readonly disabled: boolean;
-  /** The sign-in step's Done is the primary button; Skip for now is not. */
-  readonly primary?: boolean;
 }
 
 export interface AddProviderView {
-  readonly driverOption: ProviderClientDefinition;
-  readonly options: WizardDriverOptions;
-  readonly isAcpRegistry: boolean;
-  readonly isLocalAcp: boolean;
+  readonly steps: readonly ["Provider", "Details"];
+  readonly summaries: readonly [string, null];
+  readonly options: ReadonlyArray<ProviderClientDefinition>;
+  /** Drivers that already have a row on the page. */
+  readonly added: ReadonlySet<string>;
+  readonly selectedDriver: ProviderDriverKind;
+  readonly agentsAllowed: boolean;
+  readonly key: string;
+  readonly definition: ProviderClientDefinition;
+  readonly draft: AddProviderDraft;
   readonly label: string;
-  readonly accentColor: string;
   readonly instanceId: string;
-  readonly instanceIdError: string | null;
-  /** The error shows once the user tried to move on. */
-  readonly showInstanceIdError: boolean;
-  readonly previewLabel: string;
-  readonly configDraft: Readonly<Record<string, unknown>>;
-  readonly acpSelectionError: string | null;
-  readonly steps: readonly string[];
-  readonly summaries: readonly (string | null)[];
-  /** The manual and local ACP forms' fields, and the Config step's, as the editor's Runtime section shows them. */
-  readonly fields: ReadonlyArray<ProviderSettingsFieldModel>;
-  /** The driver has config fields to show at all (web's `driverSettingsFields.length > 0`). */
-  readonly hasConfigFields: boolean;
-  readonly driverLocks: ManagedInstanceLocks | undefined;
-  readonly offerChatGptAccount: boolean;
-  /** "We do not recommend managing multiple <provider> accounts" while one is already signed in. */
-  readonly multipleAccountsNote: string | null;
+  /** What shows under each field; null while there is nothing to show. */
+  readonly nameProblem: string | null;
+  readonly instanceIdProblem: string | null;
+  readonly requiredProblem: string | null;
+  /** The command or registry ID an agent added by hand needs. */
+  readonly requiredFields: ReadonlyArray<ProviderSettingsFieldModel>;
+  readonly advancedFields: ReadonlyArray<ProviderSettingsFieldModel>;
+  readonly advancedOpen: boolean;
+  /** The Codex account choice, or null where the add has none. */
+  readonly codexAccount: "cli" | "chatgpt" | null;
+  /** The provider a second account of is not recommended, while one is signed in. */
+  readonly multipleAccountsProvider: string | null;
+  readonly driverLocks: T3Providers.ProviderInstanceSettings.ManagedInstanceLocks | undefined;
   readonly canManage: boolean;
-  readonly isPreparing: boolean;
-  readonly existingIds: ReadonlySet<string>;
-  /** The sign-in step of the instance this wizard created; null before that. */
-  readonly signIn: SignInStep | null;
-  /** The Add ChatGPT account screen's new account connected with its plan shared: the dialog closes (web's `connected`). */
+  readonly preparing: boolean;
+  readonly saveError: string | null;
+  /** The new ChatGPT account signed in with its plan shared: the dialog closes. */
   readonly chatGptConnected: boolean;
-  /** Buttons of the footer, left to right. */
   readonly footer: readonly FooterButton[];
 }
 
-const EMPTY_CONFIG: Readonly<Record<string, unknown>> = {};
+const allowedOptions = (policy: ManagedPolicySummary | undefined) =>
+  PROVIDER_OPTIONS.filter((option) => isManagedDriverAllowed(policy, option.driverKind));
+
+const addedDrivers = (environment: AddProviderEnvironment): ReadonlySet<string> =>
+  new Set(ProviderInstanceSettings.deriveProviderInstanceRows(environment.settings, environment.providers).map((row) => row.driver));
+
+/** Everything derived about the Details step's choice. */
+function deriveDetails(state: AddProviderState, environment: AddProviderEnvironment) {
+  const { choice } = state;
+  const key = choiceKey(choice);
+  const driver = choice.kind === "provider" ? choice.driver : ACP;
+  const definition = T3Features.ProviderClients.providerClients.get(driver) ?? ACP_DEFINITION;
+  const draft = state.drafts[key] ?? newDraft(choice);
+  const taken = NewProvider.takenProviderInstanceIds(environment.settings);
+  const suggested =
+    choice.kind === "provider" ? NewProvider.defaultNewProviderName(driver, taken) : choice.kind === "agent" ? choice.agent.name : "";
+  const label = draft.label ?? suggested;
+  const instanceId = NewProvider.newProviderInstanceId(
+    {
+      driver,
+      // The suggestion already carries the free number, which the ID would otherwise repeat.
+      label: draft.label ?? (choice.kind === "provider" ? definition.label : suggested),
+      instanceIdOverride: draft.instanceIdOverride,
+    },
+    taken,
+  );
+  const idProblem = NewProvider.newProviderInstanceIdProblem(instanceId, taken);
+  const nameProblem =
+    idProblem === null
+      ? NewProvider.newProviderNameProblem({ driver, label }, ProviderInstanceId.make(instanceId), mSource)
+      : label.trim() === ""
+        ? "Enter a name."
+        : null;
+  const requiredProblem =
+    choice.kind === "command" || choice.kind === "agentId"
+      ? NewProvider.acpManualProblems({ config: draft.config }).length === 0
+        ? null
+        : choice.kind === "command"
+          ? "Enter the command that starts the agent."
+          : "Enter the agent's ID as the ACP Registry lists it, such as devin."
+      : null;
+  const driverLocks = ProviderInstanceSettings.managedInstanceLocks(environment.managedPolicy, driver);
+  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
+  const choosesCodexAccount = driver === CODEX && !driverLocks?.configKeys.has("setupMode");
+  return {
+    key,
+    driver,
+    definition,
+    draft,
+    label,
+    instanceId,
+    idProblem,
+    nameProblem,
+    requiredProblem,
+    driverLocks,
+    codexAccount: choosesCodexAccount ? state.codexAccount : null,
+  };
+}
 
 export function deriveAddProviderView(
   state: AddProviderState,
   environment: AddProviderEnvironment,
-  signInSource?: SignInSource,
+  provider: (instanceId: string) => ServerProvider | undefined,
 ): AddProviderView {
-  const options = wizardDriverOptions(environment.managedPolicy);
-  const definitions = T3Features.ProviderClients.providerClients;
-  const driverOption = definitions.get(state.driver as never) ?? definitions.definitions[0]!;
-  const isAcpRegistry = state.driver === ACP_REGISTRY_DRIVER;
-  const existingIds = reservedInstanceIds(environment.providerInstances);
-  const identity = state.identityByDriver[state.driver] ?? { label: driverOption.label, accentColor: "", instanceIdOverride: null };
-  const instanceId =
-    identity.instanceIdOverride ??
-    deriveWizardInstanceId({ driver: state.driver, driverLabel: driverOption.label, label: identity.label, existingIds });
-  const instanceIdError = validateInstanceId(instanceId, existingIds);
-  const previewLabel = identity.label.trim() || `${driverOption.label} Workspace`;
-  const configDraft = state.configByDriver[state.driver] ?? EMPTY_CONFIG;
-  const isLocalAcp = isAcpRegistry && state.isManualAcpConfiguration && configDraft.source === "local";
-  const manualAgentId = trimmedConfigString(configDraft, "agentId");
-  const selectionError = deriveAcpSelectionError({
-    isLocalAcp,
-    localCommandPath: trimmedConfigString(configDraft, "commandPath"),
-    hasSelectedAgent: state.selectedAcp !== null,
-    isManualAcpConfiguration: state.isManualAcpConfiguration,
-    manualAgentId,
-  });
-  const summaries = isAcpRegistry
-    ? [isLocalAcp ? "Local ACP command" : (state.selectedAcp?.name ?? (manualAgentId || null)), previewLabel, null]
-    : [driverOption.label, previewLabel, null];
-  const driverLocks = managedInstanceLocks(environment.managedPolicy, driverOption.driverKind);
-  const isPreparing = state.registry.preparingId !== null;
-  const { step, saving } = state;
-  const canManage = environment.canManage;
-
-  const signIn = state.createdInstanceId !== null && signInSource !== undefined ? deriveSignInStep(signInSource) : null;
-  let footer: FooterButton[];
-  const back: FooterButton = { id: "back", label: step === 0 ? "Cancel" : "Back", disabled: saving || isPreparing };
-  if (signIn !== null) {
-    footer = [{ id: "finish", label: signIn.signedIn ? "Done" : "Skip for now", disabled: signIn.active, primary: signIn.signedIn }];
-  } else if (step === 0 && state.driver === "codex") {
-    footer = [
-      back,
-      { id: "configure-manually", label: "Configure manually", disabled: false },
-      {
-        id: "sign-in-codex",
-        label: saving ? "Adding..." : "Sign in to Codex",
-        disabled: saving || !canManage || instanceIdError !== null,
-      },
-    ];
-  } else if (step < (isAcpRegistry ? 1 : 2)) {
-    footer = [back, { id: "next", label: "Next", disabled: isPreparing }];
-  } else {
-    footer = [
-      back,
-      {
-        id: "add",
-        label: saving ? "Adding..." : isAcpRegistry && !isLocalAcp ? "Continue to sign-in" : "Add instance",
-        disabled: saving || !canManage,
-      },
-    ];
+  const details = deriveDetails(state, environment);
+  const { choice } = state;
+  const { draft, definition } = details;
+  const options = allowedOptions(environment.managedPolicy);
+  const fields = (form: Parameters<typeof ProviderSettingsForm.deriveProviderSettingsFields>[0]) =>
+    ProviderSettingsForm.deriveProviderSettingsFields(form, draft.config);
+  const preparing = state.registry.preparingId !== null;
+  const usesChatGpt = details.codexAccount === "chatgpt";
+  const footer: FooterButton[] = [
+    state.step === 0
+      ? { id: "cancel", label: "Cancel", disabled: state.saving }
+      : { id: "back", label: "Back", disabled: state.saving },
+  ];
+  if (state.step === 1) {
+    footer.push({
+      id: "add",
+      label: state.saving ? "Adding…" : usesChatGpt ? "Continue" : "Add provider",
+      disabled: state.saving || !environment.canManage,
+    });
+  } else if (options.length > 0) {
+    footer.push({ id: "next", label: "Next", disabled: preparing });
   }
-
   return {
-    driverOption,
+    steps: ["Provider", "Details"],
+    summaries: [
+      choice.kind === "provider"
+        ? definition.label
+        : choice.kind === "agent"
+          ? choice.agent.name
+          : choice.kind === "command"
+            ? "Local command"
+            : "Registry ID",
+      null,
+    ],
     options,
-    isAcpRegistry,
-    isLocalAcp,
-    label: identity.label,
-    accentColor: identity.accentColor,
-    instanceId,
-    instanceIdError,
-    showInstanceIdError: state.hasAttemptedSubmit && instanceIdError !== null,
-    previewLabel,
-    configDraft,
-    acpSelectionError: selectionError,
-    steps: isAcpRegistry ? (isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS) : ADD_PROVIDER_WIZARD_STEPS,
-    summaries,
-    fields: deriveProviderSettingsFields(driverOption, configDraft),
-    hasConfigFields: deriveProviderSettingsFields(driverOption, undefined).length > 0,
-    driverLocks,
-    offerChatGptAccount: state.driver === "codex" && !driverLocks?.configKeys.has("setupMode"),
-    multipleAccountsNote: multipleAccountsNote(environment.providers ?? [], state.driver),
-    canManage,
-    isPreparing,
-    existingIds,
-    signIn,
+    added: addedDrivers(environment),
+    selectedDriver: state.selectedDriver,
+    agentsAllowed: isManagedDriverAllowed(environment.managedPolicy, ACP),
+    key: details.key,
+    definition,
+    draft,
+    label: details.label,
+    instanceId: details.instanceId,
+    nameProblem: state.attempted ? details.nameProblem : null,
+    // An id typed by hand is judged as it is typed.
+    instanceIdProblem: state.attempted || draft.instanceIdOverride !== null ? details.idProblem : null,
+    requiredProblem: state.attempted ? details.requiredProblem : null,
+    requiredFields: choice.kind === "command" ? fields(ACP_COMMAND_FORM) : choice.kind === "agentId" ? fields(ACP_ID_FORM) : [],
+    advancedFields:
+      choice.kind === "provider" ? fields(definition) : choice.kind === "agentId" ? fields(ACP_ID_ADVANCED_FORM) : [],
+    advancedOpen: state.advancedOpen,
+    codexAccount: details.codexAccount,
+    multipleAccountsProvider: NewProvider.hasSignedInAccount([{ providers: environment.providers }], details.driver)
+      ? definition.label
+      : null,
+    driverLocks: details.driverLocks,
+    canManage: environment.canManage,
+    preparing,
+    saveError: state.saveError,
     chatGptConnected:
-      state.screen === "chatgpt" && state.createdInstanceId !== null && T3Shared.UsageLimits.usesChatGptSharing(signInSource?.provider),
+      state.screen === "chatgpt" &&
+      state.chatgpt.instanceId !== null &&
+      T3Shared.UsageLimits.usesChatGptSharing(provider(state.chatgpt.instanceId)),
     footer,
   };
 }
@@ -277,67 +355,56 @@ export function deriveAddProviderView(
 export type AddProviderWizard = ReturnType<typeof createAddProviderWizard>;
 
 export function createAddProviderWizard(deps: AddProviderDeps) {
-  const initialEnvironment = deps.environment();
-  const initialOptions = wizardDriverOptions(initialEnvironment.managedPolicy);
+  const initial = deps.environment();
+  const options = allowedOptions(initial.managedPolicy);
+  const added = addedDrivers(initial);
+  const firstDriver = (options.find((option) => !added.has(option.driverKind)) ?? options[0])?.driverKind ?? CODEX;
   let state: AddProviderState = {
     screen: "wizard",
     step: 0,
-    driver: initialWizardDriver(initialOptions),
-    showMore: false,
-    identityByDriver: {},
-    configByDriver: {},
-    selectedAcp: null,
-    isManualAcpConfiguration: false,
-    environmentRows: [],
-    localEnvironment: [],
-    hasAttemptedSubmit: false,
+    selectedDriver: firstDriver,
+    choice: { kind: "provider", driver: firstDriver },
+    drafts: {},
+    codexAccount: "cli",
+    advancedOpen: false,
+    attempted: false,
     saving: false,
-    createdInstanceId: null,
-    registry: { text: "", results: null, loading: false, error: null, preparingId: null, prepareError: null },
-    chatgpt: { name: DEFAULT_CHATGPT_ACCOUNT_NAME, pending: false },
+    saveError: null,
+    registry: { text: "", submitted: "", results: null, loading: false, error: null, preparingId: null, prepareError: null },
+    chatgpt: { name: "Personal", pending: false, error: null, instanceId: null },
   };
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let searchToken = 0;
   let disposed = false;
+  const dialogClosed = () => disposed;
 
   const set = (patch: Partial<AddProviderState>) => {
     state = { ...state, ...patch };
     if (!disposed) deps.changed();
   };
   const setRegistry = (patch: Partial<RegistryState>) => set({ registry: { ...state.registry, ...patch } });
-  const view = () =>
-    deriveAddProviderView(
-      state,
-      deps.environment(),
-      state.createdInstanceId === null ? undefined : deps.signInSource(state.createdInstanceId),
-    );
+  const view = () => deriveAddProviderView(state, deps.environment(), deps.provider);
 
-  const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
-    const current = view();
-    const base: ProviderIdentityDraft = state.identityByDriver[state.driver] ?? {
-      label: current.driverOption.label,
-      accentColor: "",
-      instanceIdOverride: null,
-    };
-    set({ identityByDriver: { ...state.identityByDriver, [state.driver]: { ...base, ...update } } });
+  const updateDraft = (patch: Partial<AddProviderDraft>) => {
+    const key = choiceKey(state.choice);
+    set({ saveError: null, drafts: { ...state.drafts, [key]: { ...(state.drafts[key] ?? newDraft(state.choice)), ...patch } } });
   };
 
-  const setConfigDraft = (config: Record<string, unknown> | undefined) => {
-    const next = { ...state.configByDriver };
-    if (config === undefined || Object.keys(config).length === 0) delete next[state.driver];
-    else next[state.driver] = config;
-    set({ configByDriver: next });
+  const openDetails = (choice: AddProviderChoice) => {
+    const changed = choiceKey(choice) !== choiceKey(state.choice);
+    set({ choice, step: 1, saveError: null, ...(changed ? { advancedOpen: false, attempted: false } : {}) });
   };
 
-  async function runSearch(query: string): Promise<void> {
+  async function runSearch(query: string, refresh = false): Promise<void> {
     const registry = deps.acpRegistry;
     if (registry === undefined) return;
     const token = ++searchToken;
-    setRegistry({ loading: true, error: null });
-    const outcome = await registry.search(query.trim());
+    setRegistry({ submitted: query, loading: true, error: null });
+    const outcome = await registry.search(query, refresh ? { refresh: true } : {});
     if (token !== searchToken || disposed) return;
-    if (outcome.ok) setRegistry({ loading: false, results: registryResultAgents(outcome.agents), error: null });
-    else setRegistry({ loading: false, error: outcome.error });
+    if (outcome.ok) {
+      setRegistry({ loading: false, error: null, results: outcome.agents.filter((agent) => !AcpAgents.isFirstClassAcpAgent(agent)) });
+    } else setRegistry({ loading: false, error: outcome.error });
   }
 
   const clearSearchTimer = () => {
@@ -345,102 +412,66 @@ export function createAddProviderWizard(deps: AddProviderDeps) {
     searchTimer = null;
   };
 
-  function applyNavigation(navigation: WizardNavigation): void {
-    if (state.saving || state.registry.preparingId !== null || state.createdInstanceId !== null) return;
-    const current = view();
-    if (navigation.kind === "blocked") set({ hasAttemptedSubmit: true });
-    if (current.isAcpRegistry && !current.isLocalAcp && navigation.kind === "navigate" && navigation.step === 2) {
-      void save();
-      return;
-    }
-    set({ step: navigation.step });
-  }
+  const next = () => {
+    if (state.saving || state.registry.preparingId !== null) return;
+    if (allowedOptions(deps.environment().managedPolicy).length === 0) return;
+    openDetails({ kind: "provider", driver: state.selectedDriver });
+  };
+  const back = () => {
+    if (!state.saving) set({ step: 0 });
+  };
 
-  function navigateToStep(requestedStep: number): void {
-    const current = view();
-    applyNavigation(
-      current.isAcpRegistry
-        ? current.isLocalAcp
-          ? resolveWizardNavigation(state.step, requestedStep, LOCAL_ACP_WIZARD_STEPS.length, {
-              instanceIdError: current.instanceIdError,
-              prerequisite: { step: 0, error: current.acpSelectionError },
-            })
-          : resolveAcpRegistryWizardNavigation(state.step, requestedStep, {
-              instanceIdError: current.instanceIdError,
-              selectionError: current.acpSelectionError,
-            })
-        : resolveWizardNavigation(state.step, requestedStep, ADD_PROVIDER_WIZARD_STEPS.length, {
-            instanceIdError: current.instanceIdError,
-          }),
-    );
-  }
-
-  /** `signIn` continues to the new instance's sign-in instead of closing, as Sign in to Codex does. */
-  async function save({ signIn = false }: { readonly signIn?: boolean } = {}): Promise<void> {
+  /**
+   * Add provider (or Continue for a ChatGPT account). Returns the id of the field to focus when something
+   * is wrong. `rejectedField` is a settings field holding text its schema refused, which the draft never saw.
+   */
+  async function submit(options: { readonly rejectedField?: string } = {}): Promise<string | null> {
     const environment = deps.environment();
-    if (!environment.canManage) return;
-    if (state.saving || state.createdInstanceId !== null) return;
-    set({ hasAttemptedSubmit: true });
-    const current = view();
-    if (current.instanceIdError !== null || (current.isAcpRegistry && current.acpSelectionError !== null)) return;
-
-    const instance = buildProviderInstance({
-      driver: state.driver,
-      label: current.label,
-      accentColor: current.accentColor,
-      config: state.configByDriver[state.driver],
-      environment: current.isLocalAcp ? state.localEnvironment : null,
-    });
-    const continuesToSignIn = signIn || (current.isAcpRegistry && !current.isLocalAcp);
-    set({ saving: true });
-    const created = await deps.create(current.instanceId, instance, continuesToSignIn ? {} : { announceAs: current.driverOption.label });
-    if (!created) {
-      set({ saving: false });
-      return;
+    if (state.step !== 1 || state.saving || !environment.canManage) return null;
+    const details = deriveDetails(state, environment);
+    if (details.codexAccount === "chatgpt") {
+      set({ screen: "chatgpt" });
+      return null;
     }
-    deps.created(current.instanceId);
-    if (continuesToSignIn) {
-      // web's `setWizardStep(2)`: the last step shows the sign-in.
-      set({ saving: false, createdInstanceId: current.instanceId, step: 2 });
-      deps.watchSignIn(current.instanceId);
-    } else {
-      set({ saving: false, createdInstanceId: current.instanceId });
-      deps.close();
+    const { rejectedField } = options;
+    const { idProblem, nameProblem, requiredProblem } = details;
+    if (idProblem !== null || nameProblem !== null || requiredProblem !== null || rejectedField !== undefined) {
+      set({ attempted: true, ...(idProblem !== null || rejectedField !== undefined ? { advancedOpen: true } : {}) });
+      const required = `required-${state.choice.kind === "command" ? "commandPath" : "agentId"}`;
+      if (nameProblem !== null) return "label";
+      if (requiredProblem !== null) return required;
+      return rejectedField ?? "instance-id";
     }
-  }
-
-  function handleAcpPrepared(agent: AcpRegistrySearchAgent): void {
-    const environment = deps.environment();
-    const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
-    const nextInstanceId = T3Features.ProviderInstanceIds.deriveAvailableInstanceId(
-      (candidateLabel) => T3Features.ProviderInstanceIds.deriveInstanceId(ACP_REGISTRY_DRIVER, candidateLabel),
-      agent.name,
-      reservedInstanceIds(environment.providerInstances),
-    );
-    set({
-      driver: ACP_REGISTRY_DRIVER,
-      selectedAcp: agent,
-      isManualAcpConfiguration: false,
-      identityByDriver: updateProviderIdentityDraft(state.identityByDriver, ACP_REGISTRY_DRIVER, {
-        label: agent.name,
-        instanceIdOverride: nextInstanceId,
+    set({ saving: true, saveError: null });
+    const outcome = await deps.create(
+      details.instanceId,
+      NewProvider.newProviderInstance({
+        driver: details.driver,
+        label: details.label,
+        accentColor: details.draft.accentColor,
+        instanceIdOverride: details.draft.instanceIdOverride,
+        config: details.draft.config,
+        environment: details.draft.environment,
       }),
-      configByDriver: {
-        ...state.configByDriver,
-        [ACP_REGISTRY_DRIVER]: { agentId: agent.id, distribution: "auto", ...(registryIconUrl ? { registryIconUrl } : {}) },
-      },
-      hasAttemptedSubmit: false,
-      step: 1,
-    });
+      { dialogClosed },
+    );
+    if (!outcome.created) {
+      set({ saving: false, saveError: outcome.error });
+      return null;
+    }
+    deps.created(details.instanceId);
+    // Closing does not stop a save on its way; nothing is left to close then.
+    if (!disposed) deps.close();
+    return null;
   }
 
   return {
     state: (): AddProviderState => state,
     view,
 
-    /** Starts the registry listing the Show more fold opens on. */
+    /** Starts the registry listing the Provider step shows. */
     start(): void {
-      if (view().options.acpRegistryAllowed) void runSearch("");
+      if (view().agentsAllowed) void runSearch("");
     },
     dispose(): void {
       disposed = true;
@@ -448,79 +479,76 @@ export function createAddProviderWizard(deps: AddProviderDeps) {
       clearSearchTimer();
     },
 
-    selectDriver(driver: string): void {
-      set({ driver, isManualAcpConfiguration: false, hasAttemptedSubmit: false });
+    selectDriver(driver: ProviderDriverKind | string): void {
+      if (state.registry.preparingId === null) set({ selectedDriver: ProviderDriverKind.make(driver) });
     },
-    setShowMore(showMore: boolean): void {
-      set({ showMore });
+    goToStep(step: 0 | 1): void {
+      if (step === state.step) return;
+      if (step === 0) back();
+      else next();
     },
-    setLabel(label: string): void {
-      setIdentityDraft({ label });
+    /** Run a local command / Enter a registry ID. */
+    openManual(kind: "command" | "agentId"): void {
+      if (state.registry.preparingId === null) openDetails({ kind });
     },
-    setInstanceId(instanceIdOverride: string): void {
-      setIdentityDraft({ instanceIdOverride });
-    },
-    /** ProviderAccentColorPicker's commit: a colour `#rrggbb`, or "" to clear it. */
-    setAccentColor(accentColor: string): void {
-      setIdentityDraft({ accentColor });
-    },
-    setConfig: setConfigDraft,
-    setEnvironmentRows(rows: readonly EnvironmentDraftRow[]): void {
-      const published = publishEnvironmentRows(rows);
-      set({ environmentRows: rows, ...(published === null ? {} : { localEnvironment: published }) });
-    },
-
-    navigateToStep,
-    /** Back steps back, Cancel (step 0) closes. */
-    back(): void {
-      if (state.saving || state.registry.preparingId !== null || state.createdInstanceId !== null) return;
-      if (state.step === 0) {
-        deps.close();
-        return;
-      }
-      set({ step: Math.max(0, state.step - 1) });
+    pressFooter(id: FooterButtonId): void {
+      if (id === "cancel") deps.close();
+      else if (id === "back") back();
+      else if (id === "next") next();
+      else void submit();
     },
     cancel(): void {
       deps.close();
     },
-    /** Enter in the label or instance id field. */
-    identityEnter(): void {
-      if (view().isAcpRegistry) void save();
-      else navigateToStep(state.step + 1);
-    },
-    save,
+    submit,
 
-    /** Runs a footer button. */
-    pressFooter(id: FooterButtonId): void {
-      if (id === "back") this.back();
-      else if (id === "configure-manually") navigateToStep(1);
-      else if (id === "sign-in-codex") void save({ signIn: true });
-      else if (id === "next") navigateToStep(state.step + 1);
-      else if (id === "finish") {
-        // Done / Skip for now; disabled while a sign-in flow runs. Esc and [×] close regardless, as web's dialog does.
-        if (view().signIn?.active !== true) deps.close();
-      }
-      else void save();
+    setLabel(label: string): void {
+      updateDraft({ label });
+    },
+    setInstanceId(instanceIdOverride: string): void {
+      updateDraft({ instanceIdOverride });
+    },
+    /** A colour `#rrggbb`, or "" to clear it. */
+    setAccentColor(accentColor: string): void {
+      updateDraft({ accentColor });
+    },
+    setConfig(config: Record<string, unknown> | undefined): void {
+      updateDraft({ config });
+    },
+    setEnvironmentRows(rows: ReadonlyArray<EnvironmentDraftRow>): void {
+      const published = ProviderEnvironmentVariables.publishEnvironmentRows(rows);
+      updateDraft({ environmentRows: rows, ...(published === null ? {} : { environment: published }) });
+    },
+    toggleAdvanced(): void {
+      set({ advancedOpen: !state.advancedOpen });
+    },
+    setCodexAccount(codexAccount: "cli" | "chatgpt"): void {
+      set({ codexAccount });
     },
 
     // The ACP Registry.
     typeRegistryQuery(text: string): void {
-      const next = text.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH);
-      setRegistry({ text: next, prepareError: null });
+      const value = text.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH);
+      setRegistry({ text: value, prepareError: null });
       clearSearchTimer();
       searchTimer = setTimeout(() => {
         searchTimer = null;
-        void runSearch(next);
+        if (value.trim() !== state.registry.submitted) void runSearch(value.trim());
       }, deps.searchDebounceMs ?? REGISTRY_SEARCH_DEBOUNCE_MS);
     },
+    /** Enter in the search box: searches at once, and reloads the query that already ran. */
     submitRegistryQuery(): Promise<void> {
       clearSearchTimer();
       const trimmed = state.registry.text.trim();
       setRegistry({ text: trimmed, prepareError: null });
-      return runSearch(trimmed);
+      return runSearch(trimmed, trimmed === state.registry.submitted);
     },
-    /** Add on a registry agent: prepares it on the environment, then continues to the identity step. */
-    async prepareAgent(agent: AcpRegistrySearchAgent): Promise<void> {
+    /** Try again. */
+    retryRegistrySearch(): void {
+      void runSearch(state.registry.submitted, true);
+    },
+    /** Choose on a registry agent: the environment downloads it, then Details opens for it. */
+    async chooseAgent(agent: AcpRegistrySearchAgent): Promise<void> {
       const registry = deps.acpRegistry;
       if (registry === undefined || !deps.environment().canManage || state.registry.preparingId !== null) return;
       setRegistry({ prepareError: null, preparingId: agent.id });
@@ -528,75 +556,31 @@ export function createAddProviderWizard(deps: AddProviderDeps) {
       if (disposed) return;
       setRegistry({ preparingId: null });
       if (outcome.ok) {
-        handleAcpPrepared({
-          ...agent,
-          id: outcome.result.agentId,
-          version: outcome.result.version,
-          distribution: outcome.result.distribution,
-        });
+        const { agentId, version, distribution } = outcome.result;
+        openDetails({ kind: "agent", agent: { ...agent, id: agentId, version, distribution } });
       } else if (!outcome.interrupted) {
-        setRegistry({ prepareError: outcome.error });
+        setRegistry({ prepareError: { agentId: agent.id, message: outcome.error } });
       }
     },
-    /** Enter manually. */
-    manualAcpConfiguration(): void {
-      const { [ACP_REGISTRY_DRIVER]: _dropped, ...configByDriver } = state.configByDriver;
-      set({
-        driver: ACP_REGISTRY_DRIVER,
-        selectedAcp: null,
-        isManualAcpConfiguration: true,
-        configByDriver,
-        identityByDriver: updateProviderIdentityDraft(state.identityByDriver, ACP_REGISTRY_DRIVER, { label: "", instanceIdOverride: null }),
-        hasAttemptedSubmit: false,
-      });
-    },
-    /** Local ACP command. */
-    localAcpConfiguration(): void {
-      set({
-        driver: ACP_REGISTRY_DRIVER,
-        selectedAcp: null,
-        isManualAcpConfiguration: true,
-        configByDriver: { ...state.configByDriver, [ACP_REGISTRY_DRIVER]: { source: "local", commandArgs: [] } },
-        identityByDriver: updateProviderIdentityDraft(state.identityByDriver, ACP_REGISTRY_DRIVER, {
-          label: "Local ACP",
-          instanceIdOverride: null,
-        }),
-        environmentRows: [],
-        localEnvironment: [],
-        hasAttemptedSubmit: false,
-      });
-    },
-    /** Search registry: back from the manual or local form to the search. */
-    searchRegistryAgain(): void {
-      set({ isManualAcpConfiguration: false, hasAttemptedSubmit: false });
-    },
 
-    // Connect a ChatGPT account instead.
-    connectChatGptAccount(): void {
-      set({ screen: "chatgpt" });
-    },
+    // The Add ChatGPT account screen.
     setChatGptName(name: string): void {
       set({ chatgpt: { ...state.chatgpt, name } });
     },
-    /** AddCodexAccountDialog's Continue: a managed Codex instance for another ChatGPT account. */
     async createChatGptAccount(): Promise<void> {
       const name = state.chatgpt.name.trim();
-      if (state.chatgpt.pending || !name || !deps.environment().canManage) return;
-      set({ chatgpt: { ...state.chatgpt, pending: true } });
-      const instanceId = `codex_${deps.randomUUID()}`;
-      const created = await deps.addChatGptAccount(instanceId, {
-        driver: CODEX_DRIVER_KIND,
-        displayName: `ChatGPT - ${name}`,
-        enabled: true,
-        config: { enabled: true, setupMode: "managed" },
-      } as ProviderInstanceConfig);
-      set({ chatgpt: { ...state.chatgpt, pending: false } });
-      if (created) {
-        deps.created(instanceId);
-        set({ createdInstanceId: instanceId });
-        // AddManagedCodexAccountDialog renders the account's setup with `autoStart`.
-        deps.watchSignIn(instanceId, { autoStart: {} });
+      if (state.chatgpt.pending || state.chatgpt.instanceId !== null || !name || !deps.environment().canManage) return;
+      set({ chatgpt: { ...state.chatgpt, pending: true, error: null } });
+      const instanceId = NewProvider.newChatGptAccountId(deps.randomUUID());
+      const outcome = await deps.addChatGptAccount(instanceId, NewProvider.newChatGptAccount(name), { dialogClosed });
+      if (!outcome.created) {
+        set({ chatgpt: { ...state.chatgpt, pending: false, error: outcome.error } });
+        return;
       }
+      deps.created(instanceId);
+      set({ chatgpt: { ...state.chatgpt, pending: false, instanceId } });
+      // Web renders the account's setup with `autoStart`.
+      if (!disposed) deps.watchSignIn(instanceId, { autoStart: {} });
     },
   };
 }

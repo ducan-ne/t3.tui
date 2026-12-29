@@ -24,7 +24,7 @@ describe("Shift+F10 opens the focused row's menu", () => {
     const row = app.find("Fix diff renderer");
     app.click(row!.x, row!.y);
     app.press("shift+f10");
-    expect(screenText(app)).toContain("New thread on diff-fix");
+    expect(screenText(app)).toContain("Copy link");
   });
 
   test("on a project row", () => {

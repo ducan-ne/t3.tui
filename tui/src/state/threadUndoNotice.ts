@@ -17,9 +17,12 @@ const ThreadUndo = T3State.ThreadUndoState;
 
 export type ThreadUndoAction = "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
 
+/** An undo that declined to run (a discarded draft whose composer has new text): it stays in the notice. */
+export type ThreadUndoResult = ProviderCommandResult<unknown> | { readonly _tag: "Refused"; readonly message: string };
+
 export interface ThreadUndoOptions {
   readonly action: ThreadUndoAction;
-  readonly undo: () => Promise<ProviderCommandResult<unknown>>;
+  readonly undo: () => Promise<ThreadUndoResult>;
   readonly failureTitle: string;
   readonly claim: ReturnType<typeof ThreadUndo.begin>;
   readonly commit?: () => void;
@@ -116,6 +119,19 @@ export function createThreadUndoNotices(deps: ThreadUndoNoticesDependencies): Th
     if (summary !== null) deps.announce(summary);
   };
 
+  const scheduleExpiry = () => {
+    cancelExpiry?.();
+    cancelExpiry = setTimer(() => {
+      const expired = liveUndos;
+      liveUndos = [];
+      for (const { claim, commit } of expired) {
+        claim.finish();
+        commit?.();
+      }
+      refreshNotice();
+    }, THREAD_UNDO_NOTICE_MS);
+  };
+
   const refreshNotice = () => {
     const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
     liveUndos = liveUndos.filter((entry) => !stale.includes(entry));
@@ -138,24 +154,43 @@ export function createThreadUndoNotices(deps: ThreadUndoNoticesDependencies): Th
       count: group.length,
       undo: async () => {
         const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
+        if (current.length === 0) return;
+        // Removed before awaiting so a repeated action cannot restore a group twice.
         liveUndos = liveUndos.filter((entry) => !group.includes(entry));
-        // Claim before awaiting so a repeated action cannot restore a group twice.
-        for (const entry of current) entry.claim.finish();
         refreshNotice();
         let undone = 0;
+        const refused: ThreadUndoOptions[] = [];
         await Promise.all(
-          current.map(async ({ undo, failureTitle }) => {
+          current.map(async (entry) => {
+            const { undo, failureTitle, claim } = entry;
+            // Web loads its messages first, so the write starts after the key or click has returned.
+            await null;
             try {
               const result = await undo();
+              if (result._tag === "Refused") {
+                deps.reportFailure(failureTitle, new Error(result.message));
+                if (claim.isCurrent()) refused.push(entry);
+                else entry.commit?.();
+                return;
+              }
+              claim.finish();
               if (result._tag === "Success") undone++;
               else if (result.interrupted !== true && !Cause.hasInterruptsOnly(result.cause)) {
                 deps.reportFailure(failureTitle, T3State.RuntimeState.squashAtomCommandFailure(result as never));
               }
             } catch (error) {
+              claim.finish();
               deps.reportFailure(failureTitle, error);
             }
           }),
         );
+        const stillCurrent = refused.filter((entry) => entry.claim.isCurrent());
+        for (const entry of refused) if (!stillCurrent.includes(entry)) entry.commit?.();
+        if (stillCurrent.length > 0) {
+          liveUndos.push(...stillCurrent.reverse());
+          refreshNotice();
+          scheduleExpiry();
+        }
         // Failures already raise a notice, so only what was restored is spoken.
         if (undone > 0) deps.announce(threadUndoneSummary(latest.action, undone));
       },
@@ -170,16 +205,7 @@ export function createThreadUndoNotices(deps: ThreadUndoNoticesDependencies): Th
       liveUndos.push(options);
       shortcutClaimed = true;
       refreshNotice();
-      cancelExpiry?.();
-      cancelExpiry = setTimer(() => {
-        const expired = liveUndos;
-        liveUndos = [];
-        for (const { claim, commit } of expired) {
-          claim.finish();
-          commit?.();
-        }
-        refreshNotice();
-      }, THREAD_UNDO_NOTICE_MS);
+      scheduleExpiry();
     },
     undoLatest() {
       if (latestNotice === null) return false;

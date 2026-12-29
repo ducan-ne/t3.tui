@@ -9,6 +9,7 @@ import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, type ServerConfig } f
 import { IDLE_PROJECT_SETTINGS, type ProjectSettingsActions } from "../../src/state/projectSettings.ts";
 import { settingsScopeContextOf } from "../../src/state/settingsScopeContext.ts";
 import type { TuiAppState, TuiEnvironmentSummary } from "../../src/ui/index.ts";
+import { buildSettingsRows } from "../../src/ui/settings/catalog.ts";
 import { debugSettingsUiState } from "../../src/ui/settings/twoPane.ts";
 import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
 
@@ -140,6 +141,20 @@ describe("without a project", () => {
 });
 
 describe("a project in scope", () => {
+  test("each listed project can be removed from the list, and Add project opens the add-project dialog", () => {
+    const harness = projectsHarness();
+    let added = 0;
+    harness.actions.openAddProjectModal = () => void added++;
+    const rows = buildSettingsRows(harness.state, harness.actions).filter((row) => row.category === "projects");
+    rows.find((row) => row.id === "projects:add")!.run!(1);
+    expect(added).toBe(1);
+    const choice = rows.find((row) => row.id.startsWith("projects:choice:"))!;
+    expect(choice.secondary?.label).toBe("Remove");
+    choice.secondary!.run();
+    const [, target, members] = harness.calls.findLast(([name]) => name === "projectSettings.remove") as unknown as [string, string[], string[]];
+    expect([target, members]).toEqual([["p-a", "p-b"], ["p-a", "p-b"]]);
+  });
+
   test("lists web's overview, Checkouts and Danger in order, and none of the sections that come later", () => {
     const harness = projectsHarness({ scope: {} });
     open(harness);

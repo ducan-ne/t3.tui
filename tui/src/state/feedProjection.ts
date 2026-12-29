@@ -65,7 +65,11 @@ export interface ThreadFeedProjection {
 
 const feedCaches = new Map<string, T3WorkLog.ThreadFeed.ThreadFeedCache>();
 export interface MutableThreadFeedExpansionState {
-  readonly expandedRunIds: Set<RunId>;
+  /** Which finished runs are open, as client-runtime tracks them: an interrupted run opens its own. */
+  runFolds: T3WorkLog.RunFolds.RunFolds;
+  /** The latest run as last drawn, to tell an interruption or a new run. */
+  latestRun: ThreadFeedLatestRun | null;
+  readonly expandedRunIds: ReadonlySet<RunId>;
   readonly expandedWorkGroupIds: Set<string>;
   readonly expandedWorkEntryIds: Set<string>;
   readonly expandedUserMessageIds: Set<string>;
@@ -95,7 +99,11 @@ function threadFeedExpansionForThread(threadKey: string): MutableThreadFeedExpan
   let state = expansionStates.get(threadKey);
   if (!state) {
     state = {
-      expandedRunIds: new Set<RunId>(),
+      runFolds: T3WorkLog.RunFolds.INITIAL_RUN_FOLDS,
+      latestRun: null,
+      get expandedRunIds() {
+        return this.runFolds.expandedRunIds;
+      },
       expandedWorkGroupIds: new Set<string>(),
       expandedWorkEntryIds: new Set<string>(),
       expandedUserMessageIds: new Set<string>(),
@@ -110,8 +118,23 @@ function threadFeedExpansionForThread(threadKey: string): MutableThreadFeedExpan
 export function toggleThreadFeedRunFold(threadKey: string, runId: RunId): void {
   expansionVersion += 1;
   const state = threadFeedExpansionForThread(threadKey);
-  if (state.expandedRunIds.has(runId)) state.expandedRunIds.delete(runId);
-  else state.expandedRunIds.add(runId);
+  state.runFolds = T3WorkLog.RunFolds.toggleRunFold(state.runFolds, runId);
+}
+
+const failedRunWork = new Set<string>();
+
+/** Whether loading an open run fold's work failed, so it offers a retry. */
+export function threadFeedRunWorkFailed(threadKey: string, runId: RunId): boolean {
+  return failedRunWork.has(`${threadKey}\0${runId}`);
+}
+
+export function setThreadFeedRunWorkFailed(threadKey: string, runId: RunId, failed: boolean): void {
+  if (failed) failedRunWork.add(`${threadKey}\0${runId}`);
+  else failedRunWork.delete(`${threadKey}\0${runId}`);
+}
+
+export function isThreadFeedRunExpanded(threadKey: string, runId: RunId): boolean {
+  return threadFeedExpansionForThread(threadKey).expandedRunIds.has(runId);
 }
 
 export function toggleThreadFeedWorkGroup(threadKey: string, groupId: string): void {
@@ -275,6 +298,9 @@ interface ProjectionInputs {
   readonly activeThreadProjection: TuiAppState["activeThreadProjection"];
   readonly feedEntries: TuiAppState["feedEntries"];
   readonly toolCallVisibility: ToolCallVisibility;
+  readonly foldBackgroundUpdates: boolean;
+  readonly hasEarlierHistory: boolean;
+  readonly windowsHost: boolean;
   readonly activeTurnSubagents: TuiAppState["activeTurnSubagents"];
   readonly activeContextWindow: TuiAppState["activeContextWindow"];
   readonly activeQueueWorkflow: TuiAppState["activeQueueWorkflow"];
@@ -294,6 +320,9 @@ export function deriveThreadFeedProjection(state: TuiAppState): ThreadFeedProjec
     activeThreadProjection: state.activeThreadProjection,
     feedEntries: state.feedEntries,
     toolCallVisibility: visibilityFromSettings(state.clientSettings),
+    foldBackgroundUpdates: state.clientSettings?.foldBackgroundUpdates === true,
+    hasEarlierHistory: state.hasEarlierHistory === true,
+    windowsHost: isWindowsHost(state),
     activeTurnSubagents: state.activeTurnSubagents,
     activeContextWindow: state.activeContextWindow,
     activeQueueWorkflow: state.activeQueueWorkflow,
@@ -309,6 +338,8 @@ export function deriveThreadFeedProjection(state: TuiAppState): ThreadFeedProjec
   lastProjection = { inputs, projection };
   return projection;
 }
+
+const isWindowsHost = (state: TuiAppState) => state.serverConfig?.environment?.platform?.os === "windows";
 
 function deriveUncachedThreadFeedProjection(state: TuiAppState): ThreadFeedProjection {
   const key = stateKey(state);
@@ -330,6 +361,18 @@ function deriveUncachedThreadFeedProjection(state: TuiAppState): ThreadFeedProje
   const runlessStartedAt = projection === null ? null : T3State.ThreadExecutionState.deriveRunlessWorkStartedAt(projection);
   const workStartedAt = activeWorkStartedAt(projection, latestRun, runtime) ?? runlessStartedAt;
   const toolCallVisibility = visibilityFromSettings(state.clientSettings);
+  if (latestRun !== null) {
+    const previous = expansion.latestRun;
+    if (previous !== null) {
+      expansion.runFolds = T3WorkLog.RunFolds.runFoldsAfterLatestRunChange(expansion.runFolds, previous as never, latestRun as never);
+    }
+    expansion.latestRun = latestRun;
+  }
+  // The finished run the loaded history starts inside, whose start no loaded row tells.
+  const cutOffRun =
+    projection !== null && state.hasEarlierHistory === true
+      ? T3State.ThreadHistoryMergeState.cutOffRun(projection.visibleTurnItems.find((row) => row.item.runId !== null)?.item, projection.runs)
+      : undefined;
   const entries = T3WorkLog.ThreadFeed.deriveThreadFeedPresentation(
     feed,
     latestRun,
@@ -338,7 +381,13 @@ function deriveUncachedThreadFeedProjection(state: TuiAppState): ThreadFeedProje
     workStartedAt,
     runlessStartedAt !== null,
     cache,
-    { toolCallVisibility, revealedMessageId: expansion.revealedMessageId },
+    {
+      toolCallVisibility,
+      foldBackgroundUpdates: state.clientSettings?.foldBackgroundUpdates === true,
+      windowsHost: isWindowsHost(state),
+      cutOffRun,
+      revealedMessageId: expansion.revealedMessageId,
+    },
   );
   const turnSubagents =
     state.activeTurnSubagents ??

@@ -26,7 +26,7 @@ export interface IsolatedLiveStore {
 /** A live store whose T3 home and TUI config live in a fresh temp dir (removed by `cleanup`). */
 export function isolatedLiveStore(
   prefix: string,
-  options: { readonly onOpenExternalUrl?: (url: string) => void } = {},
+  options: Pick<Parameters<typeof createLiveTuiStore>[0] & object, "onOpenExternalUrl" | "terminalAlerts"> = {},
 ): IsolatedLiveStore {
   const root = mkdtempSync(join(tmpdir(), `${prefix}-`));
   const previousHome = process.env.T3_HOME;
@@ -42,7 +42,7 @@ export function isolatedLiveStore(
     autoIssueLocalToken: false,
     discoveryPollMs: 60_000,
     isProcessAlive: () => false,
-    ...(options.onOpenExternalUrl === undefined ? {} : { onOpenExternalUrl: options.onOpenExternalUrl }),
+    ...options,
   });
   return {
     store,

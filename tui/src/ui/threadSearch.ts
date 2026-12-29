@@ -17,7 +17,6 @@ import {
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
   T3Shared,
   T3State,
   type EnvironmentId,
@@ -83,10 +82,6 @@ const EMPTY_SERVER_RESULTS: T3State.ThreadSearchState.ThreadSearchResultsState =
 };
 const EMPTY_VISIBLE: T3State.ThreadSearchState.SettledThreadSearch = { query: "", matches: [] };
 
-function normalizeSearchQuery(query: string): string {
-  return query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
-}
-
 function rowKey(thread: ThreadSearchRow): string {
   return T3State.ThreadSearchState.threadSearchMatchKey({
     environmentId: thread.environmentId,
@@ -121,6 +116,8 @@ export interface CreateThreadSearchControllerOptions<E> {
   readonly debounceMs?: number;
   readonly limit?: number;
   readonly now?: () => number;
+  /** The open thread's key: a message match in it never leads the list. */
+  readonly openThreadKey?: () => string | null;
   readonly onOpenThread?: (target: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -147,7 +144,7 @@ export function createThreadSearchController<E>(
     labelPrefix: "tui:thread-search",
   });
   const serverResultsAtom = Atom.make((get): T3State.ThreadSearchState.ThreadSearchResultsState => {
-    const query = normalizeSearchQuery(get(inputAtom).debouncedQuery);
+    const query = T3Shared.StringShared.normalizeThreadSearchQuery(get(inputAtom).debouncedQuery);
     if (
       options.environmentIds.length === 0 ||
       query.length < 2 ||
@@ -169,7 +166,7 @@ export function createThreadSearchController<E>(
   } = { visible: EMPTY_VISIBLE, shownOrder: null };
 
   function visibleServerSearch(): T3State.ThreadSearchState.SettledThreadSearch {
-    const query = normalizeSearchQuery(registry.get(inputAtom).debouncedQuery);
+    const query = T3Shared.StringShared.normalizeThreadSearchQuery(registry.get(inputAtom).debouncedQuery);
     const eligible =
       options.environmentIds.length > 0 &&
       query.length >= 2 &&
@@ -189,7 +186,7 @@ export function createThreadSearchController<E>(
 
   function results(): ThreadSearchView {
     const input = registry.get(inputAtom);
-    const query = normalizeSearchQuery(input.query);
+    const query = T3Shared.StringShared.normalizeThreadSearchQuery(input.query);
     const normalized = T3Shared.PaletteSearch.foldSearchQuery(query);
     const visible = visibleServerSearch();
     const threads = input.threads;
@@ -205,11 +202,24 @@ export function createThreadSearchController<E>(
     const orderedKeys = rankedMessages.map((match) =>
       T3State.ThreadSearchState.threadSearchMatchKey(match),
     );
+    const messageByKey = new Map(
+      rankedMessages.map((match) => [T3State.ThreadSearchState.threadSearchMatchKey(match), match] as const),
+    );
     const order = T3State.ThreadSearchState.nextShownOrder(
       cache.shownOrder,
       visible.query,
       orderedKeys,
       Number.POSITIVE_INFINITY,
+      {
+        canLead: (key) =>
+          T3State.ThreadListState.canLeadThreadList({
+            match: messageByKey.get(key),
+            subject: subjectByKey.get(key),
+            openThreadKey: options.openThreadKey?.() ?? null,
+            query: visible.query,
+            now: now(),
+          }),
+      },
     );
     cache.shownOrder = order;
 
@@ -229,9 +239,6 @@ export function createThreadSearchController<E>(
       entries.push({ key, thread: item, kind: "title", score: match.score, ranges: [...match.ranges] });
     }
     const threadByKey = new Map(threads.map((thread) => [rowKey(thread), thread] as const));
-    const messageByKey = new Map(
-      rankedMessages.map((match) => [T3State.ThreadSearchState.threadSearchMatchKey(match), match] as const),
-    );
     for (const key of order.keys) {
       if (listed.has(key)) continue;
       const thread = threadByKey.get(key);
@@ -239,7 +246,23 @@ export function createThreadSearchController<E>(
       if (thread === undefined || message === undefined) continue;
       entries.push({ key, thread, kind: "message", score: message.quality ?? 1, ranges: [], message });
     }
-    const limited = entries.slice(0, limit);
+    // Web's `searchThreadList`: the leading message match goes above the threads matched only by project or machine name.
+    const leadKey = T3State.ThreadSearchState.leadFor(order, input.query);
+    const leadThread = leadKey === null ? undefined : threadByKey.get(leadKey);
+    const leadMessage = leadKey === null ? undefined : messageByKey.get(leadKey);
+    let ordered: ReadonlyArray<ThreadSearchResultEntry> = entries;
+    if (leadKey !== null && leadThread !== undefined && leadMessage !== undefined) {
+      const lead: ThreadSearchResultEntry = { key: leadKey, thread: leadThread, kind: "message", score: leadMessage.quality ?? 1, ranges: [], message: leadMessage };
+      const byName = new Set(titleRanked.flatMap(({ item, match }) => (match.contextOnly ? [rowKey(item)] : [])));
+      const rows = entries.map((entry) => (entry.key === leadKey ? lead : entry));
+      const moved = T3State.ThreadSearchState.insertLead(
+        rows,
+        rows.find((entry) => entry.key === leadKey) ?? lead,
+        (entry) => byName.has(entry.key),
+      );
+      if (moved !== rows) ordered = moved;
+    }
+    const limited = ordered.slice(0, limit);
     const highlight = Math.max(0, Math.min(registry.get(highlightAtom), Math.max(0, limited.length - 1)));
     if (highlight !== registry.get(highlightAtom)) registry.set(highlightAtom, highlight);
     return {
@@ -256,7 +279,7 @@ export function createThreadSearchController<E>(
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   const publishQuery = (query: string) => {
-    registry.update(inputAtom, (state) => ({ ...state, debouncedQuery: normalizeSearchQuery(query) }));
+    registry.update(inputAtom, (state) => ({ ...state, debouncedQuery: T3Shared.StringShared.normalizeThreadSearchQuery(query) }));
   };
   const unsubscribe = registry.subscribe(serverResultsAtom, () => {
     options.onChange?.();

@@ -34,11 +34,10 @@ import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
   composerImageDedupKey,
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
-  MAX_COMPRESSIBLE_SOURCE_BYTES,
   mimeTypeForFileName,
   normalizedImageMimeType,
 } from "./attachmentFiles.ts";
@@ -51,15 +50,32 @@ import {
   type UploadRequest,
   type UploadableAttachment,
 } from "./attachmentUploads.ts";
-import type { PrepareImageForAttachment } from "./imageCompression.ts";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES, type PrepareImageForAttachment } from "./imageCompression.ts";
 
 export type DraftAttachment =
   | (UploadableAttachment & { readonly type: "image"; readonly bytes: Uint8Array; readonly fingerprint: string })
   | (UploadableAttachment & { readonly type: "file"; readonly path: string });
 
+type FileAttachment = Extract<DraftAttachment, { readonly type: "file" }>;
+
+/** Web's `keepDistinctFiles`: a draft drops a byte-for-byte repeat; only files alike in name, type and size are read. */
+function isRepeatedFile(held: FileAttachment, file: FileAttachment): boolean {
+  if (held.name !== file.name || held.mimeType !== file.mimeType || held.sizeBytes !== file.sizeBytes) return false;
+  if (held.path === file.path) return true;
+  try {
+    const heldBytes = readFileSync(held.path);
+    const fileBytes = readFileSync(file.path);
+    return heldBytes.length === fileBytes.length && heldBytes.every((byte, index) => byte === fileBytes[index]);
+  } catch {
+    return false;
+  }
+}
+
 interface PreparingImage {
   readonly id: string;
   readonly name: string;
+  /** Where the image will join the draft: ahead of what was added after it. */
+  readonly addition: T3State.AttachmentsState.AttachmentAddition;
 }
 
 interface DraftEntry {
@@ -195,7 +211,7 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
     const facts = deps.environment(read, environmentId);
     if (!facts.connected || !facts.operable || facts.connection === null || facts.config === null) return false;
     if (attachment.type === "image") return true;
-    return fileFitsUploadLimit(attachment, environmentFileAttachmentBytes(facts.config, facts.connection), environmentId);
+    return fileFitsUploadLimit(attachment, environmentFileUploadLimit(facts.config, facts.connection).maxFileAttachmentBytes, environmentId);
   };
 
   // Draft attachments upload as soon as their environment is connected and operable, and a send joins the
@@ -305,21 +321,36 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
 
   const environmentFacts = (environmentId: EnvironmentId) => deps.environment(readAtom, environmentId);
 
-  /** Validates `items` into draft slots, then prepares the images; resolves with how many the draft took. */
+  /** Stages `items` as one act of adding, so the draft keeps the order things were added in (web `stageComposerAttachments`). */
   async function stageItems(target: AttachmentTarget, items: readonly IntakeItem[]): Promise<{ readonly staged: number }> {
+    const addition = T3State.AttachmentsState.beginAttachmentAddition();
+    try {
+      return await stageAddition(addition, target, items);
+    } finally {
+      T3State.AttachmentsState.endAttachmentAddition(addition);
+    }
+  }
+
+  /** Validates `items` into draft slots, then prepares the images; resolves with how many the draft took. */
+  async function stageAddition(
+    addition: T3State.AttachmentsState.AttachmentAddition,
+    target: AttachmentTarget,
+    items: readonly IntakeItem[],
+  ): Promise<{ readonly staged: number }> {
     const { key, environmentId } = target;
     if (items.length === 0) return { staged: 0 };
     const facts = environmentFacts(environmentId);
+    const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(facts.config, facts.connection);
     const stagingLimit = fileAttachmentStagingLimit({
       attachmentUploadsCapabilityKnown: facts.config !== null,
       supportsAttachmentUploads: facts.config !== null,
-      maxFileAttachmentBytes: environmentFileAttachmentBytes(facts.config, facts.connection),
+      maxFileAttachmentBytes,
     });
     // Validation is synchronous so concurrent pastes see each other: accepted files reserve their slots
     // (images as preparing placeholders) before the first await, keeping the total under the limit.
     let reserved = reservedCount(key);
     const acceptedImages: Array<IntakeItem & { readonly mimeType: string }> = [];
-    const acceptedFiles: DraftAttachment[] = [];
+    const acceptedFiles: FileAttachment[] = [];
     let error: string | null = null;
     for (const item of items) {
       const named = { name: item.name, type: item.mimeType };
@@ -333,7 +364,7 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
         kind === "file" && stagingLimit === null
           ? "This server does not support file attachments."
           : kind === "file" && stagingLimit !== null && item.sizeBytes > stagingLimit
-            ? T3State.AttachmentsState.fileAttachmentTooLargeMessage(item.name, stagingLimit)
+            ? T3State.AttachmentsState.uploadTooLargeMessage(item, stagingLimit, indirectRoute)
             : kind === "unsupported-image"
               ? `'${item.name}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`
               : kind === "image" && item.sizeBytes > MAX_COMPRESSIBLE_SOURCE_BYTES
@@ -371,9 +402,14 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
     }
     if (error !== null) deps.notify(error);
     let staged = 0;
-    if (acceptedFiles.length > 0) {
-      setDraft(key, environmentId, [...attachmentsOf(key), ...acceptedFiles]);
-      staged += acceptedFiles.length;
+    const newFiles: FileAttachment[] = [];
+    const heldFiles = attachmentsOf(key).filter((attachment) => attachment.type === "file");
+    for (const file of acceptedFiles) {
+      if (![...heldFiles, ...newFiles].some((held) => isRepeatedFile(held, file))) newFiles.push(file);
+    }
+    if (newFiles.length > 0) {
+      setDraft(key, environmentId, T3State.AttachmentsState.insertInAddedOrder(attachmentsOf(key), newFiles, addition));
+      staged += newFiles.length;
     }
     if (acceptedImages.length === 0) return { staged };
 
@@ -381,7 +417,7 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
     const preparing = acceptedImages.map((image) => ({ id: deps.randomId(), name: image.name || "image", image }));
     // Images arriving drop a held send: it was made for the draft as it was.
     heldSends.get(key)?.settle("cancelled");
-    setPreparing(key, [...preparingOf(key), ...preparing.map(({ id, name }) => ({ id, name }))]);
+    setPreparing(key, [...preparingOf(key), ...preparing.map(({ id, name }) => ({ id, name, addition }))]);
 
     const prepared: DraftAttachment[] = [];
     // Keyed by image so a failure whose placeholder was removed (even mid-preparation) is not reported.
@@ -431,7 +467,9 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
       known.add(attachment.fingerprint);
       return true;
     });
-    if (joining.length > 0) setDraft(key, environmentId, [...attachmentsOf(key), ...joining], { joining: true });
+    if (joining.length > 0) {
+      setDraft(key, environmentId, T3State.AttachmentsState.insertInAddedOrder(attachmentsOf(key), joining, addition), { joining: true });
+    }
     staged += joining.length;
     const completionErrors = [...failures]
       .filter(([id]) => preparingOf(key).some((candidate) => candidate.id === id))
@@ -527,7 +565,7 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
       environmentId,
       attachmentUploadsCapabilityKnown: facts.config !== null,
       supportsAttachmentUploads: facts.config !== null,
-      maxFileAttachmentBytes: environmentFileAttachmentBytes(facts.config, facts.connection),
+      ...environmentFileUploadLimit(facts.config, facts.connection),
     });
   }
 
@@ -616,7 +654,7 @@ export function createComposerAttachments(deps: ComposerAttachmentsDeps) {
 
 export type ComposerAttachments = ReturnType<typeof createComposerAttachments>;
 
-/** The strip's attachments for one draft: the preparing placeholders after the ones in the draft, as web's strip orders them. */
+/** The strip's attachments for one draft: each preparing placeholder sits where its image will join, as web's strip orders them. */
 export function composerAttachmentViews(snapshot: AttachmentsSnapshot, key: string): readonly ComposerAttachmentView[] {
   const entry = snapshot.drafts[key];
   const preparing = snapshot.preparing[key];
@@ -633,7 +671,14 @@ export function composerAttachmentViews(snapshot: AttachmentsSnapshot, key: stri
     };
   });
   for (const image of preparing ?? []) {
-    views.push({ id: image.id, type: "image", name: image.name, mimeType: "", sizeBytes: 0, upload: { status: "preparing" } });
+    views.splice(T3State.AttachmentsState.addedOrderIndex(views, image.addition), 0, {
+      id: image.id,
+      type: "image",
+      name: image.name,
+      mimeType: "",
+      sizeBytes: 0,
+      upload: { status: "preparing" },
+    });
   }
   return views;
 }

@@ -200,7 +200,17 @@ export function answerFieldText(state: Pick<TuiAppState, "pendingUserInput" | "u
   return progress.activeQuestion === null ? null : progress.customAnswer;
 }
 
+/** The composer draft key while `state` has a question open: the active question's, else `threadKey`. */
+export function answerComposerKey(state: Pick<TuiAppState, "pendingUserInput" | "userInputAnswers">, threadKey: string): string {
+  const input = state.pendingUserInput;
+  if (input === null || input === undefined) return threadKey;
+  const question = userInputProgress(input, state.userInputAnswers ?? NO_USER_INPUT_ANSWERS).progress.activeQuestion;
+  return question === null ? threadKey : `answer:${threadKey}:${requestIdOf(input)}:${question.id}`;
+}
+
 export interface UserInputAnswersDeps {
+  /** True, saying why, while the answer may not go on: a pasted key still waits to be secured. */
+  readonly held?: () => boolean;
   /** The open question, if any. */
   readonly input: () => PendingUserInputItem | null;
   readonly answers: () => UserInputAnswers;
@@ -289,7 +299,7 @@ export function createUserInputAnswers(deps: UserInputAnswersDeps) {
       const current = active();
       if (current === null || current.input.responseCapability === "not_resumable" || !deps.canOperate()) return;
       const { progress } = current;
-      if (progress.activeQuestion === null) return;
+      if (progress.activeQuestion === null || deps.held?.() === true) return;
       if (progress.isLastQuestion) {
         const answers = T3State.PendingUserInputState.buildPendingUserInputAnswers(current.questions, current.drafts);
         if (answers !== null) deps.respond(current.requestId, answers);
@@ -401,11 +411,8 @@ export function createAnswerComposer(draftStore: {
       threadKey: string,
     ): string {
       const answer = answerFieldText(state);
-      const input = state.pendingUserInput;
-      if (answer === null || input === null || input === undefined) return threadKey;
-      const question = userInputProgress(input, state.userInputAnswers ?? NO_USER_INPUT_ANSWERS).progress.activeQuestion;
-      if (question === null) return threadKey;
-      const key = `answer:${threadKey}:${requestIdOf(input)}:${question.id}`;
+      const key = answerComposerKey(state, threadKey);
+      if (answer === null || key === threadKey) return threadKey;
       rewrite(key, answer);
       // The thread's draft may have gained set-aside text; its own key must hold it for when the question is gone.
       if (state.stashedComposerDraft !== undefined) rewrite(threadKey, state.stashedComposerDraft);

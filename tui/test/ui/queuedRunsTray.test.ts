@@ -37,6 +37,7 @@ function tray(initial: Partial<TuiAppState>) {
   harness.actions.cancelQueuedRun = (runId) => harness.calls.push(["cancelQueuedRun", runId]);
   harness.actions.editQueuedRun = (runId) => harness.calls.push(["editQueuedRun", runId]);
   harness.actions.cancelQueuedRunEdit = () => harness.calls.push(["cancelQueuedRunEdit"]);
+  harness.actions.moveQueuedRun = (runId, beforeRunId) => harness.calls.push(["moveQueuedRun", runId, beforeRunId]);
   return { harness, app: createUiTestApp(harness, { columns: 130, rows: 30 }) };
 }
 
@@ -172,5 +173,28 @@ describe("Edit and Cancel edit", () => {
     });
     expect(screenText(app)).toContain("queued prompt 5");
     expect(screenText(app)).toContain("Editing in the composer");
+  });
+});
+
+describe("Move up / Move down (web `queuedRunMoves`)", () => {
+  test("a row moves before the one above, or before the successor of the one below; the ends do nothing", () => {
+    const { harness, app } = tray({ activeQueueWorkflow: workflow(queued(3)) });
+    expect(positions(app, "[↑]")).toHaveLength(3);
+    clickLabel(app, "[↑]", 0);
+    clickLabel(app, "[↓]", 2);
+    expect(harness.calls).toEqual([]);
+    clickLabel(app, "[↑]", 1);
+    clickLabel(app, "[↓]", 0);
+    clickLabel(app, "[↓]", 1);
+    expect(harness.calls).toEqual([
+      ["moveQueuedRun", "qr-2", "qr-1"],
+      ["moveQueuedRun", "qr-1", "qr-3"],
+      ["moveQueuedRun", "qr-2", null],
+    ]);
+  });
+
+  test("a single queued message has nothing to move", () => {
+    const { app } = tray({ activeQueueWorkflow: workflow(queued(1)) });
+    expect(positions(app, "[↑]")).toHaveLength(0);
   });
 });

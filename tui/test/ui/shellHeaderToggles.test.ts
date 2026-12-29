@@ -191,6 +191,9 @@ describe("shell header toggles", () => {
           unreadCount: 0,
         },
       ],
+      rawThreadShells: [
+        { id: "t1", environmentId: "local", lineage: { parentThreadId: "t-parent", relationshipToParent: "subagent" }, forkedFrom: null, delegatedFrom: null, workflowRun: null },
+      ] as never,
       activeProjectId: "p1",
       activeThreadId: "t1",
     });
@@ -447,18 +450,18 @@ describe("shell TopBar web parity (Wave 10)", () => {
     expect(top).toContain("[Details");
   });
 
-  test("parent crumb shows only for a subagent or unspecified relationship", () => {
+  test("the crumb leads to the thread this one came from, whether a subagent, side chat or fork", () => {
     const parent = thread({ id: "parent", title: "Parent mission" });
-    const crumbs = (relationshipToParent: string | null | undefined) => {
-      const child = thread({ id: "t1", parentThreadId: "parent", ...(relationshipToParent === undefined ? {} : { relationshipToParent }) });
-      const h = harness({ threads: [parent, child] as never });
+    const crumbs = (lineage: Record<string, unknown>) => {
+      const h = harness({
+        threads: [parent, thread({ id: "t1" })] as never,
+        rawThreadShells: [{ id: "t1", environmentId: "local", lineage, forkedFrom: null, delegatedFrom: null, workflowRun: null }] as never,
+      });
       return appFor(h, 140).screen()[0] ?? "";
     };
-    expect(crumbs(undefined)).toContain("Parent mission");
-    expect(crumbs(null)).toContain("Parent mission");
-    expect(crumbs("subagent")).toContain("Parent mission");
-    expect(crumbs("fork")).not.toContain("Parent mission");
-    expect(crumbs("handoff")).not.toContain("Parent mission");
+    expect(crumbs({ parentThreadId: "parent", relationshipToParent: "subagent" })).toContain("Parent mission");
+    expect(crumbs({ parentThreadId: "parent", relationshipToParent: "fork" })).toContain("Parent mission");
+    expect(crumbs({ parentThreadId: null })).not.toContain("Parent mission");
   });
 
   test("renders a From <origin> badge for linked threads", () => {

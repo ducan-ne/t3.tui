@@ -47,6 +47,29 @@ describe("terminal emulators", () => {
     emulator.dispose();
   });
 
+  test.each(["t3-terminal-output", "libghostty-vt"] as const)("%s keeps the columns of text placed past cells nothing was written to", (backend) => {
+    const options = { cols: 12, rows: 4, scrollbackLines: 20 };
+    const emulator = backend === "libghostty-vt"
+      ? createGhosttyVtTerminalEmulator(options)
+      : createAnsiFallbackTerminalEmulator(options);
+    if (!emulator) {
+      expect(resolveGhosttyVtLibPath()).toBeNull();
+      return;
+    }
+    emulator.write("a\x1b[10Gb\r\nx\ty\r\n\u4e2d\x1b[6Gz");
+    expect(plain(emulator).slice(0, 3).map((line) => line.trimEnd())).toEqual(["a        b", "x       y", "\u4e2d   z"]);
+  });
+
+  test("libghostty-vt paints the background of an erased line", () => {
+    const emulator = createGhosttyVtTerminalEmulator({ cols: 6, rows: 2, scrollbackLines: 0 });
+    if (!emulator) {
+      expect(resolveGhosttyVtLibPath()).toBeNull();
+      return;
+    }
+    emulator.write("\x1b[44mhi\x1b[K");
+    expect(emulator.snapshot().lines[0]).toEqual([{ text: "hi    ", style: { bg: 4 } }]);
+  });
+
   test("fallback handles clear-screen, bounded scrollback, byte chunks, and alternate screen", () => {
     const emulator = createAnsiFallbackTerminalEmulator({ cols: 8, rows: 2, scrollbackLines: 3 });
     const bytes = new TextEncoder().encode("ab\r\ncd\r\nef\r\ngh\r\nij");

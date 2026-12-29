@@ -44,7 +44,7 @@ describe("web composer send shortcut and dispatch resolution", () => {
       ["mod-enter-multiline", "one\ntwo", { ctrl: true }, "submit", "auto"],
     ] as const;
     for (const [sendShortcut, prompt, modifiers, action, dispatchMode] of cases) {
-      const resolved = resolveComposerSubmission({ prompt, sendShortcut, key: key(modifiers) });
+      const resolved = resolveComposerSubmission({ fork: false, prompt, sendShortcut, key: key(modifiers) });
       expect(resolved.action).toBe(action);
       expect(resolved.dispatchMode).toBe(dispatchMode);
       expect(resolved.requiresModifier).toBe(composerRequiresModifier(sendShortcut, prompt));
@@ -53,7 +53,7 @@ describe("web composer send shortcut and dispatch resolution", () => {
 
   test("busy threads steer or queue according to followUpBehavior, while new work remains automatic", () => {
     for (const activeTurnDefault of ["steer", "queue"] as const) {
-      const resolved = resolveComposerSubmission({ prompt: "follow up", running: true, activeTurnDefault });
+      const resolved = resolveComposerSubmission({ fork: false, prompt: "follow up", running: true, activeTurnDefault });
       expect(resolved.action).toBe("submit");
       expect(resolved.dispatchMode).toBe(activeTurnDefault);
       expect(resolved.submissionIntent).toBe("foreground");
@@ -61,17 +61,18 @@ describe("web composer send shortcut and dispatch resolution", () => {
         T3State.ComposerDispatchState.resolveComposerDispatchMode({ running: true, alternateModifier: false, activeTurnDefault }),
       );
     }
-    expect(resolveComposerSubmission({ prompt: "new", running: false, activeTurnDefault: "queue" }).dispatchMode).toBe("auto");
+    expect(resolveComposerSubmission({ fork: false, prompt: "new", running: false, activeTurnDefault: "queue" }).dispatchMode).toBe("auto");
   });
 
   test("the alternate modifier inverts steer and queue but does not alter newline keys", () => {
     expect(
-      resolveComposerSubmission({ prompt: "x", running: true, alternateModifier: true, activeTurnDefault: "steer" }).dispatchMode,
+      resolveComposerSubmission({ fork: false, prompt: "x", running: true, alternateModifier: true, activeTurnDefault: "steer" }).dispatchMode,
     ).toBe("queue");
     expect(
-      resolveComposerSubmission({ prompt: "x", running: true, alternateModifier: true, activeTurnDefault: "queue" }).dispatchMode,
+      resolveComposerSubmission({ fork: false, prompt: "x", running: true, alternateModifier: true, activeTurnDefault: "queue" }).dispatchMode,
     ).toBe("steer");
     const newline = resolveComposerSubmission({
+      fork: false,
       prompt: "x",
       running: true,
       alternateModifier: true,
@@ -85,6 +86,7 @@ describe("web composer send shortcut and dispatch resolution", () => {
 
   test("providers that cannot steer still queue running-thread submissions", () => {
     const resolved = resolveComposerSubmission({
+      fork: false,
       prompt: "x",
       running: true,
       activeTurnDefault: "steer",
@@ -103,6 +105,7 @@ describe("web composer send shortcut and dispatch resolution", () => {
 
   test("compaction blocks steering and forces queue through the upstream predicate", () => {
     const resolved = resolveComposerSubmission({
+      fork: false,
       prompt: "x",
       running: true,
       activeTurnDefault: "steer",
@@ -124,6 +127,7 @@ describe("web composer send shortcut and dispatch resolution", () => {
 describe("web composer submission payload", () => {
   test("carries the resolved dispatch mode and alternate submission intent only for submits", () => {
     const submit = resolveComposerSubmission({
+      fork: false,
       prompt: "x",
       running: true,
       alternateModifier: true,
@@ -134,14 +138,14 @@ describe("web composer submission payload", () => {
     expect(payload.dispatchMode).toBe("steer");
     expect(submit.submissionIntent).toBe("alternate");
 
-    const newline = resolveComposerSubmission({ prompt: "x", key: key({ shift: true }) });
+    const newline = resolveComposerSubmission({ fork: false, prompt: "x", key: key({ shift: true }) });
     const newlinePayload = buildComposerSubmissionPayload({ text: "x", resolution: newline });
     expect(newlinePayload.dispatchMode).toBeNull();
     expect(newline.submissionIntent).toBeNull();
   });
 
   test("uses the explicit resolution and leaves dispatch unset without one", () => {
-    const queued = resolveComposerSubmission({ prompt: "x", running: true, activeTurnDefault: "queue" });
+    const queued = resolveComposerSubmission({ fork: false, prompt: "x", running: true, activeTurnDefault: "queue" });
     const payload = buildComposerSubmissionPayload({ text: "x", resolution: queued });
     expect(payload.dispatchMode).toBe("queue");
     expect(buildComposerSubmissionPayload({ text: "x" }).dispatchMode).toBeNull();

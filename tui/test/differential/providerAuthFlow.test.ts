@@ -1,6 +1,6 @@
 /**
  * The TUI's provider sign-in rules (tui/src/state/providerAuthFlow.ts) against the web client's own
- * (apps/web/src/{browser/webUrl,components/settings/CodexSetupSection.logic,components/settings/providerSignInRouting}.ts),
+ * (apps/web/src/components/settings/{CodexSetupSection.logic,providerSignInRouting}.ts),
  * fed the same inputs.
  */
 import { describe, expect, test } from "bun:test";
@@ -10,8 +10,7 @@ import type { ProviderAuthState, ProviderInstallState } from "../../src/t3-bridg
 import * as Tui from "../../src/state/providerAuthFlow.ts";
 import { importWebLogic, redirectWebImports } from "./webLogic.ts";
 
-type WebUrl = Pick<typeof Tui, "isWebUrl">;
-type WebCodexLogic = Pick<typeof Tui, "readCodexSetupMode" | "settleAuthorizationPage" | "settleProviderInstall">;
+type WebCodexLogic = Pick<typeof Tui, "settleAuthorizationPage" | "settleProviderInstall">;
 type WebRouting = Pick<typeof Tui, "isLocalConnection">;
 type WebRedacted = Pick<typeof Tui, "redactedPlaceholder">;
 
@@ -30,7 +29,6 @@ redirectWebImports((specifier, importer) =>
     : undefined,
 );
 
-const webUrl = await importWebLogic<WebUrl>("browser/webUrl.ts");
 const webCodex = await importWebLogic<WebCodexLogic>("components/settings/CodexSetupSection.logic.ts");
 const webRouting = await importWebLogic<WebRouting>("components/settings/providerSignInRouting.ts");
 const webRedacted = await importWebLogic<WebRedacted>("components/settings/RedactedSensitiveText.tsx");
@@ -64,29 +62,6 @@ function install(overrides: Partial<ProviderInstallState> = {}): ProviderInstall
 }
 
 describe("provider sign-in rules match web", () => {
-  test("isWebUrl", () => {
-    for (const url of [
-      "https://example.com/a",
-      "http://localhost:1455/auth/callback?code=1",
-      "HTTPS://EXAMPLE.COM",
-      "javascript:alert(1)",
-      "file:///etc/passwd",
-      "ftp://example.com",
-      "claude://login",
-      "not a url",
-      "",
-      "//example.com",
-    ]) {
-      expect(Tui.isWebUrl(url)).toBe(webUrl.isWebUrl(url));
-    }
-  });
-
-  test("readCodexSetupMode", () => {
-    for (const config of [null, undefined, "managed", 1, {}, { setupMode: "managed" }, { setupMode: "existing" }, { setupMode: 1 }]) {
-      expect(Tui.readCodexSetupMode(config)).toBe(webCodex.readCodexSetupMode(config));
-    }
-  });
-
   test("settleAuthorizationPage", () => {
     const states: Array<ProviderAuthState | null> = [
       null,

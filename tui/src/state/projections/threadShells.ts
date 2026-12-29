@@ -9,6 +9,7 @@ export function statusFromThreadListStatus(
     case "approval":
       return "waiting_approval";
     case "input":
+    case "action":
     case "request":
       return "waiting_input";
     case "failed":
@@ -21,6 +22,13 @@ export function statusFromThreadListStatus(
     default:
       return settledAt != null ? "settled" : "idle";
   }
+}
+
+/** Web's `isWoke` (`resolveSidebarThreadStatus`): woken from a snooze and not opened or dismissed since. */
+export function isThreadWoke(thread: T3State.ModelsState.EnvironmentThreadShell, now: string): boolean {
+  if (thread.settledOverride === "settled") return false;
+  const wokeAt = T3State.ThreadSettledState.threadWokeAt(thread, { now });
+  return wokeAt !== null && (thread.lastVisitedAt == null || Date.parse(thread.lastVisitedAt) < Date.parse(wokeAt));
 }
 
 export function projectThreadShellSummary(
@@ -57,11 +65,6 @@ export function projectThreadShellSummary(
       ...(unseenCompletion ? { unseenCompletion: true } : {}),
       ...(thread.latestRun?.completedAt === undefined ? {} : { completedAt: thread.latestRun.completedAt }),
       ...(thread.latestUserMessageAt === undefined ? {} : { latestUserMessageAt: thread.latestUserMessageAt }),
-      ...(thread.latestRun?.completedAt != null && thread.lastVisitedAt != null && thread.latestRun.completedAt > thread.lastVisitedAt
-        ? { woke: true }
-        : thread.latestRun?.completedAt != null && thread.lastVisitedAt == null && unseenCompletion
-          ? { woke: true }
-          : {}),
       updatedAt: typeof thread.updatedAt === "string" ? thread.updatedAt : new Date().toISOString(),
       unreadCount: unseenCompletion ? 1 : 0,
     },

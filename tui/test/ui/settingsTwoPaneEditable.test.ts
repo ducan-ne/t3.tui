@@ -217,7 +217,8 @@ describe("settings two-pane redesigned shell", () => {
       expect(screen).toContain(expected);
     }
     for (const heading of ["Agents", "Code", "Connections"]) expect(screen).toContain(heading);
-    for (const removed of ["Preferences", "Workspace", "System", "↑↓ categories", "Scope:"]) expect(screen).not.toContain(removed);
+    for (const removed of ["↑↓ categories", "Scope:"]) expect(screen).not.toContain(removed);
+    for (const heading of ["Preferences", "Workspace", "System"]) expect(screen).not.toMatch(new RegExp(`│ ${heading}\\s+│`));
     expect(screen).not.toMatch(/[A-Za-z] +\d+ *│/);
 
     clickText(app, "[×]");
@@ -246,7 +247,7 @@ describe("settings two-pane redesigned shell", () => {
     app.type("branch prefix");
     expect(screenText(app)).toContain("Branch prefix");
     expect(screenText(app)).toContain("[Worktrees]");
-    expect(screenText(app)).toContain("Prefix used for statically generated worktree branches.");
+    expect(screenText(app)).toContain("For example, t3 or t3/ produces t3/add-search");
     app.press("enter");
     expect(screenText(app)).toContain("Settings / Worktrees");
     expect(app.focused()).toBe("t3-settings-worktrees-rows/content");
@@ -305,7 +306,6 @@ describe("settings two-pane correctness and editing", () => {
     const harness = createSettingsHarness();
     const app = createUiTestApp(harness, { columns: 110, rows: 34 });
     app.press("tab");
-    app.press("down");
     app.press("right");
     expect(harness.calls).toContainEqual(["updateClientSettings", { notificationMode: "notifications" }]);
     app.press("right");
@@ -439,7 +439,7 @@ describe("settings two-pane correctness and editing", () => {
   test("a folder path pasted into a folder setting replaces the draft and loses its shell quoting, as on web", () => {
     for (const [category, label, key] of [
       ["worktrees", "Worktree location", "worktreesDirectory"],
-      ["threads", "Add project base directory", "addProjectBaseDirectory"],
+      ["threads", "Add project starts in", "addProjectBaseDirectory"],
     ] as const) {
       const harness = createSettingsHarness({ serverConfig: serverConfig({ [key]: "~/old" }) });
       const app = openCategory(harness, category);
@@ -661,7 +661,7 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
   test("choice, boolean, provider, model, and keybinding controls inherit the selected background", () => {
     const appearance = openCategory(createSettingsHarness(), "appearance");
     appearance.press("tab");
-    expect(screenText(appearance)).toContain("‹ Comfortable ›");
+    expect(screenText(appearance)).toContain("‹ Comfortable (default) ›");
     expectSelectedRowUsesOnePalette(appearance);
 
     const general = openCategory(createSettingsHarness(), "general");
@@ -671,7 +671,7 @@ describe("settings selected rows use a single palette (no modal.bg pills on the 
     const providersHarness = createSettingsHarness({ serverConfig: liveProviderConfig() });
     const providers = openCategory(providersHarness, "providers");
     providers.press("tab");
-    expect(screenText(providers)).toContain("[● On]");
+    expect(screenText(providers)).toContain("● Signed in");
     expectSelectedRowUsesOnePalette(providers);
     const ui = debugSettingsUiState(providersHarness.actions);
     for (let step = 0; step < 60 && ui.categoryRows[ui.rowHighlights.providers ?? -1]?.kind !== "model"; step++) providers.press("down");
@@ -785,11 +785,13 @@ describe("settings review fixes", () => {
       serverConfig: serverConfig({ providerInstances: { codex: { driver: "codex", config: { enabled: false, home: "/x" } } } }, providers),
     });
     const app = openCategory(harness, "providers");
-    expect(screenText(app)).toContain("○ Codex");
-    clickText(app, "[○ Off]");
+    expect(screenText(app)).toContain("● Off");
+    app.press("tab");
+    for (let step = 0; step < 20 && debugSettingsUiState(harness.actions).categoryRows[debugSettingsUiState(harness.actions).rowHighlights.providers ?? -1]?.id !== "providers:enabled:codex"; step++) app.press("down");
+    app.press("enter");
     const call = harness.calls.find(([name]) => name === "providerInstances.update");
-    // As web's switch, only the instance's own flag changes; the config blob is sent as stored.
-    expect(call?.[4]).toEqual({ driver: "codex", enabled: true, config: { enabled: false, home: "/x" } });
+    // As web's switch, an older `config.enabled: false` is turned back on too, or it would still be off.
+    expect(call?.[4]).toEqual({ driver: "codex", enabled: true, config: { enabled: true, home: "/x" } });
   });
 
   test("idle compaction resolves like upstream when unset, and merge copy is honest", () => {
@@ -810,7 +812,7 @@ describe("settings review fixes", () => {
     const source = openCategory(createSettingsHarness({ serverConfig: serverConfig({ pullRequestMergeMethod: "rebase" }) }), "source-control");
     expect(screenText(source)).toContain("Rebase and merge");
     activate(source, "Default merge method");
-    expect(screenText(source)).toContain("Fast-forward");
+    expect(screenText(source)).toContain("‹ Last selected ›");
   });
 
   test("cold start reads the persisted Theme Polarity", () => {
@@ -837,8 +839,8 @@ describe("settings rows backed by newly allowlisted safe keys", () => {
   test("usage-limit, auto-settle, guest-link, and writing-style rows emit only safe scalar patches", () => {
     const harness = createSettingsHarness({ serverConfig: serverConfig({ sidebarAutoSettleAfterDays: 7 }) });
     const threads = openCategory(harness, "threads");
-    activate(threads, "Auto-resume limited threads");
-    activate(threads, "Snooze limited threads");
+    activate(threads, "Resume after usage limits");
+    activate(threads, "Snooze until limits reset");
     activate(threads, "Auto-settle inactive threads");
     expect(serverPatches(harness)).toContainEqual({ autoResumeLimitedThreads: true });
     expect(serverPatches(harness)).toContainEqual({ snoozeLimitedThreads: true });

@@ -120,27 +120,29 @@ describe("header update actions", () => {
 });
 
 describe("version advisory", () => {
-  test("Update now runs the update for the instance, and the manual command can be copied", () => {
+  test("Update now runs the update for the instance", () => {
     const harness = withUpdates({ providers: [stale] });
     const app = openProviders(harness);
-    expect(pageText(harness)).toContain("Update available | Update available: install v1.2.0.");
+    expect(pageText(harness)).toContain("Update available | v0.98.0 → v1.2.0");
     expect(rowById(harness, "providers:action:update-now:codex")?.label).toBe("Update now");
     highlight(app, harness, "providers:action:update-now:codex");
     app.press("enter");
     expect(calls(harness, "providerUpdates.runProviderUpdate")).toEqual([
       ["providerUpdates.runProviderUpdate", environmentId(harness), stale],
     ]);
-    highlight(app, harness, "providers:action:copy-update-command:codex");
-    expect(rowById(harness, "providers:action:copy-update-command:codex")?.description).toContain("npm i -g @openai/codex");
-    app.press("enter");
-    expect(calls(harness, "providerUpdates.copyUpdateCommand")).toEqual([["providerUpdates.copyUpdateCommand", "npm i -g @openai/codex", "Codex"]]);
+    // The command to run by hand shows only where T3 Code can't run the update, or its own try failed.
+    expect(rowById(harness, "providers:action:copy-update-command:codex")).toBeUndefined();
   });
 
   test("an advisory with no one-click update offers only the manual command", () => {
     const harness = withUpdates({ providers: [liveProvider("codex", "codex", { versionAdvisory: advisory({ canUpdate: false }) })] });
-    openProviders(harness);
+    const app = openProviders(harness);
     expect(rowById(harness, "providers:action:update-now:codex")).toBeUndefined();
     expect(rowById(harness, "providers:action:copy-update-command:codex")).toBeDefined();
+    highlight(app, harness, "providers:action:copy-update-command:codex");
+    expect(rowById(harness, "providers:action:copy-update-command:codex")?.description).toContain("npm i -g @openai/codex");
+    app.press("enter");
+    expect(calls(harness, "providerUpdates.copyUpdateCommand")).toEqual([["providerUpdates.copyUpdateCommand", "npm i -g @openai/codex", "Codex"]]);
   });
 
   test("an unsupported version offers the recommended one when the server can install it", () => {
@@ -211,14 +213,17 @@ describe("version advisory", () => {
       ],
     });
     openProviders(failed);
-    expect(rowById(failed, "providers:action:update-now:codex")).toMatchObject({ label: "Update now", description: "npm exited with 1" });
+    // The alert says why, and the command to run by hand appears beside the button.
+    expect(rowById(failed, "providers:info:advisory:codex")?.description).toContain("npm exited with 1");
+    expect(rowById(failed, "providers:action:update-now:codex")?.label).toBe("Update now");
+    expect(rowById(failed, "providers:action:copy-update-command:codex")).toBeDefined();
   });
 
-  test("a read-only session sees no advisory actions", () => {
+  test("a read-only session cannot run the update, and is given the command instead", () => {
     const harness = withUpdates({ providers: [stale], environment: { providerOperateAccess: "denied" } });
     openProviders(harness);
     expect(rowById(harness, "providers:action:update-now:codex")).toBeUndefined();
-    expect(rowById(harness, "providers:action:copy-update-command:codex")).toBeUndefined();
+    expect(rowById(harness, "providers:action:copy-update-command:codex")?.description).toBe("npm i -g @openai/codex");
   });
 
   test("the restart notice waits for an update in progress to end", () => {
@@ -248,17 +253,30 @@ describe("usage sources", () => {
   test("lists each source with its kind, state and URL, or says there are none", () => {
     const empty = withUpdates();
     openProviders(empty);
-    expect(pageText(empty)).toContain("No usage sources configured.");
+    expect(pageText(empty)).toContain("No usage sources yet");
     const harness = withUpdates({ settings: { usageLimitSources: { "cliproxy-hub.example.com": hub, "http-quota.example.com": http } } });
     openProviders(harness);
     expect(rowById(harness, "providers:usage-source:cliproxy-hub.example.com")).toMatchObject({
       label: "Home hub",
-      description: "CLI Proxy · https://hub.example.com",
+      description: "CLIProxyAPI hub · https://hub.example.com",
     });
     expect(rowById(harness, "providers:usage-source:http-quota.example.com")).toMatchObject({
-      label: "https://quota.example.com/limits",
-      description: "HTTP quota source · Disabled",
+      label: "quota.example.com",
+      description: "Off · HTTP quota source · https://quota.example.com/limits",
     });
+  });
+
+  test("s on a source turns it off, and on again, on its environment", () => {
+    const source = { kind: "cliproxy" as const, url: "https://hub.example.com", managementKey: "", enabled: true };
+    for (const enabled of [true, false]) {
+      const harness = withUpdates({ settings: { usageLimitSources: { "hub.example.com": { ...source, enabled } } } });
+      const app = openProviders(harness);
+      highlight(app, harness, "providers:usage-source:hub.example.com");
+      app.press("s");
+      expect(calls(harness, "updateEnvironmentSettings")).toEqual([
+        ["updateEnvironmentSettings", { usageLimitSources: { "hub.example.com": { ...source, enabled: !enabled } } }, environmentId(harness)],
+      ]);
+    }
   });
 
   test("a hub is added from its URL and management key, with an optional label, under an id from its host", () => {

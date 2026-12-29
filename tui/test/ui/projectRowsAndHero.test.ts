@@ -102,6 +102,18 @@ describe("the scope popover from the keyboard (SidebarProjectScopeMenu)", () => 
     expect(screenText(app)).toContain("Search projects...");
   });
 
+  test("a scoped sidebar names the projects in a chip that shows all projects again", () => {
+    const harness = projectHarness({ activeProjectScope: new Set(["env:p1"]) });
+    harness.actions.toggleProjectScope = () => {};
+    harness.actions.clearProjectScope = () => void harness.calls.push(["clearProjectScope"]);
+    const app = createUiTestApp(harness, { columns: 110, rows: 28 });
+    const chip = app.screen().findIndex((row) => row.slice(0, 40).includes("t3code ×"));
+    // Right under the search field and its rule.
+    expect(chip).toBe(app.screen().findIndex((row) => row.includes("Search")) + 2);
+    app.click(app.screen()[chip]!.indexOf("t3code ×"), chip);
+    expect(harness.calls).toContainEqual(["clearProjectScope"]);
+  });
+
   test("f types into the sidebar search instead when the search field has focus", () => {
     const harness = projectHarness();
     const app = createUiTestApp(harness, { columns: 110, rows: 28 });

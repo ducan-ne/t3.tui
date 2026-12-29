@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 import { DateTime } from "effect";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { DEFAULT_SERVER_SETTINGS } from "../../src/t3-bridge/index.ts";
 import { connectEnvironments, isolatedLiveStore, recordCommand, refreshProjection, type IsolatedLiveStore } from "./liveStoreHarness.ts";
@@ -236,5 +236,48 @@ describe("the first send of a draft launches the thread with web's title seed", 
       dispatchMode: "auto",
       bootstrap: { createThread: { projectId: "p-a", title: "Build the thing", interactionMode: "default" } },
     });
+  });
+});
+
+describe("`:name` reads the skill file (web `insertSkillText` with `providerSkillInstructions`)", () => {
+  test("the file's text without its frontmatter; a truncated, missing or empty file is refused with web's copy", async () => {
+    const { store, services } = mounted();
+    store.actions.selectThread("t1");
+    refreshProjection(store);
+    let file: Record<string, unknown> = { contents: "---\nname: review\n---\nCheck the diff.", exists: true, truncated: false };
+    const reads: unknown[] = [];
+    Reflect.set(services.projectCommands, "readFile", (target: unknown) => {
+      reads.push(target);
+      return Atom.make(AsyncResult.success(file)) as never;
+    });
+    const read = () => store.actions.readSkillInstructions!({ cwd: "/work/repo", path: "/skills/review/SKILL.md" });
+    expect(await read()).toBe("Check the diff.");
+    expect(reads).toContainEqual({ environmentId: "env-a", input: { cwd: "/work/repo", relativePath: "/skills/review/SKILL.md" } });
+    for (const refused of [{ truncated: true }, { exists: false }, { contents: "---\nname: review\n---\n" }]) {
+      file = { contents: "x", exists: true, truncated: false, ...refused };
+      expect(await read()).toBeNull();
+      expect(store.getState().statusMessage).toBe("Couldn't insert skill instructions. Choose a complete, readable local skill file.");
+    }
+  });
+});
+
+describe("forkLatest (web `forkLatest` with `latestForkTargetAtom` and `resolveLatestForkTarget`)", () => {
+  test("forks the latest reply once the composer gives the command up, and says when nothing can be forked", async () => {
+    const { store, services, calls, record } = mounted();
+    record("forkFromRun");
+    let target: unknown = { sourceThreadId: "t1", runId: "run-9" };
+    Reflect.set(services.threadDetails, "latestForkTargetAtom", () => Atom.make(target));
+    store.actions.selectThread("t1");
+    refreshProjection(store);
+    expect(store.getState().forkAvailable).toBe(true);
+    let consumed = 0;
+    await store.actions.forkLatest!(() => (consumed += 1) > 0);
+    expect(consumed).toBe(1);
+    expect(calls.find((call) => call.command === "forkFromRun")!.request.input).toMatchObject({ sourceThreadId: "t1", runId: "run-9" });
+    target = null;
+    calls.length = 0;
+    await store.actions.forkLatest!(() => (consumed += 1) > 0);
+    expect([consumed, calls.length]).toEqual([1, 0]);
+    expect(store.getState().statusMessage).toBe("Cannot fork from the last response.");
   });
 });

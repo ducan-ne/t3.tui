@@ -156,7 +156,7 @@ describe("settings and connection dialog parity", () => {
     app.press("down");
     expect(screenText(app)).toContain("Settings / Threads");
     // No environment has sent its settings yet, so server rows are read-only and say why, as on web.
-    expect(screenText(app)).toMatch(/Default model\s+gpt-5\.3/);
+    expect(screenText(app)).toMatch(/Model\s+gpt-5\.3/);
     expect(screenText(app)).toContain("Reconnect the selected environment to change this setting.");
   });
 
@@ -193,9 +193,8 @@ describe("settings and connection dialog parity", () => {
     expect(screenText(app)).toContain("Settings / Threads");
     app.press("tab");
     expect(app.focused()).toBe("t3-settings-threads-rows/content");
-    // The scope picker's Project and Environment rows open the page.
-    app.press("down");
-    app.press("down");
+    // The scope picker's Project and Environment rows open the page, then New projects' two rows.
+    for (let row = 0; row < 4; row++) app.press("down");
     app.press("enter");
 
     expect(harness.calls).toContainEqual([

@@ -158,8 +158,10 @@ describe("settings two-pane parity", () => {
     const screen = screenText(app);
     expect(screen).toContain("Settings / Providers");
     expect(screen).toContain("Refresh provider status");
-    expect(screen).toMatch(/▸ .*Codex .*\[● On\]/);
-    expect(screen).toMatch(/Claude .*\[○ Off\]/);
+    // A list row shows its status; the switch is in the selected instance's detail (ProviderInstanceRow, ProviderInstanceDetail).
+    expect(screen).toMatch(/▸ .*Codex +● Signed in/);
+    expect(screen).toMatch(/Claude +● Off/);
+    expect(screen).toMatch(/Enable Codex .*● On/);
     expect(screen).toContain("Add provider");
     expect(screen).not.toContain("[Set default]");
   });

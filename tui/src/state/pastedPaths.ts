@@ -88,6 +88,11 @@ export function armPasteAsTextShortcut(now: number = Date.now()): void {
   pasteAsTextUntil = now + PASTE_AS_TEXT_ARM_MS;
 }
 
+/** Whether the next paste is literal, without spending the arm. */
+export function isPasteAsTextArmed(now: number = Date.now()): boolean {
+  return now <= pasteAsTextUntil;
+}
+
 /** Web `consumePasteAsTextShortcut`: whether the paste in hand follows the shortcut; either way the arm is spent. */
 export function consumePasteAsTextShortcut(now: number = Date.now()): boolean {
   const armed = now <= pasteAsTextUntil;

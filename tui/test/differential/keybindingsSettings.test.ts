@@ -6,7 +6,10 @@ import { STATIC_KEYBINDING_COMMANDS, T3Shared, type ClientSettings, type Keybind
 import * as tui from "../../src/state/keybindingsSettings.ts";
 import { shortcutEventFromTuiKey } from "../../src/composer/keybindings.ts";
 import { shortcutInputFromKey, whenAstToExpression } from "../../src/platform/keybindings.ts";
-import { importWebLogic } from "./webLogic.ts";
+import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
+
+// Web's shortcut modules import `lib/ownerWindow`, which creates a React context; this workspace has no react.
+registerWebUiStubs();
 
 const web = await importWebLogic<any>("components/settings/KeybindingsSettings.logic.ts");
 const { compileResolvedKeybindingsConfig, mergeWithDefaultKeybindings, DEFAULT_RESOLVED_KEYBINDINGS } = T3Shared.Keybindings;

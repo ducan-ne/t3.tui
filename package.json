@@ -25,6 +25,7 @@
       "t3/packages/issue-tracker-linear",
       "t3/packages/provider-acp",
       "t3/packages/provider-acp-registry",
+      "t3/packages/provider-copilot",
       "t3/packages/provider-core",
       "t3/packages/provider-cursor",
       "t3/packages/provider-fx",
@@ -39,6 +40,7 @@
       "t3/packages/shared",
       "t3/packages/source-control-azure-devops",
       "t3/packages/source-control-bitbucket",
+      "t3/packages/source-control-bitbucket-data-center",
       "t3/packages/source-control-core",
       "t3/packages/source-control-cursor-origin",
       "t3/packages/source-control-definitions",
@@ -57,13 +59,18 @@
       "@noble/curves": "1.9.1",
       "@noble/hashes": "1.8.0",
       "@pierre/diffs": "1.7.0-beta.4",
+      "@types/culori": "^4.0.1",
       "@types/node": "24.12.4",
-      "effect": "4.2.0",
+      "culori": "^4.0.2",
+      "effect": "4.2.2",
       "jsonc-parser": "3.3.1",
+      "jszip": "3.10.1",
       "mdast-util-directive": "3.1.0",
+      "micromark": "4.0.2",
       "micromark-extension-directive": "4.0.0",
       "micromark-util-character": "2.1.1",
       "micromark-util-decode-string": "2.0.1",
+      "micromark-util-subtokenize": "2.1.0",
       "micromark-util-types": "2.0.2",
       "rehype-raw": "7.0.0",
       "rehype-sanitize": "6.0.0",
@@ -74,21 +81,23 @@
       "remark-parse": "11.0.0",
       "remark-rehype": "11.1.2",
       "unified": "11.0.5",
-      "vite-plus": "1.9.0",
+      "vite-plus": "1.12.0",
       "yaml": "^2.9.0"
     }
   },
   "patchedDependencies": {
+    "micromark@4.0.2": "t3/patches/micromark@4.0.2.patch",
     "mdast-util-to-hast@13.2.1": "t3/patches/mdast-util-to-hast@13.2.1.patch",
     "@pierre/diffs@1.7.0-beta.4": "t3/patches/@pierre__diffs@1.7.0-beta.4.patch",
     "@muse-code/sdk@1.4.6": "t3/patches/@muse-code__sdk@1.4.6.patch",
-    "@cursor/sdk@1.5.5": "t3/patches/@cursor__sdk@1.5.5.patch",
-    "effect@4.2.0": "t3/patches/effect@4.2.0.patch",
+    "@cursor/sdk@1.7.0": "t3/patches/@cursor__sdk@1.7.0.patch",
+    "effect@4.2.2": "t3/patches/effect@4.2.2.patch",
     "@zip.js/zip.js@2.25.0": "t3/patches/@zip.js__zip.js@2.25.0.patch",
-    "@opencode-ai/sdk@1.15.13": "t3/patches/@opencode-ai__sdk@1.15.13.patch"
+    "@opencode-ai/sdk@1.15.13": "t3/patches/@opencode-ai__sdk@1.15.13.patch",
+    "@microsoft/copilot-sdk@2.0.16": "t3/patches/@microsoft__copilot-sdk@2.0.16.patch"
   },
   "overrides": {
-    "effect": "4.2.0",
+    "effect": "4.2.2",
     "@pierre/diffs": "1.7.0-beta.4"
   }
 }

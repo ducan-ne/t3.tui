@@ -304,6 +304,24 @@ function answerRig(input: PendingUserInputItem): AnswerRig {
 }
 
 describe("the composer as a question's answer field (usePendingThreadRequests)", () => {
+  test("an answer does not go on while a pasted key is pending (web canAdvance with attachmentBlockReason)", () => {
+    const answered: unknown[] = [];
+    const input = item([question("q1", { options: [] })]);
+    const api = createUserInputAnswers({
+      held: () => true,
+      input: () => input,
+      answers: () => NO_USER_INPUT_ANSWERS,
+      setAnswers: () => undefined,
+      canOperate: () => true,
+      displaced: createDisplacedAnswers({ readDraft: () => "", writeDraft: () => undefined }),
+      threadKey: () => "thread-a",
+      notifySetAside: () => undefined,
+      respond: (requestId) => void answered.push(requestId),
+    });
+    api.advance();
+    expect(answered).toEqual([]);
+  });
+
   test("typing is the custom answer of the active question; the composer shows it", () => {
     const rig = answerRig(item([question("q1")]));
     rig.api.setCustom("the canary cluster");

@@ -1,11 +1,11 @@
 /**
- * The Add provider wizard (web's AddProviderInstanceDialog: Provider → Identity → Config, the ACP Registry
- * search under "Show more", and "Connect a ChatGPT account instead"). The state and every rule live in
- * state/addProviderWizard.ts; this draws it. Clicks become keys: ↑/↓ move between controls, ←/→ move along
- * a row or change a select, Enter presses (in a text field it submits), Space presses a switch, Esc cancels.
- * The body scrolls to keep the focused control in view. After a create that continues to sign-in the wizard
- * stays open on web's sign-in step (ProviderWizardAuthenticationStep.tsx), drawn from providerWizardSignIn.ts
- * with the sign-in dialog's body; Tab / Shift+Tab move between its controls like the arrows.
+ * The Add provider dialog (web's AddProviderInstanceDialog.tsx): a Provider step (the built-in providers,
+ * then agents from the ACP Registry), a Details step with its Advanced fold and, for Codex, the choice to
+ * connect a ChatGPT account, and that account's own screen (AddCodexAccountDialog.tsx). The state and every
+ * rule live in state/addProviderWizard.ts; this draws it. Clicks become keys: ↑/↓ and Tab move between
+ * controls, ←/→ move along a row or change a select, Enter presses (in a Details field it adds the
+ * provider), Space presses a switch, Esc clears the agent search and then closes. The body scrolls to keep
+ * the focused control in view.
  */
 import {
   center,
@@ -24,43 +24,38 @@ import {
   wrap,
 } from "tui";
 
-import { MULTIPLE_ACCOUNTS_FAQ_URL, isConfiguredAcpRegistryAgent, normalizeProviderAccentColor } from "../state/addProviderLogic.ts";
 import {
+  choiceKey,
   createAddProviderWizard,
   type AddProviderEnvironment,
-  type AddProviderView,
   type AddProviderWizard,
 } from "../state/addProviderWizard.ts";
-import { isWebUrl } from "../state/providerAuthFlow.ts";
-import type { SignInSource } from "../state/providerWizardSignIn.ts";
+import { isWebUrl, signInPlace } from "../state/providerAuthFlow.ts";
 import {
   addCommandArgument,
-  clearSecretField,
   commitTextField,
-  configuredCommandArgs,
   editCommandArgument,
-  newEnvironmentDraftRow,
   nextConfigForSelect,
-  nextProviderConfigWithFieldValue,
-  publishEnvironmentRows,
-  readProviderConfigBoolean,
-  readProviderConfigString,
   readSecretState,
-  readSelectValue,
   REJECTED_FIELD_TEXT,
   removeCommandArgument,
-  type EnvironmentDraftRow,
-  type ManagedInstanceLocks,
   type ProviderSettingsFieldModel,
 } from "../state/providerSettingsFields.ts";
-import { encodeKeyToVt } from "../terminal/index.ts";
+import { T3Providers, T3State } from "../t3-bridge/index.ts";
 import { renderOverlayBackdrop } from "./overlayBackdrop.ts";
-import { drawAuthTerminal, freshAuthBodyState, type AuthBodyState, type BodyItem } from "./providerAuthBody.ts";
-import { sessionBodyItems, signInStepItems, type SignInItemsInput } from "./providerWizardSignIn.ts";
+import { freshAuthBodyState, providerAuthPlan, syncAuthDrafts, type AuthBodyState, type BodyItem } from "./providerAuthBody.ts";
 import type { T3Styles } from "./theme.ts";
 import type { T3AppRenderOptions, TuiAppActions, TuiAppState } from "./types.ts";
 
+const { configuredCommandArgs, nextProviderConfigWithFieldValue, readProviderConfigBoolean, readProviderConfigString, readSelectValue } =
+  T3Providers.ProviderSettingsForm;
+const { environmentRowBlocksPublish, environmentVariableIssueText, makeEnvironmentDraftRow, patchEnvironmentRow, publishEnvironmentRows } =
+  T3Providers.ProviderEnvironmentVariables;
+const { normalizeProviderAccentColor } = T3State.ProviderInstanceDisplayState;
+type EnvironmentDraftRow = T3Providers.ProviderEnvironmentVariables.EnvironmentDraftRow;
+
 const FALLBACK_ACCENT_COLOR = "#2563eb";
+const SEARCH_FIELD_ID = "registry-search";
 
 type Tone = "text" | "muted" | "danger" | "warning" | "success" | "accent";
 
@@ -80,11 +75,13 @@ type Item =
       readonly id: string;
       readonly label: string;
       readonly badge?: string | undefined;
+      /** Said after the label, such as "Added". */
+      readonly note?: string | undefined;
       readonly selected: boolean;
       readonly disabled: boolean;
       readonly press: () => void;
     }
-  | { readonly kind: "buttons"; readonly prefix?: string; readonly buttons: readonly Button[] }
+  | { readonly kind: "buttons"; readonly prefix?: string; readonly suffix?: string; readonly buttons: readonly Button[] }
   | {
       readonly kind: "select";
       readonly id: string;
@@ -113,16 +110,15 @@ type Item =
       /** `live` fields write on every keystroke; `draft` fields commit on Enter or when focus leaves. */
       readonly mode: "live" | "draft";
       readonly onChange: (value: string) => void;
-      readonly submit?: () => void;
+      readonly submit?: (() => void) | undefined;
       readonly error?: string | undefined;
       /** A colour drawn after the label. */
       readonly swatch?: `#${string}` | undefined;
-    }
-  | { readonly kind: "terminal"; readonly id: string; readonly disabled: boolean };
+    };
 
 interface Control {
   readonly id: string;
-  readonly kind: "button" | "option" | "select" | "switch" | "field" | "terminal";
+  readonly kind: "button" | "option" | "select" | "switch" | "field";
   readonly zone: "header" | "body" | "footer";
   readonly row: number;
   readonly col: number;
@@ -145,9 +141,8 @@ interface DialogView {
   rejected: Record<string, boolean>;
   commits: Map<string, () => void>;
   inputs: Map<string, { readonly edit: (key: Key) => boolean }>;
-  /** The sign-in step's body state (shared with the sign-in dialog's body) and its Setup section's own state. */
+  /** The new ChatGPT account's sign-in body state (shared with the sign-in dialog's body). */
   body: AuthBodyState;
-  setupSections: Record<string, unknown>;
   /** The dialog asked to close itself: the new ChatGPT account connected. */
   closing: boolean;
 }
@@ -205,21 +200,10 @@ function readEnvironment(state: TuiAppState, modal: ModalOf): AddProviderEnviron
   const config = environment?.serverConfig;
   return {
     environmentLabel: environment?.label ?? modal.environmentId,
-    providerInstances: (config?.settings?.providerInstances ?? {}) as AddProviderEnvironment["providerInstances"],
+    settings: { providerInstances: config?.settings?.providerInstances ?? {} },
     managedPolicy: config?.managedPolicy,
     canManage: environment?.providersManageAllowed === true,
     providers: config?.providers ?? [],
-  };
-}
-
-/** The created instance's entry in the provider list and the sign-in session the runtime opened for it. */
-function readSignInSource(state: TuiAppState, environmentId: string, instanceId: string): SignInSource {
-  const config = (state.environments ?? []).find((candidate) => candidate.environmentId === environmentId)?.serverConfig;
-  const session = state.providerAuth?.instanceId === instanceId ? state.providerAuth : null;
-  return {
-    provider: config?.providers?.find((candidate) => String(candidate.instanceId) === instanceId),
-    auth: session?.auth ?? null,
-    authError: session?.authError ?? null,
   };
 }
 
@@ -245,32 +229,33 @@ function viewFor(frame: Frame, state: TuiAppState, actions: TuiAppActions, optio
     commits: new Map(),
     inputs: new Map(),
     body: freshAuthBodyState(),
-    setupSections: {},
     closing: false,
   };
   const finish = (next: () => void) => {
-    // The sign-in session ends with the step; the flow itself keeps running on the server, as in web.
-    if (dialog.wizard.state().createdInstanceId !== null) dialog.live.actions.addProviderWizard?.watchSignIn(modal.environmentId, null);
-    dialog.body.terminal?.emulator.dispose();
+    // The new account's sign-in session ends with the dialog; the flow itself keeps running on the server, as in web.
+    if (dialog.wizard.state().chatgpt.instanceId !== null) dialog.live.actions.addProviderWizard?.watchSignIn(modal.environmentId, null);
     dialog.wizard.dispose();
     next();
   };
+  const notCreated = { created: false as const, error: null };
   dialog.wizard = createAddProviderWizard({
     environment: () => readEnvironment(dialog.live.state, modal),
     create: async (instanceId, instance, createOptions) =>
-      (await dialog.live.actions.providerInstances?.create(modal.environmentId as never, instanceId as never, instance, createOptions)) ?? false,
-    addChatGptAccount: async (instanceId, instance) =>
-      (await dialog.live.actions.providerInstances?.addChatGptAccount(modal.environmentId as never, instanceId as never, instance)) ?? false,
+      (await dialog.live.actions.providerInstances?.create(modal.environmentId as never, instanceId as never, instance, createOptions)) ?? notCreated,
+    addChatGptAccount: async (instanceId, instance, createOptions) =>
+      (await dialog.live.actions.providerInstances?.addChatGptAccount(modal.environmentId as never, instanceId as never, instance, createOptions)) ??
+      notCreated,
     created: (instanceId) => dialog.live.actions.addProviderWizard?.created(modal.environmentId, instanceId),
     watchSignIn: (instanceId, signInOptions) =>
       dialog.live.actions.addProviderWizard?.watchSignIn(modal.environmentId, instanceId, signInOptions),
-    signInSource: (instanceId) => readSignInSource(dialog.live.state, modal.environmentId, instanceId),
+    provider: (instanceId) =>
+      readEnvironment(dialog.live.state, modal).providers.find((candidate) => String(candidate.instanceId) === instanceId),
     close: () => finish(() => dialog.live.actions.setModal(modal.returnTo === undefined ? { kind: "none" } : { kind: modal.returnTo })),
     ...(actions.acpRegistry === undefined
       ? {}
       : {
           acpRegistry: {
-            search: (query: string) => dialog.live.actions.acpRegistry!.search(modal.environmentId, query),
+            search: (query, searchOptions) => dialog.live.actions.acpRegistry!.search(modal.environmentId, query, searchOptions),
             prepare: (agentId: string) => dialog.live.actions.acpRegistry!.prepare(modal.environmentId, agentId),
           },
         }),
@@ -282,8 +267,6 @@ function viewFor(frame: Frame, state: TuiAppState, actions: TuiAppActions, optio
   dialog.wizard.start();
   return dialog;
 }
-
-const providerLabel = (view: AddProviderView, option: { readonly label: string }) => option.label || view.driverOption.label;
 
 export function renderAddProviderDialog(
   frame: Frame,
@@ -312,7 +295,7 @@ export function renderAddProviderDialog(
   paint(frame, rect, styles.modalFrame);
 
   const onChatGpt = wizardState.screen === "chatgpt";
-  const createdId = wizardState.createdInstanceId;
+  const accountId = wizardState.chatgpt.instanceId;
   if (view.chatGptConnected && !dialog.closing) {
     // web's AddCodexAccountDialog closes once the account connects; never change the modal inside a render.
     dialog.closing = true;
@@ -321,7 +304,7 @@ export function renderAddProviderDialog(
   const body = drawBox(frame.cells, rect, {
     border: "rounded",
     style: palette.border,
-    title: onChatGpt ? (createdId === null ? "Add ChatGPT account" : `ChatGPT - ${wizardState.chatgpt.name.trim()}`) : "Add provider",
+    title: !onChatGpt ? "Add provider" : accountId === null ? "Add ChatGPT account" : `ChatGPT - ${wizardState.chatgpt.name.trim()}`,
     titleStyle: palette.bold,
   });
   if (body.rows < 8 || body.columns < 12) return;
@@ -353,87 +336,97 @@ export function renderAddProviderDialog(
     dialog.focus = id;
   };
 
-  const context = `${wizardState.screen}:${wizardState.step}:${wizardState.driver}:${wizardState.isManualAcpConfiguration}:${view.isLocalAcp}:${createdId ?? ""}`;
+  const context = `${wizardState.screen}:${wizardState.step}:${choiceKey(wizardState.choice)}:${accountId ?? ""}`;
   if (dialog.contextKey !== context) {
     dialog.contextKey = context;
-    dialog.focus = "";
+    // Web focuses the checked provider on the first step, and the name once Details shows.
+    dialog.focus = onChatGpt ? "" : wizardState.step === 0 ? `driver-${view.selectedDriver}` : "label";
     dialog.scroll = 0;
     dialog.drafts = {};
     dialog.rejected = {};
     dialog.commits.clear();
   }
 
-  const items = onChatGpt ? chatGptItems() : wizardItems();
+  // A press first commits the field it leaves, so writes read the draft as it is then, not as it was drawn.
+  const latest = () => wizard.view().draft;
+
+  /** Add provider: what is wrong gets the focus. */
+  const submit = () => {
+    commitDraft(dialog.focus);
+    const rejectedField = Object.keys(dialog.rejected).find((id) => id !== "accent-color");
+    void wizard.submit(rejectedField === undefined ? {} : { rejectedField }).then((field) => {
+      if (field === null) return;
+      dialog.focus = field;
+      redraw();
+    });
+  };
+
+  const items = onChatGpt ? chatGptItems() : wizardState.step === 0 ? providerStepItems() : detailsItems();
   const header = onChatGpt ? [] : stepButtons();
   const footer = footerButtons();
+  /** Said above the footer: why the last add failed, or that this session cannot add. */
+  const notice = onChatGpt
+    ? null
+    : (view.saveError ?? (view.canManage ? null : "This session can view providers but can't change their settings."));
 
   // ---- Items -------------------------------------------------------------------------------------------------
 
-  /** The sign-in step of the instance the wizard created (ProviderWizardAuthenticationStep.tsx). */
-  function signInInput(): SignInItemsInput {
-    const instanceId = createdId ?? "";
-    const source = readSignInSource(state, modalEnvironmentId, instanceId);
-    return {
-      step: view.signIn!,
-      state,
-      actions,
-      environmentId: modalEnvironmentId,
-      environmentLabel: environment.environmentLabel,
-      instanceId,
-      provider: source.provider,
-      instance: environment.providerInstances[instanceId],
-      authView: state.providerAuth?.instanceId === instanceId ? state.providerAuth : null,
-      body: dialog.body,
-      setupView: {
-        state: { sections: dialog.setupSections },
-        update: (patch) => {
-          dialog.setupSections = { ...patch.sections };
-          redraw();
+  /** A body item of the new account's sign-in as this dialog draws it. */
+  function fromBodyItem(item: BodyItem): Item[] {
+    // Managed Codex signs in through the browser: it has no terminal to draw.
+    if (item.kind === "terminal") return [];
+    if (item.kind !== "field") return [item];
+    return [
+      {
+        kind: "field",
+        id: item.id,
+        label: item.label,
+        value: dialog.body.values[item.id] ?? "",
+        placeholder: item.placeholder,
+        secret: item.secret,
+        disabled: item.disabled,
+        mode: "live",
+        onChange: (value) => {
+          dialog.body.values = { ...dialog.body.values, [item.id]: value };
         },
-        focusRow: (rowId) => {
-          dialog.focus = rowId;
-        },
+        submit: item.submit,
       },
-      open,
-      redraw,
-    };
+    ];
   }
 
-  /** A body item of the sign-in step as the wizard draws it. */
-  function fromBodyItem(item: BodyItem): Item {
-    if (item.kind !== "field") return item;
-    return {
-      kind: "field",
-      id: item.id,
-      label: item.label,
-      value: dialog.body.values[item.id] ?? "",
-      placeholder: item.placeholder,
-      secret: item.secret,
-      disabled: item.disabled,
-      mode: "live",
-      onChange: (value) => {
-        dialog.body.values = { ...dialog.body.values, [item.id]: value };
-      },
-      submit: item.submit,
-    };
+  /** CodexSetupSection's managed card for the new account, as the sign-in dialog's body draws it. */
+  function signInItems(instanceId: string): Item[] {
+    const authView = state.providerAuth?.instanceId === instanceId ? state.providerAuth : null;
+    if (authView === null || actions.providerAuth === undefined) {
+      return [{ kind: "text", text: "Connect to a T3 server to sign in to a provider.", tone: "muted" }];
+    }
+    syncAuthDrafts(dialog.body, authView);
+    return providerAuthPlan({
+      view: authView,
+      body: dialog.body,
+      actions: actions.providerAuth,
+      environmentLabel: environment.environmentLabel,
+      signInPlace: signInPlace(state.environments, modalEnvironmentId),
+      open,
+      redraw,
+      onSignInCancelled: () => wizard.cancel(),
+    }).items.flatMap(fromBodyItem);
   }
 
   function chatGptItems(): Item[] {
     const chatgpt = wizardState.chatgpt;
-    // The account exists: its sign-in is CodexSetupSection's managed card, in the sign-in dialog's body, once the
-    // provider list has its setup; Cancel of the sign-in closes the dialog (web's `onSignInCancelled`).
-    if (createdId !== null) {
-      if (readSignInSource(state, modalEnvironmentId, createdId).provider?.setup === undefined) {
+    if (chatgpt.instanceId !== null) {
+      // Its sign-in shows once the provider list has its setup.
+      const live = environment.providers.find((provider) => String(provider.instanceId) === chatgpt.instanceId);
+      if (live?.setup === undefined) {
         return [
-          { kind: "text", text: "Codex runtime", tone: "text" },
-          { kind: "text", text: "Preparing managed setup.", tone: "muted" },
+          { kind: "text", text: "ChatGPT account", tone: "text" },
+          { kind: "text", text: "Preparing sign-in.", tone: "muted" },
         ];
       }
-      return sessionBodyItems({ ...signInInput(), onSignInCancelled: () => wizard.cancel() }).map(fromBodyItem);
+      return signInItems(chatgpt.instanceId);
     }
     return [
-      { kind: "text", text: "Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.", tone: "muted" },
-      { kind: "gap" },
       {
         kind: "field",
         id: "chatgpt-name",
@@ -447,15 +440,10 @@ export function renderAddProviderDialog(
         onChange: (value) => wizard.setChatGptName(value),
         submit: () => void wizard.createChatGptAccount(),
       },
-      ...(view.multipleAccountsNote === null ? [] : multipleAccountsItems()),
-    ];
-  }
-
-  function multipleAccountsItems(): Item[] {
-    return [
-      { kind: "gap" },
-      { kind: "text", text: view.multipleAccountsNote ?? "", tone: "warning" },
-      { kind: "buttons", buttons: [{ id: "more-info", label: "More info", tone: "muted", run: () => open(MULTIPLE_ACCOUNTS_FAQ_URL) }] },
+      ...(view.canManage
+        ? []
+        : [{ kind: "text" as const, text: "This session can view providers but can't change their settings.", tone: "muted" as const }]),
+      ...(chatgpt.error === null ? [] : [{ kind: "text" as const, text: chatgpt.error, tone: "danger" as const }]),
     ];
   }
 
@@ -464,195 +452,196 @@ export function renderAddProviderDialog(
       const summary = index < wizardState.step ? view.summaries[index] : null;
       return {
         id: `step-${index}`,
-        label: `${index + 1} ${step}${summary ? `: ${truncate(summary, 14)}` : ""}`,
+        label: `${index + 1} ${step}${summary ? `: ${truncate(summary, 20)}` : ""}`,
         tone: index === wizardState.step ? "accent" : "muted",
-        disabled: wizardState.saving || view.isPreparing || createdId !== null,
-        run: () => wizard.navigateToStep(index),
+        disabled: wizardState.saving || view.preparing || (index === 1 && view.options.length === 0),
+        run: () => wizard.goToStep(index === 0 ? 0 : 1),
       } satisfies Button;
     });
   }
 
-  function wizardItems(): Item[] {
-    if (createdId !== null) return signInStepItems(signInInput()).map(fromBodyItem);
-    if (wizardState.step === 0) return providerStepItems();
-    if (wizardState.step === 1) return identityItems();
-    return view.isAcpRegistry ? [] : configItems();
-  }
-
-  function optionItem(option: { readonly driverKind: string; readonly label: string; readonly badgeLabel?: string | undefined }): Item {
-    return {
+  function providerStepItems(): Item[] {
+    const result: Item[] = view.options.map((option) => ({
       kind: "option",
       id: `driver-${option.driverKind}`,
-      label: providerLabel(view, option),
+      label: option.label,
       badge: option.badgeLabel,
-      selected: view.driverOption.driverKind === option.driverKind && !view.isAcpRegistry,
-      disabled: view.isPreparing,
+      note: view.added.has(option.driverKind) ? "Added" : undefined,
+      selected: view.selectedDriver === option.driverKind,
+      disabled: view.preparing,
       press: () => wizard.selectDriver(option.driverKind),
-    };
-  }
-
-  function providerStepItems(): Item[] {
-    const result: Item[] = [{ kind: "text", text: "Provider", tone: "text", bold: true }];
-    for (const option of view.options.featured) result.push(optionItem(option));
-    if (view.multipleAccountsNote !== null) result.push(...multipleAccountsItems());
-    if (view.offerChatGptAccount) {
-      result.push({
-        kind: "buttons",
-        buttons: [{ id: "connect-chatgpt", label: "Connect a ChatGPT account instead", tone: "muted", run: () => wizard.connectChatGptAccount() }],
-      });
-    }
-    if (view.options.more.length > 0 || view.options.acpRegistryAllowed) {
-      result.push({
-        kind: "buttons",
-        buttons: [
-          {
-            id: "show-more",
-            label: wizardState.showMore ? "Show less ▴" : "Show more ▾",
-            tone: "muted",
-            run: () => wizard.setShowMore(!wizardState.showMore),
-          },
-        ],
-      });
-      if (wizardState.showMore) {
-        result.push({ kind: "gap" });
-        for (const option of view.options.more) result.push(optionItem(option));
-        if (view.options.acpRegistryAllowed) {
-          result.push({ kind: "gap" }, { kind: "text", text: "── Or choose from ACP Registry ──", tone: "muted" });
-          result.push(...(wizardState.isManualAcpConfiguration && view.isAcpRegistry ? manualAcpItems() : registryItems()));
-          if (view.isAcpRegistry && wizardState.hasAttemptedSubmit && view.acpSelectionError !== null) {
-            result.push({ kind: "text", text: view.acpSelectionError, tone: "danger" });
-          }
-        }
-      }
-    }
+    }));
+    if (view.agentsAllowed) result.push(...(result.length > 0 ? [{ kind: "gap" as const }] : []), ...registryItems());
     return result;
   }
 
   function registryItems(): Item[] {
     const registry = wizardState.registry;
-    const busy = registry.preparingId !== null;
     const result: Item[] = [
+      { kind: "text", text: "More agents", tone: "text", bold: true },
+      { kind: "text", text: "Agents from the ACP Registry, an open list of coding agents.", tone: "muted" },
+      {
+        kind: "buttons",
+        prefix: "Set up manually",
+        buttons: [
+          { id: "acp-local", label: "Run a local command", tone: "muted", disabled: view.preparing, run: () => wizard.openManual("command") },
+          { id: "acp-manual", label: "Enter a registry ID", tone: "muted", disabled: view.preparing, run: () => wizard.openManual("agentId") },
+        ],
+      },
       {
         kind: "field",
-        id: "registry-search",
+        id: SEARCH_FIELD_ID,
         label: "Search ACP Registry",
         value: registry.text,
         placeholder: "Search agents…",
         secret: false,
-        disabled: busy,
+        disabled: view.preparing,
         mode: "live",
         onChange: (value) => wizard.typeRegistryQuery(value),
         submit: () => void wizard.submitRegistryQuery(),
       },
-      {
-        kind: "buttons",
-        buttons: [
-          { id: "acp-manual", label: "Enter manually", tone: "muted", disabled: busy, run: () => wizard.manualAcpConfiguration() },
-          { id: "acp-local", label: "Local ACP command", disabled: busy, run: () => wizard.localAcpConfiguration() },
-        ],
-      },
     ];
-    const failure = registry.prepareError ?? registry.error;
-    if (failure !== null) result.push({ kind: "text", text: failure, tone: "danger" });
-    if (registry.loading) result.push({ kind: "text", text: registry.results === null ? "Searching the registry..." : "Refreshing ACP Registry results.", tone: "muted" });
-    if (registry.results !== null) {
-      if (registry.results.length === 0) {
-        result.push({ kind: "text", text: "No compatible agents found. Try a broader search.", tone: "muted" });
-      }
-      for (const agent of registry.results) {
-        const added = isConfiguredAcpRegistryAgent(environment.providerInstances, agent.id);
-        const preparing = registry.preparingId === agent.id;
-        const aboutUrl = agent.website || agent.repository;
-        result.push({
+    if (registry.error !== null) {
+      result.push(
+        { kind: "text", text: registry.error, tone: "danger" },
+        {
           kind: "buttons",
-          prefix: agent.name,
-          buttons: [
-            ...(aboutUrl ? [{ id: `about-${agent.id}`, label: "About", tone: "muted" as const, run: () => open(aboutUrl) }] : []),
-            {
-              id: `add-${agent.id}`,
-              label: added ? "Added" : preparing ? (agent.distribution === "binary" ? "Downloading" : "Preparing") : "Add",
-              disabled: !environment.canManage || busy || added,
-              run: () => void wizard.prepareAgent(agent),
-            },
-          ],
-        });
-        if (agent.description) result.push({ kind: "text", text: `  ${agent.description}`, tone: "muted" });
-      }
+          buttons: [{ id: "acp-retry", label: "Try again", disabled: registry.loading, run: () => wizard.retryRegistrySearch() }],
+        },
+      );
+    }
+    if (registry.results === null) {
+      if (registry.loading) result.push({ kind: "text", text: "Loading agents…", tone: "muted" });
+      return result;
+    }
+    if (registry.results.length === 0) {
+      result.push({ kind: "text", text: "No compatible agents found", tone: "text" }, { kind: "text", text: "Try a broader search.", tone: "muted" });
+    }
+    for (const agent of registry.results) {
+      const added = T3Providers.AcpAgents.isConfiguredAcpRegistryAgent(environment.settings.providerInstances, agent.id);
+      const preparing = registry.preparingId === agent.id;
+      const aboutUrl = agent.website || agent.repository;
+      result.push({
+        kind: "buttons",
+        prefix: agent.name,
+        ...(added ? { suffix: "Added" } : {}),
+        buttons: [
+          ...(aboutUrl ? [{ id: `about-${agent.id}`, label: "About", tone: "muted" as const, run: () => open(aboutUrl) }] : []),
+          ...(added
+            ? []
+            : [
+                {
+                  id: `choose-${agent.id}`,
+                  label: preparing ? (agent.distribution === "binary" ? "Downloading…" : "Preparing…") : "Choose",
+                  disabled: !view.canManage || view.preparing,
+                  run: () => void wizard.chooseAgent(agent),
+                },
+              ]),
+        ],
+      });
+      if (agent.description) result.push({ kind: "text", text: `  ${agent.description}`, tone: "muted" });
+      if (registry.prepareError?.agentId === agent.id) result.push({ kind: "text", text: `  ${registry.prepareError.message}`, tone: "danger" });
     }
     return result;
   }
 
-  function manualAcpItems(): Item[] {
-    return [
-      {
-        kind: "buttons",
-        prefix: view.isLocalAcp ? "Local ACP command  " : "Enter manually  ",
-        buttons: [{ id: "acp-search", label: "Search registry", tone: "muted", run: () => wizard.searchRegistryAgain() }],
-      },
-      {
-        kind: "text",
-        text: view.isLocalAcp
-          ? `Run an installed ACP executable on ${environment.environmentLabel}.`
-          : "Enter an official registry ID and any local executable or auth override.",
-        tone: "muted",
-      },
-      ...settingsFormItems("add-provider-acpRegistry-manual", view.fields, view.configDraft, undefined, (config) => wizard.setConfig(config)),
-      ...(view.isLocalAcp ? [...commandArgumentItems(), ...environmentItems()] : []),
-    ];
-  }
-
-  function identityItems(): Item[] {
+  function detailsItems(): Item[] {
+    const { choice } = wizardState;
     const result: Item[] = [];
-    const agent = wizardState.selectedAcp;
-    if (view.isAcpRegistry && agent !== null) {
-      result.push({ kind: "text", text: agent.name, tone: "text", bold: true }, { kind: "text", text: `v${agent.version} · ${agent.distribution}`, tone: "muted" });
+    if (choice.kind === "agent") {
+      const agent = choice.agent;
+      result.push({ kind: "text", text: agent.name, tone: "text", bold: true }, { kind: "text", text: `Version ${agent.version}`, tone: "muted" });
       const links: Button[] = [];
       if (agent.website) links.push({ id: "agent-docs", label: "Docs", tone: "muted", run: () => open(agent.website!) });
       if (agent.repository) links.push({ id: "agent-source", label: "Source", tone: "muted", run: () => open(agent.repository!) });
       if (links.length > 0) result.push({ kind: "buttons", buttons: links });
       result.push({ kind: "gap" });
     }
-    const accent = normalizeProviderAccentColor(view.accentColor);
-    result.push(
-      {
-        kind: "field",
-        id: "label",
-        label: "Label",
-        description: "Shown in the provider list.",
-        value: view.label,
-        placeholder: "e.g. Work",
-        secret: false,
-        disabled: false,
-        mode: "live",
-        onChange: (value) => wizard.setLabel(value),
-        submit: () => wizard.identityEnter(),
-      },
-      {
-        kind: "field",
-        id: "instance-id",
-        label: "Instance ID",
-        description: "Letters, digits, '-', or '_'.",
-        value: view.instanceId,
-        placeholder: `${wizardState.driver}_work`,
-        secret: false,
-        disabled: false,
-        mode: "live",
-        onChange: (value) => wizard.setInstanceId(value),
-        submit: () => wizard.identityEnter(),
-        error: view.showInstanceIdError ? (view.instanceIdError ?? undefined) : undefined,
-      },
+    if (view.codexAccount === "cli") {
+      result.push(
+        { kind: "text", text: `Uses the Codex CLI on ${environment.environmentLabel} and its sign-in.`, tone: "muted" },
+        {
+          kind: "buttons",
+          buttons: [{ id: "codex-chatgpt", label: "Connect a ChatGPT account instead", tone: "muted", run: () => wizard.setCodexAccount("chatgpt") }],
+        },
+      );
+    } else if (view.codexAccount === "chatgpt") {
+      result.push(
+        { kind: "text", text: "Use Codex CLI instead", tone: "warning", bold: true },
+        { kind: "text", text: "With a ChatGPT account, T3 Code installs its own copy of Codex and signs it in with your browser.", tone: "muted" },
+        { kind: "buttons", buttons: [{ id: "codex-cli", label: "Use the Codex CLI", run: () => wizard.setCodexAccount("cli") }] },
+      );
+    }
+    if (view.multipleAccountsProvider !== null) {
+      result.push(
+        { kind: "text", text: `We do not recommend managing multiple ${view.multipleAccountsProvider} accounts in T3 Code.`, tone: "warning" },
+        {
+          kind: "buttons",
+          buttons: [{ id: "more-info", label: "More info", tone: "muted", run: () => open(T3Providers.NewProvider.MULTIPLE_ACCOUNTS_FAQ_URL) }],
+        },
+      );
+    }
+    if (view.codexAccount === "chatgpt") return result;
+
+    result.push({
+      kind: "field",
+      id: "label",
+      label: "Name",
+      value: view.label,
+      placeholder: "e.g. Work",
+      secret: false,
+      disabled: false,
+      mode: "live",
+      onChange: (value) => wizard.setLabel(value),
+      submit,
+      error: view.nameProblem ?? undefined,
+    });
+    if (choice.kind === "command" || choice.kind === "agentId") {
+      result.push(...settingsFormItems("required", view.requiredFields, undefined));
+      // The problem goes under the command, above its arguments.
+      if (view.requiredProblem !== null) result.push({ kind: "text", text: view.requiredProblem, tone: "danger" });
+      if (choice.kind === "command") result.push(...commandArgumentItems());
+    }
+    result.push(...accentItems(), {
+      kind: "buttons",
+      buttons: [{ id: "advanced-toggle", label: `${view.advancedOpen ? "▾" : "▸"} Advanced`, tone: "muted", run: () => wizard.toggleAdvanced() }],
+    });
+    if (!view.advancedOpen) return result;
+    result.push({
+      kind: "field",
+      id: "instance-id",
+      label: "Instance ID",
+      description: "How settings files refer to this provider. It can't be changed later.",
+      value: view.instanceId,
+      placeholder: "",
+      secret: false,
+      disabled: false,
+      mode: "live",
+      onChange: (value) => wizard.setInstanceId(value),
+      submit,
+      error: view.instanceIdProblem ?? undefined,
+    });
+    result.push(...settingsFormItems("advanced", view.advancedFields, choice.kind === "provider" ? view.driverLocks : undefined));
+    if (choice.kind === "command") result.push(...environmentItems());
+    return result;
+  }
+
+  function accentItems(): Item[] {
+    const value = view.draft.accentColor;
+    const accent = normalizeProviderAccentColor(value);
+    return [
       {
         kind: "field",
         id: "accent-color",
         label: "Accent color",
-        description: "Optional marker shown in the picker. A hex colour like #2563eb.",
-        value: view.accentColor,
+        description: "Optional marker shown in the picker.",
+        value,
         placeholder: "#rrggbb",
         secret: false,
         disabled: false,
         mode: "draft",
-        onChange: (value) => {
-          const trimmed = value.trim();
+        onChange: (typed) => {
+          const trimmed = typed.trim();
           const next = trimmed === "" ? "" : normalizeProviderAccentColor(trimmed);
           if (next === undefined) {
             dialog.rejected["accent-color"] = true;
@@ -661,6 +650,7 @@ export function renderAddProviderDialog(
           delete dialog.rejected["accent-color"];
           wizard.setAccentColor(next);
         },
+        submit,
         error: dialog.rejected["accent-color"] ? "Enter a colour like #2563eb. It was not saved." : undefined,
         swatch: accent as `#${string}` | undefined,
       },
@@ -672,31 +662,17 @@ export function renderAddProviderDialog(
             : { id: "accent-clear", label: "Clear color", tone: "muted", run: () => wizard.setAccentColor("") },
         ],
       },
-    );
-    return result;
+    ];
   }
 
-  function configItems(): Item[] {
-    if (view.hasConfigFields) {
-      return settingsFormItems(
-        `add-provider-${wizardState.driver}`,
-        view.fields,
-        view.configDraft,
-        view.driverLocks,
-        (config) => wizard.setConfig(config),
-      );
-    }
-    return [{ kind: "text", text: "This driver has no required configuration. You can add the instance now.", tone: "muted" }];
-  }
-
-  /** ProviderSettingsForm in its `settings` variant: one control per schema-derived field. */
+  /** ProviderSettingsForm: one control per schema-derived field, ids `<prefix>-<key>`. */
   function settingsFormItems(
     idPrefix: string,
     fields: ReadonlyArray<ProviderSettingsFieldModel>,
-    config: unknown,
-    locks: ManagedInstanceLocks | undefined,
-    onChange: (next: Record<string, unknown> | undefined) => void,
+    locks: T3Providers.ProviderInstanceSettings.ManagedInstanceLocks | undefined,
   ): Item[] {
+    const config = view.draft.config;
+    const onChange = (next: Record<string, unknown> | undefined) => wizard.setConfig(next);
     const result: Item[] = [];
     for (const field of fields) {
       const id = `${idPrefix}-${field.key}`;
@@ -713,7 +689,7 @@ export function renderAddProviderDialog(
           label: field.label,
           checked,
           disabled: false,
-          toggle: () => onChange(nextProviderConfigWithFieldValue(config, field, !checked)),
+          toggle: () => onChange(nextProviderConfigWithFieldValue(latest().config, field, !checked)),
         });
         if (field.description) result.push({ kind: "text", text: `    ${field.description}`, tone: "muted" });
         continue;
@@ -730,7 +706,7 @@ export function renderAddProviderDialog(
           disabled: choices.length === 0,
           cycle: (delta) => {
             const next = choices[(at + delta + choices.length) % choices.length];
-            if (next !== undefined) onChange(nextConfigForSelect(config, field, next.value));
+            if (next !== undefined) onChange(nextConfigForSelect(latest().config, field, next.value));
           },
         });
         if (field.description) result.push({ kind: "text", text: `    ${field.description}`, tone: "muted" });
@@ -747,7 +723,8 @@ export function renderAddProviderDialog(
           secret: false,
           disabled: false,
           mode: "live",
-          onChange: (value) => onChange(nextProviderConfigWithFieldValue(config, field, value)),
+          onChange: (value) => onChange(nextProviderConfigWithFieldValue(latest().config, field, value)),
+          submit,
         });
         continue;
       }
@@ -769,13 +746,14 @@ export function renderAddProviderDialog(
           disabled: false,
           mode: "draft",
           onChange: (value) => {
-            if (value.length > 0) onChange(nextProviderConfigWithFieldValue(config, field, value));
+            if (value.length > 0) onChange(nextProviderConfigWithFieldValue(latest().config, field, value));
           },
+          submit,
         });
         if (configured) {
           result.push({
             kind: "buttons",
-            buttons: [{ id: `${id}-clear`, label: `Clear ${field.label}`, tone: "danger", run: () => onChange(clearSecretField(config, field)) }],
+            buttons: [{ id: `${id}-clear`, label: `Clear ${field.label}`, tone: "danger", run: () => onChange(nextProviderConfigWithFieldValue(latest().config, field, "")) }],
           });
         }
         continue;
@@ -791,7 +769,7 @@ export function renderAddProviderDialog(
         disabled: false,
         mode: "draft",
         onChange: (value) => {
-          const outcome = commitTextField(config, field, value);
+          const outcome = commitTextField(latest().config, field, value);
           if (outcome.rejected) {
             dialog.rejected[id] = true;
             return;
@@ -799,6 +777,7 @@ export function renderAddProviderDialog(
           delete dialog.rejected[id];
           onChange(outcome.config);
         },
+        submit,
         error: dialog.rejected[id] ? REJECTED_FIELD_TEXT : undefined,
       });
     }
@@ -807,13 +786,12 @@ export function renderAddProviderDialog(
 
   /** ProviderCommandArguments: one literal argument per row, in launch order. */
   function commandArgumentItems(): Item[] {
-    const config = view.configDraft;
-    const args = configuredCommandArgs(config);
+    const config = view.draft.config;
     const result: Item[] = [
       { kind: "text", text: "Arguments", tone: "text", bold: true },
       { kind: "text", text: "One literal argument per row, in launch order.", tone: "muted" },
     ];
-    args.forEach((argument, index) => {
+    configuredCommandArgs(config).forEach((argument, index) => {
       result.push(
         {
           kind: "field",
@@ -824,30 +802,48 @@ export function renderAddProviderDialog(
           secret: false,
           disabled: false,
           mode: "draft",
-          onChange: (value) => wizard.setConfig(editCommandArgument(config, index, value)),
+          onChange: (value) => wizard.setConfig(editCommandArgument(latest().config, index, value)),
+          submit,
         },
         {
           kind: "buttons",
-          buttons: [{ id: `arg-remove-${index}`, label: `Remove argument ${index + 1}`, tone: "danger", run: () => wizard.setConfig(removeCommandArgument(config, index)) }],
+          buttons: [{ id: `arg-remove-${index}`, label: `Remove argument ${index + 1}`, tone: "danger", run: () => wizard.setConfig(removeCommandArgument(latest().config, index)) }],
         },
       );
     });
-    result.push({ kind: "buttons", buttons: [{ id: "arg-add", label: "Add argument", run: () => wizard.setConfig(addCommandArgument(config)) }] });
+    result.push({ kind: "buttons", buttons: [{ id: "arg-add", label: "Add argument", run: () => wizard.setConfig(addCommandArgument(latest().config)) }] });
     return result;
   }
 
-  /** ProviderEnvironmentSection for a local ACP instance. */
+  /** ProviderEnvironmentSection, for a local command. */
   function environmentItems(): Item[] {
-    const rows = wizardState.environmentRows;
-    const update = (index: number, patch: Partial<EnvironmentDraftRow>) =>
-      wizard.setEnvironmentRows(rows.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+    const rows = view.draft.environmentRows;
+    const toggleSensitive = (row: EnvironmentDraftRow): Partial<EnvironmentDraftRow> => {
+      const sensitive = !row.sensitive;
+      return { sensitive, ...(sensitive && row.valueRedacted === undefined ? {} : { valueRedacted: sensitive ? row.valueRedacted : false }) };
+    };
+    const update = (index: number, patch: (row: EnvironmentDraftRow) => Partial<EnvironmentDraftRow>) =>
+      wizard.setEnvironmentRows(latest().environmentRows.map((row, at) => (at === index ? patchEnvironmentRow(row, patch(row)) : row)));
     const result: Item[] = [
       { kind: "gap" },
-      { kind: "text", text: "Variables", tone: "text", bold: true },
-      { kind: "text", text: "API keys, base URLs, and other per-instance CLI settings.", tone: "muted" },
+      { kind: "text", text: "Environment variables", tone: "text", bold: true },
+      { kind: "text", text: "Set each time this provider starts, for example an API key or a base URL.", tone: "muted" },
     ];
     rows.forEach((row, index) => {
-      const nameError = publishEnvironmentRows([row]) === null && row.name.trim().length > 0;
+      const unnamed = row.name.trim() === "";
+      const problem = !environmentRowBlocksPublish(row)
+        ? null
+        : unnamed
+          ? "Not saved yet. Enter a name."
+          : environmentVariableIssueText("name", undefined);
+      const hint =
+        problem !== null
+          ? null
+          : unnamed
+            ? "Not saved yet. Enter a name."
+            : rows.some((other, at) => at !== index && other.name === row.name)
+              ? "Another variable has this name. Only the last one is used."
+              : null;
       result.push(
         {
           kind: "field",
@@ -858,9 +854,11 @@ export function renderAddProviderDialog(
           secret: false,
           disabled: false,
           mode: "draft",
-          onChange: (value) => update(index, { name: value.trim() }),
-          error: nameError ? "Use letters, digits and '_', starting with a letter or '_'." : undefined,
+          onChange: (value) => update(index, () => ({ name: value.trim() })),
+          submit,
+          error: problem ?? undefined,
         },
+        ...(hint === null ? [] : [{ kind: "text" as const, text: hint, tone: "muted" as const }]),
         {
           kind: "field",
           id: `env-value-${index}`,
@@ -870,41 +868,37 @@ export function renderAddProviderDialog(
           secret: row.sensitive,
           disabled: false,
           mode: "draft",
-          onChange: (value) => update(index, { value }),
+          onChange: (value) => update(index, () => ({ value })),
+          submit,
         },
         {
           kind: "buttons",
           buttons: [
-            {
-              id: `env-sensitive-${index}`,
-              label: row.sensitive ? "Sensitive" : "Plain text",
-              tone: "muted",
-              run: () => update(index, { sensitive: !row.sensitive }),
-            },
-            { id: `env-remove-${index}`, label: "Remove", tone: "danger", run: () => wizard.setEnvironmentRows(rows.filter((_, at) => at !== index)) },
+            { id: `env-sensitive-${index}`, label: row.sensitive ? "Secret" : "Plain text", tone: "muted", run: () => update(index, toggleSensitive) },
+            { id: `env-remove-${index}`, label: "Remove variable", tone: "danger", run: () => wizard.setEnvironmentRows(latest().environmentRows.filter((_, at) => at !== index)) },
           ],
         },
       );
     });
-    result.push({ kind: "buttons", buttons: [{ id: "env-add", label: "Add variable", run: () => wizard.setEnvironmentRows([...rows, newEnvironmentDraftRow()]) }] });
-    if (rows.length > 0) {
-      result.push({ kind: "text", text: "Sensitive values are stored separately and never returned to the app.", tone: "muted" });
+    result.push({ kind: "buttons", buttons: [{ id: "env-add", label: "Add variable", run: () => wizard.setEnvironmentRows([...latest().environmentRows, makeEnvironmentDraftRow()]) }] });
+    if (rows.length > 1 && publishEnvironmentRows(rows) === null) {
+      result.push({ kind: "text", text: "Changes to the other variables are saved once the marked one is fixed.", tone: "muted" });
     }
     return result;
   }
 
   function footerButtons(): Button[] {
-    if (onChatGpt && createdId !== null) {
+    if (onChatGpt && accountId !== null) {
       return [{ id: "chatgpt-finish-later", label: "Finish later", tone: "muted", run: () => wizard.cancel() }];
     }
     if (onChatGpt) {
       const pending = wizardState.chatgpt.pending;
       return [
-        { id: "chatgpt-cancel", label: "Cancel", tone: "muted", disabled: pending, run: () => wizard.cancel() },
+        { id: "chatgpt-cancel", label: "Cancel", tone: "muted", run: () => wizard.cancel() },
         {
-          id: "chatgpt-continue",
-          label: pending ? "Adding account…" : "Continue",
-          disabled: pending || wizardState.chatgpt.name.trim().length === 0 || !environment.canManage,
+          id: "chatgpt-add",
+          label: pending ? "Adding…" : "Add provider",
+          disabled: pending || wizardState.chatgpt.name.trim().length === 0 || !view.canManage,
           run: () => void wizard.createChatGptAccount(),
         },
       ];
@@ -912,9 +906,9 @@ export function renderAddProviderDialog(
     return view.footer.map((button) => ({
       id: `footer-${button.id}`,
       label: button.label,
-      tone: button.id === "back" || (button.id === "finish" && button.primary !== true) ? "muted" : "accent",
+      tone: button.id === "back" || button.id === "cancel" ? "muted" : "accent",
       disabled: button.disabled,
-      run: () => wizard.pressFooter(button.id),
+      run: () => (button.id === "add" ? submit() : wizard.pressFooter(button.id)),
     }));
   }
 
@@ -927,8 +921,9 @@ export function renderAddProviderDialog(
   const descriptionRows = 1;
   const headerY = body.y + descriptionRows;
   const viewportTop = headerY + (header.length > 0 ? 2 : 1);
-  const viewport: Rect = { x: body.x, y: viewportTop, columns: body.columns, rows: Math.max(1, footerY - 1 - viewportTop) };
   const wrapped = (value: string, columns = innerColumns) => wrap(value, Math.max(1, columns));
+  const noticeLines = notice === null ? [] : wrapped(notice);
+  const viewport: Rect = { x: body.x, y: viewportTop, columns: body.columns, rows: Math.max(1, footerY - 1 - noticeLines.length - viewportTop) };
 
   const controls: Control[] = [];
   const hits: Array<{ id: string; area: Rect; label: string; onPress: () => void }> = [];
@@ -936,11 +931,19 @@ export function renderAddProviderDialog(
   let rowCounter = 0;
 
   const description = onChatGpt
-    ? ""
+    ? "T3 Code installs its own copy of Codex, then signs in with your browser."
     : `Add an account or configure a provider on ${environment.environmentLabel}.`;
   draws.push(() => text(frame, body.x + 1, body.y, truncate(description, innerColumns), palette.muted, body));
 
-  const drawButtons = (buttons: readonly Button[], zone: Control["zone"], y: number, top: number, prefix: string | undefined, visible: boolean) => {
+  const drawButtons = (
+    buttons: readonly Button[],
+    zone: Control["zone"],
+    y: number,
+    top: number,
+    prefix: string | undefined,
+    visible: boolean,
+    suffix?: string,
+  ) => {
     const row = rowCounter++;
     let x = body.x + 1;
     const labels = buttons.map((button) => `[${button.label}]`);
@@ -982,6 +985,10 @@ export function renderAddProviderDialog(
       }
       x += widthOf(label) + 1;
     });
+    if (suffix !== undefined && visible) {
+      const suffixX = x;
+      draws.push(() => text(frame, suffixX, y, truncate(suffix, Math.max(1, right - suffixX)), palette.muted, zone === "body" ? viewport : body));
+    }
   };
 
   // Header: the step list.
@@ -994,13 +1001,10 @@ export function renderAddProviderDialog(
     readonly height: number;
   }
   const placed: Placed[] = [];
-  // The provider's sign-in terminal: tall enough to use, and always fully inside the viewport.
-  const terminalRows = Math.max(3, Math.min(10, viewport.rows - 1));
   let virtualY = 0;
   for (const item of items) {
     let height = 1;
-    if (item.kind === "terminal") height = terminalRows;
-    else if (item.kind === "text") height = wrapped(item.text).length;
+    if (item.kind === "text") height = wrapped(item.text).length;
     else if (item.kind === "field") {
       height =
         wrapped(item.label).length +
@@ -1023,7 +1027,7 @@ export function renderAddProviderDialog(
   const bodyRowOf = new Map<Item, number>();
   for (const entry of placed) {
     const item = entry.item;
-    if (item.kind === "option" || item.kind === "select" || item.kind === "switch" || item.kind === "field" || item.kind === "terminal") {
+    if (item.kind === "option" || item.kind === "select" || item.kind === "switch" || item.kind === "field") {
       bodyControls.push({ id: item.id, top: entry.y, bottom: entry.y + entry.height });
     } else if (item.kind === "buttons") {
       bodyControls.push(...item.buttons.map((button) => ({ id: button.id, top: entry.y, bottom: entry.y + 1 })));
@@ -1059,14 +1063,14 @@ export function renderAddProviderDialog(
       continue;
     }
     if (item.kind === "buttons") {
-      drawButtons(item.buttons, "body", rowVisible(top) ? screenY(top) : -1, top, item.prefix, rowVisible(top));
+      drawButtons(item.buttons, "body", rowVisible(top) ? screenY(top) : -1, top, item.prefix, rowVisible(top), item.suffix);
       continue;
     }
     if (item.kind === "option" || item.kind === "select" || item.kind === "switch") {
       const row = rowCounter++;
       const label =
         item.kind === "option"
-          ? `${item.selected ? "(●)" : "( )"} ${item.label}${item.badge ? ` [${item.badge}]` : ""}`
+          ? `${item.selected ? "(●)" : "( )"} ${item.label}${item.badge ? ` [${item.badge}]` : ""}${item.note ? `  ${item.note}` : ""}`
           : item.kind === "switch"
             ? `${item.checked ? "[x]" : "[ ]"} ${item.label}`
             : `${item.label}: ‹ ${item.value} ›`;
@@ -1104,24 +1108,7 @@ export function renderAddProviderDialog(
             viewport,
           );
         });
-        hits.push({ id: `t3-add-provider-${item.id}`, area, label: item.kind === "option" ? item.label : item.label, onPress: press });
-      }
-      continue;
-    }
-    if (item.kind === "terminal") {
-      const row = rowCounter++;
-      const area: Rect = { x: body.x + 1, y: screenY(top), columns: innerColumns, rows: terminalRows };
-      const press = () => {
-        if (item.disabled) return;
-        focusTo(item.id);
-        redraw();
-      };
-      controls.push({ id: item.id, kind: "terminal", zone: "body", row, col: 0, disabled: item.disabled, top, press });
-      const authView = state.providerAuth;
-      if (authView != null && actions.providerAuth !== undefined && top >= scroll && top + terminalRows <= scroll + viewport.rows) {
-        const authActions = actions.providerAuth;
-        draws.push(() => drawAuthTerminal(frame, dialog.body, authView, authActions, area, dialog.focus === item.id, styles));
-        hits.push({ id: "t3-add-provider-terminal", area, label: "Sign-in terminal", onPress: press });
+        hits.push({ id: `t3-add-provider-${item.id}`, area, label: item.label, onPress: press });
       }
       continue;
     }
@@ -1242,24 +1229,13 @@ export function renderAddProviderDialog(
   const handleKey = (key: Key): boolean => {
     if (key.event === "release") return false;
     const focused = controls.find((control) => control.id === dialog.focus);
-    if (focused?.kind === "terminal") {
-      // The provider's sign-in terminal takes every key until Ctrl+].
-      if (key.ctrl && key.name === "char" && key.text === "]") {
-        move("down");
-        redraw();
-        return true;
-      }
-      const data = encodeKeyToVt(key);
-      if (data !== null && actions.providerAuth !== undefined && !focused.disabled) {
-        actions.providerAuth.sendTerminal({ type: "terminal", data });
-        return true;
-      }
-      return data !== null;
-    }
     if (key.name === "escape" && key.alone) {
-      // A sign-out confirmation or the account picker of the sign-in step closes first; then the wizard.
+      // A sign-out confirmation or the account picker closes first, then the agent search empties; then the dialog.
       if (dialog.body.mode !== "main") {
         dialog.body.mode = "main";
+        redraw();
+      } else if (focused?.id === SEARCH_FIELD_ID && wizardState.registry.text !== "") {
+        wizard.typeRegistryQuery("");
         redraw();
       } else wizard.cancel();
       return true;
@@ -1315,6 +1291,9 @@ export function renderAddProviderDialog(
     Keys.Trap(keys, rect, () => {
       frame.focused = "t3-add-provider-keys/trap";
       for (const draw of draws) draw();
+      noticeLines.forEach((line, offset) =>
+        text(frame, body.x + 1, footerY - noticeLines.length + offset, truncate(line, innerColumns), view.saveError === null ? palette.muted : palette.danger, body),
+      );
       for (const hit of hits) {
         if (hit.area.columns <= 0 || hit.area.rows <= 0) continue;
         // Body controls scrolled out of the viewport get no click target.
@@ -1325,9 +1304,7 @@ export function renderAddProviderDialog(
       if (scroll < maxScroll) text(frame, right, viewport.y + viewport.rows - 1, "▼", palette.muted, body);
       const focused = controls.find((control) => control.id === dialog.focus);
       const hint =
-        focused?.kind === "terminal"
-          ? "Typing goes to the provider · Ctrl+] leave terminal"
-          : focused?.kind === "field"
+        focused?.kind === "field"
           ? "Type · Enter submit · ↑↓ move · Esc cancel"
           : focused?.kind === "select"
             ? "←/→ change · Enter next · ↑↓ move · Esc cancel"

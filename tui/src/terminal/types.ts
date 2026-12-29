@@ -43,8 +43,13 @@ export interface TerminalEmulator {
   readonly rows: number;
   write(chunk: string | Uint8Array): void;
   resize(cols: number, rows: number): void;
-  scrollViewport?(delta: number): void;
+  /** Rows the viewport is above the latest output; a scrolled viewport stays on its rows. */
+  readonly viewportOffset: number;
+  /** Positive scrolls up into the history; the viewport stops at both ends. */
+  scrollViewport(delta: number): void;
   snapshot(): TerminalScreenSnapshot;
+  /** The text of every scrollback and screen row, top to bottom, without moving the viewport. */
+  history(): readonly string[];
   dispose(): void;
 }
 
@@ -63,7 +68,6 @@ export interface TerminalTabState {
   readonly id: string;
   readonly title: string;
   readonly emulator: TerminalEmulator;
-  readonly scrollOffset?: number;
   readonly mode?: TerminalTabMode;
   readonly status?: TerminalTabStatus;
   readonly error?: string | null;

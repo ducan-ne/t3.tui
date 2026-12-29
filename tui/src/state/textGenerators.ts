@@ -26,25 +26,13 @@ import {
   type TextGeneratorKind,
   type TextGeneratorModel,
   type TextGeneratorUpdate,
+  T3Providers,
 } from "../t3-bridge/index.ts";
 import { storedCustomModels, type ProviderCommandResult } from "./providerInstanceWrites.ts";
-import { sortModelsForProviderInstance } from "./providerModels.ts";
 import type { SettingsNotice } from "./settingsWrites.ts";
 
-export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
-  readonly label: string;
-  readonly kind: TextGeneratorKind;
-  /** Empty for a custom server, whose URL the user enters. */
-  readonly baseUrl: string;
-}
-
-export const TEXT_GENERATOR_PRESETS: readonly TextGeneratorPreset[] = [
-  { id: "openai", label: "OpenAI", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
-  { id: "openrouter", label: "OpenRouter", kind: "openaiCompatible", baseUrl: "https://openrouter.ai/api/v1" },
-  { id: "anthropic", label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com/v1" },
-  { id: "custom", label: "Custom (OpenAI-compatible)", kind: "openaiCompatible", baseUrl: "" },
-];
+export type TextGeneratorPreset = T3Providers.TextGenerators.TextGeneratorPreset;
+export const { TEXT_GENERATOR_PRESETS, textGeneratorDisplayName, nextTextGeneratorId } = T3Providers.TextGenerators;
 
 /** The text tasks a generator can write, in the order the settings pages show them (web's TASKS). */
 export const TEXT_GENERATOR_TASKS = [
@@ -54,37 +42,6 @@ export const TEXT_GENERATOR_TASKS = [
 ] as const;
 
 export type TextGeneratorTaskKey = (typeof TEXT_GENERATOR_TASKS)[number]["key"];
-
-export function textGeneratorDisplayName(config: Pick<TextGeneratorConfig, "label" | "baseUrl" | "kind">): string {
-  if (config.label) return config.label;
-  const preset = TEXT_GENERATOR_PRESETS.find((candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind);
-  if (preset) return preset.label;
-  try {
-    return new URL(config.baseUrl).host;
-  } catch {
-    return config.baseUrl;
-  }
-}
-
-/**
- * A new text generator id. Selections name a text generator by the same id as a provider instance, so it
- * must not match a configured instance, a driver's default instance, or another text generator.
- */
-export function nextTextGeneratorId(
-  base: string,
-  settings: Pick<ServerSettings, "providerInstances" | "textGenerators">,
-  providers: readonly Pick<ServerProvider, "instanceId">[],
-): ProviderInstanceId {
-  const taken = new Set<string>([
-    ...Object.keys(settings.providerInstances),
-    ...Object.keys(settings.textGenerators),
-    ...providers.map((provider) => provider.instanceId),
-    ...T3Features.ProviderClients.providerClients.definitions.map((definition) => definition.driverKind),
-  ]);
-  let id = base;
-  for (let suffix = 2; taken.has(id); suffix += 1) id = `${base}-${suffix}`;
-  return id as ProviderInstanceId;
-}
 
 /** The task's own selection, or the text generation model it follows (web's `own ?? settings.textGenerationModelSelection`). */
 export function taskSelection(settings: ServerSettings, key: TextGeneratorTaskKey): { readonly selection: ModelSelection; readonly own: boolean } {
@@ -254,7 +211,7 @@ function providerTextGenerationModels(settings: ServerSettings, provider: Server
   const options = [...builtIn.map((model) => ({ slug: model.slug, name: model.name, isCustom: false })), ...custom].filter(
     (option) => (option.isCustom || !hidden.has(option.slug)) && !unsupported.has(option.slug),
   );
-  return sortModelsForProviderInstance(options, { modelOrder: preferences?.modelOrder ?? [] }).map(({ slug, name }) => ({ slug, name }));
+  return T3Providers.ModelOrdering.sortModelsForProviderInstance(options, { modelOrder: preferences?.modelOrder ?? [] }).map(({ slug, name }) => ({ slug, name }));
 }
 
 // ---- Requests --------------------------------------------------------------------------------------------

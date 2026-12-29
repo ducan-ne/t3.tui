@@ -1,16 +1,16 @@
 /**
  * Web's `ThreadGroupDialog` as a form modal: "Add to group" / "New group" for threads (a Group name field, and the
- * existing groups to join, narrowed by what is typed) and "Rename group". Enter saves, Esc cancels. Typing the name of
- * an existing group joins it. The state is the session in `state/threadGroupActions.ts`; Save writes through
+ * existing groups to join, narrowed by what is typed) and "Edit group" (the name; a terminal has no icon picker, so
+ * the group keeps its icon). Enter saves, Esc cancels. Typing the name of an existing group joins it. The state is the session in `state/threadGroupActions.ts`; Save writes through
  * `actions.submitThreadGroupDialog`, which sends `thread.group.set` for each thread.
  */
 import { randomUUID } from "node:crypto";
 
 import type { Frame } from "tui";
 
-import { deriveDelegatedUnderParent } from "../state/sidebarProjection.ts";
 import type { ThreadGroupDialogSession } from "../state/threadGroupActions.ts";
-import { dialogGroups, dialogJoinList, namedGroup, type ThreadGroup } from "../state/threadGroups.ts";
+import { dialogJoinList, listedThreadGroups, namedGroup, type ThreadGroup } from "../state/threadGroups.ts";
+import { T3State } from "../t3-bridge/index.ts";
 import { createFormView, renderFormDialog, type FormCell, type FormItem, type FormView } from "./formDialog.ts";
 import type { T3Styles } from "./theme.ts";
 import type { TuiAppActions, TuiAppState } from "./types.ts";
@@ -30,10 +30,12 @@ export function renderThreadGroupDialog(frame: Frame, state: TuiAppState, action
   const session = state.modal.session;
   const view = viewFor(frame, session);
   const shells = state.rawThreadShells ?? [];
-  const groups = dialogGroups(shells, deriveDelegatedUnderParent(shells));
+  const groups = listedThreadGroups(shells);
   const adding = session.kind === "add";
-  const name = session.name.trim();
-  const existing = adding ? namedGroup(groups, name) : undefined;
+  const name = T3State.ThreadGroupsState.threadGroupName(session.name);
+  const existing = adding && name !== null ? namedGroup(groups, name) : undefined;
+  // The heading may miss the icon when the member that holds it is not listed.
+  const icon = session.group?.icon ?? T3State.ThreadGroupsState.threadGroupIcons(shells).get(session.group?.id ?? "");
   const close = () => {
     if (!session.busy) actions.setModal({ kind: "none" });
   };
@@ -43,9 +45,9 @@ export function renderThreadGroupDialog(frame: Frame, state: TuiAppState, action
     frame.redraw();
   };
   const submit = () => {
-    if (session.busy || name.length === 0) return;
+    if (session.busy || name === null) return;
     // Typing an existing name joins that group; two groups with one name are hard to tell apart.
-    apply(adding ? (existing ?? { id: randomUUID(), name }) : { id: session.group!.id, name });
+    apply(adding ? (existing ?? { id: randomUUID(), name }) : { id: session.group!.id, name, ...(icon ? { icon } : {}) });
   };
 
   const items: FormItem[] = [
@@ -84,7 +86,7 @@ export function renderThreadGroupDialog(frame: Frame, state: TuiAppState, action
       kind: "button",
       id: "save",
       label: adding ? (existing === undefined ? "Create group" : "Add to group") : "Save",
-      disabled: session.busy || name.length === 0,
+      disabled: session.busy || name === null,
       run: submit,
     },
   ];
@@ -93,7 +95,7 @@ export function renderThreadGroupDialog(frame: Frame, state: TuiAppState, action
     styles,
     view,
     idPrefix: "t3-thread-group-dialog",
-    title: adding ? "Add to group" : "Rename group",
+    title: adding ? "Add to group" : "Edit group",
     width: 60,
     height: 22,
     items,

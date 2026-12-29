@@ -77,6 +77,7 @@ function richState(): Partial<TuiAppState> {
       ],
     },
     serverConfig: {
+      environment: { capabilities: {} },
       settings: {},
       providers: [],
       hostPressure: {
@@ -306,7 +307,9 @@ describe("Thread Details upstream desktop layout parity", () => {
 
     let screen = screenText(app);
     expect(screen).toContain("Show in thread details");
-    expect(screen).toContain("[✓] Environment and worktree");
+    expect(screen).toContain("[✓] Environment");
+    expect(screen).toContain("[✓] Local checkout or worktree");
+    expect(screen).toContain("[ ] Git actions");
     expect(screen).toContain("[ ] Usage limits");
     expect(screen).toContain("[Reset to default]");
 
@@ -365,7 +368,9 @@ describe("Thread Details upstream desktop layout parity", () => {
     expect(defaults.openIn).toBe(true);
     expect(defaults.scripts).toBe(true);
     expect(defaults.branch).toBe(true);
-    expect(defaults.gitActions).toBe(true);
+    expect(defaults.gitActions).toBe(false);
+    expect(defaults.workspace).toBe(true);
+    expect(defaults.repositories).toBe(true);
     expect(defaults.changes).toBe(true);
     expect(defaults.servers).toBe(true);
     expect(defaults.automations).toBe(true);

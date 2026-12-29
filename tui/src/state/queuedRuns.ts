@@ -77,23 +77,29 @@ export function queuedRunEditBlockedReason(openQuestionCount: number): string | 
   return T3Features.QueuedRunEdit.queuedRunEditBlockedReason({ openQuestionCount });
 }
 
-const isDraftOwnedRecord = (record: ContextRecord) => record.kind === "thread" || record.kind === "environment";
+/** Chips the composer draws in the text: one the edit no longer has was removed by the user (`isOwnedByEditDraft`). */
+const CHIP_RECORD_KINDS: ReadonlySet<string> = new Set(["terminal", "review-comment", "preview-annotation", "element", "response"]);
+
+const referencedContextIds = (text: string) =>
+  new Set(T3Shared.ComposerContextReferences.collectComposerContextReferences(text).map((reference) => reference.contextId));
 
 /**
- * The context a saved edit keeps (`submitQueuedRunEdit`): every record the message had, except the thread
- * and machine mentions that the edited text no longer references.
+ * The context a saved edit keeps (`submitQueuedRunEdit`): every record the message had, except the thread and
+ * machine mentions that the edited text no longer references and the chips the user took out of it.
  */
 export function queuedRunEditContext(
   context: OrchestrationMessageContext | undefined,
   editedText: string,
+  originalText: string,
 ): { readonly version: 1; readonly records: readonly ContextRecord[] } {
-  const referenced = new Set(
-    T3Shared.ComposerContextReferences.collectComposerContextReferences(editedText).map((reference) => reference.contextId),
-  );
-  return {
-    version: 1,
-    records: (context?.records ?? []).filter((record) => !isDraftOwnedRecord(record) || referenced.has(record.contextId)),
-  };
+  const referenced = referencedContextIds(editedText);
+  const shown = referencedContextIds(originalText);
+  const kept = (context?.records ?? []).filter((record) => {
+    if (referenced.has(record.contextId)) return true;
+    if (record.kind === "thread" || record.kind === "environment") return false;
+    return !(CHIP_RECORD_KINDS.has(record.kind) && shown.has(record.contextId));
+  });
+  return { version: 1, records: T3Features.QueuedRunEdit.withoutRemovedScreenshots(kept) };
 }
 
 type Command = { readonly run: (registry: AtomRegistry.AtomRegistry, request: never) => unknown };
@@ -104,6 +110,7 @@ export interface QueuedRunsDependencies {
     readonly resumeThreadQueue: Command;
     readonly promoteQueuedRun: Command;
     readonly cancelQueuedRun: Command;
+    readonly reorderQueuedRun: Command;
     readonly editQueuedRun: Command;
   };
   /** Runs one command and settles it (`runProviderCommand`). */
@@ -133,6 +140,8 @@ export interface QueuedRuns {
   /** The steer chord: true whenever a queued head exists, so the chord never falls through to the composer. */
   steerNext(repeat: boolean): boolean;
   remove(runId: string): Promise<void>;
+  /** Move up / Move down: the run lands before `beforeRunId`, or at the end with null. */
+  move(runId: string, beforeRunId: string | null): Promise<void>;
   /** The Edit of a queued row. */
   beginEdit(runId: string): boolean;
   /** The edit chord: false leaves the key to the composer. */
@@ -216,6 +225,18 @@ export function createQueuedRuns(deps: QueuedRunsDependencies): QueuedRuns {
       input: { threadId: thread.id, runId },
     });
     setBusy(null);
+  };
+
+  const move = async (runId: string, beforeRunId: string | null) => {
+    const thread = deps.activeThread();
+    if (thread === undefined || busyRunId !== null) return;
+    setBusy(runId);
+    const result = await deps.run(deps.commands.reorderQueuedRun, {
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, runId, beforeRunId },
+    });
+    setBusy(null);
+    if (failed(result)) deps.notify(failureMessage(result));
   };
 
   const blockedReason = () => queuedRunEditBlockedReason(deps.openQuestionCount());
@@ -333,7 +354,7 @@ export function createQueuedRuns(deps: QueuedRunsDependencies): QueuedRuns {
         edit: {
           messageId: edit.messageId,
           attachments: edit.attachments,
-          context: queuedRunEditContext(edit.context, editedText),
+          context: queuedRunEditContext(edit.context, editedText, edit.originalText),
         },
       },
     });
@@ -356,6 +377,7 @@ export function createQueuedRuns(deps: QueuedRunsDependencies): QueuedRuns {
     send,
     steerNext,
     remove,
+    move,
     beginEdit,
     editLatest,
     cancelEdit,

@@ -164,7 +164,7 @@ describe("settings web copy and missing core rows", () => {
       "Hide whitespace changes",
       "Default diff file state",
       "Diff colors",
-      "Open pull requests and changes panels proactively",
+      "Open subagents, pull requests, and changes panels proactively",
       "Open pull requests in T3 Code",
     ]));
     const fileState = rowById(rows, "client.diffFilesCollapsed");
@@ -177,7 +177,7 @@ describe("settings web copy and missing core rows", () => {
   test("Threads: permissions, response streaming, default workspace, and an actionable Default model", () => {
     const harness = settingsHarness();
     const rows = rowsOf(harness);
-    expect(labelsOf(rows, "threads")).toEqual(expect.arrayContaining(["Default model", "Permissions", "Response streaming", "Default workspace"]));
+    expect(labelsOf(rows, "threads")).toEqual(expect.arrayContaining(["Model", "Permissions", "Response streaming", "Workspace", "Suggest next prompt"]));
     expect(labelsOf(rows, "threads")).not.toContain("Compact idle threads");
     expect(rowById(rows, "server.defaultThreadEnvMode").choiceLabels).toEqual(["Current checkout", "New worktree"]);
     expect(rowById(rows, "server.defaultThreadEnvMode").valueText).toBe("Current checkout");
@@ -203,7 +203,7 @@ describe("settings web copy and missing core rows", () => {
   });
 
   test("Providers owns Compact idle threads with exact web option copy", () => {
-    const rows = rowsOf(settingsHarness());
+    const rows = rowsOf(settingsHarness({ serverConfig: liveServerConfig({ idleCompaction: "onReturn" }) }));
     const compact = rowById(rows, "server.idleCompaction");
     expect(compact.category).toBe("providers");
     expect(compact.label).toBe("Compact idle threads");
@@ -220,7 +220,7 @@ describe("settings web copy and missing core rows", () => {
     merge.run?.(1);
     merge.run?.(-1);
     expect(serverPatches(harness)[0]).toEqual({ pullRequestMergeMethod: "merge" });
-    expect(serverPatches(harness)[1]).toEqual({ pullRequestMergeMethod: "fast-forward" });
+    expect(serverPatches(harness)[1]).toEqual({ pullRequestMergeMethod: "rebase" });
     const withSquash = settingsHarness({ serverConfig: liveServerConfig({ pullRequestMergeMethod: "squash" }) });
     const squash = rowById(rowsOf(withSquash), "server.pullRequestMergeMethod");
     expect(squash.valueText).toBe("Squash and merge");
@@ -251,14 +251,14 @@ describe("settings web copy and missing core rows", () => {
     const awake = rowById(rows, "server.keepAwakeWhileAgentsWork");
     expect(awake.label).toBe("Keep awake while agents work");
     expect(awake.kind).toBe("boolean");
-    expect(labelsOf(rows, "labs")).toEqual(expect.arrayContaining(["Boring sidebar (group by project)", "Workflows", "Suggest next prompt", "MCP gateway", "Guest links"]));
+    expect(labelsOf(rows, "labs")).toEqual(expect.arrayContaining(["Boring sidebar (group by project)", "Thread groups", "Workflows", "Guest links"]));
   });
 
   test("terminal-only sidebar layout rows live only in TUI and Runtime names Porffor when detectable", () => {
     const rows = rowsOf(settingsHarness());
     expect(rowById(rows, "client.sidebarRowLayout").category).toBe("tui");
     expect(rowById(rows, "client.sidebarBranchRow").category).toBe("tui");
-    expect(labelsOf(rows, "appearance")).toEqual(["Chat width", "Word wrap", "Math rendering"]);
+    expect(labelsOf(rows, "appearance")).toEqual(["Shared panel width", "Chat width", "Word wrap", "Render math"]);
     expect(rowById(rows, "tui:info:runtime").valueText).not.toContain("Porffor");
     (process.versions as unknown as Record<string, string>).porffor = "0.61.0";
     expect(rowById(rowsOf(settingsHarness()), "tui:info:runtime").valueText).toBe("Porffor native 0.61.0");
@@ -332,6 +332,7 @@ describe("settings offline guard, errors, and keyboard", () => {
     expect(rowById(rows, "client.mathRenderingEnabled").reset).toBeUndefined();
     const app = openCategory(harness, "appearance");
     app.press("tab");
+    app.press("down");
     app.press("down");
     app.press("r");
     expect(clientPatches(harness)).toContainEqual({ wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap });

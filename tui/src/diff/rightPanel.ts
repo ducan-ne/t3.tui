@@ -61,6 +61,7 @@ import {
   rightPanelSurfaceTitle,
   rightPanelThreadKeyFor,
   type RightPanelDockMode,
+  type DiffScope,
   type RightPanelStore,
   type RightPanelSurface,
 } from "../state/rightPanelStore.ts";
@@ -149,7 +150,6 @@ export interface RightPanelState {
   diffIgnoreWhitespace: boolean;
   diffHideTests: boolean;
   diffCollapsed: boolean;
-  diffScope: "unstaged" | "branch" | "turn";
   collapsedDirs: Set<string>;
   prSubTab: "summary" | "checks" | "timeline" | "files";
   prScrollOffset: number;
@@ -666,9 +666,15 @@ function previewDiffFile(part: RightPanelPart, delta: number, wrap = false): voi
   part.frame.redraw();
 }
 
+/** The thread's scope; a latest-turn pick falls back to the branch while there is no turn. */
+function diffScopeFor(part: RightPanelPart): DiffScope {
+  const scope = part.state.panelStore.diffScope(part.state.panelThreadKey);
+  return scope === "turn" && part.api.orderedCheckpoints().length === 0 ? "branch" : scope;
+}
+
 function diffFilesForScope(part: RightPanelPart): readonly DiffFileEntry[] {
   const all = part.api.diffFiles();
-  if (part.state.diffScope === "turn") {
+  if (diffScopeFor(part) === "turn") {
     const latest = part.api.orderedCheckpoints()[0];
     if (latest && latest.files.length > 0) {
       const turnPaths = new Set(latest.files.map((f) => f.path));
@@ -748,11 +754,13 @@ function drawDiffBody(part: RightPanelPart, rect: Rect, styles: AdaptiveDiffStyl
   if (showScopeRow3) {
     const scopeY = controlY + 2;
     const latestCheckpoint = part.api.orderedCheckpoints()[0];
-    const turnLabel = latestCheckpoint ? `[Turn ${latestCheckpoint.checkpointTurnCount}]` : "[Turn]";
+    const scope = diffScopeFor(part);
     const scopeButtons = [
-      { label: "[Unstaged]", value: "button:diff-scope:unstaged", style: state.diffScope === "unstaged" ? styles.accent : styles.muted },
-      { label: "[Branch]", value: "button:diff-scope:branch", style: state.diffScope === "branch" ? styles.accent : styles.muted },
-      { label: turnLabel, value: "button:diff-scope:turn", style: state.diffScope === "turn" ? styles.accent : styles.muted },
+      { label: "[Unstaged]", value: "button:diff-scope:unstaged", style: scope === "unstaged" ? styles.accent : styles.muted },
+      { label: "[Branch]", value: "button:diff-scope:branch", style: scope === "branch" ? styles.accent : styles.muted },
+      ...(latestCheckpoint
+        ? [{ label: `[Turn ${latestCheckpoint.checkpointTurnCount}]`, value: "button:diff-scope:turn", style: scope === "turn" ? styles.accent : styles.muted }]
+        : []),
     ];
     drawButtonStrip(part, rect.x + 1, scopeY, rect.x + rect.columns, scopeButtons, styles);
   }
@@ -2300,7 +2308,6 @@ export const RightPanel = definePrimitive({
       diffIgnoreWhitespace: false,
       diffHideTests: false,
       diffCollapsed: context.props().state.clientSettings?.diffFilesCollapsed ?? false,
-      diffScope: "unstaged" as const,
       collapsedDirs: new Set<string>(),
       prSubTab: "summary",
       prScrollOffset: 0,
@@ -2358,7 +2365,7 @@ export const RightPanel = definePrimitive({
         state.diffOffset = 0;
         state.diffMaxOffset = 0;
         state.diffHunkHeaders = [];
-        state.diffCollapsed = false;
+        state.diffCollapsed = props().state.clientSettings?.diffFilesCollapsed ?? false;
         state.fileFilterActive = false;
         state.fileFilterQuery = "";
         state.fileCursor = 0;
@@ -3576,7 +3583,7 @@ export const RightPanel = definePrimitive({
         else if (val.startsWith("button:diff-scope:")) {
           const scope = val.slice("button:diff-scope:".length);
           if (scope === "unstaged" || scope === "branch" || scope === "turn") {
-            part.state.diffScope = scope;
+            part.state.panelStore.selectDiffScope(part.state.panelThreadKey, scope);
             part.state.diffOffset = 0;
             part.state.diffHunkHeaders = [];
             part.frame.redraw();

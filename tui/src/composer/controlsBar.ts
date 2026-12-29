@@ -1242,7 +1242,8 @@ export const ComposerControlsBar = definePrimitive({
       const entry = menuItems("stash")[index]?.entry;
       if (!entry) return false;
       props().onDeleteStashEntry?.(entry);
-      state.menuHighlighted = Math.max(0, Math.min(state.menuHighlighted, (props().stashEntries?.length ?? 1) - 2));
+      // Web's `handleDelete`: the highlight goes to the deleted entry's neighbor, the next one or else the previous.
+      state.menuHighlighted = Math.max(0, Math.min(index, (props().stashEntries?.length ?? 1) - 2));
       context.redraw();
       return true;
     }

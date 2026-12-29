@@ -898,6 +898,7 @@ export interface UsageRateLimitWindow {
   readonly kind: string;
   readonly usedPercent: number;
   readonly remainingPercent: number;
+  readonly windowDurationMins?: number;
   readonly resetsAt?: string;
   readonly resetInMs?: number;
   readonly status: UsageRateLimitStatus;
@@ -976,6 +977,7 @@ export function normalizeUsageRateLimits(
     const label = stringValue(input.window.label, input.window.id, input.window.kind) ?? "Usage window";
     const kind = stringValue(input.window.kind, input.window.id) ?? "other";
     const resetsAt = stringValue(input.window.resetsAt, input.window.resetAt);
+    const windowDurationMins = finiteNumber(input.window.windowDurationMins, 0);
     const resetMs = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
     const resetInMs = Number.isFinite(resetMs) ? Math.max(0, resetMs - now) : undefined;
     out.push({
@@ -988,6 +990,7 @@ export function normalizeUsageRateLimits(
       usedPercent: used,
       remainingPercent: Math.max(0, 100 - used),
       ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
       ...(resetInMs === undefined ? {} : { resetInMs }),
       status: used >= 100 ? "limited" : used >= 80 ? "warning" : "ok",
     });

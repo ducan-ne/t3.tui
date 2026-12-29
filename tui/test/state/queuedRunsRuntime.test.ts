@@ -353,3 +353,18 @@ describe("queued message edit (useQueuedRunEdit)", () => {
     expect(promote).toEqual([]);
   });
 });
+
+describe("Move up / Move down (QueuedRunsControl `move`)", () => {
+  test("writes queued-run.reorder with the destination, and shows why it failed", async () => {
+    const { store, services } = mounted();
+    const reorder = recordCommand(services.commands, "reorderQueuedRun");
+    store.actions.moveQueuedRun!("q2", "q1");
+    await flush();
+    expect(reorder).toEqual([{ environmentId: "env-a", input: { threadId: "thread-a", runId: "q2", beforeRunId: "q1" } }]);
+    recordCommand(services.commands, "reorderQueuedRun", () => Effect.fail(new Error("the server refused")));
+    store.actions.moveQueuedRun!("q1", null);
+    await flush();
+    await flush();
+    expect(store.getState().statusMessage).toBe("the server refused");
+  });
+});

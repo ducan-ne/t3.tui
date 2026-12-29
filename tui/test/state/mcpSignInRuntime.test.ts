@@ -75,6 +75,9 @@ const config = () => ({
 });
 
 interface Mount {
+  /** The server is only the agent's own, so it can be turned off. */
+  readonly ownServer?: boolean;
+  readonly off?: readonly string[];
   readonly permissions?: readonly string[];
   readonly items?: readonly unknown[];
   readonly dismissed?: readonly string[];
@@ -94,7 +97,12 @@ function mounted(options: Mount = {}) {
     Atom.make((options.items ?? [notice()]).map((item) => ({ visibility: "local", item }))),
   );
   Reflect.set(services.server, "settingsValueAtom", () =>
-    Atom.make({ ...DEFAULT_SERVER_SETTINGS, dismissedMcpSignIns: [...(options.dismissed ?? [])] }),
+    Atom.make({
+      ...DEFAULT_SERVER_SETTINGS,
+      dismissedMcpSignIns: [...(options.dismissed ?? [])],
+      mcpServers: options.ownServer === true ? {} : { linear: { transport: "http", url: "https://mcp.linear.app/mcp" } },
+      disabledAgentMcpServers: [...(options.off ?? [])],
+    }),
   );
   Reflect.set(services.server, "mcpGatewayServers", () =>
     Atom.make(AsyncResult.success(options.gateway ?? { enabled: false, servers: [] })),
@@ -346,6 +354,16 @@ describe("Don't ask again (McpSignInAction)", () => {
     expect(listed.store.getState().requestCards?.mcp["item-notice"]?.dismissible).toBe(false);
     await listed.store.actions.mcpSignIn!.dismiss(dismissAction);
     expect(listedWrote).toEqual([]);
+  });
+
+  test("a server only the agent configures is turned off for T3's sessions instead", async () => {
+    const { store, services } = mounted({ ownServer: true, off: ["sentry"] });
+    const wrote = recordWithScopes(services.server, "updateSettings");
+    expect(store.getState().requestCards?.mcp["item-notice"]).toMatchObject({ canTurnOff: true, dismissible: false, turnedOff: false });
+    await store.actions.mcpSignIn!.turnOff(dismissAction);
+    expect(wrote).toEqual([{ environmentId: "env-a", input: { patch: { disabledAgentMcpServers: ["sentry", "linear"] } } }]);
+    live?.cleanup();
+    expect(mounted({ ownServer: true, off: ["linear"] }).store.getState().requestCards?.mcp["item-notice"]?.turnedOff).toBe(true);
   });
 
   test("a failed write says why in the status line", async () => {

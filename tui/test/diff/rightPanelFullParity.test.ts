@@ -574,6 +574,47 @@ describe("RightPanel full parity", () => {
     store.dispose();
   });
 
+  test("threads open on the diff scope picked last, keep their own pick, and offer no turn without one", () => {
+    const store = createRightPanelStore();
+    const { app, harness } = mountPanel({}, { rightPanelStore: store });
+    const openThread = (threadId: string, checkpoints = [makeCheckpoint({})]) => {
+      Object.assign(harness.state, { activeThreadId: threadId, checkpoints });
+      app.frame.redraw();
+    };
+    expect(screenText(app)).toContain("[1/3] src/app.ts");
+
+    clickText(app, "[Turn 1]");
+    expect(screenText(app)).toContain("[1/1] src/app.ts");
+
+    openThread("thread-second");
+    expect(screenText(app)).toContain("[1/1] src/app.ts");
+    clickText(app, "[Unstaged]");
+    expect(screenText(app)).toContain("[1/3] src/app.ts");
+
+    openThread("thread-working");
+    expect(screenText(app)).toContain("[1/1] src/app.ts");
+
+    openThread("thread-third");
+    expect(screenText(app)).toContain("[1/3] src/app.ts");
+
+    // Without a turn there is nothing to offer, and a latest-turn pick falls back to the branch.
+    openThread("thread-working", []);
+    expect(screenText(app)).not.toContain("[Turn");
+    expect(screenText(app)).toContain("[1/3] src/app.ts");
+    store.dispose();
+  });
+
+  test("the collapsed-files setting applies to every thread the panel shows", () => {
+    const base = createParityState();
+    const { app, harness } = mountPanel({
+      clientSettings: { ...base.clientSettings, diffFilesCollapsed: true } as TuiAppState["clientSettings"],
+    });
+    expect(screenText(app)).toContain("[expand-all]");
+    Object.assign(harness.state, { activeThreadId: "thread-second" });
+    app.frame.redraw();
+    expect(screenText(app)).toContain("[expand-all]");
+  });
+
   test("code hygiene: zero inverse:true, zero forbidden casts/imports, and only width-1 non-ASCII glyphs", () => {
     const ownedFiles = [
       "tui/src/diff/rightPanel.ts",

@@ -1,5 +1,5 @@
 /**
- * The attachments above the composer card: web's `ComposerAttachmentStrip.tsx` (one chip per attachment with
+ * The attachments and pasted keys above the composer card: web's `ComposerAttachmentStrip.tsx` (one chip per attachment with
  * its size and upload state, remove, retry, a preview on open, Show more) and `ComposerHeldSendBanner.tsx`
  * ("Sending once N images are ready", Esc or Cancel aborts the held send), drawn as a banner row and a
  * strip row on the queued tray's pattern. The strip also carries the attach buttons web keeps in its
@@ -56,6 +56,74 @@ interface ChipRow {
   readonly chips: ReadonlyArray<{ readonly chip: ComposerContextChip; readonly x: number; readonly columns: number }>;
   /** The `[+N]` badge of the chips that did not fit. */
   readonly overflow: { readonly count: number; readonly x: number; readonly columns: number; readonly text: string } | null;
+}
+
+/** The pending keys' chips, wrapped over as many rows as they need: none may hide, since each holds the send. */
+function keyRows(state: TuiAppState, columns: number): { readonly chips: readonly ComposerContextChip[]; readonly rows: readonly ChipRow[]; readonly button: string } {
+  const keys = state.composerSecrets?.keys ?? [];
+  const chips: ComposerContextChip[] = keys.map((key) => ({
+    id: `secret:${key.id}`,
+    kind: "secret",
+    icon: key.duplicate ? "⚠" : "🔑",
+    label: key.name,
+    removable: true,
+    openable: true,
+  }));
+  const button = chips.length === 1 ? "[Secure key]" : `[Secure all (${chips.length})]`;
+  const rows: ChipRow[] = [];
+  for (let from = 0; from < chips.length; ) {
+    const room = Math.max(1, columns - (rows.length === 0 ? widthOf(button) + 1 : 0));
+    let used = 0;
+    let count = 0;
+    for (const chip of chips.slice(from)) {
+      const width = composerContextChipWidth(chip);
+      if (count > 0 && used + 1 + width > room) break;
+      used += (count > 0 ? 1 : 0) + width;
+      count += 1;
+    }
+    const strip = layoutComposerContextStrip(chips.slice(from, from + count), room);
+    rows.push({ chips: strip.chips.map((laid, index) => ({ chip: chips[from + index]!, x: laid.x, columns: laid.columns })), overflow: null });
+    from += count;
+  }
+  return { chips, rows, button };
+}
+
+const secretIdOf = (chip: ComposerContextChip) => Number(chip.id.slice("secret:".length));
+
+function renderPastedKeys(frame: Frame, rect: Rect, state: TuiAppState, actions: TuiAppActions, styles: T3Styles): void {
+  const layout = keyRows(state, rect.columns);
+  const secrets = actions.composerSecrets;
+  if (layout.rows.length === 0 || secrets === undefined) return;
+  ComposerContextStrip.Root(
+    frame,
+    {
+      id: "t3-pasted-keys",
+      label: "Pasted keys",
+      chips: layout.chips,
+      onRemove: (chip: ComposerContextChip) => secrets.remove(secretIdOf(chip)),
+      onOpen: (chip: ComposerContextChip) => actions.setModal({ kind: "pasted-secret", secretId: secretIdOf(chip) }),
+    } as never,
+    (strip) => {
+      layout.rows.forEach((row, index) => {
+        if (index >= rect.rows) return;
+        for (const placed of row.chips) {
+          ComposerContextStrip.Chip(strip, { x: rect.x + placed.x, y: rect.y + index, columns: placed.columns, rows: 1 }, null, {
+            value: placed.chip.id,
+            label: placed.chip.label,
+          });
+        }
+      });
+    },
+  );
+  const saving = state.composerSecrets?.saving === true;
+  const disabled = saving || state.composerSecrets?.keys.some((key) => key.duplicate) === true;
+  const label = saving ? "Saving…" : layout.button;
+  const buttonRect = { x: rect.x + Math.max(0, rect.columns - widthOf(label)), y: rect.y, columns: widthOf(label), rows: 1 };
+  text(frame, buttonRect.x, buttonRect.y, label, disabled ? styles.muted : styles.accent, buttonRect);
+  if (disabled) return;
+  ThreadFeedHitArea.Root(frame, { id: "t3-pasted-keys-secure", label: "Secure pasted keys", onPress: () => void secrets.secure() }, (hit) =>
+    ThreadFeedHitArea.FocusableArea(hit, buttonRect),
+  );
 }
 
 interface TrayLayout {
@@ -122,7 +190,7 @@ function layoutTray(state: TuiAppState, columns: number, canFolders: boolean): T
 /** The rows the tray takes above the composer: the held send's banner, then the strip. */
 export function attachmentTrayRows(state: TuiAppState, columns: number, actions: TuiAppActions): number {
   const layout = layoutTray(state, columns, actions.composerAttachments?.canAttachFolders() ?? false);
-  return (layout.banner ? 1 : 0) + layout.rows.length;
+  return (layout.banner ? 1 : 0) + keyRows(state, columns).rows.length + layout.rows.length;
 }
 
 export function renderAttachmentTray(
@@ -158,8 +226,11 @@ export function renderAttachmentTray(
       ThreadFeedHitArea.FocusableArea(hit, buttonRect),
     );
   }
+  const bannerRows = layout.banner ? 1 : 0;
+  const secretRows = keyRows(state, rect.columns).rows.length;
+  renderPastedKeys(frame, { ...rect, y: rect.y + bannerRows, rows: Math.min(secretRows, Math.max(0, rect.rows - bannerRows)) }, state, actions, styles);
   if (layout.rows.length === 0) return;
-  const top = rect.y + (layout.banner ? 1 : 0);
+  const top = rect.y + bannerRows + secretRows;
   ComposerContextStrip.Root(
     frame,
     {

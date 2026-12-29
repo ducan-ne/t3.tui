@@ -1,6 +1,8 @@
+import "./i18n.ts";
 export * as DiffCount from "@t3tools/client-runtime/diff-count";
 export * as DiffFileOrder from "@t3tools/client-runtime/diff-file-order";
 export * as ItemDetail from "@t3tools/client-runtime/work-log/item-detail";
+export * as RunFolds from "@t3tools/client-runtime/work-log/run-folds";
 export * as ThreadFeed from "@t3tools/client-runtime/work-log/thread-feed";
 export * as ToolPresentation from "@t3tools/client-runtime/work-log/tool-presentation";
 export * as TurnFoldReplies from "@t3tools/client-runtime/turn-fold-replies";

@@ -1,6 +1,5 @@
 /**
  * Pure rules of the provider sign-in flow, ported from the web client:
- * - `isWebUrl`                        apps/web/src/browser/webUrl.ts
  * - `settleAuthorizationPage`,
  *   `settleProviderInstall`,
  *   `readCodexSetupMode`              apps/web/src/components/settings/CodexSetupSection.logic.ts
@@ -10,30 +9,20 @@
  *                                     ProviderAuthenticationSection.tsx
  * Differential tests (tui/test/differential/providerAuthFlow.test.ts) run the web modules next to these.
  */
+import { mSource } from "gt-i18n";
+
 import {
+  T3Providers,
   T3Shared,
   type ProviderAuthState,
   type ProviderInstallState,
   type ServerProvider,
 } from "../t3-bridge/index.ts";
 
-export function isWebUrl(url: string): boolean {
-  try {
-    const { protocol } = new URL(url);
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+export const isWebUrl = T3Shared.UrlShared.isWebUrl;
+export const readCodexSetupMode = T3Providers.ProviderInstanceSettings.readCodexSetupMode;
 
-export function readCodexSetupMode(config: unknown): "managed" | "existing" {
-  return config !== null &&
-    typeof config === "object" &&
-    "setupMode" in config &&
-    config.setupMode === "managed"
-    ? "managed"
-    : "existing";
-}
+const { ProviderSignIn } = T3Providers;
 
 const RUNNING_INSTALL_PHASES = new Set(["downloading", "extracting", "verifying"]);
 
@@ -89,10 +78,7 @@ export const isLocalConnection = (connection: ConnectionLike | null): boolean =>
 export const readProviderAuthCallbackMode = (connection: ConnectionLike | null): "server" | "client" =>
   isLocalConnection(connection) ? "server" : "client";
 
-const ACTIVE_PHASES = new Set(["starting", "waiting", "verifying"]);
-
-export const providerAuthIsActive = (auth: ProviderAuthState | null): boolean =>
-  auth !== null && ACTIVE_PHASES.has(auth.phase);
+export const providerAuthIsActive = (auth: ProviderAuthState | null): boolean => ProviderSignIn.isProviderSignInActive(auth);
 
 export interface ProviderAuthStatus {
   readonly active: boolean;
@@ -109,29 +95,32 @@ export interface ProviderAuthStatus {
   readonly url: string | null;
 }
 
+/** Web's `useSignInPlace`: the environment to name, and none where there is only one. */
+export function signInPlace(
+  environments: readonly { readonly environmentId: string; readonly label?: string }[] | undefined,
+  environmentId: string,
+): string | null {
+  if (environments === undefined || environments.length < 2) return null;
+  return environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+}
+
 /** The generic Account row of ProviderAuthenticationSection.tsx. */
 export function providerAuthStatus(input: {
   readonly provider: ServerProvider;
   readonly auth: ProviderAuthState | null;
   readonly queryError: string | null;
-  readonly environmentLabel: string;
+  /** `signInPlace`. */
+  readonly environment: string | null;
   readonly readOnly: boolean;
   readonly pending: boolean;
 }): ProviderAuthStatus {
-  const { provider, auth, queryError, environmentLabel } = input;
+  const { provider, auth, queryError, environment } = input;
   const interaction = auth?.interaction;
-  const active = providerAuthIsActive(auth);
-  const signedIn =
-    provider.auth.status === "authenticated" || (provider.auth.status === "unknown" && auth?.phase === "succeeded");
-  const isDiscovering =
-    provider.driver === "acpRegistry" && !active && !signedIn && queryError === null && auth?.methods === undefined;
-  const needsExternalSetup =
-    !active &&
-    !signedIn &&
-    (provider.setup?.canAuthenticate === false || (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
-  const usesCredentials =
-    provider.driver === "antigravity" &&
-    (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const active = ProviderSignIn.isProviderSignInActive(auth);
+  const signedIn = ProviderSignIn.isProviderSignedIn(provider, auth);
+  const isDiscovering = queryError === null && ProviderSignIn.isDiscoveringSignInMethods(provider, auth);
+  const needsExternalSetup = ProviderSignIn.signsInOutsideApp(provider, auth);
+  const usesCredentials = ProviderSignIn.providerUsesCredentials(provider);
   const description = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? "Connecting…" : "Starting sign-in…"))
@@ -143,16 +132,8 @@ export function providerAuthStatus(input: {
           ? "Complete sign-in in the terminal below."
           : interaction?.type === "credentials"
             ? "Enter your credentials below."
-            : "Finish signing in in your browser."
-    : signedIn
-      ? "Signed in."
-      : isDiscovering
-        ? "Discovering sign-in methods…"
-        : needsExternalSetup
-          ? "No in-app sign-in advertised. Follow the provider's docs to finish setup."
-          : usesCredentials
-            ? `Connect on ${environmentLabel} to load models.`
-            : `Sign in on ${environmentLabel}.`;
+            : "Waiting for you to finish in your browser…"
+    : ProviderSignIn.providerAccountStatus(provider, auth, { discovering: isDiscovering, environment }, mSource);
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
@@ -173,7 +154,7 @@ export function providerAuthStatus(input: {
 /** The label of the generic sign-in button. */
 export function providerSignInLabel(status: ProviderAuthStatus, auth: ProviderAuthState | null): string {
   return status.signedIn
-    ? "Change account"
+    ? "Switch account"
     : auth?.phase === "failed" || auth?.phase === "cancelled"
       ? status.usesCredentials
         ? "Retry connection"
@@ -259,7 +240,7 @@ export interface ManagedCodexStatus {
 }
 
 /** The managed Codex card of CodexSetupSection.tsx (`ManagedCodexSetup`). */
-export function managedCodexStatus(view: ProviderAuthView): ManagedCodexStatus {
+export function managedCodexStatus(view: ProviderAuthView, place: string | null = null): ManagedCodexStatus {
   const { provider, auth, install, requestedMethodId } = view;
   const authenticated = provider?.auth.status === "authenticated";
   const installed = install?.installedVersion != null;
@@ -296,7 +277,13 @@ export function managedCodexStatus(view: ProviderAuthView): ManagedCodexStatus {
           ? provider?.auth.email?.trim()
             ? `Signed in as ${provider.auth.email.trim()}.`
             : "Signed in with ChatGPT."
-          : (reconnectEmail ?? "Use your ChatGPT subscription.");
+          : provider?.enabled === false
+            ? `Turn on ${ProviderSignIn.providerNames(provider).name} to sign in.`
+            : reconnectEmail
+              ? `Previously signed in as ${reconnectEmail}.`
+              : place !== null
+                ? `Sign in to use it on ${place}.`
+                : "Use your ChatGPT subscription.";
   return {
     authenticated,
     installed,

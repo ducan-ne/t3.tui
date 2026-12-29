@@ -291,7 +291,11 @@ describe("when clause editor (web WhenExpressionBuilder)", () => {
     clickText(app, "‹ and ›");
     expect(screenText(app)).toContain("‹ or ›");
     expect(screenText(app)).toContain("terminalFocus || composerEmpty");
+    // A new condition has no variable until one is picked, and leaves the expression as it was.
     clickText(app, "[+ Condition]", "‹ or ›");
+    expect(screenText(app)).toContain("‹ — ›");
+    expect(screenText(app)).not.toContain("(terminalFocus || composerEmpty)");
+    clickText(app, "‹ — ›");
     expect(screenText(app)).toContain("(terminalFocus || composerEmpty) || terminalFocus");
     clickText(app, "[+ Group]", "‹ or ›");
     expect(screenText(app)).toContain("‹ and ›");
@@ -329,7 +333,10 @@ describe("when clause editor (web WhenExpressionBuilder)", () => {
     const { app } = openWhen();
     clickText(app, "[− Clear all conditions]");
     clickText(app, "[+ Condition]");
-    expect(screenText(app)).toContain("terminalFocus");
+    expect(screenText(app)).toContain("‹ — ›");
+    expect(screenText(app)).toContain("Always");
+    clickText(app, "‹ — ›");
+    expect(screenText(app)).toContain("‹ terminalFocus ›");
     clickText(app, "[− Clear all conditions]");
     clickText(app, "[+ Group]");
     expect(screenText(app)).toContain("terminalFocus || !terminalFocus");
@@ -409,6 +416,7 @@ describe("Add keybinding (web NewKeybindingSettingsRow)", () => {
     app.type(" mod+shift+r ");
     clickText(app, "[Always]");
     clickText(app, "[+ Condition]");
+    clickText(app, "‹ — ›");
     app.press("escape");
     clickText(app, "[Save]");
     expect(savedInputs(harness)).toEqual([{ command: "thread.regenerateTitle", key: " mod+shift+r ", when: "terminalFocus" }]);

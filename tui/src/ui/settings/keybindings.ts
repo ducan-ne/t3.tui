@@ -94,14 +94,14 @@ function ruleRowId(rule: KeybindingRow): string {
 export function keybindingDescription(view: KeybindingRuleView): string {
   const { rule, terminalRow } = view;
   const parts: string[] = [];
-  if (rule === null) {
+  if (rule === null || rule.binding === null) {
     parts.push(String(view.command));
   } else {
     parts.push(`${String(view.command)} · when ${rule.when.length > 0 ? rule.when : "always"}`);
     if (rule.source !== "Default") parts.push(rule.source);
   }
   parts.push(`terminal: ${terminalRow.terminalSource}`);
-  if (rule?.isUnassigned === true) parts.push("no shortcut assigned");
+  if (rule?.isUnassigned === true && (rule.binding !== null || terminalRow.terminal === null)) parts.push("no shortcut assigned");
   else if (terminalRow.paletteOnly) parts.push("no chord a terminal can type: use the command palette");
   else if (!view.serverTypeable && rule !== null && terminalRow.terminalSource !== "Server") parts.push(`${view.serverLabel.replace(" ✗", "")} needs a kitty-protocol terminal`);
   const conflict = rule === null ? null : conflictWarningText(rule.conflicts);
@@ -122,8 +122,8 @@ function ruleRow(
   const enabled = canWrite && writes !== undefined && !saving;
   const reset = resetInput(rule);
   const unassign = unassignInput(rule);
-  const typeable = shortcutTypeableInTerminal(rule.binding.shortcut);
-  const chord = formatTuiShortcutLabel(rule.binding.shortcut);
+  const typeable = rule.binding === null || shortcutTypeableInTerminal(rule.binding.shortcut);
+  const chord = rule.binding === null ? "" : formatTuiShortcutLabel(rule.binding.shortcut);
   const view: KeybindingRuleView = {
     command: rule.command,
     label: commandLabel(rule.command),
@@ -141,7 +141,7 @@ function ruleRow(
     ...(enabled && menu.remove ? { remove: () => void writes.remove(rule) } : {}),
   };
   return row({
-    id: ruleRowId(rule),
+    id: rule.binding === null ? `keybinding.${rule.command}` : ruleRowId(rule),
     kind: "keybinding",
     label: rule.source === "Default" ? view.label : `${view.label} [${rule.source}]`,
     valueText: terminalRow.terminal?.label ?? "palette only",
@@ -209,23 +209,28 @@ function configIssue(config: ServerConfig | null | undefined): string | null {
 }
 
 export function keybindingsRows(state: TuiAppState, actions: TuiAppActions, query: string): SettingRow[] {
-  const { context, summary: primary } = keybindingsPageScope(state);
+  const { context, summary: primary, scope } = keybindingsPageScope(state);
   const config = primary?.serverConfig ?? null;
   const connected = context.connectedEnvironments;
-  const canWrite = connected.length > 0 && connected.every((target) => state.environments?.find((environment) => environment.environmentId === target.environmentId)?.settingsWriteAllowed === true);
+  const canWrite = !scope.projectScoped && connected.length > 0 && connected.every((target) => state.environments?.find((environment) => environment.environmentId === target.environmentId)?.settingsWriteAllowed === true);
   const canOpenFile = config?.keybindingsConfigPath !== undefined && primary?.orchestrationOperateAllowed === true;
   const { allRows } = keybindingsCatalog(state);
   const platform = defaultShortcutPlatform();
+  const terminalRows = new Map(buildTuiKeybindingRows(state.resolvedKeybindings).map((table) => [String(table.command), table] as const));
   const needle = query.trim().toLowerCase();
   const matches = new Set(
     filterKeybindingRows(allRows, query, platform).map((rule) => rule.id).concat(
       // A row shows the terminal's label for its chord ("Ctrl+K"), which web's platform label ("⌘K") does not cover.
-      needle.length === 0 ? [] : allRows.filter((rule) => formatTuiShortcutLabel(rule.binding.shortcut).toLowerCase().includes(needle)).map((rule) => rule.id),
+      needle.length === 0 ? [] : allRows.filter((rule) => {
+        const label = rule.binding === null
+          ? terminalRows.get(String(rule.command))?.terminal?.label
+          : rule.isUnassigned ? undefined : formatTuiShortcutLabel(rule.binding.shortcut);
+        return label?.toLowerCase().includes(needle) === true;
+      }).map((rule) => rule.id),
     ),
   );
   const rules = needle.length === 0 ? allRows : allRows.filter((rule) => matches.has(rule.id));
 
-  const terminalRows = new Map(buildTuiKeybindingRows(state.resolvedKeybindings).map((table) => [String(table.command), table] as const));
   const ruleCommands = new Set(allRows.map((rule) => String(rule.command)));
   const commandsWithoutRule = [...terminalRows.values()].filter((table) => !ruleCommands.has(String(table.command)));
   const commandEntries = (needle.length === 0 ? commandsWithoutRule : commandsWithoutRule.filter((table) => {
@@ -281,7 +286,9 @@ export function keybindingsRows(state: TuiAppState, actions: TuiAppActions, quer
     rows.push(row({
       id: "keybindings:info:read-only",
       kind: "info",
-      label: connected.length === 0 ? "Connect an environment to change keybindings." : "This connection can view keybindings but cannot change them.",
+      label: scope.projectScoped
+        ? "Environment-wide setting. Select All projects to change it."
+        : connected.length === 0 ? "Connect an environment to change keybindings." : "This connection can view keybindings but cannot change them.",
       searchable: false,
     }));
   }

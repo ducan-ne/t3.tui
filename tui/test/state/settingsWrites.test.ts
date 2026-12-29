@@ -6,12 +6,14 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   T3Shared,
+  T3_CLIENT_VERSION,
   type ClientSettings,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerSettings,
 } from "../../src/t3-bridge/index.ts";
 import {
+  resolveScopedSettingsTargets,
   resolveSettingsScope,
   type PendingScopedWrite,
   type ScopedSettingsEnvironment,
@@ -49,6 +51,8 @@ interface Fixture {
 function fixture(options: {
   readonly sessions?: Partial<Record<EnvironmentId, Session>>;
   readonly fail?: (request: SettingsWriteRequest) => Error | "interrupt" | null;
+  /** The server accepts every write and changes nothing. */
+  readonly ignore?: boolean;
 } = {}): Fixture {
   const settings = new Map<EnvironmentId, ServerSettings>([
     [envA, { ...DEFAULT_SERVER_SETTINGS, branchNamePrefix: "a" }],
@@ -70,6 +74,7 @@ function fixture(options: {
       const failure = options.fail?.(request) ?? null;
       if (failure === "interrupt") return { _tag: "Failure", cause: Cause.interrupt(), interrupted: true };
       if (failure) return { _tag: "Failure", cause: Cause.fail(failure) };
+      if (options.ignore) return { _tag: "Success", value: settings.get(request.environmentId)! };
       const saved = T3Shared.ServerSettingsShared.applyServerSettingsPatch(settings.get(request.environmentId)!, request.input.patch);
       settings.set(request.environmentId, saved);
       return { _tag: "Success", value: saved };
@@ -143,6 +148,74 @@ describe("scoped settings writes (web useUpdateScopedSettings)", () => {
   });
 });
 
+describe("a dropped key (web persistScopedSettingsPlan)", () => {
+  /** The server answers with its settings unchanged, as one that does not know the key does. */
+  const droppedMessage = async (serverVersion: string | undefined) => {
+    const { environments, notices, writes } = fixture({ ignore: true });
+    const versioned = environments.map((environment) => ({
+      ...environment,
+      serverConfig: { ...environment.serverConfig!, ...(serverVersion === undefined ? {} : { environment: { serverVersion } }) },
+    }));
+    await writes.updateScoped(resolveSettingsScope({ machine: envA }, [], versioned), [versioned[0]!], { autoResumeLimitedThreads: true });
+    return notices[0]?.description;
+  };
+
+  test("an older server, or one that reports no version, is told to update", async () => {
+    const update = "Could not save on Laptop: This environment does not support this setting. Update T3 Code on it.";
+    expect(await droppedMessage(undefined)).toBe(update);
+    expect(await droppedMessage("0.0.1")).toBe(update);
+  });
+
+  test("a server at least as new as this client has retired the setting", async () => {
+    const retired = "Could not save on Laptop: This setting no longer exists in the T3 Code version this environment runs.";
+    expect(await droppedMessage(T3_CLIENT_VERSION)).toBe(retired);
+    expect(await droppedMessage("9999.0.0")).toBe(retired);
+  });
+});
+
+describe("a model some targets cannot run (web useUpdateScopedSettings)", () => {
+  const codex = (...slugs: string[]) => ({
+    instanceId: "codex",
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    availability: "available",
+    models: slugs.map((slug) => ({ slug, name: slug, isCustom: false })),
+  });
+  const withProviders = (environments: readonly ScopedSettingsEnvironment[], providers: Record<string, unknown[]>) =>
+    environments.map((environment) => ({
+      ...environment,
+      serverConfig: { ...environment.serverConfig!, providers: providers[environment.environmentId] ?? [] },
+    })) as ScopedSettingsEnvironment[];
+  const save = async (providers: Record<string, unknown[]>, model: string) => {
+    const state = fixture();
+    let failed = 0;
+    const environments = withProviders(state.environments, providers);
+    const scope = allScope(environments);
+    const targets = resolveScopedSettingsTargets(scope, environments.filter((environment) => environment.connection.phase === "connected"));
+    await state.writes.updateScoped(scope, environments, { defaultModelSelection: { instanceId: "codex" as ProviderInstanceId, model } }, {
+      targets,
+      source: targets[0]!,
+      onFailed: () => failed++,
+    });
+    return { ...state, failed };
+  };
+
+  test("saves where the model exists and keeps the selection elsewhere, naming those environments", async () => {
+    const { requests, notices, failed } = await save({ [envA]: [codex("gpt-5.5")], [envB]: [codex("gpt-5.4")] }, "gpt-5.5");
+    expect(requests.map((request) => request.environmentId)).toEqual([envA]);
+    expect(notices).toEqual([{ level: "warning", title: "Model unavailable on Server. Kept the existing selection there." }]);
+    expect(failed).toBe(0);
+  });
+
+  test("writes nothing and fails when no target has it", async () => {
+    const { requests, notices, failed } = await save({ [envA]: [codex("gpt-5.4")], [envB]: [codex("gpt-5.4")] }, "gpt-5.5");
+    expect(requests).toEqual([]);
+    expect(notices.map((notice) => notice.title)).toEqual(["Model unavailable on Laptop, Server. Kept the existing selection there."]);
+    expect(failed).toBe(1);
+  });
+});
+
 describe("environment settings writes (web useUpdateEnvironmentSettings)", () => {
   test("local keys save on the chosen environment only", async () => {
     let saved = 0;
@@ -152,19 +225,12 @@ describe("environment settings writes (web useUpdateEnvironmentSettings)", () =>
     expect(saved).toBe(1);
   });
 
-  test("shared keys fan out to every connected environment the session may write, and name the refused ones", async () => {
-    const { environments, requests, notices, writes } = fixture({ sessions: { [envB]: granted() } });
+  test("a server key saves on the named environment alone, however many others are connected and writable", async () => {
+    const { environments, requests, notices, settings, writes } = fixture();
     await writes.updateEnvironment(envA, environments, { autoResumeLimitedThreads: true });
     expect(sent(requests)).toEqual([[envA, { autoResumeLimitedThreads: true }]]);
+    expect(settings.get(envB)?.autoResumeLimitedThreads).toBe(false);
     expect(notices).toEqual([]);
-
-    const cold = fixture({ sessions: { [envB]: AsyncResult.initial() } });
-    await cold.writes.updateEnvironment(envA, cold.environments, { autoResumeLimitedThreads: true });
-    // A session still loading counts: the server authorizes before the grant arrives.
-    expect(sent(cold.requests)).toEqual([
-      [envA, { autoResumeLimitedThreads: true }],
-      [envB, { autoResumeLimitedThreads: true }],
-    ]);
   });
 
   test("a server patch the selected environment may not make is refused without a request", async () => {

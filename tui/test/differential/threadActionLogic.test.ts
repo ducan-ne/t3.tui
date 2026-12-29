@@ -30,7 +30,7 @@ registerWebUiStubs();
 const sidebar = await importWebLogic<SidebarLogic>("components/Sidebar.logic.ts");
 
 const ACTION_IDS = [
-  "find", "popout", "new-thread-on-branch", "filter-by-project", "turn-into-project", "project-settings", "pin", "unpin",
+  "find", "organize", "hand-off", "popout", "new-thread-on-branch", "turn-into-project", "project-settings", "pin", "unpin",
   "settle", "unsettle", "auto-settle", "auto-settle:enabled", "auto-settle:disabled", "snooze", "snooze:tonight", "snooze:custom",
   "unsnooze", "groups", "group", "group:abc", "ungroup", "rename", "regenerate-title", "mark-unread", "share-guest",
   "move-workspace", "continue-elsewhere", "copy", "copy-path", "copy-branch", "copy-thread", "copy-thread-id", "archive", "delete",
@@ -51,12 +51,16 @@ describe("menu rules (threadActionMenu.logic.ts)", () => {
       { status: "interrupted", completedAt: "2026-01-01T00:00:00.000Z" }, { status: "cancelled", completedAt: "2026-01-01T00:00:00.000Z" },
       { status: "failed", completedAt: "2026-01-01T00:00:00.000Z" }, { status: "running" },
     ];
-    for (const run of runs) expect(canMarkLatestRunUnread(run)).toBe(menu.canMarkLatestRunUnread(run));
+    for (const run of runs) {
+      for (const source of [undefined, {}, { latestRunQuiet: false }, { latestRunQuiet: true }]) {
+        expect(canMarkLatestRunUnread(run, source)).toBe(menu.canMarkLatestRunUnread(run, source));
+      }
+    }
   });
 
   test("web's built menu disables exactly the items threadActionRequiresOperate names when the connection cannot operate", () => {
     const state = {
-      canFind: true, canPopout: true, canRename: true, grouped: false, groups: [], branch: "main", projectFilter: { label: "repo", isActive: false },
+      canFind: true, canPopout: true, canRename: true, grouped: false, groups: [], branch: "main",
       isPinned: false, isSettled: false, autoSettleEnabled: true, isSnoozed: false, canSnoozeNow: true, isRegeneratingTitle: false,
       isRunning: false, hasCompletedRun: true, snoozePresets: [], canShareWithGuest: true, canMoveWorkspace: true, canContinueElsewhere: true,
       canTurnIntoProject: true,

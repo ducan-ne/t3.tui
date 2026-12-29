@@ -38,7 +38,7 @@ bun test
 `scripts/sync-t3-workspace.ts` automatically:
 - Computes the transitive `workspace:*` package closure of `@t3tools/client-runtime`, `@t3tools/contracts`, and `@t3tools/shared` from `t3/packages/*`.
 - Syncs matching `catalog:` versions from `t3/pnpm-workspace.yaml` into root `package.json`.
-- Syncs matching `patchedDependencies` (notably `t3/patches/@pierre__diffs@1.7.0-beta.4.patch` and `t3/patches/effect@4.2.0.patch`).
+- Syncs matching `patchedDependencies` (notably `t3/patches/@pierre__diffs@1.7.0-beta.4.patch` and `t3/patches/effect@4.2.2.patch`).
 
 ---
 
@@ -47,7 +47,8 @@ bun test
 ### `@t3tools/contracts`
 | Subpath | Bridge File | Purpose |
 | --- | --- | --- |
-| `@t3tools/contracts` | `tui/src/t3-bridge/contracts.ts` | Core wire types (`EnvironmentId`, `ProjectId`, `ThreadId`, `TurnItemId`, `RunId`, `OrchestrationV2*`, `ResolvedKeybindingsConfig`, `AssistantCitation`, etc.) |
+| `@t3tools/contracts/*` | `tui/src/t3-bridge/contracts.ts` | Core wire types (`EnvironmentId`, `ProjectId`, `ThreadId`, `TurnItemId`, `RunId`, `OrchestrationV2*`, `ResolvedKeybindingsConfig`, `AssistantCitation`, etc.). The package has no barrel: the bridge re-exports each module by its subpath |
+| `t3/packages/contracts/package.json` | `tui/src/t3-bridge/contracts.ts` | The version this client was built against (`T3_CLIENT_VERSION`) |
 | `@t3tools/contracts/settings` | `tui/src/t3-bridge/contracts.ts` | `ServerSettings`, `ClientSettings`, defaults & schema helpers |
 
 ### `@t3tools/shared`
@@ -84,6 +85,31 @@ bun test
 | `@t3tools/shared/searchRanking` | `tui/src/t3-bridge/shared.ts` | Search ranking primitives |
 | `@t3tools/shared/terminalLabels` | `tui/src/t3-bridge/shared.ts` | Terminal tab/session labels |
 | `@t3tools/shared/threadSearch` | `tui/src/t3-bridge/shared.ts` | Thread search helpers |
+| `@t3tools/shared/String` | `tui/src/t3-bridge/shared.ts` | String truncation |
+| `@t3tools/shared/agentTools` | `tui/src/t3-bridge/shared.ts` | Agent tool names |
+| `@t3tools/shared/backgroundActivitySettings` | `tui/src/t3-bridge/shared.ts` | Background activity settings |
+| `@t3tools/shared/codexArtifactTemplates` | `tui/src/t3-bridge/shared.ts` | Codex artifact templates |
+| `@t3tools/shared/codexArtifactTemplatesCopy` | `tui/src/t3-bridge/shared.ts` | Codex artifact template copy |
+| `@t3tools/shared/codexFileCitations` | `tui/src/t3-bridge/shared.ts` | Codex file citations |
+| `@t3tools/shared/image` | `tui/src/t3-bridge/shared.ts` | Image types and names |
+| `@t3tools/shared/inlineSkills` | `tui/src/t3-bridge/shared.ts` | Inline skill tokens |
+| `@t3tools/shared/listedModels` | `tui/src/t3-bridge/shared.ts` | Models a provider lists |
+| `@t3tools/shared/markdownTaskEdits` | `tui/src/t3-bridge/shared.ts` | Markdown task checkbox edits |
+| `@t3tools/shared/mediaPreview` | `tui/src/t3-bridge/shared.ts` | Media preview kinds |
+| `@t3tools/shared/orchestrationTimingCopy` | `tui/src/t3-bridge/shared.ts` | Run timing copy |
+| `@t3tools/shared/pinOrderKey` | `tui/src/t3-bridge/shared.ts` | Pin order keys |
+| `@t3tools/shared/preview` | `tui/src/t3-bridge/shared.ts` | Preview URLs |
+| `@t3tools/shared/projectScriptsCopy` | `tui/src/t3-bridge/shared.ts` | Project script copy |
+| `@t3tools/shared/projectSettings` | `tui/src/t3-bridge/shared.ts` | Project settings resolution |
+| `@t3tools/shared/semver` | `tui/src/t3-bridge/shared.ts` | Version comparison |
+| `@t3tools/shared/serverSettings` | `tui/src/t3-bridge/shared.ts` | Server settings patches |
+| `@t3tools/shared/t3ProjectFile` | `tui/src/t3-bridge/shared.ts` | `t3.json` project file |
+| `@t3tools/shared/url` | `tui/src/t3-bridge/shared.ts` | URL helpers |
+| `@t3tools/shared/usageFormatCopy` | `tui/src/t3-bridge/shared.ts` | Usage number copy |
+| `@t3tools/shared/usageLimits` | `tui/src/t3-bridge/shared.ts` | Usage limit windows |
+| `@t3tools/shared/usageMerge` | `tui/src/t3-bridge/shared.ts` | Merging usage buckets |
+| `@t3tools/shared/video` | `tui/src/t3-bridge/shared.ts` | Video types |
+| `@t3tools/shared/workflowRunLinks` | `tui/src/t3-bridge/shared.ts` | Workflow run links |
 
 ### `@t3tools/client-runtime`
 | Subpath | Bridge File | Purpose |
@@ -104,6 +130,7 @@ bun test
 | `@t3tools/client-runtime/state/models` | `tui/src/t3-bridge/state.ts` | Active models & thread working timestamps |
 | `@t3tools/client-runtime/state/projects` | `tui/src/t3-bridge/state.ts` | Project list & metadata |
 | `@t3tools/client-runtime/state/thread-activity-announcement` | `tui/src/t3-bridge/state.ts` | Thread activity announcements |
+| `@t3tools/client-runtime/state/thread-alert-kinds` | `tui/src/t3-bridge/state.ts` | Which thread changes alert |
 | `@t3tools/client-runtime/state/thread-list` | `tui/src/t3-bridge/state.ts` | Thread list ordering & grouping |
 | `@t3tools/client-runtime/state/thread-search` | `tui/src/t3-bridge/state.ts` | Thread filtering & search |
 | `@t3tools/client-runtime/state/thread-settled` | `tui/src/t3-bridge/state.ts` | Thread settled indicator logic |
@@ -155,6 +182,61 @@ bun test
 | `@t3tools/client-runtime/pull-request-checks` | `tui/src/t3-bridge/features.ts` | Pull-request checks presentation (`T3Features`) |
 | `@t3tools/client-runtime/issue-list` | `tui/src/t3-bridge/features.ts` | Issue list presentation (`T3Features`) |
 | `@t3tools/client-runtime/issue-presentation` | `tui/src/t3-bridge/features.ts` | Issue presentation helpers (`T3Features`) |
+| `@t3tools/client-runtime/acp-agents` | `tui/src/t3-bridge/providers.ts` | ACP registry agent search and config |
+| `@t3tools/client-runtime/acp-sessions` | `tui/src/t3-bridge/providers.ts` | Native ACP session list and actions |
+| `@t3tools/client-runtime/argument-rows` | `tui/src/t3-bridge/providers.ts` | Launch argument rows |
+| `@t3tools/client-runtime/chatgpt-accounts` | `tui/src/t3-bridge/providers.ts` | ChatGPT accounts of the Codex connection |
+| `@t3tools/client-runtime/checkout-branch` | `tui/src/t3-bridge/state.ts` | Branch checkout rules and errors |
+| `@t3tools/client-runtime/codex-cli-switch` | `tui/src/t3-bridge/providers.ts` | Switch between a ChatGPT connection and the Codex CLI |
+| `@t3tools/client-runtime/composer-shortcut-context` | `tui/src/t3-bridge/state.ts` | When-context of composer shortcuts |
+| `@t3tools/client-runtime/contract-labels` | `tui/src/t3-bridge/state.ts` | Labels of contract enums |
+| `@t3tools/client-runtime/custom-model-editor` | `tui/src/t3-bridge/providers.ts` | Custom model form rules |
+| `@t3tools/client-runtime/environment` | `tui/src/t3-bridge/state.ts` | Scoped environment refs and keys |
+| `@t3tools/client-runtime/errors` | `tui/src/t3-bridge/state.ts` | Client error messages |
+| `@t3tools/client-runtime/feedback-request` | `tui/src/t3-bridge/features.ts` | Agent feedback request card |
+| `@t3tools/client-runtime/handoff` | `tui/src/t3-bridge/state.ts` | Provider handoff state |
+| `@t3tools/client-runtime/image-attachment-size` | `tui/src/t3-bridge/features.ts` | Image attachment size limits |
+| `@t3tools/client-runtime/keybinding-when` | `tui/src/t3-bridge/state.ts` | Keybinding when-clause editing |
+| `@t3tools/client-runtime/model-ordering` | `tui/src/t3-bridge/providers.ts` | Model order and favorites |
+| `@t3tools/client-runtime/model-traits` | `tui/src/t3-bridge/features.ts` | Model option traits (effort, context, speed) |
+| `@t3tools/client-runtime/new-provider` | `tui/src/t3-bridge/providers.ts` | New provider instance ids, checks and config |
+| `@t3tools/client-runtime/operations/projects` | `tui/src/t3-bridge/state.ts` | Project operations |
+| `@t3tools/client-runtime/provider-advanced` | `tui/src/t3-bridge/providers.ts` | Provider Advanced settings |
+| `@t3tools/client-runtime/provider-clients` | `tui/src/t3-bridge/features.ts` | Provider client facts |
+| `@t3tools/client-runtime/provider-environment-variables` | `tui/src/t3-bridge/providers.ts` | Provider environment variable rows |
+| `@t3tools/client-runtime/provider-install` | `tui/src/t3-bridge/providers.ts` | Provider install steps |
+| `@t3tools/client-runtime/provider-instance-ids` | `tui/src/t3-bridge/features.ts` | Provider instance ids |
+| `@t3tools/client-runtime/provider-instance-saves` | `tui/src/t3-bridge/providers.ts` | Serialized provider instance saves |
+| `@t3tools/client-runtime/provider-instance-settings` | `tui/src/t3-bridge/providers.ts` | Provider instance settings reads and patches |
+| `@t3tools/client-runtime/provider-models` | `tui/src/t3-bridge/providers.ts` | Provider model list rows |
+| `@t3tools/client-runtime/provider-settings-form` | `tui/src/t3-bridge/providers.ts` | Driver settings form fields |
+| `@t3tools/client-runtime/provider-sign-in` | `tui/src/t3-bridge/providers.ts` | Provider sign-in status and choices |
+| `@t3tools/client-runtime/provider-status` | `tui/src/t3-bridge/providers.ts` | Provider status summary |
+| `@t3tools/client-runtime/provider-update` | `tui/src/t3-bridge/providers.ts` | Provider CLI update state |
+| `@t3tools/client-runtime/provider-update-all` | `tui/src/t3-bridge/providers.ts` | Update all provider CLIs |
+| `@t3tools/client-runtime/queued-run-edit` | `tui/src/t3-bridge/features.ts` | Queued message editing |
+| `@t3tools/client-runtime/relative-time` | `tui/src/t3-bridge/providers.ts` | Relative time labels |
+| `@t3tools/client-runtime/search-query-history` | `tui/src/t3-bridge/features.ts` | Recent search queries |
+| `@t3tools/client-runtime/secret-request` | `tui/src/t3-bridge/features.ts` | Secret request card |
+| `@t3tools/client-runtime/state/assets` | `tui/src/t3-bridge/state.ts` | Asset URLs |
+| `@t3tools/client-runtime/state/attachment-uploads` | `tui/src/t3-bridge/state.ts` | Attachment upload queue |
+| `@t3tools/client-runtime/state/attachments` | `tui/src/t3-bridge/state.ts` | Attachment commands and added order |
+| `@t3tools/client-runtime/state/client-state` | `tui/src/t3-bridge/state.ts` | Client state layer the live subscriptions need |
+| `@t3tools/client-runtime/state/entities` | `tui/src/t3-bridge/state.ts` | Entity atoms |
+| `@t3tools/client-runtime/state/new-thread-project` | `tui/src/t3-bridge/state.ts` | Machine a new thread starts on |
+| `@t3tools/client-runtime/state/scratch-project-title` | `tui/src/t3-bridge/state.ts` | Titles of project-less threads |
+| `@t3tools/client-runtime/state/source-control` | `tui/src/t3-bridge/state.ts` | Source control commands |
+| `@t3tools/client-runtime/state/thread-groups` | `tui/src/t3-bridge/state.ts` | Thread groups |
+| `@t3tools/client-runtime/state/thread-history-merge` | `tui/src/t3-bridge/state.ts` | Merging loaded history |
+| `@t3tools/client-runtime/state/thread-repositories` | `tui/src/t3-bridge/state.ts` | Repositories of a thread |
+| `@t3tools/client-runtime/state/thread-undo` | `tui/src/t3-bridge/state.ts` | Undo of thread actions |
+| `@t3tools/client-runtime/text-generators` | `tui/src/t3-bridge/providers.ts` | Text generator presets and names |
+| `@t3tools/client-runtime/text-paste` | `tui/src/t3-bridge/features.ts` | Large paste rules |
+| `@t3tools/client-runtime/thread-origin` | `tui/src/t3-bridge/state.ts` | Where a thread came from (parent, fork, workflow) |
+| `@t3tools/client-runtime/thread-pull-requests` | `tui/src/t3-bridge/features.ts` | Pull requests of a thread |
+| `@t3tools/client-runtime/thread-row-layout` | `tui/src/t3-bridge/features.ts` | Sidebar row layout |
+| `@t3tools/client-runtime/usage-sources` | `tui/src/t3-bridge/providers.ts` | Usage limit sources |
+| `@t3tools/client-runtime/work-log/run-folds` | `tui/src/t3-bridge/workLog.ts` | Folds of finished runs |
 
 ## Wave 3A live-state foundation
 

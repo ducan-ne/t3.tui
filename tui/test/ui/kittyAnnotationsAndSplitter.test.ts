@@ -210,7 +210,7 @@ describe("subagent and delegated task cards", () => {
 
 describe("markdown Kitty annotations", () => {
   const styles = createStyles();
-  const source = "Open [index](/repo/src/index.ts) and [release](t3-thread://v2/env/thread-9).";
+  const source = "Open [index.ts](/repo/src/index.ts) and [release](t3-thread://v2/env/thread-9).";
 
   function render(markdown: string, columns: number, options: Record<string, unknown>) {
     const renderer = createNativeHighlightedMarkdown(styles, defaultTheme, undefined, { themeMode: "dark" });
@@ -297,7 +297,7 @@ describe("markdown Kitty annotations", () => {
   test("the thread viewport draws the overlays through Kitty placeholders", () => {
     const png = join(scratch, "inline.png");
     writeFileSync(png, solidPng(48, 24, [30, 120, 200, 255]));
-    const text = `See [index](/work/t3code/src/index.ts) now.\n\n![inline](${png})\n\nDone.`;
+    const text = `See [index.ts](/work/t3code/src/index.ts) now.\n\n![inline](${png})\n\nDone.`;
     const feedEntries = [assistant("a1", text)];
     const graphical = mount({ graphics: true, state: { feedEntries } });
     const screen = screenText(graphical.app);
@@ -551,7 +551,7 @@ describe("Load earlier turns inside the scrollable transcript", () => {
     expect(hasPendingSpinner).toBe(true);
   });
 
-  test("notification with status completed and outcome updated/unknown renders Updated with no status dot", () => {
+  test("a notification that reports no status draws no dot: Updated for updated, Finished for unknown", () => {
     const updatedNotif = activity("notif-upd", "notification", `Delegated task "Progress ping" updated`, "hammer", {
       status: "completed",
       outcome: "updated",
@@ -566,7 +566,7 @@ describe("Load earlier turns inside the scrollable transcript", () => {
     });
     const { app } = mount({
       graphics: false,
-      state: { feedEntries: [group("g-upd", [updatedNotif, unknownNotif])] },
+      state: { feedEntries: [group("g-upd", [updatedNotif]), group("g-unk", [unknownNotif])] },
     });
     const rows = app.screen();
     const updRow = rows.find((row) => row.includes("Progress ping")) ?? "";
@@ -574,8 +574,8 @@ describe("Load earlier turns inside the scrollable transcript", () => {
     expect(updRow).toContain("Updated");
     expect(updRow).not.toContain("Finished");
     expect(updRow).not.toContain("●");
-    expect(unkRow).toContain("Updated");
-    expect(unkRow).not.toContain("Finished");
+    expect(unkRow).toContain("Finished");
+    expect(unkRow).not.toContain("Updated");
     expect(unkRow).not.toContain("●");
   });
 });

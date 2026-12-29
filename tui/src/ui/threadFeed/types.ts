@@ -12,6 +12,8 @@ export type ThreadFeedAction =
   /** Plan cards, subagent groups and folded automation prompts: `plan:<id>` / `subagents:<id>` / `automation:<id>`. */
   | { readonly kind: "toggle-disclosure"; readonly disclosureId: string }
   | { readonly kind: "open-diff" }
+  /** A history gap's "Load skipped items" row. */
+  | { readonly kind: "load-history-gap"; readonly seamItemId: string }
   | { readonly kind: "retry-prompt"; readonly prompt: string }
   | { readonly kind: "implement-plan"; readonly prompt: string }
   | { readonly kind: "open-child-thread"; readonly threadId: ThreadId }
@@ -39,7 +41,7 @@ export type ThreadFeedAction =
       readonly itemId: string;
     }
   /** The MCP sign-in card's and notice's buttons (`McpSignInCard.tsx`, `McpSignInAction.tsx`). */
-  | { readonly kind: "mcp-sign-in"; readonly op: "begin" | "dismiss"; readonly target: McpSignInTarget }
+  | { readonly kind: "mcp-sign-in"; readonly op: "begin" | "dismiss" | "turn-off"; readonly target: McpSignInTarget }
   /** The worktree setup card's buttons and the Background setup chip (`WorktreeSetupCard.tsx`). */
   | {
       readonly kind: "worktree-setup";
@@ -66,9 +68,19 @@ export interface FeedImageOverlay {
   readonly source: OverlaySource;
 }
 
+/** The lines one message's row takes in the feed. */
+export interface FeedMessageSpan {
+  readonly messageId: string;
+  readonly role: string;
+  readonly text: string;
+  readonly start: number;
+  readonly rows: number;
+}
+
 export interface ThreadFeedLines {
   readonly lines: Line[];
   readonly actionRows: readonly ThreadFeedActionRow[];
+  readonly messages?: readonly FeedMessageSpan[];
   readonly imageOverlays?: readonly FeedImageOverlay[];
 }
 const markdownDetailsOpenState = new Map<string, boolean>();

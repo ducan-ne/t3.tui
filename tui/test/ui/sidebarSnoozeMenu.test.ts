@@ -5,9 +5,10 @@ import { buildSnoozeMenuItems, renderSnoozeMenu, type SnoozeMenuApi } from "../.
 import { createT3Styles } from "../../src/ui/theme.ts";
 import { screenText } from "./testUtils.ts";
 
-function mountSnooze(options: { onSnooze?: (threadId: string, until: string) => void; onEdit?: () => void } = {}) {
+function mountSnooze(options: { onSnooze?: (threadId: string, until: string) => void; onEdit?: () => void; woke?: boolean } = {}) {
   const apiRef: { current: SnoozeMenuApi | null } = { current: null };
   const snoozed: [string, string][] = [];
+  const dismissed: string[] = [];
   let opened = false;
   const app = createTestApp({
     columns: 90,
@@ -25,18 +26,19 @@ function mountSnooze(options: { onSnooze?: (threadId: string, until: string) => 
             options.onSnooze?.(threadId, until);
           },
           onEditSnoozeOptions: options.onEdit,
+          onDismissWoke: (threadId) => void dismissed.push(threadId),
         },
         (menu) => {
           apiRef.current = menu;
           if (!opened) {
-            menu.open({ id: "t1", title: "Implement TUI shell" }, null, frame);
+            menu.open({ id: "t1", title: "Implement TUI shell", woke: options.woke === true }, null, frame);
             opened = true;
           }
         },
       );
     },
   });
-  return { app, apiRef, snoozed };
+  return { app, apiRef, snoozed, dismissed };
 }
 
 describe("snooze menu (web CustomSnoozeDialog parity)", () => {
@@ -50,6 +52,18 @@ describe("snooze menu (web CustomSnoozeDialog parity)", () => {
     expect(screen).toContain("Custom…");
     expect(screen).not.toContain("Unsnooze");
     expect(screen).not.toContain("[Apply]");
+  });
+
+  test("a woken thread's menu leads with Dismiss Woke notification (SnoozeMenu onDismissWoke)", () => {
+    expect(screenText(mountSnooze().app)).not.toContain("Dismiss Woke notification");
+    const { app, apiRef, dismissed, snoozed } = mountSnooze({ woke: true });
+    expect(apiRef.current?.items()[0]?.id).toBe("dismiss-woke");
+    expect(screenText(app)).toContain("Custom…");
+    const dismiss = app.find("Dismiss Woke notification")!;
+    app.click(dismiss.x, dismiss.y);
+    expect(dismissed).toEqual(["t1"]);
+    expect(snoozed).toEqual([]);
+    expect(apiRef.current?.isOpen()).toBe(false);
   });
 
   test("Custom… opens the custom dialog with date/duration toggle and Snooze, Cancel, Edit snooze options", () => {

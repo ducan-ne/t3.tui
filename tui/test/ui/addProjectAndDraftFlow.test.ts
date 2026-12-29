@@ -582,7 +582,7 @@ describe("add project runtime actions", () => {
       expect(createNew).toHaveLength(0);
 
       Reflect.set(store.liveServices!.server, "configValueAtom", () =>
-        Atom.make({ newProjectsRoot: "/projects", settings: {}, keybindings: [], issues: [], providers: [] }),
+        Atom.make({ newProjectsRoot: "/projects", settings: {}, keybindings: [], issues: [], providers: [], environment: { capabilities: {}, platform: { os: "darwin" } } }),
       );
       const blank = await store.actions.createNewProject?.({ environmentId: "env-a", name: "  " });
       expect(blank?.ok).toBe(false);
@@ -654,7 +654,7 @@ describe("add project modal", () => {
           label: "Local",
           phase: "connected",
           serverConfig: {
-            environment: { label: "Local", platform: { os: "darwin", arch: "arm64", machine: "laptop" } },
+            environment: { label: "Local", platform: { os: "darwin", arch: "arm64", machine: "laptop" }, capabilities: {} },
             settings: initialQuery === undefined ? {} : { addProjectBaseDirectory: initialQuery },
           },
         },
@@ -677,6 +677,43 @@ describe("add project modal", () => {
 
     clickText(app, "[×]");
     expect(harness.state.modal.kind).toBe("none");
+    app.dispose();
+  });
+
+  test("adding the first project hands the composer the focus, so text typed right away lands in the draft", async () => {
+    const { harness, app } = modalHarness("/work");
+    const projects = harness.state.projects;
+    harness.setState((state) => ({ ...state, modal: { kind: "none" }, projects: [], threads: [], activeProjectId: null, activeThreadId: null }));
+    settleFrames(app);
+    clickText(app, "[Add project]");
+    settleFrames(app);
+    expect(app.focused()).toBe("t3-add-project-keys/trap");
+    harness.actions.addProject = async () => {
+      harness.setState((state) => ({
+        ...state,
+        modal: { kind: "none" },
+        projects,
+        activeDraft: {
+          draftId: "draft-added",
+          projectId: "project-t3",
+          environmentId: "env-local",
+          projectTitle: "added",
+          envMode: "local",
+          branch: null,
+          worktreePath: null,
+          modelLabel: null,
+        },
+      }));
+      return { ok: true, projectId: "project-t3" };
+    };
+    app.press("enter");
+    await Promise.resolve();
+    await Promise.resolve();
+    settleFrames(app);
+    expect(harness.state.modal.kind).toBe("none");
+    expect(app.focused()).toBe("t3-composer/field");
+    app.type("typed right away");
+    expect(harness.state.composerDraft).toBe("typed right away");
     app.dispose();
   });
 

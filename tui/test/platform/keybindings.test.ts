@@ -141,7 +141,7 @@ describe("keybinding-aware global handler", () => {
   });
 
   test("routes fallback terminal, diff, reconnect, settings, stop, and new-thread commands", () => {
-    const harness = createHarness({ terminalDrawerVisible: false });
+    const harness = createHarness({ terminalDrawerVisible: false, activeRunActive: true });
     harness.actions.toggleTerminalDrawer = () => {
       harness.state = { ...harness.state, terminalDrawerVisible: harness.state.terminalDrawerVisible !== true };
     };

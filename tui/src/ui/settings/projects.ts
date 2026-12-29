@@ -2,8 +2,8 @@
  * Settings › Projects (web `ProjectsSettings` and `ProjectSettingsPanel`): the notice with a choice per
  * project when none is picked, the panel for a project or checkout scope (overview, Checkouts, Danger),
  * and the unavailable states. Web's Defaults, Actions, Repositories and Worktree layout sections go
- * between the overview and Checkouts once they are ported; the page's Import row and the environment-level
- * Actions are not built yet either.
+ * between the overview and Checkouts once they are ported; the page's "Import projects" section and the
+ * environment-level Actions are not built yet either.
  */
 import type { SidebarProjectGroupingMode } from "../../t3-bridge/index.ts";
 import {
@@ -11,6 +11,7 @@ import {
   canOrganizeProjectGroup,
   hasDefaultProjectIcon,
   projectSettingsTarget,
+  scopeProjectSettingsGroup,
   type ProjectSettingsTarget,
 } from "../../state/projectSettings.ts";
 import {
@@ -66,11 +67,14 @@ export function projectsRows(state: TuiAppState, actions: TuiAppActions): Settin
   const target = projectSettingsTarget(context);
   if (target !== null) return panelRows(state, actions, context, target);
   if (context.scope.kind === "unavailable") return unavailableRows(actions, context);
-  return noticeRows(actions, context);
+  return noticeRows(state, actions, context);
 }
 
-/** Web's `SettingsScopeNotice target="project"`: the message and one choice per project. */
-function noticeRows(actions: TuiAppActions, context: SettingsScopeContext): SettingRow[] {
+const canChangeProject = (state: TuiAppState, member: Pick<SettingsScopeMember, "environmentId">) =>
+  state.environments?.find((environment) => environment.environmentId === member.environmentId)?.orchestrationOperateAllowed === true;
+
+/** Web's empty state and `ProjectList`: the message, Add project, and one choice per project with its Remove. */
+function noticeRows(state: TuiAppState, actions: TuiAppActions, context: SettingsScopeContext): SettingRow[] {
   const { groups, search, availableEnvironments } = context;
   const choices = projectScopeMenuGroups(groups, search);
   const nameCounts = new Map<string, number>();
@@ -83,8 +87,24 @@ function noticeRows(actions: TuiAppActions, context: SettingsScopeContext): Sett
       searchTerms: SEARCH_TERMS,
     }),
     ...notice("choose", "Choose a project to manage its name, icon, checkouts and actions."),
-    ...choices.map((group) =>
-      row({
+    ...(actions.openAddProjectModal === undefined
+      ? []
+      : [row({
+          id: "projects:add",
+          kind: "action",
+          label: "Add project",
+          valueText: "Add",
+          searchTerms: ["add project open folder clone"],
+          run: () => actions.openAddProjectModal?.(),
+        })]),
+    ...(choices.length === 0 ? [] : [section("your-projects", "Your projects")]),
+    ...choices.map((group) => {
+      // A picked environment narrows what Remove takes to that machine's checkouts.
+      const members = group.memberProjects.filter(
+        (member) => search.machine === undefined || member.environmentId === search.machine,
+      );
+      const removable = members.length > 0 && members.every((member) => canChangeProject(state, member));
+      return row({
         id: `projects:choice:${group.projectKey}`,
         kind: "action",
         label: group.displayName,
@@ -96,8 +116,24 @@ function noticeRows(actions: TuiAppActions, context: SettingsScopeContext): Sett
         ].join(" · "),
         searchTerms: [group.displayName, group.workspaceRoot],
         run: () => actions.selectSettingsScope?.(selectProjectAxis(search, group.projectKey)),
-      }),
-    ),
+        ...(removable
+          ? {
+              secondary: {
+                key: "d",
+                label: "Remove",
+                run: () => void actions.projectSettings?.remove(
+                  {
+                    group: scopeProjectSettingsGroup(group, members),
+                    allMembers: group.memberProjects,
+                    hasOtherMembers: members.length < group.memberProjects.length,
+                  },
+                  members,
+                ),
+              },
+            }
+          : {}),
+      });
+    }),
   ];
 }
 
@@ -143,8 +179,7 @@ function panelRows(
   const { group, allMembers, hasOtherMembers } = target;
   const members = group.memberProjects;
   const environments = state.environments ?? [];
-  const editable = (member: Pick<SettingsScopeMember, "environmentId">) =>
-    environments.find((environment) => environment.environmentId === member.environmentId)?.orchestrationOperateAllowed === true;
+  const editable = (member: Pick<SettingsScopeMember, "environmentId">) => canChangeProject(state, member);
   const canEdit = members.every(editable);
   const canOrganize = allMembers.every(editable) && canOrganizeProjectGroup(allMembers, environments);
   const organizing = state.projectSettings?.organizing === true;

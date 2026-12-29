@@ -3,7 +3,7 @@
  * ProviderModelsSection.tsx) as a modal: the display name, the options the composer shows for the model
  * (each an id from the driver's presets or a custom id, a label, Choices or Toggle, and for Choices their
  * value, label and exclusive Default), "Copy from…" a built-in model, preset and custom option buttons,
- * Save and Cancel. The rules live in state/customModelEditor.ts. Clicks become keys: ↑/↓ move between
+ * Save and Cancel. The rules are client-runtime's custom-model-editor, which web's editor uses. Clicks become keys: ↑/↓ move between
  * rows, Tab/Shift+Tab move between controls, ←/→ change a select, Enter presses (in a text field it saves),
  * Space presses, Esc cancels. The body scrolls to keep the focused control in view.
  *
@@ -27,27 +27,31 @@ import {
   wrap,
 } from "tui";
 
-import {
-  DESCRIPTOR_PRESETS_BY_KIND,
-  choiceFromPreset,
-  definitionFromDraft,
-  descriptorFromPreset,
-  descriptorsFromCapabilities,
-  draftFromDefinition,
-  emptyEditorChoice,
-  emptyEditorDescriptor,
-  resolveDescriptorPreset,
-  validateDraft,
-  type CustomModelDraft,
-  type DescriptorPreset,
-  type EditorChoice,
-  type EditorDescriptor,
-} from "../state/customModelEditor.ts";
 import type { CustomModelDefinition } from "../state/customModelSaves.ts";
-import type { ProviderDriverKind, ProviderInstanceConfig, ServerProvider, ServerProviderModel } from "../t3-bridge/index.ts";
+import { mSource } from "gt-i18n";
+
+import { T3Providers, type ProviderDriverKind, type ProviderInstanceConfig, type ServerProvider, type ServerProviderModel } from "../t3-bridge/index.ts";
 import { renderOverlayBackdrop } from "./overlayBackdrop.ts";
 import type { T3Styles } from "./theme.ts";
 import type { TuiAppActions, TuiAppState } from "./types.ts";
+
+const {
+  draftFromDefinition,
+  definitionFromDraft,
+  validateDraft,
+  emptyEditorChoice,
+  optionPresets,
+  withNewOption,
+  withOptionPreset,
+  withCopiedOptions,
+  withOption,
+  withChoice,
+  optionSources,
+} = T3Providers.CustomModelEditor;
+type CustomModelDraft = T3Providers.CustomModelEditor.CustomModelDraft;
+type DescriptorPreset = T3Providers.CustomModelEditor.DescriptorPreset;
+type EditorChoice = T3Providers.CustomModelEditor.EditorChoice;
+type EditorDescriptor = T3Providers.CustomModelEditor.EditorDescriptor;
 
 const CUSTOM_ID = "__custom__";
 
@@ -261,32 +265,19 @@ export function renderCustomModelEditorDialog(frame: Frame, state: TuiAppState, 
     if (options.clearError !== false) dialog.error = null;
     dialog.draft = next(current);
   };
-  const updateDescriptor = (key: string, patch: Partial<EditorDescriptor>) =>
-    changeDraft((current) => ({
-      ...current,
-      descriptors: current.descriptors.map((descriptor) => (descriptor.key === key ? { ...descriptor, ...patch } : descriptor)),
-    }));
+  const updateDescriptor = (key: string, patch: Partial<EditorDescriptor>) => changeDraft((current) => withOption(current, key, patch));
   const updateChoice = (descriptorKey: string, choiceKey: string, patch: Partial<EditorChoice>) =>
-    changeDraft((current) => ({
-      ...current,
-      descriptors: current.descriptors.map((descriptor) =>
-        descriptor.key !== descriptorKey
-          ? descriptor
-          : {
-              ...descriptor,
-              choices: descriptor.choices.map((choice) =>
-                choice.key === choiceKey ? { ...choice, ...patch } : patch.isDefault ? { ...choice, isDefault: false } : choice,
-              ),
-            },
-      ),
-    }));
-  const addDescriptor = (descriptor: EditorDescriptor) => {
-    changeDraft((current) => ({ ...current, descriptors: [...current.descriptors, descriptor] }));
-    dialog.focus = descriptor.id === "" ? `d:${descriptor.key}:id` : `d:${descriptor.key}:label`;
+    changeDraft((current) => withChoice(current, descriptorKey, choiceKey, patch));
+  /** Adds an option from a preset, or an empty one, and focuses its first field to fill. */
+  const addDescriptor = (preset: DescriptorPreset | null) => {
+    if (dialog.draft === null) return;
+    const added = withNewOption(dialog.draft, preset);
+    changeDraft(() => added.draft);
+    dialog.focus = preset === null ? `d:${added.key}:id` : `d:${added.key}:label`;
   };
 
-  const presets: readonly DescriptorPreset[] = (DESCRIPTOR_PRESETS_BY_KIND[source?.driverKind ?? ""] ?? []).map(resolveDescriptorPreset);
-  const copyCandidates = (source?.builtInModels ?? []).filter((model) => (model.capabilities?.optionDescriptors?.length ?? 0) > 0);
+  const presets: readonly DescriptorPreset[] = optionPresets(source?.driverKind ?? null, mSource);
+  const copyCandidates = optionSources(source?.builtInModels ?? []);
 
   const applyPresetId = (descriptor: EditorDescriptor, value: string) => {
     if (value === CUSTOM_ID) {
@@ -295,19 +286,11 @@ export function renderCustomModelEditorDialog(frame: Frame, state: TuiAppState, 
       return;
     }
     const preset = presets.find((candidate) => candidate.id === value);
-    if (preset === undefined) return;
-    updateDescriptor(descriptor.key, {
-      id: preset.id,
-      label: preset.label,
-      type: preset.type,
-      choices: (preset.choices ?? []).map(choiceFromPreset),
-      currentBooleanValue: undefined,
-      description: undefined,
-    });
+    if (preset !== undefined) changeDraft((current) => withOptionPreset(current, descriptor.key, preset));
   };
 
   const copyFrom = (model: ServerProviderModel) => {
-    changeDraft((current) => ({ ...current, descriptors: descriptorsFromCapabilities(model.capabilities, source?.driverKind ?? null) }));
+    changeDraft((current) => withCopiedOptions(current, model, source?.driverKind ?? null));
     dialog.copyIndex = -1;
   };
 
@@ -315,7 +298,7 @@ export function renderCustomModelEditorDialog(frame: Frame, state: TuiAppState, 
   const save = () => {
     const current = dialog.draft;
     if (current === null || source === null) return;
-    const problem = validateDraft(current);
+    const problem = validateDraft(current, mSource);
     if (problem !== null) {
       dialog.error = problem;
       return;
@@ -399,10 +382,10 @@ export function renderCustomModelEditorDialog(frame: Frame, state: TuiAppState, 
           kind: "button",
           id: `add:${preset.id}`,
           label: `+ ${preset.label}`,
-          run: () => addDescriptor(descriptorFromPreset(preset)),
+          run: () => addDescriptor(preset),
         }),
       ),
-      { kind: "button", id: "add-custom", label: "+ Custom option", run: () => addDescriptor(emptyEditorDescriptor()) },
+      { kind: "button", id: "add-custom", label: "+ Custom option", run: () => addDescriptor(null) },
     ];
     let line: Cell[] = [];
     let used = 0;

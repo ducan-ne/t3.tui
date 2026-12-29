@@ -56,7 +56,7 @@ describe("queuedRunEditContext (submitQueuedRunEdit keptRecords)", () => {
 
   test("keeps every record but the thread and machine mentions the edited text dropped", () => {
     const text = `a ${reference("thread", "thread-kept")} b ${reference("environment", "environment-kept")}`;
-    expect(queuedRunEditContext(context, text)).toEqual({
+    expect(queuedRunEditContext(context, text, text)).toEqual({
       version: 1,
       records: [
         { kind: "terminal", contextId: "terminal-1" },
@@ -66,8 +66,27 @@ describe("queuedRunEditContext (submitQueuedRunEdit keptRecords)", () => {
     });
   });
 
+  test("a terminal, review-comment, preview or element chip removed from the text is dropped, with its screenshot's link", () => {
+    const chip = (kind: string, contextId: string) =>
+      T3Shared.ComposerContextReferences.formatComposerContextReference({ kind: kind as never, contextId: contextId as never, label: contextId });
+    const records = [
+      { kind: "terminal", contextId: "terminal-1" },
+      { kind: "review-comment", contextId: "review-1" },
+      { kind: "preview-annotation", contextId: "preview-1", screenshotContextId: "image-1" },
+      { kind: "image", contextId: "image-1" },
+      { kind: "element", contextId: "element-1" },
+      { kind: "file", contextId: "file-never-referenced" },
+    ] as never;
+    const original = [chip("terminal", "terminal-1"), chip("review-comment", "review-1"), chip("element", "element-1"), chip("preview-annotation", "preview-1")].join(" ");
+    expect(queuedRunEditContext({ version: 1, records } as never, chip("preview-annotation", "preview-1"), original).records.map((record) => record.contextId)).toEqual(
+      ["preview-1", "image-1", "file-never-referenced"] as never,
+    );
+    // A record the message never showed inline cannot have been removed.
+    expect(queuedRunEditContext({ version: 1, records } as never, "plain", "plain").records).toHaveLength(6);
+  });
+
   test("a message with no context saves an empty one", () => {
-    expect(queuedRunEditContext(undefined, "text")).toEqual({ version: 1, records: [] });
+    expect(queuedRunEditContext(undefined, "text", "text")).toEqual({ version: 1, records: [] });
   });
 
   test("an edit has its own composer draft key, per thread and run", () => {
@@ -110,6 +129,7 @@ function controller(options: { workflow?: unknown; openQuestions?: number; mode?
       resumeThreadQueue: command("resume"),
       promoteQueuedRun: command("promote"),
       cancelQueuedRun: command("cancel"),
+      reorderQueuedRun: command("cancel"),
       editQueuedRun: command("edit"),
     },
     run: async (cmd, request) => {

@@ -18,17 +18,15 @@ import type { T3Styles } from "../theme.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
 import {
   MIXED_VALUE,
-  SETTINGS_CATEGORIES,
-  SETTINGS_CATEGORY_GROUPS,
   buildSettingsRows,
   searchSettingsRows,
   settingsCategoryIcon,
   settingsCategoryLabel,
   settingsRowsVolatileKey,
-  type SettingsCategoryValue,
   type SettingRow,
   type SettingsSearchResult,
 } from "./catalog.ts";
+import { SETTINGS_CATEGORIES, SETTINGS_CATEGORY_GROUPS, type SettingsCategoryValue } from "./categories.ts";
 import {
   FRESH_PROVIDERS_PAGE_STATE,
   PROVIDERS_FILTER_ROW_ID,
@@ -36,7 +34,7 @@ import {
   type ProvidersPageState,
   type ProvidersPageView,
 } from "./providers.ts";
-import { archivedClockDelayMs } from "./archived.ts";
+import { ARCHIVED_FILTER_ROW_ID, archivedClockDelayMs } from "./archived.ts";
 import { KEYBINDINGS_FILTER_ROW_ID } from "./keybindings.ts";
 import { settingsNoticeLines } from "./shared.ts";
 
@@ -132,6 +130,8 @@ interface SettingsUiState {
   searchMemo?: { readonly rows: readonly SettingRow[]; readonly query: string; readonly results: readonly SettingsSearchResult[] };
   /** The Keybindings page's search text; kept across a reopened pane. */
   keybindingsQuery: string;
+  /** The Archive page's search text; kept the same way. */
+  archivedQuery: string;
   /** The Providers page's selection, filter, confirm and held placements; kept across a reopened pane. */
   providersPage: ProvidersPageState;
   providersView?: ProvidersPageView;
@@ -169,6 +169,7 @@ function freshSettingsUiState(): SettingsUiState {
     allRows: [],
     categoryRows: [],
     keybindingsQuery: "",
+    archivedQuery: "",
     providersPage: FRESH_PROVIDERS_PAGE_STATE,
     searchResults: [],
     searchMode: false,
@@ -200,11 +201,12 @@ function settingsUiState(actions: TuiAppActions, frame?: Frame): SettingsUiState
   if (frame) {
     // Settings opened again starts afresh, on the page it showed; a dialog opened from it holds it (holdSettingsPane).
     if (ui.lastGeneration >= 0 && frame.generation > ui.lastGeneration + 1) {
-      const { category, providersPage, seenCategory, keybindingsQuery } = ui;
+      const { category, providersPage, seenCategory, keybindingsQuery, archivedQuery } = ui;
       Object.assign(ui, freshSettingsUiState());
       ui.category = category;
       ui.providersPage = providersPage;
       ui.keybindingsQuery = keybindingsQuery;
+      ui.archivedQuery = archivedQuery;
       if (seenCategory !== undefined) ui.seenCategory = seenCategory;
     }
     ui.lastGeneration = frame.generation;
@@ -398,6 +400,7 @@ function setModelFilter(ui: SettingsUiState, modelFilter: string): void {
 function syncFilterDraft(ui: SettingsUiState, rowId: string, value: string): void {
   if (rowId === PROVIDERS_FILTER_ROW_ID) setModelFilter(ui, value);
   else if (rowId === KEYBINDINGS_FILTER_ROW_ID) ui.keybindingsQuery = value;
+  else if (rowId === ARCHIVED_FILTER_ROW_ID) ui.archivedQuery = value;
 }
 
 /** Esc in a filter clears it, as web's does; elsewhere it drops the draft. */
@@ -920,7 +923,7 @@ function drawScrollbar(
 }
 
 function isFilterRow(row: SettingRow): boolean {
-  return row.id === PROVIDERS_FILTER_ROW_ID || row.id === KEYBINDINGS_FILTER_ROW_ID;
+  return row.id === PROVIDERS_FILTER_ROW_ID || row.id === KEYBINDINGS_FILTER_ROW_ID || row.id === ARCHIVED_FILTER_ROW_ID;
 }
 
 /** A text row's value, or its placeholder while the value is empty. */
@@ -932,7 +935,7 @@ function controlTextFor(row: SettingRow, editing: EditingState | undefined): str
   if (editing?.saving === true) return "Saving…";
   if (editing) return "[Save] [Cancel]";
   if (row.kind === "boolean") return row.valueText === "On" ? "● On" : row.valueText === MIXED_VALUE ? "◐ Mixed" : "○ Off";
-  if (row.kind === "provider") return row.provider?.enabled ? "[● On]" : "[○ Off]";
+  if (row.kind === "provider") return "";
   if (isFilterRow(row)) return (row.textValue ?? "").length > 0 ? "[×]" : "";
   if (row.kind === "choice") return `‹ ${row.valueText ?? ""} ›`;
   if (row.kind === "text") return `${shownTextValue(row) ?? "empty"} [Edit]`;
@@ -963,13 +966,13 @@ function keybindingChordText(chord: TuiKeybindingTableRow["terminal"], marker: b
 
 type RowPalette = T3Styles["surfaces"]["modal"];
 
-function statusStyle(statusKey: string, palette: RowPalette): number {
-  if (statusKey === "error") return palette.danger;
-  if (statusKey === "warning") return palette.warning;
-  return statusKey === "disabled" ? palette.muted : palette.success;
+function toneStyle(tone: NonNullable<SettingRow["provider"]>["tone"], palette: RowPalette): number {
+  if (tone === "danger") return palette.danger;
+  if (tone === "warning") return palette.warning;
+  return tone === "muted" ? palette.muted : palette.success;
 }
 
-/** An instance in the Providers list: icon, status, name and version, summary, then its switch. */
+/** An instance in the Providers list: icon, name and version, then its status dot and plan or headline. */
 function renderProviderRow(
   frame: Frame,
   rect: Rect,
@@ -981,12 +984,7 @@ function renderProviderRow(
   hits: RowHit[],
 ): void {
   const y = rect.y;
-  const control = provider.enabled ? "[● On]" : "[○ Off]";
-  const controlX = rect.x + rect.columns - widthOf(control) - 1;
-  const resetLabel = provider.projectOverride !== undefined && row.reset !== undefined ? "[↺]" : "";
-  const resetX = controlX - (resetLabel.length > 0 ? widthOf(resetLabel) + 1 : 0);
-  // Body first, controls last: the last matching hit wins, so each control keeps its exact rect.
-  hits.push(hit(rect.x + 1, resetX - 2, y, rowIndex, "open"));
+  hits.push(hit(rect.x + 1, rect.x + rect.columns - 2, y, rowIndex, "open"));
   text(frame, rect.x + 1, y, provider.selected ? "▸" : " ", palette.accent, rect);
   drawProviderIcon(frame, { x: rect.x + 3, y, columns: 2, rows: 1 }, {
     provider: provider.instanceId,
@@ -997,21 +995,23 @@ function renderProviderRow(
     polarity: styles.polarity,
     surfaceBg: palette.bg,
   });
-  const dotEnd = text(frame, rect.x + 6, y, provider.enabled ? "●" : "○", statusStyle(provider.statusKey, palette), rect);
-  const limit = resetX - 2;
-  let cursor = text(frame, dotEnd + 1, y, truncate(row.label, Math.max(1, limit - dotEnd - 1)), provider.enabled ? palette.bold : palette.muted, rect);
+  const limit = rect.x + rect.columns - 1;
+  let cursor = text(frame, rect.x + 6, y, truncate(row.label, Math.max(1, limit - rect.x - 6)), provider.enabled ? palette.bold : palette.muted, rect);
   if (provider.versionLabel !== undefined && cursor + 2 + widthOf(provider.versionLabel) <= limit) {
     cursor = text(frame, cursor + 1, y, provider.versionLabel, palette.muted, rect);
   }
-  const summaryRoom = limit - (cursor + 3);
-  if (summaryRoom >= 8) text(frame, cursor + 3, y, truncate(provider.summary, summaryRoom), statusStyle(provider.statusKey === "ready" ? "disabled" : provider.statusKey, palette), rect);
-  if (resetLabel.length > 0) {
-    text(frame, resetX, y, resetLabel, palette.accent, rect);
-    hits.push(hit(resetX, resetX + widthOf(resetLabel) - 1, y, rowIndex, "reset-row"));
+  if (provider.versionNotice !== undefined && cursor + 2 <= limit) {
+    cursor = text(frame, cursor + 1, y, "↑", provider.versionNotice.warning ? palette.warning : palette.muted, rect);
   }
-  const switchable = row.run !== undefined;
-  text(frame, controlX, y, control, switchable ? (provider.enabled ? palette.success : palette.muted) : palette.subtle, rect);
-  if (switchable) hits.push(hit(controlX, controlX + widthOf(control) - 1, y, rowIndex, "toggle"));
+  if (limit - cursor < 10) return;
+  const dotEnd = text(frame, cursor + 2, y, "●", toneStyle(provider.tone, palette), rect);
+  text(frame, dotEnd + 1, y, truncate(provider.status, Math.max(1, limit - dotEnd - 1)), palette.muted, rect);
+}
+
+/** Whether a model ID only repeats the name: "Claude Opus 5.6" and "claude-opus-5-6". */
+function repeatsName(slug: string, name: string): boolean {
+  const fold = (value: string) => value.toLowerCase().replaceAll(/[\s._-]+/g, "-");
+  return fold(slug) === fold(name);
 }
 
 /** A model in the selected instance's Models section, with its picker controls as pills. */
@@ -1049,7 +1049,7 @@ function renderModelRow(
   hits.push(hit(rect.x + 1, controlsX - 1, y, rowIndex, "select"), ...pillHits);
   let cursor = text(frame, rect.x + 4, y, truncate(row.label, Math.max(1, limit - rect.x - 4)), model.hidden ? palette.muted : palette.bold, rect);
   if (model.favorite && cursor + 2 <= limit) cursor = text(frame, cursor + 1, y, "★", palette.accent, rect);
-  const detail = [model.slug === model.name ? undefined : model.slug, model.isCustom ? "custom" : undefined, ...model.capabilities]
+  const detail = [repeatsName(model.slug, model.name) ? undefined : model.slug, model.isCustom ? "custom" : undefined, ...model.capabilities]
     .filter(Boolean)
     .join(" · ");
   const room = limit - (cursor + 2);
@@ -1385,10 +1385,10 @@ function providersView(ui: SettingsUiState): ProvidersPageView {
 
 /** Rebuilds the 200+ settings rows only when state, the Providers page, or icon style actually change. */
 function settingsRowsMemo(ui: SettingsUiState, state: TuiAppState, actions: TuiAppActions): RowsMemo {
-  const key = `${providersPageKey(ui.providersPage, actions)}\u0000${settingsRowsVolatileKey(actions)}\u0000${ui.archivedTick ?? 0}\u0000${ui.keybindingsQuery}`;
+  const key = `${providersPageKey(ui.providersPage, actions)}\u0000${settingsRowsVolatileKey(actions)}\u0000${ui.archivedTick ?? 0}\u0000${ui.keybindingsQuery}\u0000${ui.archivedQuery}`;
   const memo = ui.rowsMemo;
   if (memo && memo.state === state && memo.key === key) return memo;
-  const allRows = buildSettingsRows(state, actions, { providers: providersView(ui), keybindingsQuery: ui.keybindingsQuery });
+  const allRows = buildSettingsRows(state, actions, { providers: providersView(ui), keybindingsQuery: ui.keybindingsQuery, archivedQuery: ui.archivedQuery });
   const next: RowsMemo = { state, key, allRows, ...partitionRows(allRows) };
   ui.rowsMemo = next;
   return next;

@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { invokeTuiKeybindingCommand } from "../../src/platform/keybindingHandlers.ts";
+import { buildCommandPaletteActions } from "../../src/ui/modals.ts";
 import type { TuiProjectCloneRow } from "../../src/ui/types.ts";
 import { createHarness, createUiTestApp, screenText, type UiHarness } from "./testUtils.ts";
 
@@ -97,5 +98,20 @@ describe("palette entries for projects", () => {
     removing.actions.removeClonedProject = async (row) => (removing.calls.push(["removeClonedProject", row.environmentId, row.projectId]), true);
     expect(run(removing, "remove project acme/repo")).toContain("Remove project acme/repo");
     expect(removing.calls).toContainEqual(["removeClonedProject", "env", "clone-1"]);
+  });
+});
+
+describe("palette: boring sidebar (web CommandPalette action:toggle-boring-sidebar)", () => {
+  test("turns grouping by project on and off, named for what it would do", () => {
+    const harness = createHarness();
+    const patches: unknown[] = [];
+    harness.actions.updateClientSettings = (patch) => patches.push(patch);
+    const entry = () => buildCommandPaletteActions(harness.state, harness.actions).find((action) => action.value === "command:toggle-boring-sidebar")!;
+    expect(entry().label).toBe("Turn on boring sidebar");
+    entry().run();
+    harness.state = { ...harness.state, clientSettings: { ...harness.state.clientSettings, boringSidebarEnabled: true } as never };
+    expect(entry().label).toBe("Turn off boring sidebar");
+    entry().run();
+    expect(patches).toEqual([{ boringSidebarEnabled: true }, { boringSidebarEnabled: false }]);
   });
 });

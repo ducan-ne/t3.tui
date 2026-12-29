@@ -73,13 +73,13 @@ describe("thread.previous / thread.next (alt+shift+[ and alt+shift+])", () => {
     expect(opened().at(-1)).toEqual(["selectThread", "t3"]);
   });
 
-  test("they stop at the ends of the list instead of wrapping (resolveAdjacentThreadId)", () => {
+  test("they wrap past either end of the list (resolveAdjacentThreadId)", () => {
     const { app, opened, harness } = mounted();
     app.press("alt+{");
-    expect(opened()).toEqual([]);
+    expect(opened()).toEqual([["selectThread", "t3"]]);
     harness.state = { ...harness.state, activeThreadId: "t3" };
     app.press("alt+}");
-    expect(opened()).toEqual([]);
+    expect(opened().at(-1)).toEqual(["selectThread", "t1"]);
   });
 
   test("with no thread open, next opens the first row and previous the last (a draft row first, when listed)", () => {

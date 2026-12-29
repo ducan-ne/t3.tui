@@ -17,7 +17,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { T3Connection, T3State, type ServerConfig } from "../t3-bridge/index.ts";
+import { EnvironmentId, ServerConfig, T3Connection, T3State, VcsListRefsResult } from "../t3-bridge/index.ts";
 import { resolveTuiConfigDir } from "./index.ts";
 
 type ConnectionCatalogDocument = T3Connection.ConnectionCatalogDocument;
@@ -26,6 +26,19 @@ type Operation = T3Connection.Persistence.ConnectionPersistenceError["operation"
 const CatalogJson = Schema.fromJsonString(T3Connection.ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeEffect(CatalogJson);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
+
+// Encoded, not plain JSON: the session merges the server's changes into the cached config, so its values must read
+// back as the types they were (a Duration, for one).
+const StoredServerConfigJson = Schema.fromJsonString(
+  Schema.Struct({ schemaVersion: Schema.Literal(1), environmentId: EnvironmentId, config: ServerConfig }),
+);
+const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
+const encodeStoredServerConfig = Schema.encodeEffect(StoredServerConfigJson);
+const StoredVcsRefsJson = Schema.fromJsonString(
+  Schema.Struct({ schemaVersion: Schema.Literal(1), environmentId: EnvironmentId, cwd: Schema.String, refs: VcsListRefsResult }),
+);
+const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefsJson);
+const encodeStoredVcsRefs = Schema.encodeEffect(StoredVcsRefsJson);
 
 const persistenceError = (operation: Operation) => (cause: unknown) =>
   new T3Connection.Persistence.ConnectionPersistenceError({
@@ -156,6 +169,14 @@ export function makeConnectionStorageLayer(paths = resolveTuiStoragePaths()) {
           Effect.map((document) => document.removedEnvironmentIds ?? []),
           Effect.mapError(targetError("list-targets")),
         ),
+        listUnlisted: catalog.read.pipe(
+          Effect.map((document) => document.unlistedEnvironmentIds ?? []),
+          Effect.mapError(targetError("list-targets")),
+        ),
+        listLastConnectedRoutes: catalog.read.pipe(
+          Effect.map(T3Connection.lastConnectedRoutesFromCatalog),
+          Effect.mapError(targetError("list-targets")),
+        ),
         listPinned: catalog.read.pipe(
           Effect.map((document) => document.pinnedEnvironmentIds),
           Effect.mapError(targetError("list-pinned-targets")),
@@ -193,6 +214,12 @@ export function makeConnectionStorageLayer(paths = resolveTuiStoragePaths()) {
               T3Connection.setConnectionPinnedInCatalog(document, environmentId, pinned),
             )
             .pipe(Effect.mapError(targetError("set-connection-pinned"))),
+        setLastConnectedRoute: (environmentId, routeId) =>
+          catalog
+            .update((document) =>
+              T3Connection.setLastConnectedRouteInCatalog(document, environmentId, routeId),
+            )
+            .pipe(Effect.mapError(targetError("set-connection-routes"))),
       });
       const profileStore = T3Connection.ProfileStore.make({
         get: (connectionId) =>
@@ -308,15 +335,15 @@ const cachePaths = {
     join(cachePaths.environment(root, environmentId), "vcs-refs"),
 };
 
+const readRaw = (path: string, operation: Operation) =>
+  Effect.try({ try: () => readJsonFile(path), catch: persistenceError(operation) });
+
 const readRecord = <A>(input: {
   readonly path: string;
   readonly operation: Operation;
   readonly decode: (raw: string) => Effect.Effect<Option.Option<A>, unknown>;
 }) =>
-  Effect.try({
-    try: () => readJsonFile(input.path),
-    catch: persistenceError(input.operation),
-  }).pipe(
+  readRaw(input.path, input.operation).pipe(
     Effect.flatMap((raw) =>
       raw === undefined
         ? Effect.succeedNone
@@ -391,16 +418,32 @@ export function makeEnvironmentCacheLayer(paths = resolveTuiStoragePaths()) {
         }),
       saveThread: Effect.fn("TuiCache.saveThread")(function* (environmentId, snapshot) {
         const threadId = snapshot.projection.thread.id;
-        const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+        yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+          Effect.gen(function* () {
+            const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+              Effect.mapError(persistenceError("save-thread")),
+            );
+            if (!isLatest()) return;
+            const path = cachePaths.thread(cacheRoot, environmentId, threadId);
+            yield* Option.match(encoded, {
+              onNone: () => removeRecord(path, "save-thread"),
+              onSome: (payload) => writeRecord(path, payload, "save-thread"),
+            });
+          }),
+        );
+      }),
+      saveThreadIfNewer: Effect.fn("TuiCache.saveThreadIfNewer")(function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        if (!wanted()) return false;
         const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
           Effect.mapError(persistenceError("save-thread")),
         );
-        if (!isLatest()) return;
+        if (Option.isNone(encoded)) return false;
         const path = cachePaths.thread(cacheRoot, environmentId, threadId);
-        yield* Option.match(encoded, {
-          onNone: () => removeRecord(path, "save-thread"),
-          onSome: (payload) => writeRecord(path, payload, "save-thread"),
-        });
+        const stored = yield* readRaw(path, "save-thread");
+        if (!wanted() || !T3Connection.storedThreadIsOlderThan(stored, snapshot)) return false;
+        yield* writeRecord(path, encoded.value, "save-thread");
+        return true;
       }),
       removeThread: (environmentId, threadId) => {
         threadWriteOrder.removeThread(environmentId, threadId);
@@ -411,40 +454,34 @@ export function makeEnvironmentCacheLayer(paths = resolveTuiStoragePaths()) {
           path: cachePaths.serverConfig(cacheRoot, environmentId),
           operation: "load-server-config",
           decode: (raw) =>
-            Effect.try({
-              try: () => {
-                const decoded = JSON.parse(raw) as {
-                  readonly environmentId?: string;
-                  readonly config?: ServerConfig;
-                };
-                return decoded.environmentId === environmentId && decoded.config !== undefined
-                  ? Option.some(decoded.config)
-                  : Option.none();
-              },
-              catch: persistenceError("load-server-config"),
-            }),
+            decodeStoredServerConfig(raw).pipe(
+              Effect.map((stored) => (stored.environmentId === environmentId ? Option.some(stored.config) : Option.none())),
+            ),
         }),
       saveServerConfig: (environmentId, config) =>
-        writeRecord(
-          cachePaths.serverConfig(cacheRoot, environmentId),
-          `${JSON.stringify({ schemaVersion: 1, environmentId, config })}\n`,
-          "save-server-config",
+        encodeStoredServerConfig({ schemaVersion: 1, environmentId, config }).pipe(
+          Effect.mapError(persistenceError("save-server-config")),
+          Effect.flatMap((encoded) =>
+            writeRecord(cachePaths.serverConfig(cacheRoot, environmentId), encoded, "save-server-config"),
+          ),
         ),
       loadVcsRefs: (environmentId, cwd) =>
         readRecord({
           path: cachePaths.vcsRefs(cacheRoot, environmentId, cwd),
           operation: "load-vcs-refs",
           decode: (raw) =>
-            Effect.try({
-              try: () => Option.some(JSON.parse(raw) as never),
-              catch: persistenceError("load-vcs-refs"),
-            }),
+            decodeStoredVcsRefs(raw).pipe(
+              Effect.map((stored) =>
+                stored.environmentId === environmentId && stored.cwd === cwd ? Option.some(stored.refs) : Option.none(),
+              ),
+            ),
         }),
       saveVcsRefs: (environmentId, cwd, refs) =>
-        writeRecord(
-          cachePaths.vcsRefs(cacheRoot, environmentId, cwd),
-          `${JSON.stringify(refs)}\n`,
-          "save-vcs-refs",
+        encodeStoredVcsRefs({ schemaVersion: 1, environmentId, cwd, refs }).pipe(
+          Effect.mapError(persistenceError("save-vcs-refs")),
+          Effect.flatMap((encoded) =>
+            writeRecord(cachePaths.vcsRefs(cacheRoot, environmentId, cwd), encoded, "save-vcs-refs"),
+          ),
         ),
       removeVcsRefs: (environmentId, cwd) =>
         removeRecord(cachePaths.vcsRefs(cacheRoot, environmentId, cwd), "remove-vcs-refs"),

@@ -395,6 +395,43 @@ describe("Woke, auto-settle, rename, mark unread", () => {
     expect(sent("markUnread")[0]!.request).toEqual({ environmentId: "env-a", input: { threadId: "t1" } });
   });
 
+  test("thread.toggleRead marks a finished result unread, and visits one already unread (useThreadLifecycle)", async () => {
+    const latestRun = { id: "r1", status: "completed", completedAt: PAST };
+    const read = mounted({ threads: [shell("t1", { latestRun, lastVisitedAt: "2026-01-03T00:00:00.000Z", updatedAt: PAST })] });
+    expect(read.store.actions.toggleThreadRead?.("t1")).toBe(true);
+    await flush();
+    expect(read.sent("markUnread")[0]!.request).toEqual({ environmentId: "env-a", input: { threadId: "t1" } });
+    expect(read.sent("visit")).toHaveLength(0);
+
+    const unread = mounted({ select: null, threads: [shell("t1", { latestRun, lastVisitedAt: BASE, updatedAt: "2026-01-04T00:00:00.000Z" })] });
+    expect(unread.store.actions.toggleThreadRead?.("t1")).toBe(true);
+    await flush();
+    expect(unread.sent("visit")[0]!.request).toEqual({ environmentId: "env-a", input: { threadId: "t1", visitedAt: "2026-01-04T00:00:00.000Z" } });
+    expect(unread.sent("markUnread")).toHaveLength(0);
+  });
+
+  test("thread.toggleRead passes the key on for a quiet, stopped or missing result", async () => {
+    const completed = { id: "r1", status: "completed", completedAt: PAST };
+    for (const overrides of [{}, { latestRun: { ...completed, status: "interrupted" } }, { latestRun: completed, source: { latestRunQuiet: true } }]) {
+      const { store, calls } = mounted({ select: null, threads: [shell("t1", overrides)] });
+      expect(store.actions.toggleThreadRead?.("t1")).toBe(false);
+      await flush();
+      expect(calls.filter((call) => call.command === "markUnread" || call.command === "visit")).toEqual([]);
+    }
+  });
+
+  test("Undo of a re-snooze puts the earlier wake time back (planThreadUndo, restoreSnooze)", async () => {
+    const earlier = new Date(Date.now() + 3_600_000).toISOString();
+    const later = new Date(Date.now() + 7_200_000).toISOString();
+    const { store, sent } = mounted({ select: null, threads: [shell("t1", { snoozedUntil: earlier, snoozedAt: BASE })] });
+    store.actions.snoozeThread?.("t1", later);
+    await flush();
+    expect(store.actions.undoThreadAction?.()).toBe(true);
+    await flush();
+    expect(sent("snooze").map((call) => call.request.input.snoozedUntil)).toEqual([later, earlier]);
+    expect(sent("unsnooze")).toHaveLength(0);
+  });
+
   test("regenerate title sends the command; a 'failed' outcome is reported, and one already running is not asked again", async () => {
     const { store, sent } = mounted({ replies: { regenerateTitle: () => Effect.succeed({ status: "failed", message: "model offline" }) } });
     store.actions.regenerateThreadTitle?.("t1");
@@ -520,6 +557,21 @@ describe("worktree cleanup after delete (deleteThread, getWorktreeThreadIds, vcs
     expect(sent("delete")).toHaveLength(1);
     expect(removals).toEqual([{ environmentId: "env-a", input: { cwd: "/work/repo", path: WORKTREE, force: true } }]);
     expect(refreshes).toEqual([{ environmentId: "env-a", input: { cwd: "/work/repo" } }]);
+  });
+
+  test("deleting an archived thread offers its worktree too (useThreadActions deleteThread)", async () => {
+    const { store, services, removals, sent } = withWorktree();
+    const archived = shell("gone", { worktreePath: "/work/.t3/worktrees/repo/old", archivedAt: PAST });
+    Reflect.set(services.orchestration, "archivedShellSnapshot", () =>
+      Atom.make(AsyncResult.success({ threads: [archived], projects: [project()] })));
+    Reflect.set(services.orchestration, "worktreeThreadIds", () => Atom.make(AsyncResult.success({ threadIds: ["gone"] })));
+    // Settings > Archive > Delete: the confirm for the thread, then the one for its worktree.
+    void store.actions.archivedThreads?.delete("env-a", "gone", "Thread gone");
+    await answerConfirm(store, true);
+    const modal = await answerConfirm(store, true);
+    expect(modal.message).toContain("old");
+    expect(sent("delete")).toHaveLength(1);
+    expect(removals).toEqual([{ environmentId: "env-a", input: { cwd: "/work/repo", path: "/work/.t3/worktrees/repo/old", force: true } }]);
   });
 
   test("declining keeps the worktree but still deletes the thread", async () => {

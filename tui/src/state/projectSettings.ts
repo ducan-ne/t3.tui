@@ -32,7 +32,8 @@ import type { SettingsScopeContext } from "./settingsScopeContext.ts";
 import { deriveSidebarModel } from "./sidebarProjection.ts";
 import { sessionHasScope, type SettingsNotice } from "./settingsWrites.ts";
 
-const { deriveProjectGroupLabel, SCRATCH_PROJECT_TITLE } = T3State.ProjectGroupingState;
+const { deriveProjectGroupLabel } = T3State.ProjectGroupingState;
+const { SCRATCH_PROJECT_TITLE } = T3State.ScratchProjectTitleState;
 const { planProjectRemoval } = T3State.ProjectsState;
 const { unloadedOlderSettledCount } = T3State.ThreadsState;
 
@@ -300,6 +301,8 @@ export interface ProjectSettingsDependencies {
   readonly updateClientSettings: (patch: Pick<ClientSettings, "sidebarProjectGroupingOverrides">) => void;
   /** Every thread shell the client holds. */
   readonly readThreads: () => readonly T3State.ModelsState.EnvironmentThreadShell[];
+  /** The shell sequence `readThreads` was read at. */
+  readonly snapshotSequence: (environmentId: EnvironmentId) => number | undefined;
   /** The members' threads this client does not hold (web `readUnloadedThreadCount`). */
   readonly unloadedThreadCount: (members: readonly WriteMember[]) => number;
   /** Resolves once the project left the live store; the delete reply arrives before the shell stream. */
@@ -372,6 +375,22 @@ export function createProjectSettings(deps: ProjectSettingsDependencies): Projec
         );
   };
 
+  /** Reports the first member whose machine is not connected (web `checkProjectConnection`). */
+  const checkProjectConnection = (
+    members: readonly WriteMember[],
+    failureTitle: string,
+  ): ProviderCommandResult<never> | null => {
+    const unavailable = members.find((member) => !deps.environmentReady(member.environmentId));
+    return unavailable === undefined
+      ? null
+      : failWith(
+          failureTitle,
+          unavailable.environmentLabel == null
+            ? "Connect the selected environment and try again."
+            : `Connect ${unavailable.environmentLabel} and try again.`,
+        );
+  };
+
   /** Writes one update to each checkout, one machine at a time, and reports the first failure. */
   const updateProjectGroup = async <TMember extends WriteMember>(
     members: readonly TMember[],
@@ -380,15 +399,8 @@ export function createProjectSettings(deps: ProjectSettingsDependencies): Projec
   ): Promise<ProviderCommandResult<void>> => {
     const denied = checkProjectAccess(members, failureTitle);
     if (denied !== null) return denied;
-    const unavailable = members.find((member) => !deps.environmentReady(member.environmentId));
-    if (unavailable !== undefined) {
-      return failWith(
-        failureTitle,
-        unavailable.environmentLabel == null
-          ? "Connect the selected environment and try again."
-          : `Connect ${unavailable.environmentLabel} and try again.`,
-      );
-    }
+    const unavailable = checkProjectConnection(members, failureTitle);
+    if (unavailable !== null) return unavailable;
     for (const member of members) {
       // Access can be revoked between writes.
       const revoked = checkProjectAccess([member], failureTitle);
@@ -438,13 +450,15 @@ export function createProjectSettings(deps: ProjectSettingsDependencies): Projec
     const failureTitle = "Failed to remove project";
     if (checkProjectAccess(members, failureTitle) !== null) return;
     const { group, allMembers, hasOtherMembers } = target;
-    const { isWholeGroup, targetKind, confirmationMessage } = planProjectRemoval({
+    const { isWholeGroup, targetKind, confirmationMessage, confirmedThreads, draftMoves } = planProjectRemoval({
       members,
       groupMemberCount: group.memberProjects.length,
       hasOtherMembers,
+      checkouts: allMembers,
       displayName: group.displayName,
       threads: deps.readThreads(),
       unloadedThreadCount: deps.unloadedThreadCount(members),
+      snapshotSequence: deps.snapshotSequence,
     });
     const confirmed = await deps.confirm({
       title: targetKind === "checkout" ? "Remove checkout" : "Remove project",
@@ -454,26 +468,32 @@ export function createProjectSettings(deps: ProjectSettingsDependencies): Projec
     });
     if (!confirmed) return;
     if (checkProjectAccess(members, failureTitle) !== null) return;
+    if (checkProjectConnection(members, failureTitle) !== null) return;
 
-    const remainingMember = allMembers.find(
-      (candidate) =>
-        !members.some((member) => member.environmentId === candidate.environmentId && member.id === candidate.id),
-    );
-    for (const member of members) {
-      if (checkProjectAccess([member], failureTitle) !== null) return;
-      const result = await deps.deleteProject({
-        environmentId: member.environmentId,
-        input: { projectId: member.id, force: true },
-      });
-      if (result._tag === "Failure") {
-        reportFailure(`Failed to remove "${member.title}"`, result);
-        return;
+    const removed: SettingsScopeMember[] = [];
+    const deleteMembers = async () => {
+      for (const member of members) {
+        if (checkProjectAccess([member], failureTitle) !== null) return false;
+        const result = await deps.deleteProject({
+          environmentId: member.environmentId,
+          input: { projectId: member.id, force: true, ...confirmedThreads(member) },
+        });
+        if (result._tag === "Failure") {
+          reportFailure(`Failed to remove "${member.title}"`, result);
+          return false;
+        }
+        removed.push(member);
+        await deps.waitForRemoval(member.environmentId, member.id);
       }
-      await deps.waitForRemoval(member.environmentId, member.id);
-      deps.moveDraft(member, remainingMember ?? null);
+      return true;
+    };
+    const allRemoved = await deleteMembers();
+    // Once every delete settled, so a draft never moves to a checkout that goes next.
+    for (const { from, to } of draftMoves(removed)) {
+      deps.moveDraft(from, allMembers.find((member) => member.environmentId === to?.environmentId && member.id === to.id) ?? null);
     }
 
-    if (isWholeGroup && !hasOtherMembers) {
+    if (allRemoved && isWholeGroup && !hasOtherMembers) {
       const { machine } = deps.readContext().search;
       deps.selectScope(machine === undefined ? {} : { machine });
     }

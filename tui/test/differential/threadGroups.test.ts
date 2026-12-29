@@ -1,43 +1,19 @@
 /**
  * `state/threadGroups.ts` and `state/threadGroupActions.ts` against web's own modules, fed the same inputs:
- * - `components/Sidebar.logic.ts`: `threadGroupDestinations`, `deleteSelectedThreadEntries`;
+ * - `components/Sidebar.logic.ts`: `deleteSelectedThreadEntries`;
  * - `components/threadActionMenu.logic.ts`: `buildGroupMenuItems` (the terminal menu lists its submenu in place).
  */
 import { describe, expect, test } from "bun:test";
 import * as Cause from "effect/Cause";
 
 import { deleteSelectedThreadEntries } from "../../src/state/threadGroupActions.ts";
-import { groupMenuItemSpecs, threadGroupDestinations } from "../../src/state/threadGroups.ts";
+import { groupMenuItemSpecs } from "../../src/state/threadGroups.ts";
 import { importWebLogic, registerWebUiStubs } from "./webLogic.ts";
 
 type WebFn = (...args: any[]) => any;
 const menu = await importWebLogic<Record<"buildGroupMenuItems", WebFn>>("components/threadActionMenu.logic.ts");
 registerWebUiStubs();
-const sidebar = await importWebLogic<Record<"threadGroupDestinations" | "deleteSelectedThreadEntries", WebFn>>("components/Sidebar.logic.ts");
-
-const member = (environmentId: string, projectId: string) => ({ environmentId, projectId });
-
-describe("threadGroupDestinations (Sidebar.logic.ts)", () => {
-  const labelOf = (labels: Record<string, string | null | undefined>) => (ref: { environmentId: string; projectId: string }) =>
-    labels[`${ref.environmentId}:${ref.projectId}`] ?? null;
-  const cases = [
-    { members: [], labels: {} },
-    { members: [member("a", "p1")], labels: { "a:p1": "Repo" } },
-    { members: [member("a", "p1"), member("a", "p1"), member("a", "p2")], labels: { "a:p1": "Repo", "a:p2": "Other" } },
-    { members: [member("a", "p1"), member("b", "p1")], labels: { "a:p1": "Repo", "b:p1": "Repo" } },
-    { members: [member("a", "p1"), member("b", "p2")], labels: { "a:p1": null, "b:p2": "Remote" } },
-  ];
-  for (const [index, { members, labels }] of cases.entries()) {
-    test(`case ${index} agrees with web`, () => {
-      const input = {
-        members,
-        projectLabel: labelOf(labels),
-        environmentLabel: (environmentId: string) => (environmentId === "a" ? "Laptop" : "Server"),
-      };
-      expect(threadGroupDestinations(input as never)).toEqual(sidebar.threadGroupDestinations(input));
-    });
-  }
-});
+const sidebar = await importWebLogic<Record<"deleteSelectedThreadEntries", WebFn>>("components/Sidebar.logic.ts");
 
 describe("the group menu items (buildGroupMenuItems)", () => {
   const groups = [{ id: "g1", name: "Auth" }, { id: "g2", name: "Search" }];

@@ -21,6 +21,7 @@ import {
   type EditorId,
   type EnvironmentId,
   type KeybindingCommand,
+  type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
@@ -29,17 +30,19 @@ import {
 } from "../t3-bridge/index.ts";
 import {
   defaultShortcutPlatform,
+  formatShortcutKeyParts,
   formatShortcutLabel,
   shortcutConflictKey,
   shortcutForContext,
 } from "../composer/keybindings.ts";
 import { keybindingCommandLabel } from "../platform/keybindingCommands.ts";
-import { shortcutToKeybindingInput, whenAstToExpression } from "../platform/keybindings.ts";
+import { shortcutToKeybindingInput, shortcutToKeybindingParts, whenAstToExpression } from "../platform/keybindings.ts";
 import type { TuiAppState, TuiEnvironmentSummary } from "../ui/types.ts";
 import { settingsScopeContextOf, type SettingsScopeContext } from "./settingsScopeContext.ts";
 import type { SettingsNotice } from "./settingsWrites.ts";
 
 const { DEFAULT_RESOLVED_KEYBINDINGS, parseKeybindingShortcut, parseKeybindingWhenExpression } = T3Shared.Keybindings;
+const { omitUnsetWhenConditions, unsetWhenCondition } = T3State.KeybindingWhenState;
 
 export type KeybindingSource = "Default" | "Custom" | "Project";
 
@@ -52,7 +55,8 @@ export interface KeybindingRow {
   readonly isUnassigned: boolean;
   readonly defaultKey: string | null;
   readonly defaultWhen: string;
-  readonly binding: ResolvedKeybindingRule;
+  /** Null for a command that has no shortcut at all. */
+  readonly binding: ResolvedKeybindingRule | null;
   readonly conflicts: ReadonlyArray<string>;
   readonly previewLabels: ReadonlyArray<string>;
 }
@@ -210,6 +214,7 @@ export function keybindingConflictLabels(
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
+      candidate.binding !== null &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
       conflictsWithWhen(candidate.when, input.when)
     ) {
@@ -271,6 +276,25 @@ export function buildKeybindingRows(
       binding,
       conflicts: [],
       previewLabels: [...previewLabels[index]!],
+    });
+  }
+  // Commands with no shortcut are listed too, so search finds them and they can be assigned in place.
+  const boundCommands = new Set(keybindings.map((binding) => binding.command));
+  for (const command of STATIC_KEYBINDING_COMMANDS) {
+    if (boundCommands.has(command)) continue;
+    const id = `${command}\u0000\u0000`;
+    rowsById.set(id, {
+      id,
+      command,
+      key: "",
+      when: "",
+      source: "Default",
+      isUnassigned: true,
+      defaultKey: null,
+      defaultWhen: "",
+      binding: null,
+      conflicts: [],
+      previewLabels: [],
     });
   }
   const rows = [...rowsById.values()];
@@ -336,21 +360,60 @@ export function commandMatchesQuery(command: KeybindingCommand, query: string): 
   return matchesSearchQuery(`${command} ${commandLabel(command)}`, query);
 }
 
+const SHORTCUT_SEARCH_ALIASES = new Map([
+  ["cmd", "meta"],
+  ["command", "meta"],
+  ["⌘", "meta"],
+  ["control", "ctrl"],
+  ["⌃", "ctrl"],
+  ["option", "alt"],
+  ["⌥", "alt"],
+  ["⇧", "shift"],
+  ["escape", "esc"],
+]);
+
+function shortcutSearchToken(part: string): string {
+  const token = T3Shared.PathShared.foldSearchText(part);
+  return SHORTCUT_SEARCH_ALIASES.get(token) ?? token;
+}
+
+function shortcutMatchesQuery(shortcut: KeybindingShortcut, tokens: ReadonlyArray<string>, platform: string): boolean {
+  if (tokens.length === 0) return false;
+  const parts = [...shortcutToKeybindingParts(shortcut), ...formatShortcutKeyParts(shortcut, platform)].map(shortcutSearchToken);
+  return tokens.every((token) => parts.includes(token));
+}
+
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
   platform = defaultShortcutPlatform(),
 ): ReadonlyArray<KeybindingRow> {
-  if (query.trim().length === 0) return rows;
-  const matches = (text: string) => matchesSearchQuery(text, query);
+  const textQuery = T3Shared.PathShared.foldSearchText(query.trim());
+  if (textQuery.length === 0) return rows;
+  if (textQuery === "+") return rows.filter((row) => !row.isUnassigned && row.binding?.shortcut.key === "+");
+  const matches = (text: string) => T3Shared.PathShared.foldSearchText(text).includes(textQuery);
+  const matchesUnassigned = matches("Unassigned");
+  const matchesAlways = matches("Always");
+  const shortcutTokens = textQuery
+    .replace(/[⌘⌃⌥⇧]/g, " $& ")
+    .split(/[+\s]+/)
+    .filter(Boolean)
+    .map(shortcutSearchToken);
+  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
+  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter(
     (row) =>
       matches(row.command) ||
       matches(commandLabel(row.command)) ||
-      matches(row.key) ||
-      // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
-      matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
-      matches(row.when) ||
+      // An unassigned row hides its old shortcut and condition, so neither may match.
+      (row.isUnassigned
+        ? matchesUnassigned
+        : matches(row.key) ||
+          matches(row.when) ||
+          (!row.when && matchesAlways) ||
+          (row.binding !== null &&
+            (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+              shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform)))) ||
       matches(row.source),
   );
 }
@@ -390,7 +453,7 @@ export interface KeybindingDraft {
 export const EMPTY_KEYBINDING_DRAFT: KeybindingDraft = { keyDraft: "", whenDraft: undefined, isRecording: false };
 
 export function createKeybindingRowDraft(row: KeybindingRow): KeybindingDraft {
-  return { keyDraft: row.key, whenDraft: row.binding.whenAst, isRecording: false };
+  return { keyDraft: row.key, whenDraft: row.binding?.whenAst, isRecording: false };
 }
 
 export function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
@@ -401,13 +464,18 @@ export function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingI
   };
 }
 
+/** The condition a draft saves: rows with no variable picked yet leave it unchanged. */
+export function draftWhenExpression(draft: Pick<KeybindingDraft, "whenDraft">): string {
+  return whenAstToExpression(omitUnsetWhenConditions(draft.whenDraft));
+}
+
 export function isKeybindingDraftDirty(row: KeybindingRow, draft: KeybindingDraft): boolean {
-  return draft.keyDraft !== row.key || whenAstToExpression(draft.whenDraft) !== row.when;
+  return draft.keyDraft !== row.key || draftWhenExpression(draft) !== row.when;
 }
 
 /** Giving an unassigned row a shortcut brings back its default condition. */
 export function setDraftKey(row: KeybindingRow | null, draft: KeybindingDraft, next: string, patch: Partial<KeybindingDraft> = {}): KeybindingDraft {
-  const restoresDefaultWhen = row?.isUnassigned === true && whenAstToExpression(draft.whenDraft) === "false";
+  const restoresDefaultWhen = row?.isUnassigned === true && draftWhenExpression(draft) === "false";
   return {
     ...draft,
     ...patch,
@@ -418,7 +486,7 @@ export function setDraftKey(row: KeybindingRow | null, draft: KeybindingDraft, n
 
 /** Escape while recording: the row's own key again, and an unassigned row's `when: false` back. */
 export function cancelDraftRecording(row: KeybindingRow, draft: KeybindingDraft): KeybindingDraft {
-  const restoresUnassigned = row.isUnassigned && whenAstToExpression(draft.whenDraft) === row.defaultWhen;
+  const restoresUnassigned = row.isUnassigned && draftWhenExpression(draft) === row.defaultWhen;
   return {
     ...draft,
     keyDraft: row.key,
@@ -458,18 +526,18 @@ export function canSaveKeybindingDraft(draft: KeybindingDraft, command: Keybindi
 
 /** Web's row editor `save`: the key as typed, the when only when set, the row as the `replace` target. */
 export function rowSaveInput(row: KeybindingRow, draft: KeybindingDraft): ServerUpsertKeybindingInput {
-  const when = whenAstToExpression(draft.whenDraft);
+  const when = draftWhenExpression(draft);
   return {
     command: row.command,
     key: draft.keyDraft,
     ...(when.trim().length > 0 ? { when } : {}),
-    replace: rowKeybindingTarget(row),
+    ...(row.binding ? { replace: rowKeybindingTarget(row) } : {}),
   };
 }
 
 /** Web's new-keybinding `save`: no `replace`. */
 export function newBindingSaveInput(command: KeybindingCommand, draft: KeybindingDraft): ServerUpsertKeybindingInput {
-  const when = whenAstToExpression(draft.whenDraft);
+  const when = draftWhenExpression(draft);
   return { command, key: draft.keyDraft, ...(when.trim().length > 0 ? { when } : {}) };
 }
 
@@ -493,14 +561,14 @@ export interface KeybindingRowMenu {
 export function keybindingRowMenu(row: KeybindingRow): KeybindingRowMenu {
   return {
     reset: row.source === "Custom" && row.defaultKey !== null,
-    unassign: row.source === "Default",
+    unassign: row.source === "Default" && row.binding !== null,
     remove: row.source !== "Default" && !row.isUnassigned,
   };
 }
 
 /** Web's `unassignKeybinding`. */
 export function unassignInput(row: KeybindingRow): ServerUpsertKeybindingInput | null {
-  if (row.source !== "Default") return null;
+  if (row.source !== "Default" || row.binding === null) return null;
   return { command: row.command, key: row.key, when: "false", replace: rowKeybindingTarget(row) };
 }
 
@@ -602,7 +670,7 @@ export function setWhenGroupOperator(node: KeybindingWhenNode, operator: Boolean
 
 export function addWhenCondition(node: KeybindingWhenNode): KeybindingWhenNode | undefined {
   const operator = groupOperator(node);
-  return buildWhenExpressionGroup([...flattenWhenChildren(node, operator), defaultWhenCondition()], operator);
+  return buildWhenExpressionGroup([...flattenWhenChildren(node, operator), unsetWhenCondition()], operator);
 }
 
 /** A nested group uses the other operator, so it stays a group when the parent flattens. */
@@ -613,7 +681,7 @@ export function addWhenGroup(node: KeybindingWhenNode): KeybindingWhenNode | und
 }
 
 export function addRootCondition(value: KeybindingWhenNode | undefined): KeybindingWhenNode {
-  return value ? { type: "and", left: value, right: defaultWhenCondition() } : defaultWhenCondition();
+  return value ? { type: "and", left: value, right: unsetWhenCondition() } : unsetWhenCondition();
 }
 
 export function addRootGroup(value: KeybindingWhenNode | undefined): KeybindingWhenNode {
@@ -634,6 +702,8 @@ export interface KeybindingsScope {
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly keybindingsConfigPath: string | null;
   readonly availableEditors: readonly EditorId[];
+  /** Keybindings belong to a whole environment, so a project or checkout scope cannot write them. */
+  readonly projectScoped: boolean;
 }
 
 /** The page's scope as web's `useSettingsScope` gives it: the environments a write reaches and the one the page shows. */
@@ -654,6 +724,7 @@ export function keybindingsPageScope(state: TuiAppState): {
       primaryEnvironmentId: (summary?.environmentId as EnvironmentId | undefined) ?? null,
       keybindingsConfigPath: summary?.serverConfig?.keybindingsConfigPath ?? null,
       availableEditors: summary?.serverConfig?.availableEditors ?? [],
+      projectScoped: context.scope.kind === "project" || context.scope.kind === "checkout",
     },
   };
 }
@@ -680,7 +751,7 @@ function failureDescription(failed: Extract<KeybindingCommandResult, { _tag: "Fa
 
 /** Web's `canWriteSettings`: every connected environment grants settings:write. */
 export function canWriteKeybindings(scope: KeybindingsScope, hasScope: KeybindingsSettingsDependencies["hasScope"]): boolean {
-  return scope.connectedEnvironmentIds.length > 0 && scope.connectedEnvironmentIds.every((id) => hasScope(id, AuthSettingsWriteScope));
+  return !scope.projectScoped && scope.connectedEnvironmentIds.length > 0 && scope.connectedEnvironmentIds.every((id) => hasScope(id, AuthSettingsWriteScope));
 }
 
 /** The editor web's `useOpenInPreferredEditor` falls back to: the first of `EDITORS` the environment offers. */

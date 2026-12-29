@@ -15,6 +15,8 @@ import {
 import { uiIcons } from "../icons.ts";
 import { scriptIconGlyph } from "../projectScriptIcons.ts";
 import { renderOverlayBackdrop } from "../overlayBackdrop.ts";
+import { T3Shared } from "../../t3-bridge/index.ts";
+import { selectUsageMetric } from "../workspace/usageView.ts";
 import {
   getRightPanelStoreForIntegrationKey,
   rightPanelThreadKeyFor,
@@ -287,9 +289,17 @@ function prStatusGlyph(state: string, isDraft: boolean, checksState: string | nu
   return "●";
 }
 
-function limitTone(leftPercent: number): ToneKind {
+/** Web's `ahead`: spent faster than the window passes, with less left than time to go. */
+function spentAheadOfPace(win: { readonly usedPercent: number; readonly resetsAt?: string; readonly windowDurationMins?: number }): boolean {
+  const now = Date.now();
+  const timeLeft = T3Shared.UsageLimits.paceRemainingPercent(win as never, now);
+  const left = 100 - win.usedPercent;
+  return T3Shared.UsageLimits.paceOf(win as never, now) === "ahead" && left > 0 && timeLeft !== null && left < timeLeft && timeLeft < 100;
+}
+
+function limitTone(leftPercent: number, ahead: boolean): ToneKind {
   if (leftPercent <= 10) return "error";
-  if (leftPercent <= 20) return "warning";
+  if (leftPercent <= 20 || ahead) return "warning";
   return null;
 }
 
@@ -314,6 +324,9 @@ export interface BuildPanelRowsOptions {
   readonly density?: ThreadDetailsCardDensity;
   readonly tasksExpanded?: boolean;
   readonly prExpanded?: boolean;
+  /** The usage group opened or closed by hand; absent, it starts closed when a weekly limit can stand for it. */
+  readonly usageOpen?: boolean | undefined;
+  readonly onToggleUsage?: (open: boolean) => void;
   readonly onToggleTasks?: () => void;
   readonly onTogglePr?: () => void;
   readonly onOpenMenu?: () => void;
@@ -336,7 +349,7 @@ export function buildThreadDetailsPanelRows(
 
   const shownBlocks = model.orderedBlocks.filter((id) => {
     if (density !== "full") {
-      if (id === "environment" || id === "servers" || id === "automations" || id === "relationships") {
+      if (id === "environment" || id === "workspace" || id === "servers" || id === "automations" || id === "relationships") {
         return false;
       }
     }
@@ -371,11 +384,17 @@ export function buildThreadDetailsPanelRows(
             }
           : {}),
       });
+      return out;
+    }
+
+    if (id === "workspace") {
+      const env = model.blocks.environment;
+      if (env === null) return out;
       if (!env.envLocked) {
         out.push({
           id: "environment:mode",
           kind: "action",
-          block: "environment",
+          block: "workspace",
           icon: icons.folder,
           // Web `resolveEnvModeLabel` / `resolveCurrentWorkspaceLabel`: a draft on a previous worktree reads Current worktree.
           label: env.worktreePath !== null ? "Current worktree" : env.mode === "worktree" ? "New worktree" : "Current checkout",
@@ -392,7 +411,7 @@ export function buildThreadDetailsPanelRows(
         out.push({
           id: "environment:mode",
           kind: "text",
-          block: "environment",
+          block: "workspace",
           icon: icons.folder,
           label: lockedLabel,
         });
@@ -660,27 +679,33 @@ export function buildThreadDetailsPanelRows(
     if (id === "usage") {
       const usage = model.blocks.usage;
       if (usage === null) return out;
+      const [weekly] = usage.weekly;
+      const open = options.usageOpen ?? weekly === undefined;
+      const summary = weekly !== undefined ? [weekly] : usage.windows.length > 3 ? usage.windows.slice(0, 2) : usage.windows;
+      const left = (win: (typeof usage.windows)[number]) => Math.round(win.remainingPercent);
+      const overflow = (weekly !== undefined ? usage.weekly : usage.windows).length - summary.length;
+      out.push({
+        id: "usage:group",
+        kind: "action",
+        block: "usage",
+        label: open || weekly === undefined ? usage.provider : `${usage.provider} · ${weekly.label}`,
+        detail: `${summary.map((win) => `${left(win)}%`).join(" ")}${overflow > 0 ? ` +${overflow}` : ""} ${open ? "▾" : "▸"}`,
+        action: () => options.onToggleUsage?.(!open),
+      });
+      if (!open) return out;
       for (const win of usage.windows) {
-        const left = Math.round(win.remainingPercent);
         out.push({
           id: `usage:${win.key}`,
           kind: "meter",
           block: "usage",
           label: win.label,
-          fillPercent: left,
-          tone: limitTone(left),
-          detail: `${left}% left`,
-          action: ({ actions }) => actions.setActiveView?.("usage"),
-        });
-      }
-      if (usage.extraCount > 0) {
-        out.push({
-          id: "usage:more",
-          kind: "action",
-          block: "usage",
-          label: `+${usage.extraCount} more`,
-          detail: "Usage",
-          action: ({ actions }) => actions.setActiveView?.("usage"),
+          fillPercent: left(win),
+          tone: limitTone(left(win), spentAheadOfPace(win)),
+          detail: `${left(win)}% left`,
+          action: ({ actions }) => {
+            selectUsageMetric(actions, "limits");
+            actions.setActiveView?.("usage");
+          },
         });
       }
       return out;
@@ -806,6 +831,7 @@ interface ThreadDetailsPanelState {
   viewportRows: number;
   tasksExpanded: boolean;
   prExpanded: boolean;
+  usageOpen: boolean | undefined;
   menuOpen: boolean;
   menuX: number;
   menuY: number;
@@ -863,6 +889,7 @@ export const ThreadDetailsPanel = definePrimitive({
     viewportRows: 1,
     tasksExpanded: false,
     prExpanded: false,
+    usageOpen: undefined,
     menuOpen: false,
     menuX: 0,
     menuY: 0,
@@ -900,6 +927,11 @@ export const ThreadDetailsPanel = definePrimitive({
         density: props.density,
         tasksExpanded: state.tasksExpanded,
         prExpanded: state.prExpanded,
+        usageOpen: state.usageOpen,
+        onToggleUsage: (open) => {
+          state.usageOpen = open;
+          context.redraw();
+        },
         onToggleTasks: () => {
           state.tasksExpanded = !state.tasksExpanded;
           context.redraw();

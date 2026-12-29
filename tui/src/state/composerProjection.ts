@@ -149,7 +149,7 @@ export function deriveEffectiveComposerModelSelection(input: {
         configured,
         descriptors as never,
         (reportedSelection ?? undefined) as never,
-      ) ?? T3State.ThreadExecutionState.readSelectedEffortValue(configured, descriptors as never);
+      ) ?? T3State.ThreadExecutionState.formatSelectedEffort(configured, (descriptors.find((model) => model.slug === configured.model)?.capabilities?.optionDescriptors ?? []) as never);
     const rawOptions = configured.options as Record<string, unknown> | null | undefined;
     const directEffort = rawOptions && typeof rawOptions === "object"
       ? Object.values(rawOptions).find((value): value is string => typeof value === "string" && value.length > 0) ?? null
@@ -217,6 +217,23 @@ export interface ComposerCompactionInput {
   readonly messages?: readonly unknown[];
 }
 
+/** Whether a `/fork` draft is run by the composer (web `composerRunsDraftLocally`'s `fork`). */
+export function forkRunsLocally(state: {
+  readonly queuedRunEdit?: unknown;
+  readonly pendingApproval?: unknown;
+  readonly pendingUserInput?: unknown;
+  readonly composerAttachments?: readonly unknown[];
+  readonly pendingContextReferences?: readonly unknown[];
+}): boolean {
+  return (
+    state.queuedRunEdit == null &&
+    state.pendingApproval == null &&
+    state.pendingUserInput == null &&
+    (state.composerAttachments?.length ?? 0) === 0 &&
+    (state.pendingContextReferences?.length ?? 0) === 0
+  );
+}
+
 export function resolveComposerSubmission(input: {
   readonly prompt: string;
   readonly sendShortcut?: ComposerSendShortcut;
@@ -231,6 +248,7 @@ export function resolveComposerSubmission(input: {
   readonly usageLimits?: boolean;
   readonly codexFeedback?: boolean;
   readonly freshSession?: boolean;
+  readonly fork: boolean;
   readonly holdsOnlyText?: boolean;
 }): ComposerSubmissionResolution {
   const sendShortcut = input.sendShortcut ?? "enter";
@@ -258,6 +276,7 @@ export function resolveComposerSubmission(input: {
     usageLimits: input.usageLimits === true,
     codexFeedback: input.codexFeedback === true,
     freshSession: input.freshSession === true,
+    fork: input.fork,
     holdsOnlyText: input.holdsOnlyText ?? true,
     text: input.prompt,
   });
@@ -396,6 +415,7 @@ export function buildUnifiedComposerSuggestions(
         excludeThreadId: (input.activeThreadId ?? null) as ComposerThreadItemsInput["excludeThreadId"],
         query,
         now,
+        threadOpens: T3State.ThreadSearchState.appThreadOpens,
       })) {
         out.push({
           id: item.id,
@@ -456,7 +476,7 @@ export function buildUnifiedComposerSuggestions(
               },
             ],
       );
-      for (const mention of T3Features.ComposerModelMentions.rankComposerModelMentions(
+      for (const { candidate: mention } of T3Features.ComposerModelMentions.rankComposerModelMentions(
         candidates,
         query,
         (candidate) => candidate,
@@ -720,6 +740,7 @@ export function projectComposerState(
       activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
       canSteer: state.composerCanSteer,
       compaction: state.composerCompaction,
+      fork: forkRunsLocally(state),
     }),
   };
 }
@@ -880,6 +901,7 @@ export function createComposerSurface(options: ComposerSurfaceOptions) {
         activeTurnDefault: state.clientSettings?.followUpBehavior ?? "steer",
         canSteer: state.composerCanSteer,
         compaction: state.composerCompaction,
+        fork: forkRunsLocally(state),
       });
       if (resolution.action === "submit") {
         submit();

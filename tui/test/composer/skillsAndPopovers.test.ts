@@ -6,7 +6,8 @@ import {
   searchProviderSkills,
   type TuiProviderSkill,
 } from "../../src/state/providerSkills.ts";
-import type { ServerConfig, ServerProvider } from "../../src/t3-bridge/index.ts";
+import { clickComposer, createParityHarness, mountParityApp } from "../parity/harness.ts";
+import { DEFAULT_SERVER_SETTINGS, type ServerConfig, type ServerProvider } from "../../src/t3-bridge/index.ts";
 
 const reviewSkill: TuiProviderSkill = {
   name: "review",
@@ -95,6 +96,47 @@ describe("provider skills projection and composer popovers", () => {
       { ...reviewSkill, name: "alpha", displayName: "Review", description: "zz" },
     ], "rev");
     expect(fuzzy[0]?.displayName).toBe("Review");
+  });
+
+  test(":name inserts the local skill file's instructions, and offers only skills that have a file (web's colon expansion)", async () => {
+    const skill = (name: string, path: string) => ({ name, path, enabled: true });
+    const provider = {
+      instanceId: "codex",
+      enabled: true,
+      installed: true,
+      status: "ready",
+      skills: [skill("review", "/skills/review/SKILL.md"), skill("remembered", "skill://remembered")],
+      slashCommands: [],
+      workspaceSnapshots: [],
+    };
+    const harness = createParityHarness({ composerDraft: "", serverConfig: { cwd: "/workspace/app", providers: [provider], settings: DEFAULT_SERVER_SETTINGS } as never });
+    harness.setState((state) => ({ ...state, composerControls: { ...state.composerControls!, provider: "codex" } }));
+    const reads: unknown[] = [];
+    let instructions: string | null = "Check the diff carefully.";
+    harness.actions.readSkillInstructions = async (input) => {
+      reads.push(input);
+      return instructions;
+    };
+    const app = mountParityApp(harness, { columns: 130, rows: 34 });
+    clickComposer(app);
+    app.type("Then :");
+    expect(app.screen().join("\n")).toContain("review");
+    expect(app.screen().join("\n")).not.toContain("remembered");
+    app.press("enter");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reads).toEqual([{ cwd: expect.any(String), path: "/skills/review/SKILL.md" }]);
+    expect(harness.state.composerDraft).toBe("Then Check the diff carefully.\n");
+
+    instructions = null;
+    app.frame.redraw();
+    app.settle();
+    app.type(":rev");
+    app.frame.redraw();
+    app.settle();
+    app.press("enter");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(harness.state.composerDraft).toBe("Then Check the diff carefully.\n:rev");
+    app.dispose();
   });
 
   test("typing $ opens an opaque skills popover and ArrowDown+Enter inserts the selected skill", () => {

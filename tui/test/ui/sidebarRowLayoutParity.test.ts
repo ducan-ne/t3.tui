@@ -531,7 +531,7 @@ describe("sidebar row layout parity", () => {
     app.click(row.x, row.y);
     const trigger = findInSidebar(app, "[⋯]");
     app.click(trigger.x + 1, trigger.y);
-    expect(sidebarText(app)).toContain("Pin thread");
+    expect(sidebarText(app)).toContain("★  Pin");
   });
 
   test("renders upstream status words, day-only timestamps, and working durations", () => {

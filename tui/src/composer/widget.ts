@@ -24,6 +24,7 @@ import {
 import {
   composerSubmissionIntentForKey,
   detectComposerTrigger,
+  sendAndNextChordMeanings,
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
   type ComposerSubmissionIntent,
@@ -56,6 +57,8 @@ export interface T3ComposerAutocompleteSuggestion {
   readonly labelPrefix?: string;
   /** Right-aligned muted source badge, e.g. `Repo` or `Personal`. */
   readonly badge?: string;
+  /** `:name`: accepting reads this skill file and the host inserts its text, so nothing is replaced here. */
+  readonly skillFile?: string;
 }
 
 export type T3ComposerAutocompleteInput = string | T3ComposerAutocompleteSuggestion;
@@ -91,9 +94,10 @@ export interface T3ComposerProps extends RootProps {
   onSubmit?: (value: string, key: Key | null, intent?: ComposerSubmissionIntent | null) => void;
   /**
    * Sees a bracketed paste before it is inserted (the raw text). True when the host took it, as a terminal's
-   * drag-and-drop of a file path becomes an attachment, and nothing is inserted.
+   * drag-and-drop of a file path becomes an attachment, and nothing is inserted. A string is what is left of
+   * the paste to insert, the host having kept the rest (pasted API keys).
    */
-  onPasteIntercept?: (pasted: string) => boolean;
+  onPasteIntercept?: (pasted: string) => boolean | string;
   /** The client `sendShortcut` setting. `"enter"` (default) sends on Enter; the `mod-enter` forms need Ctrl/Cmd+Enter. */
   sendShortcut?: ClientSettings["sendShortcut"];
   /**
@@ -105,6 +109,11 @@ export interface T3ComposerProps extends RootProps {
   keybindings?: ResolvedKeybindingsConfig;
   /** True on a draft thread route: Mod+Enter sends in the background. */
   isDraftThread?: boolean;
+  /**
+   * The thread still looks like it means a follow-up (queued or background work it owes, or a draft written
+   * during a turn), so a send-and-next chord that also means one sends without leaving.
+   */
+  threadAwaitsFollowUp?: boolean;
   /** True while a turn runs: Mod+Enter becomes the alternate (queue/steer) send. */
   isRunning?: boolean;
   /** Shortcut platform override (tests); defaults to the host platform. */
@@ -493,6 +502,12 @@ const T3Composer = definePrimitive({
       const chosen = itemIndex === undefined ? active.index : Math.max(0, Math.min(active.items.length - 1, itemIndex));
       const suggestion = active.items[chosen] ?? active.items[0];
       if (!suggestion) return false;
+      if (suggestion.skillFile !== undefined) {
+        state.dismissedAutocompleteTriggerKey = state.autocompleteTriggerKey;
+        context.props().onAutocompleteAccept?.(suggestion, { trigger: active.trigger, replacement: "" });
+        context.redraw();
+        return true;
+      }
       const replacement = suggestionReplacement(active.trigger, suggestion);
       const rangeEnd = extendReplacementRangeForTrailingSpace(
         currentValue(),
@@ -597,7 +612,7 @@ const T3Composer = definePrimitive({
     function submissionIntent(key: Key, prompt: string): ComposerSubmissionIntent | null {
       const props = context.props();
       const platform = props.platform ?? defaultShortcutPlatform();
-      return composerSubmissionIntentForKey({
+      const input = {
         event: shortcutEventFromTuiKey(key, { platform, treatCtrlAsModOnMac: true }),
         keybindings: props.keybindings ?? effectiveKeymap(),
         context: {},
@@ -607,7 +622,11 @@ const T3Composer = definePrimitive({
         isRunning: props.isRunning === true,
         sendShortcut: props.sendShortcut ?? (props.submitShortcut === "mod+enter" ? "mod-enter" : "enter"),
         prompt,
-      });
+      };
+      const intent = composerSubmissionIntentForKey(input);
+      return intent === "next" && props.threadAwaitsFollowUp === true && sendAndNextChordMeanings(input).followsUp
+        ? "foreground"
+        : intent;
     }
 
     /**
@@ -730,8 +749,9 @@ const T3Composer = definePrimitive({
       if (key.name === "enter" && key.alone && sendFromKey(key)) return true;
 
       if (key.name === "paste") {
-        if (context.props().onPasteIntercept?.(key.text) === true) return true;
-        const pasted = key.text.replace(/\r\n|\r/g, "\n").replace(/\t/g, "  ");
+        const taken = context.props().onPasteIntercept?.(key.text) ?? false;
+        if (taken === true) return true;
+        const pasted = (taken === false ? key.text : taken).replace(/\r\n|\r/g, "\n").replace(/\t/g, "  ");
         return replaceSelectionOrInsert(pasted, "paste", key, "paste");
       }
 

@@ -11,6 +11,7 @@ import type { AsyncResult } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
+  T3Shared,
   T3State,
   type AuthSessionState,
   type EnvironmentId,
@@ -22,6 +23,9 @@ import { sessionHasScope, type SettingsNotice } from "./settingsWrites.ts";
 
 const { makeArchivedThreadsEnvironmentKey } = T3State.ThreadsState;
 const { presentThreadShell } = T3State.ModelsState;
+const { threadSearchSubject } = T3State.ThreadSearchState;
+const { foldSearchQuery, projectSearchPathTerm, scoreThreadSearch } = T3Shared.PaletteSearch;
+const { foldSearchText } = T3Shared.PathShared;
 const { scopedThreadKey, scopeThreadRef } = T3State.EnvironmentScope;
 
 export type ArchivedSnapshotEntry = T3State.ThreadsState.ArchivedSnapshotEntry;
@@ -29,6 +33,9 @@ export type ArchivedThreadSnapshotsState = T3State.ThreadsState.ArchivedThreadSn
 
 export interface ArchivedThreadRow extends T3State.ModelsState.EnvironmentThreadShell {
   readonly environmentLabel: string;
+  /** What the page's search matches besides the thread: its project's title and folder. */
+  readonly projectTitle: string;
+  readonly projectSearchPath: string;
 }
 
 export interface ArchivedThreadGroup {
@@ -70,17 +77,20 @@ export function archivedThreadGroups(input: {
     }),
   );
   const threads: ArchivedThreadRow[] = snapshots.flatMap(({ environmentId, snapshot }) =>
-    snapshot.threads.map((thread) => ({
-      ...presentThreadShell(environmentId, thread),
-      environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
-    })),
+    snapshot.threads.flatMap((thread) => {
+      const project = projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
+      if (!project) return [];
+      return [
+        {
+          ...presentThreadShell(environmentId, thread),
+          environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
+          projectTitle: project.title,
+          projectSearchPath: projectSearchPathTerm(project.workspaceRoot),
+        },
+      ];
+    }),
   );
-  const hasMultipleEnvironments =
-    new Set(
-      threads
-        .filter((thread) => projectsByEnvironmentAndId.has(`${thread.environmentId}:${thread.projectId}`))
-        .map((thread) => thread.environmentId),
-    ).size > 1;
+  const hasMultipleEnvironments = new Set(threads.map((thread) => thread.environmentId)).size > 1;
   const logicalGroupsByProjectKey = new Map<string, (typeof projectGroups)[number]>(
     projectGroups.flatMap((group) =>
       group.memberProjects.map((member) => [`${member.environmentId}:${member.id}`, group] as const),
@@ -116,6 +126,54 @@ export function archivedThreadGroups(input: {
     firstRow += group.threads.length;
   }
   return { groups: sortedGroups, hasMultipleEnvironments };
+}
+
+/** The groups the page's search keeps (web `filteredGroups`), in archive order. */
+export function filterArchivedThreadGroups(
+  { groups, hasMultipleEnvironments }: ArchivedThreadGroups,
+  searchQuery: string,
+): readonly ArchivedThreadGroup[] {
+  const query = foldSearchText(searchQuery.trim());
+  const foldedQuery = foldSearchQuery(searchQuery);
+  const matches = (text: string) => foldSearchText(text).includes(query);
+  const filtered: ArchivedThreadGroup[] = [];
+  let firstRow = 0;
+  for (const group of groups) {
+    let threads = group.threads;
+    if (query && !matches(group.title)) {
+      // As in rankSearchItems, only try typos without a strong match.
+      for (const typos of [false, true]) {
+        let strong = false;
+        const found: ArchivedThreadRow[] = [];
+        for (const thread of group.threads) {
+          if (
+            matches(thread.projectTitle) ||
+            matches(thread.projectSearchPath) ||
+            (hasMultipleEnvironments && matches(thread.environmentLabel))
+          ) {
+            strong = true;
+            found.push(thread);
+            continue;
+          }
+          if (!foldedQuery) continue;
+          const match = scoreThreadSearch(
+            foldedQuery,
+            threadSearchSubject(thread, group.title, hasMultipleEnvironments ? thread.environmentLabel : undefined),
+            0,
+            { typos, picks: false },
+          );
+          if (match?.strong) strong = true;
+          if (match) found.push(thread);
+        }
+        threads = found;
+        if (strong || !foldedQuery) break;
+      }
+    }
+    if (threads.length === 0) continue;
+    filtered.push({ ...group, threads, firstRow });
+    firstRow += threads.length;
+  }
+  return filtered;
 }
 
 /** What the page shows, published into `TuiAppState.archivedThreads`. */

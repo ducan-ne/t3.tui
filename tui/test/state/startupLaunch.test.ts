@@ -37,6 +37,9 @@ function fakeStore(initial: Partial<TuiAppState> = {}) {
         openIndex() {
           calls.push(["openIndex"]);
         },
+        selectThread(threadId: string) {
+          calls.push(["selectThread", threadId]);
+        },
       },
     },
     listenerCount: () => listeners.size,
@@ -69,7 +72,7 @@ describe("t3-tui <dir> (parseTuiCliFlags)", () => {
 describe("runStartupLaunch", () => {
   test("a folder is opened once the primary environment is connected, as an absolute path", async () => {
     const fake = fakeStore();
-    runStartupLaunch(fake.store as never, { directory: "/work/app", cwd: "/home" });
+    runStartupLaunch(fake.store as never, { threadId: null, directory: "/work/app", cwd: "/home" });
     expect(fake.calls).toEqual([]);
     fake.set({ environments: [connected] });
     await Promise.resolve();
@@ -81,7 +84,7 @@ describe("runStartupLaunch", () => {
 
   test("a relative folder is resolved against the working directory", async () => {
     const fake = fakeStore({ environments: [connected] });
-    runStartupLaunch(fake.store as never, { directory: "../app", cwd: "/work/tools" });
+    runStartupLaunch(fake.store as never, { threadId: null, directory: "../app", cwd: "/work/tools" });
     await Promise.resolve();
     expect(fake.calls).toEqual([["openLocalWorkspace", "/work/app"]]);
   });
@@ -91,7 +94,7 @@ describe("runStartupLaunch", () => {
       environments: [connected],
       rawProjects: [project("gone", "2026-12-12T00:00:00.000Z", "2026-12-12T01:00:00.000Z")] as never,
     });
-    runStartupLaunch(fake.store as never, { directory: null, cwd: "/" });
+    runStartupLaunch(fake.store as never, { threadId: null, directory: null, cwd: "/" });
     expect(fake.calls).toEqual([]);
     fake.set({ rawProjects: [project("gone", "2026-12-12T00:00:00.000Z", "2026-12-12T01:00:00.000Z"), project("new", "2026-12-01T00:00:00.000Z")] as never });
     expect(fake.calls).toEqual([["openIndex"]]);
@@ -99,7 +102,7 @@ describe("runStartupLaunch", () => {
 
   test("it waits for a project to be listed, then goes to the index once", () => {
     const fake = fakeStore({ environments: [connected] });
-    runStartupLaunch(fake.store as never, { directory: null, cwd: "/" });
+    runStartupLaunch(fake.store as never, { threadId: null, directory: null, cwd: "/" });
     expect(fake.calls).toEqual([]);
     fake.set({ rawProjects: [project("a", "2026-01-01T00:00:00.000Z")] as never });
     fake.set({ rawProjects: [project("a", "2026-01-01T00:00:00.000Z"), project("b", "2026-12-01T00:00:00.000Z")] as never });
@@ -110,9 +113,23 @@ describe("runStartupLaunch", () => {
   test("a user who already opened a thread, a draft or a dialog is left where they are", () => {
     for (const taken of [{ activeThreadId: "t1" }, { activeDraft: { draftId: "d" } }, { modal: { kind: "settings" } }]) {
       const fake = fakeStore({ environments: [connected], rawProjects: [project("a", "2026-01-01T00:00:00.000Z")] as never, ...(taken as object) });
-      runStartupLaunch(fake.store as never, { directory: null, cwd: "/" });
+      runStartupLaunch(fake.store as never, { threadId: null, directory: null, cwd: "/" });
       expect(fake.calls).toEqual([]);
       expect(fake.listenerCount()).toBe(0);
     }
+  });
+});
+
+describe("t3-tui --thread <id> (a popped-out TUI)", () => {
+  test("opens the thread once it is listed, and not the index", () => {
+    expect(parseTuiCliFlags(["--thread", "t9"]).openThreadId).toBe("t9");
+    expect(parseTuiCliFlags(["--thread", "t9"]).openDirectory).toBeNull();
+    const fake = fakeStore();
+    runStartupLaunch(fake.store, { threadId: "t9", directory: null, cwd: "/work" });
+    fake.set({ rawProjects: [project("a", "2026-01-02T00:00:00.000Z")] as never });
+    expect(fake.calls).toEqual([]);
+    fake.set({ rawThreadShells: [{ id: "t9" }] as never });
+    expect(fake.calls).toEqual([["selectThread", "t9"]]);
+    expect(fake.listenerCount()).toBe(0);
   });
 });

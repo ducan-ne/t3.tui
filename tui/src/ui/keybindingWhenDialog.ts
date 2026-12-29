@@ -15,6 +15,7 @@ import {
   addWhenCondition,
   addWhenGroup,
   buildWhenVariableOptions,
+  draftWhenExpression,
   flattenWhenChildren,
   groupOperator,
   isKnownWhenVariable,
@@ -29,7 +30,6 @@ import {
   whenNodeRemoveLabel,
   type KeybindingEditSession,
 } from "../state/keybindingsSettings.ts";
-import { whenAstToExpression } from "../platform/keybindings.ts";
 import type { KeybindingWhenNode } from "../t3-bridge/index.ts";
 import type { T3Styles } from "./theme.ts";
 import type { TuiAppActions, TuiAppState } from "./types.ts";
@@ -46,16 +46,16 @@ const views = new WeakMap<Frame, WhenView>();
 function viewFor(frame: Frame, session: KeybindingEditSession): WhenView {
   let view = views.get(frame);
   if (view === undefined || view.sessionId !== session.id) {
-    view = { sessionId: session.id, form: createFormView(), expression: whenAstToExpression(session.draft.whenDraft) };
+    view = { sessionId: session.id, form: createFormView(), expression: draftWhenExpression(session.draft) };
     views.set(frame, view);
   }
   return view;
 }
 
 function nextVariable(variables: readonly string[], current: string, delta: 1 | -1): string {
-  // An unknown current variable stays in the list, first.
-  const options = variables.includes(current) ? variables : [current, ...variables];
-  const at = options.indexOf(current);
+  // An unknown current variable stays in the list, first; a condition with no variable yet starts from either end.
+  const options = current === "" || variables.includes(current) ? variables : [current, ...variables];
+  const at = current === "" && delta === -1 ? 0 : options.indexOf(current);
   return options[(at + delta + options.length) % options.length] ?? current;
 }
 
@@ -74,8 +74,8 @@ export function renderKeybindingWhenDialog(frame: Frame, state: TuiAppState, act
 
   /** Web's `updateExpressionValue`: a tree edit rewrites the text and the draft. */
   const setWhen = (next: KeybindingWhenNode | undefined) => {
-    view.expression = whenAstToExpression(next);
     session.draft = { ...session.draft, whenDraft: next };
+    view.expression = draftWhenExpression(session.draft);
   };
   /** Web's `updateExpressionDraft`: typing keeps the text, and the draft follows while it parses. */
   const typeExpression = (text: string) => {
@@ -133,7 +133,7 @@ export function renderKeybindingWhenDialog(frame: Frame, state: TuiAppState, act
         {
           kind: "button",
           id: `${path}:not`,
-          label: `Negate ${condition.identifier}`,
+          label: condition.identifier === "" ? "Negate condition" : `Negate ${condition.identifier}`,
           display: condition.negated ? "[✓ Not]" : "[  Not]",
           run: () => onChange(setConditionNegated(node, !condition.negated)),
         },
@@ -141,7 +141,7 @@ export function renderKeybindingWhenDialog(frame: Frame, state: TuiAppState, act
           kind: "select",
           id: `${path}:variable`,
           label: "Condition",
-          value: known ? condition.identifier : `${condition.identifier} ⚠`,
+          value: condition.identifier === "" ? "—" : known ? condition.identifier : `${condition.identifier} ⚠`,
           cycle: (delta) => onChange(setConditionIdentifier(node, nextVariable(variables, condition.identifier, delta))),
         },
         ...removeCell(),

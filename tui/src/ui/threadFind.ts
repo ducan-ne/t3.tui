@@ -355,24 +355,24 @@ function renderHitArea(
   });
 }
 
-export function renderThreadFindBar(
-  frame: Frame,
-  rect: Rect,
-  find: ThreadFindController,
-  styles: T3Styles,
-): void {
-  if (!find.state.open || rect.rows <= 0 || rect.columns < 12) return;
-  const query = find.state.query;
-  const hasError = typeof find.state.error === "string" && find.state.error.length > 0;
-  const searching = find.state.searching === true;
-  const count = hasError
-    ? "Search failed"
-    : searching
-      ? "Searching…"
-      : query
-        ? formatThreadFindCount(find.state.matchIndex, find.state.matches.length)
-        : "";
-  const navigationDisabled = find.state.matches.length === 0;
+/** What a find bar shows and does: web's `FindBar` props. Thread find and terminal find share it. */
+export interface FindBarModel {
+  /** Names the field (`<id>/field`) and the buttons. */
+  readonly id: string;
+  readonly label: string;
+  readonly query: string;
+  /** `active/total`, or a search's progress; empty while nothing has been searched. */
+  readonly countLabel: string;
+  readonly noResults: boolean;
+  readonly navigationDisabled: boolean;
+  onQueryChange(query: string): void;
+  onStep(delta: 1 | -1): void;
+  onClose(): void;
+}
+
+export function renderFindBar(frame: Frame, rect: Rect, bar: FindBarModel, styles: T3Styles): void {
+  if (rect.rows <= 0 || rect.columns < 12) return;
+  const { countLabel: count, navigationDisabled } = bar;
   const prefix = "Find: ";
   const prevLabel = "[↑]";
   const nextLabel = "[↓]";
@@ -386,13 +386,13 @@ export function renderThreadFindBar(
   Input.Root(
     frame,
     {
-      id: "t3-thread-find",
-      label: "Find in thread",
-      value: query,
-      placeholder: "Find in thread",
-      onValueChange: (value) => find.api.setQuery(value),
+      id: bar.id,
+      label: bar.label,
+      value: bar.query,
+      placeholder: bar.label,
+      onValueChange: (value) => bar.onQueryChange(value),
       onSubmit: () => {
-        if (!navigationDisabled) find.api.step(1);
+        if (!navigationDisabled) bar.onStep(1);
       },
     },
     (input) => {
@@ -408,9 +408,7 @@ export function renderThreadFindBar(
   const hintX = rect.x + Math.max(prefixWidth + inputColumns + 1, rect.columns - hintWidth);
   if (count) {
     const countX = Math.max(rect.x + prefixWidth + inputColumns + 1, hintX - countWidth);
-    const countStyle =
-      hasError || (!searching && find.state.matches.length === 0) ? styles.status.error : styles.muted;
-    text(frame, countX, rect.y, count, countStyle, rect);
+    text(frame, countX, rect.y, count, bar.noResults ? styles.status.error : styles.muted, rect);
   }
   const navStyle = navigationDisabled ? styles.subtle : styles.muted;
   const prevX = hintX;
@@ -421,18 +419,52 @@ export function renderThreadFindBar(
   text(frame, escX, rect.y, escLabel, styles.muted, rect);
   const hitY = rect.y;
   const hitRow = { y: hitY, rows: 1 };
-  renderHitArea(frame, { x: prevX, ...hitRow, columns: 3 }, "t3-thread-find-prev-hit", "Previous match", () => {
-    if (!navigationDisabled) find.api.step(-1);
+  renderHitArea(frame, { x: prevX, ...hitRow, columns: 3 }, `${bar.id}-prev-hit`, "Previous match", () => {
+    if (!navigationDisabled) bar.onStep(-1);
   });
-  renderHitArea(frame, { x: nextX, ...hitRow, columns: 3 }, "t3-thread-find-next-hit", "Next match", () => {
-    if (!navigationDisabled) find.api.step(1);
+  renderHitArea(frame, { x: nextX, ...hitRow, columns: 3 }, `${bar.id}-next-hit`, "Next match", () => {
+    if (!navigationDisabled) bar.onStep(1);
   });
-  renderHitArea(frame, { x: escX, ...hitRow, columns: 5 }, "t3-thread-find-close-hit", "Close find", () => {
-    find.api.close(frame);
+  renderHitArea(frame, { x: escX, ...hitRow, columns: 5 }, `${bar.id}-close-hit`, "Close find", () => {
+    bar.onClose();
   });
 }
 
-function findNavigationDelta(key: Key, inputFocused: boolean, inputNavigationMode: boolean): 1 | -1 | null {
+export function renderThreadFindBar(
+  frame: Frame,
+  rect: Rect,
+  find: ThreadFindController,
+  styles: T3Styles,
+): void {
+  if (!find.state.open) return;
+  const query = find.state.query;
+  const hasError = typeof find.state.error === "string" && find.state.error.length > 0;
+  const searching = find.state.searching === true;
+  renderFindBar(
+    frame,
+    rect,
+    {
+      id: "t3-thread-find",
+      label: "Find in thread",
+      query,
+      countLabel: hasError
+        ? "Search failed"
+        : searching
+          ? "Searching…"
+          : query
+            ? formatThreadFindCount(find.state.matchIndex, find.state.matches.length)
+            : "",
+      noResults: hasError || (!searching && find.state.matches.length === 0),
+      navigationDisabled: find.state.matches.length === 0,
+      onQueryChange: (value) => find.api.setQuery(value),
+      onStep: (delta) => find.api.step(delta),
+      onClose: () => find.api.close(frame),
+    },
+    styles,
+  );
+}
+
+export function findNavigationDelta(key: Key, inputFocused: boolean, inputNavigationMode: boolean): 1 | -1 | null {
   if (key.ctrl || key.alt) return null;
   if (key.name === "f3") return key.shift ? -1 : 1;
   if (key.name === "enter" && key.shift) return -1;

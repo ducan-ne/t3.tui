@@ -56,3 +56,22 @@ export function providerHealthIntervalRow(state: TuiAppState, actions: TuiAppAct
       : { readOnly: true }),
   });
 }
+
+/** Web's "Automatically update provider CLIs" switch, above the health check interval. */
+export function providerAutoUpdateRow(state: TuiAppState, actions: TuiAppActions): SettingRow {
+  const context = settingsScopeContextOf(state, "singleEnvironment");
+  const environmentId = context.environment?.environmentId;
+  const summary = state.environments?.find((candidate) => candidate.environmentId === environmentId);
+  const enabled = (context.target?.settings ?? DEFAULT_SERVER_SETTINGS).autoUpdateProviders;
+  return row({
+    id: "providers:advanced:auto-update",
+    kind: "boolean",
+    label: "Automatically update provider CLIs",
+    valueText: enabled ? "On" : "Off",
+    description: "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
+    searchTerms: ["auto update provider CLIs automatically install newer"],
+    ...(summary?.providersManageAllowed === true && environmentId !== undefined
+      ? { run: () => void actions.updateEnvironmentSettings?.({ autoUpdateProviders: !enabled }, environmentId) }
+      : { readOnly: true }),
+  });
+}

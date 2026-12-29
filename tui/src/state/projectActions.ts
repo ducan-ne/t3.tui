@@ -10,6 +10,8 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { mSource } from "gt-i18n";
+
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -227,6 +229,9 @@ export function createProjectActions(deps: ProjectActionsDependencies) {
     const cwd = deps.activeProjectWorkspaceRoot(environmentId);
     if (isExplicitRelativeProjectPath(raw) && cwd === null) {
       return { ok: false, error: "Relative paths require an active project." };
+    }
+    if (T3State.ProjectsState.hasUnrepresentableProjectPathWhitespace(input.destinationPath, platform, cwd)) {
+      return { ok: false, error: mSource(T3State.ProjectsOperations.projectPathWhitespaceMessage) };
     }
     const destinationPath = resolveProjectPathForDispatch(raw, cwd, platform);
     if (destinationPath.length === 0) return { ok: false, error: "Enter a destination folder." };

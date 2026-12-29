@@ -6,22 +6,20 @@
  * `providerInstanceMutation`, except the ChatGPT account, which web writes as a settings patch.
  */
 import * as Cause from "effect/Cause";
-import type { AsyncResult } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 
 import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
-  defaultInstanceIdForDriver,
-  resolveProviderInstanceEnabled,
+  T3Providers,
   T3Shared,
   T3State,
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentId,
   type ProjectId,
-  type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
@@ -29,14 +27,9 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "../t3-bridge/index.ts";
-import {
-  buildProviderInstanceOverridePatch,
-  latestProviderCheckedAt,
-  providerInstanceFieldsDropped,
-  textGenerationInstanceId,
-  type ProviderRefreshStamp,
-} from "./providerSettings.ts";
+import { latestProviderCheckedAt, type ProviderRefreshStamp } from "./providerSettings.ts";
 import { sessionHasScope, type SettingsNotice } from "./settingsWrites.ts";
+import type { ProviderWriteOutcome } from "./addProviderWizard.ts";
 import {
   customModelsKey,
   pendingCustomModelSaves,
@@ -83,55 +76,81 @@ function errorDescription(cause: Cause.Cause<unknown>, fallback = "The settings 
   return error instanceof Error ? (T3State.ClientErrors.thrownErrorMessage(error) ?? error.message) : fallback;
 }
 
-function configString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
+const { ProviderInstanceSettings: Instances, ProviderInstanceSaves: Saves, CustomModelEditor } = T3Providers;
 
 export function createProviderInstanceWrites(deps: ProviderInstanceWriteDependencies) {
   const settingsOf = (environmentId: EnvironmentId) => deps.readSettings(environmentId) ?? DEFAULT_SERVER_SETTINGS;
   const hasScope = (environmentId: EnvironmentId, scope: AuthEnvironmentScope) =>
     sessionHasScope(deps.readSessionState(environmentId), scope);
 
-  /** Sends one mutation; a failure is reported under `title`, an interruption only with `reportInterrupt`. */
-  async function send(
-    environmentId: EnvironmentId,
-    providerInstanceMutation: ProviderInstanceMutation,
-    patch: ServerSettingsPatch,
-    title: string,
-    options: { readonly reportInterrupt?: boolean } = {},
-  ): Promise<ProviderCommandResult<ServerSettings>> {
-    const result = await deps.updateSettings({ environmentId, input: { patch, providerInstanceMutation } });
-    if (result._tag === "Failure" && (result.interrupted !== true || options.reportInterrupt === true)) {
-      deps.notify({ level: "error", title, description: errorDescription(result.cause) });
+  interface InstanceQueue {
+    saves: ReturnType<typeof Saves.trackProviderInstance>;
+    last: Promise<ProviderInstanceConfig | undefined> | null;
+  }
+  const instanceQueues = new Map<string, InstanceQueue>();
+  let revision = 0;
+
+  /** Web's per-instance saves: a save's reply stands in until the config stream catches up. */
+  function instanceQueue(environmentId: EnvironmentId, instanceId: ProviderInstanceId): InstanceQueue {
+    const streamed = settingsOf(environmentId).providerInstances?.[instanceId];
+    const key = `${environmentId}\0${instanceId}`;
+    let queue = instanceQueues.get(key);
+    if (queue === undefined) {
+      queue = { saves: Saves.trackProviderInstance(streamed), last: null };
+      instanceQueues.set(key, queue);
+    } else {
+      queue.saves = Saves.observeProviderInstance(queue.saves, streamed);
     }
-    return result;
+    return queue;
   }
 
-  async function persistInstance(
+  /** One save at a time, each on top of the one before: a save replaces the whole instance. */
+  async function update(
     environmentId: EnvironmentId,
     instanceId: ProviderInstanceId,
+    previous: ProviderInstanceConfig,
     next: ProviderInstanceConfig,
-    textGenerationModelSelection?: ServerSettings["textGenerationModelSelection"],
   ): Promise<boolean> {
-    const patch: ServerSettingsPatch = textGenerationModelSelection === undefined ? {} : { textGenerationModelSelection };
-    const result = await send(environmentId, { operation: "upsert", instanceId, instance: next }, patch, "Could not update provider instance");
-    if (result._tag === "Failure") return false;
-    if (providerInstanceFieldsDropped(next, result.value.providerInstances?.[instanceId])) {
-      deps.notify({
-        level: "error",
-        title: "Could not update provider instance",
-        description: "This environment does not support this setting. Update T3 Code on it.",
+    const queue = instanceQueue(environmentId, instanceId);
+    const before = queue.last;
+    let saved = false;
+    const save = (async () => {
+      const latest = (before === null ? undefined : await before) ?? queue.saves.reply?.instance ?? previous;
+      queue.saves = Saves.startProviderInstanceSave(queue.saves);
+      const { patch, providerInstanceMutation } = Instances.planProviderInstanceUpdate({
+        settings: settingsOf(environmentId),
+        providers: deps.readProviders(environmentId),
+        instanceId,
+        previous: latest,
+        next: Saves.rebaseProviderInstance(previous, next, latest),
+        canWriteSettings: hasScope(environmentId, AuthSettingsWriteScope),
       });
-      return false;
-    }
-    return true;
+      const result = await deps.updateSettings({ environmentId, input: { patch, providerInstanceMutation } });
+      const outcome = Instances.settleProviderInstanceSave(asAtomResult(result), providerInstanceMutation);
+      saved = outcome.saved;
+      if (!outcome.saved && outcome.error !== null) {
+        deps.notify({ level: "error", title: "Could not save provider settings", description: outcome.error });
+      }
+      const reply = outcome.saved ? outcome.instance : undefined;
+      queue.saves = Saves.finishProviderInstanceSave(queue.saves, reply === undefined ? null : { instance: reply });
+      revision += 1;
+      return reply;
+    })();
+    queue.last = save;
+    await save;
+    if (queue.last === save) queue.last = null;
+    return saved;
+  }
+
+  function addFailed(instance: ProviderInstanceConfig, cause: Cause.Cause<unknown>, dialogClosed: boolean): ProviderWriteOutcome {
+    const error = errorDescription(cause);
+    if (!dialogClosed) return { created: false, error };
+    deps.notify({ level: "error", title: `Could not add ${Instances.providerInstanceName(instance)}`, description: error });
+    return { created: false, error: null };
   }
 
   const refreshing = new Set<EnvironmentId>();
   const customModelQueues = new Map<string, { storedKey: string; saves: readonly CustomModelSave[] }>();
-  let customModelRevision = 0;
 
   /** Web's `useCustomModelSaves`: a changed stored list settles the saves it echoes. */
   function customModelQueue(environmentId: EnvironmentId, instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) {
@@ -151,104 +170,88 @@ export function createProviderInstanceWrites(deps: ProviderInstanceWriteDependen
 
   const writes = {
     /**
-     * Adds an instance from the Add provider wizard; reports whether it was created. With
-     * `announceAs` (the driver's label) a created instance is announced, as the wizard does when it closes.
+     * The Add provider dialog's create. The success is a toast; a failure goes back to the dialog, or is a
+     * toast once the dialog has closed.
      */
     async create(
       environmentId: EnvironmentId,
       instanceId: ProviderInstanceId,
       instance: ProviderInstanceConfig,
-      options: { readonly announceAs?: string } = {},
-    ): Promise<boolean> {
-      if (!hasScope(environmentId, AuthProvidersManageScope)) return false;
+      options: { readonly dialogClosed: () => boolean },
+    ): Promise<ProviderWriteOutcome> {
+      if (!hasScope(environmentId, AuthProvidersManageScope)) return { created: false, error: null };
       const result = await deps.updateSettings({
         environmentId,
         input: { patch: {}, providerInstanceMutation: { operation: "create", instanceId, instance } },
       });
-      if (result._tag === "Success") {
-        if (options.announceAs !== undefined) {
-          deps.notify({
-            level: "success",
-            title: "Provider instance added",
-            description: `${options.announceAs} instance '${instanceId}' was added.`,
-          });
-        }
-        return true;
-      }
-      // Unlike the page's other writes, the wizard reports an interrupted create too.
-      deps.notify({ level: "error", title: "Could not add provider instance", description: errorDescription(result.cause) });
-      return false;
+      if (result._tag !== "Success") return addFailed(instance, result.cause, options.dialogClosed());
+      deps.notify({ level: "success", title: `${instance.displayName ?? Instances.providerInstanceName(instance)} added` });
+      return { created: true };
     },
 
-    /**
-     * AddCodexAccountDialog's Continue: the environment's instance map plus the new account, as one
-     * settings patch. Web only logs a failure, so nothing is reported here either.
-     */
-    async addChatGptAccount(environmentId: EnvironmentId, instanceId: ProviderInstanceId, instance: ProviderInstanceConfig): Promise<boolean> {
-      if (!hasScope(environmentId, AuthProvidersManageScope)) return false;
+    /** AddCodexAccountDialog's Add provider: the environment's instance map plus the new account, as one settings patch. */
+    async addChatGptAccount(
+      environmentId: EnvironmentId,
+      instanceId: ProviderInstanceId,
+      instance: ProviderInstanceConfig,
+      options: { readonly dialogClosed: () => boolean },
+    ): Promise<ProviderWriteOutcome> {
+      if (!hasScope(environmentId, AuthProvidersManageScope)) return { created: false, error: null };
       const result = await deps.updateSettings({
         environmentId,
         input: { patch: { providerInstances: { ...settingsOf(environmentId).providerInstances, [instanceId]: instance } } },
       });
-      return result._tag === "Success";
+      if (result._tag !== "Success") return addFailed(instance, result.cause, options.dialogClosed());
+      return { created: true };
     },
 
-    /** Saves an edit. Turning off the instance generated text runs on also resets that selection. */
-    update(
+    update,
+
+    /** The instance its editor shows and edits: the last save's reply until the config stream catches up. */
+    instance(environmentId: EnvironmentId, instanceId: ProviderInstanceId): ProviderInstanceConfig | undefined {
+      const { saves } = instanceQueue(environmentId, instanceId);
+      return saves.reply ? saves.reply.instance : saves.streamed;
+    },
+
+    /**
+     * Web's `removeInstance`: deletes a custom instance, or a default one's saved settings. A registry
+     * agent's managed files are then uninstalled if nothing else uses them.
+     */
+    async remove(
       environmentId: EnvironmentId,
-      instanceId: ProviderInstanceId,
-      previous: ProviderInstanceConfig,
-      next: ProviderInstanceConfig,
+      row: Parameters<typeof Instances.providerInstanceRemovalPrompt>[0],
     ): Promise<boolean> {
-      const isDisabling = next.enabled === false && resolveProviderInstanceEnabled(previous);
-      const clearsTextGeneration =
-        isDisabling &&
-        textGenerationInstanceId(settingsOf(environmentId), deps.readProviders(environmentId)) === instanceId &&
-        hasScope(environmentId, AuthSettingsWriteScope);
-      return persistInstance(
+      const result = await deps.updateSettings({
         environmentId,
-        instanceId,
-        next,
-        clearsTextGeneration ? DEFAULT_SERVER_SETTINGS.textGenerationModelSelection : undefined,
-      );
-    },
-
-    /** The setup section's Enable, which never touches the text generation selection. */
-    enable(environmentId: EnvironmentId, instanceId: ProviderInstanceId, next: ProviderInstanceConfig): Promise<boolean> {
-      return persistInstance(environmentId, instanceId, next);
-    },
-
-    /** Deletes a non-default instance; a registry agent's managed binary is then uninstalled if unused. */
-    async remove(environmentId: EnvironmentId, instanceId: ProviderInstanceId, instance: ProviderInstanceConfig): Promise<boolean> {
-      // Unlike the page's other writes, web's delete reports an interrupted removal too.
-      const result = await send(environmentId, { operation: "remove", instanceId }, {}, "Could not delete provider instance", {
-        reportInterrupt: true,
+        input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId: row.instanceId } },
       });
-      if (result._tag === "Failure") return false;
-      if (instance.driver !== "acpRegistry" || configString(instance.config, "source") === "local") return true;
-      const agentId = configString(instance.config, "agentId");
+      if (result._tag === "Failure") {
+        const error = Instances.providerInstanceFailureText(asAtomResult(result) as never);
+        if (error !== null) {
+          deps.notify({
+            level: "error",
+            title: row.isDefault ? "Could not reset provider" : "Could not remove provider",
+            description: error,
+          });
+        }
+        return false;
+      }
+      instanceQueues.delete(`${environmentId}\0${row.instanceId}`);
+      const name = Instances.providerInstanceName(row.explicitInstance ?? { driver: row.driver });
+      deps.notify({ level: "success", title: row.isDefault ? `${name} reset to its defaults` : `Removed ${name}` });
+      const agentId =
+        row.isDefault || row.explicitInstance === undefined ? null : Instances.removedInstanceManagedAgent(row.explicitInstance);
       if (agentId === null) return true;
       // Concurrent removals race client snapshots; the server decides whether the agent is still in use.
       const uninstall = await deps.uninstallAcpRegistryManagedBinary({ environmentId, input: { agentId } });
       if (uninstall._tag === "Failure" && uninstall.interrupted !== true) {
         deps.notify({
           level: "warning",
-          title: "Provider deleted, but managed files remain",
+          title: "Provider removed, but its installed files remain",
           description: errorDescription(uninstall.cause, "Managed binary cleanup failed."),
         });
       }
       return true;
-    },
-
-    /** Drops a default slot's stored instance so the driver's defaults apply again. */
-    async resetDefault(environmentId: EnvironmentId, driver: ProviderDriverKind): Promise<boolean> {
-      const result = await send(
-        environmentId,
-        { operation: "remove", instanceId: defaultInstanceIdForDriver(driver) },
-        {},
-        "Could not reset provider instance",
-      );
-      return result._tag === "Success";
     },
 
     /** A project-scoped page's switch: the projects' override of the instance, or none to follow the device. */
@@ -259,7 +262,7 @@ export function createProviderInstanceWrites(deps: ProviderInstanceWriteDependen
       value: boolean | undefined,
     ): Promise<void> {
       return deps.updateEnvironmentSettings(environmentId, {
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(settingsOf(environmentId), projectIds, instanceId, value),
+        projectSettingsOverrides: Instances.buildProviderInstanceOverridePatch(settingsOf(environmentId), projectIds, instanceId, value),
       });
     },
 
@@ -278,20 +281,16 @@ export function createProviderInstanceWrites(deps: ProviderInstanceWriteDependen
       const { queue } = customModelQueue(environmentId, instanceId, instance);
       const sent: CustomModelSave = { models: next, key: customModelsKey(next) };
       queue.saves = [...queue.saves, sent];
-      customModelRevision += 1;
-      // Explicit empty lists are kept: clearing custom models differs from the driver's defaults.
-      const config = isRecord(instance.config) ? { ...instance.config } : {};
-      config.customModels = next.map(T3Shared.ModelShared.toCustomModelSetting);
-      const { config: _omit, ...rest } = instance;
-      const saved = await writes.update(environmentId, instanceId, instance, { ...rest, config } as ProviderInstanceConfig);
+      revision += 1;
+      const saved = await update(environmentId, instanceId, instance, CustomModelEditor.withCustomModels(instance, next));
       queue.saves = settleCustomModelSave(queue.saves, sent, saved);
-      customModelRevision += 1;
+      revision += 1;
       return saved;
     },
 
-    /** Changes whenever a custom model save starts or settles, so a view knows to read `customModels` again. */
+    /** Changes whenever a save starts or settles, so a view knows to read `instance` and `customModels` again. */
     revision(): number {
-      return customModelRevision;
+      return revision;
     },
 
     /** Re-probes the environment's providers with fresh models and secrets; one refresh at a time. */
@@ -316,18 +315,10 @@ export function createProviderInstanceWrites(deps: ProviderInstanceWriteDependen
 
 export type ProviderInstanceWrites = ReturnType<typeof createProviderInstanceWrites>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object";
+/** The command result as client-runtime's save helpers read it. */
+function asAtomResult<T>(result: ProviderCommandResult<T>): never {
+  return (result._tag === "Success" ? AsyncResult.success(result.value) : AsyncResult.failure(result.cause)) as never;
 }
 
-/** Antigravity has no custom models; other drivers keep them in `config.customModels`. */
-export function storedCustomModels(instance: ProviderInstanceConfig): readonly CustomModelDefinition[] {
-  if (instance.driver === "antigravity") return [];
-  return T3Shared.ModelShared.readCustomModelEntries(isRecord(instance.config) ? instance.config.customModels : undefined);
-}
-
-/** Whether resetting a default slot also turns the provider off, which web's confirm mentions. */
-export function resetTurnsProviderOff(settings: Pick<ServerSettings, "providerInstances">, driver: ProviderDriverKind): boolean {
-  const instance = settings.providerInstances?.[defaultInstanceIdForDriver(driver)] ?? { driver };
-  return resolveProviderInstanceEnabled(instance) && !resolveProviderInstanceEnabled({ driver });
-}
+export const storedCustomModels = (instance: ProviderInstanceConfig): readonly CustomModelDefinition[] =>
+  CustomModelEditor.readInstanceCustomModels(instance);

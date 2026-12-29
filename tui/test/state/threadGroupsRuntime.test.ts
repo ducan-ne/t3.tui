@@ -274,18 +274,17 @@ describe("bulk menu actions (Sidebar.tsx handleMultiSelectContextMenu)", () => {
     expect(sent("settle").map((call) => call.request.input.threadId).sort()).toEqual(["t1", "t3"]);
   });
 
-  test("Unpin (N) asks about each pinned thread in turn, then unpins it", async () => {
+  test("Unpin (N) asks once for the selection, then unpins each pinned thread (requestThreadsUnpinConfirmation)", async () => {
     const { store, sent } = mounted({ threads: [shell("t1", { pinnedAt: BASE }), shell("t2", { pinnedAt: BASE }), shell("t3")] });
     store.actions.updateClientSettings?.({ confirmThreadUnpin: true });
     const done = store.actions.unpinThreads?.(["t1", "t2", "t3"]);
     await flush();
-    expect(store.getState().modal).toMatchObject({ kind: "confirm", message: `Unpin thread "Thread t1"?\nThis will move the thread out of your pinned section.` });
+    expect(store.getState().modal).toMatchObject({ kind: "confirm", message: "Unpin 2 threads?\nThis will move these threads out of your pinned section." });
     store.actions.resolveConfirm?.((store.getState().modal as { confirmId: string }).confirmId, true);
-    await flush();
-    store.actions.resolveConfirm?.((store.getState().modal as { confirmId: string }).confirmId, false);
     await done;
     await flush();
-    expect(sent("unpin").map((call) => call.request.input.threadId)).toEqual(["t1"]);
+    expect(store.getState().modal.kind).not.toBe("confirm");
+    expect(sent("unpin").map((call) => call.request.input.threadId)).toEqual(["t1", "t2"]);
   });
 
   test("Regenerate titles sends thread.regenerateTitle for each thread without one under way, and reports a kept title", async () => {

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { isThreadWoke } from "./state/projections/threadShells.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -36,6 +37,8 @@ import {
 import { readBoundedTextFile } from "./diff/fileViewer.ts";
 import type { ComposerSubmissionIntent } from "./composer/logic.ts";
 import { composerSendTitle } from "./state/composerSend.ts";
+import { consumePasteAsTextShortcut, isPasteAsTextArmed } from "./state/pastedPaths.ts";
+import { fillsSecretRequest } from "./ui/prompts.ts";
 import { gateWorktreeSend } from "./state/worktreeLayoutApproval.ts";
 import { runStartupLaunch } from "./state/startupLaunch.ts";
 import {
@@ -59,6 +62,7 @@ import {
   resolveTuiConfigDir,
 } from "./platform/index.ts";
 import { createLiveTtyOutput, resolveTtyWinsizeLibPath, type LiveTtyOutput } from "./platform/liveTtyOutput.ts";
+import { createTerminalAlerts, type TerminalAlerts } from "./platform/terminalNotifications.ts";
 import {
   probeKittyGraphicsApc,
   resolveKittyGraphicsCapabilitySync,
@@ -97,6 +101,7 @@ import {
   type TuiStore,
   buildComposerSubmissionPayload,
   resolveComposerSubmission,
+  forkRunsLocally,
   createDraftThreadStore,
   createRightPanelStore,
   resolveNewDraftDefaults,
@@ -107,6 +112,7 @@ import {
   TerminalDrawer,
 } from "./terminal/index.ts";
 import {
+  T3Features,
   T3Shared,
   type EnvironmentId,
   type OrchestrationV2SearchThreadsInput,
@@ -149,6 +155,8 @@ export interface TuiCliFlags extends CliConnectionArgs {
   readonly probeTimeoutMs: number;
   /** `t3-tui <dir>`: the folder to open as a project (web's `t3 <dir>` activation). */
   readonly openDirectory: string | null;
+  /** `--thread <id>`: the thread to open, as a popped-out TUI is started. */
+  readonly openThreadId: string | null;
   readonly help: boolean;
   readonly version: boolean;
   readonly rawArgv: readonly string[];
@@ -241,12 +249,14 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
   let noAutoIssueToken = false;
   let probeTimeoutMs = 8_000;
   let openDirectory: string | null = null;
+  let openThreadId: string | null = null;
   let help = false;
   let version = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--url" || arg === "--token" || arg === "--base-dir") index += 1;
+    else if (arg === "--thread") openThreadId = argv[++index] ?? null;
     else if (arg !== undefined && !arg.startsWith("-") && openDirectory === null) openDirectory = arg;
     if (arg === "--offline") offline = true;
     else if (arg === "--probe-connect") probeConnect = true;
@@ -272,6 +282,7 @@ export function parseTuiCliFlags(argv: readonly string[]): TuiCliFlags {
     noAutoIssueToken,
     probeTimeoutMs,
     openDirectory,
+    openThreadId,
     help,
     version,
     rawArgv: argv,
@@ -289,6 +300,7 @@ export function formatCliHelp(): string {
     "  --url <origin>            Explicit T3 server HTTP origin (e.g. http://127.0.0.1:3773)",
     "  --token <token>           Bearer or one-time pairing token",
     "  --base-dir <path>         Override T3 home directory (default: ~/.t3)",
+    "  --thread <id>             Open this thread",
     "  --offline                 Run in local offline UI mode without connecting",
     "  -v, --version             Print the t3-tui version",
     "  -h, --help                Show this help message",
@@ -298,7 +310,52 @@ export function formatCliHelp(): string {
 function isExactLocalSlashCommand(trigger: ReturnType<typeof activeTriggerAtCursor>): boolean {
   if (!trigger || trigger.kind !== "slash-command") return false;
   const query = trigger.query.trim().toLowerCase();
-  return query.length > 0 && LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query);
+  // `/fork` is not in the local list (web offers it only with a reply to branch from), but runs the same way.
+  return query === "fork" || (query.length > 0 && LOCAL_SLASH_COMMANDS.some((item) => item.value.toLowerCase() === query));
+}
+
+/** Web `insertSkillText`: replaces `:name` with the skill's instructions, unless the draft changed during the read. */
+async function insertSkillInstructions(input: {
+  readonly getState: () => TuiAppState;
+  readonly actions: TuiAppActions;
+  readonly cwd: string;
+  readonly path: string;
+  readonly trigger: { readonly rangeStart: number; readonly rangeEnd: number };
+  readonly apply: (text: string, cursor: number) => void;
+}): Promise<void> {
+  const before = input.getState();
+  const draft = before.composerDraft;
+  const instructions = (await input.actions.readSkillInstructions?.({ cwd: input.cwd, path: input.path })) ?? null;
+  const after = input.getState();
+  if (after.composerDraft !== draft || after.activeThreadId !== before.activeThreadId || after.activeDraft?.draftId !== before.activeDraft?.draftId) return;
+  if (instructions === null) return;
+  const inserted = `${instructions}\n`;
+  input.apply(
+    `${draft.slice(0, input.trigger.rangeStart)}${inserted}${draft.slice(input.trigger.rangeEnd)}`,
+    input.trigger.rangeStart + inserted.length,
+  );
+}
+
+/** The checkout the composer's draft or thread works in. */
+function composerWorkspaceCwdOf(state: TuiAppState): string | null {
+  const activeThread = state.threads.find((thread) => thread.id === state.activeThreadId);
+  return resolveActiveWorkspaceCwd({
+    activeDraft: state.activeDraft,
+    activeThread,
+    activeProject: state.projects.find(
+      (project) => project.id === (state.activeDraft?.projectId ?? activeThread?.projectId ?? state.activeProjectId),
+    ),
+    serverConfig: state.serverConfig ?? null,
+  });
+}
+
+/** Web `threadOwesWorkStable`: queued messages, or background work that holds the thread's completion. */
+function threadOwesWork(state: TuiAppState): boolean {
+  const shell = state.rawThreadShells?.find((thread) => String(thread.id) === state.activeThreadId);
+  return (
+    (state.activeQueueWorkflow?.queuedRuns.length ?? 0) > 0 ||
+    T3Shared.OrchestrationPendingBackgroundWork.backgroundWorkHoldsCompletion(shell?.pendingBackgroundTasks ?? [])
+  );
 }
 
 function buildComposerSuggestions(
@@ -320,12 +377,7 @@ function buildComposerSuggestions(
     const activeProject = state.projects.find(
       (project) => project.id === (state.activeDraft?.projectId ?? activeThread?.projectId ?? state.activeProjectId),
     );
-    const cwd = resolveActiveWorkspaceCwd({
-      activeDraft: state.activeDraft,
-      activeThread,
-      activeProject,
-      serverConfig: state.serverConfig ?? null,
-    });
+    const cwd = composerWorkspaceCwdOf(state);
     const selectedProvider = resolveEffectiveSkillProvider({
       composerControls: state.composerControls,
       activeThread,
@@ -344,18 +396,27 @@ function buildComposerSuggestions(
       includeLocalFallback: shouldIncludeLocalSkillFallback(state.serverConfig ?? null, cwd, state.activeProjectId),
       scanning: state.providerSkillsScanning === true,
     });
+    // `:name` offers only the skills that have a file to read (web `providerSkillHasFile`).
+    const colon = state.composerDraft[trigger.rangeStart] === ":";
+    const skills = colon
+      ? providerProjection.skills.filter((skill) => T3Features.ProviderSkills.providerSkillHasFile({ path: skill.path }))
+      : providerProjection.skills;
     const suggestions = buildProviderAutocompleteSuggestions({
       trigger,
-      skills: providerProjection.skills,
+      skills,
       providerSlashCommands: providerProjection.providerSlashCommands,
       localSlashCommands: LOCAL_SLASH_COMMANDS,
+      forkAvailable: state.forkAvailable === true && state.queuedRunEdit == null,
       showSkillsInSlashMenu: state.clientSettings?.showSkillsInSlashMenu,
     });
+    const offered = colon
+      ? suggestions.map((suggestion) => ({ ...suggestion, skillFile: skills.find((skill) => skill.name === suggestion.value)!.path }))
+      : suggestions;
     const status =
-      suggestions.length === 0
+      offered.length === 0
         ? composerAutocompleteStatus(trigger, { scanning: providerProjection.scanning })
         : null;
-    return { suggestions, status };
+    return { suggestions: offered, status };
   }
 
   if (trigger.kind === "path" || trigger.kind === "pull-request") {
@@ -460,6 +521,14 @@ function tryHandleLocalSlashCommand(
       // Web arms a fresh session only for the whole draft `/clear`; otherwise it goes out as a message.
       if (argument.length > 0 || actions.clearSession?.() !== true) return false;
       return clearComposer();
+    case "/fork":
+      // Web forks only for the whole draft `/fork`; with attachments or an edit open it goes out as a message.
+      if (argument.length > 0 || !forkRunsLocally(state) || actions.forkLatest === undefined) return false;
+      void actions.forkLatest(() => {
+        clearComposer();
+        return true;
+      });
+      return true;
     case "/quit":
     case "/exit":
       actions.quit();
@@ -578,6 +647,8 @@ export function createIntegratedRenderOptions(
   const draftThreadStore = config.draftThreadStore ?? createDraftThreadStore(integrationRegistry);
   let terminalWasOpen = false;
   let terminalSync: { open: boolean; columns: number; rows: number; heightRows: number; targetKey: string } | null = null;
+  /** Drafts written while their thread's turn ran (web `followUpDraftKeys`); emptying one drops it. */
+  const followUpDrafts = new Set<string>();
   let composerCursorByThread = new Map<string, number>();
   let latestState: TuiAppState | null = null;
   let latestActions: TuiAppActions | null = null;
@@ -626,7 +697,8 @@ export function createIntegratedRenderOptions(
   const discardIfEmptyDraft = (session: DraftThreadSession) => {
     const key = `draft:${session.draftId}`;
     const text = draftStore.peek(key)?.text ?? "";
-    if (text.trim().length === 0 && session.initialPrompt.trim().length === 0) {
+    // A draft holding a pasted key has content (web `hasPendingKeys`).
+    if (text.trim().length === 0 && session.initialPrompt.trim().length === 0 && latestActions?.composerSecrets?.has(key) !== true) {
       Effect.runSync(draftThreadStore.discardDraft(session.draftId).pipe(Effect.orElseSucceed(() => false)));
       draftStore.clear(key);
     }
@@ -719,6 +791,7 @@ export function createIntegratedRenderOptions(
   let newThreadSignature = "";
   let snoozeApiWasOpen = false;
   let newThreadWasOpenLastFrame = false;
+  let modalOpenLastFrame = false;
 
   const emptyThreadSearchAtom = Atom.make(AsyncResult.success({ matches: [] }));
   const searchEnvironmentIds: EnvironmentId[] = [];
@@ -743,7 +816,11 @@ export function createIntegratedRenderOptions(
         sessions,
         textOf: (draftId) => {
           const text = draftStore.peek(`draft:${draftId}`)?.text ?? "";
-          return text.trim().length > 0 ? text : (sessions.find((session) => String(session.draftId) === draftId)?.initialPrompt ?? "");
+          if (text.trim().length > 0) return text;
+          const prompt = sessions.find((session) => String(session.draftId) === draftId)?.initialPrompt ?? "";
+          // Web's label for a draft that holds only a pasted key.
+          const keyOnly = prompt === "" && (state.draftAttachmentCounts?.[draftId] ?? 0) === 0 && latestActions?.composerSecrets?.has(`draft:${draftId}`) === true;
+          return keyOnly ? "API key" : prompt;
         },
         attachmentCountOf: (draftId) => state.draftAttachmentCounts?.[draftId] ?? 0,
         viewOf: (session) => draftViewOf(session, state),
@@ -888,6 +965,7 @@ export function createIntegratedRenderOptions(
     WeakMap<Theme, WeakMap<SyntaxHighlighter, HighlightedMarkdown>>
   >();
   let lastThreadKey: string | null = null;
+  let lastSecretInsertion = 0;
 
   const markdownFor = (
     frame: Frame,
@@ -965,6 +1043,14 @@ export function createIntegratedRenderOptions(
         }
       }
       lastThreadKey = threadKey;
+      // Text the runtime wrote into the composer (a secured key's reference) joins this draft.
+      const insertion = state.composerSecrets?.insertion ?? 0;
+      if (insertion !== lastSecretInsertion) {
+        lastSecretInsertion = insertion;
+        const text = state.composerDraft;
+        composerCursorByThread.set(threadKey, text.length);
+        draftStore.editCurrent(threadKey, { text, cursor: text.length, selectionAnchor: null }, { cause: "paste" });
+      }
 
       // Web's typing guard hears the composer's focus.
       const composerFocused = frame.focused === "t3-composer/field";
@@ -1005,6 +1091,8 @@ export function createIntegratedRenderOptions(
         actions.updateComposerDraft(entry.text);
       };
       const submitComposerValue = (value: string, key: Key | null, intent?: ComposerSubmissionIntent | null) => {
+        // Nothing is sent, saved or answered while a pasted key waits to be secured.
+        if (actions.composerSecrets?.holdSend() === true) return;
         // While a question is open the composer is its answer field: Enter moves on or submits (web's `answeringQuestion`).
         if (answerFieldText(state) !== null) {
           actions.userInputAnswers?.advance();
@@ -1053,6 +1141,7 @@ export function createIntegratedRenderOptions(
             ? "steer"
             : (state.clientSettings?.followUpBehavior ?? "steer"),
           canSteer: state.composerCanSteer ?? true,
+          fork: forkRunsLocally(state),
         });
         const payload = buildComposerSubmissionPayload({
           text: value,
@@ -1068,6 +1157,8 @@ export function createIntegratedRenderOptions(
           // Web `planComposerTurn`: a New worktree send in a Git project needs a picked base branch.
           if (actions.branchToolbar?.checkDraftSendReady() === false) return;
           const promote = () => {
+          // A key pasted while the uploads or the approval were pending holds this send too.
+          if (actions.composerSecrets?.holdSend() === true) return;
           const exit = Effect.runSyncExit(
             draftThreadStore.promoteDraftToThread(session.draftId, textless ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : value, (input) =>
               Effect.sync(() => {
@@ -1149,6 +1240,9 @@ export function createIntegratedRenderOptions(
       const activeCursor = composerCursorByThread.get(threadKey) ?? draftStore.peek(threadKey)?.cursor ?? state.composerDraft.length;
       liveKeyFocus.composerCaretAtStart = activeCursor === 0;
       const composerAutocomplete = buildComposerSuggestions(state, activeCursor);
+      const composerWorkspaceCwd = composerWorkspaceCwdOf(state);
+      if (state.composerDraft.length === 0) followUpDrafts.delete(threadKey);
+      else if (state.activeRunActive === true) followUpDrafts.add(threadKey);
       const fallbackShortcut = config.submitShortcut === "mod+enter" ? "mod-enter" : config.submitShortcut;
       const composerProps: T3ComposerProps = {
         id: "t3-composer",
@@ -1193,9 +1287,34 @@ export function createIntegratedRenderOptions(
           }
           actions.updateComposerDraft(value);
         },
+        threadAwaitsFollowUp: followUpDrafts.has(threadKey) || threadOwesWork(state),
         onSubmit: submitComposerValue,
+        onAutocompleteAccept: (suggestion, { trigger }) => {
+          if (suggestion.skillFile === undefined || composerWorkspaceCwd === null) return;
+          void insertSkillInstructions({
+            getState: () => latestState ?? state,
+            actions,
+            cwd: composerWorkspaceCwd,
+            path: suggestion.skillFile,
+            trigger,
+            apply: (text, cursor) => {
+              composerCursorByThread.set(threadKey, cursor);
+              draftStore.editCurrent(threadKey, { text, cursor, selectionAnchor: null }, { cause: "autocomplete" });
+              actions.updateComposerDraft(text);
+            },
+          });
+        },
         // A terminal's drag-and-drop arrives as a pasted path: a paste of nothing but paths attaches them.
-        onPasteIntercept: (pasted) => actions.composerAttachments?.pasteText(pasted) ?? false,
+        // Then API keys are taken out (web `routeComposerPaste`); the paste-as-text shortcut skips that too.
+        onPasteIntercept: (pasted) => {
+          const literal = isPasteAsTextArmed();
+          if (actions.composerAttachments?.pasteText(pasted) === true) return true;
+          if (literal) {
+            consumePasteAsTextShortcut();
+            return false;
+          }
+          return fillsSecretRequest(state, pasted) || (actions.composerSecrets?.paste(pasted) ?? false);
+        },
       };
       liveKeyFocus.modelPickerOpen = popovers.modelPickerOpen;
       const controlOptions = {
@@ -1442,6 +1561,10 @@ export function createIntegratedRenderOptions(
             }
             actions.setModal({ kind: "none" });
           },
+          onDismissWoke: (threadId) => {
+            actions.dismissWoke?.(threadId);
+            actions.setModal({ kind: "none" });
+          },
           onEditSnoozeOptions: () => {
             actions.setModal({ kind: "none" });
             actions.openSettingsCategory?.("threads");
@@ -1461,6 +1584,7 @@ export function createIntegratedRenderOptions(
                   id: threadId,
                   title: thread?.title ?? threadId,
                   snoozedUntil: thread?.snoozedUntil ?? null,
+                  woke: (state.rawThreadShells ?? []).some((shell) => String(shell.id) === threadId && isThreadWoke(shell, new Date().toISOString())),
                 },
                 null,
                 frame,
@@ -1509,11 +1633,17 @@ export function createIntegratedRenderOptions(
         styles,
       );
 
-      // Entering a draft thread hands focus to its composer once no modal is in the way.
-      if (pendingFocusComposer && state.modal.kind === "none" && !newThreadWasOpenLastFrame) {
-        pendingFocusComposer = false;
-        frame.focused = "t3-composer/field";
+      // Entering a draft thread hands focus to its composer. In the frame that closes a dialog, the focus goes back to
+      // where the dialog was opened from, so the composer takes it in the next one.
+      if (pendingFocusComposer && state.modal.kind === "none") {
+        if (modalOpenLastFrame) {
+          frame.redraw();
+        } else {
+          pendingFocusComposer = false;
+          frame.focused = "t3-composer/field";
+        }
       }
+      modalOpenLastFrame = state.modal.kind !== "none";
     },
   };
 }
@@ -1881,6 +2011,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
     olderSettledShelf?.dispose();
     terminalController.dispose();
     activeStore.dispose();
+    terminalAlerts?.dispose();
     liveTtyOutput.dispose();
     process.exit(0);
   };
@@ -1892,6 +2023,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
   });
 
   let terminalController: LiveTerminalController = createOfflineTerminalController();
+  let terminalAlerts: TerminalAlerts | undefined;
   let olderSettledShelf: OlderSettledShelfSnapshot | null = null;
   const composerPopovers = { modelPickerOpen: false, permissionsMenuOpen: false };
   const searchHistory = createFileSearchQueryHistory();
@@ -2058,6 +2190,8 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
       shutdown();
     },
   });
+  // Listens from the first frame, so a focus change before the live store connects is not missed.
+  terminalAlerts = createTerminalAlerts({ input: process.stdin, output: liveTtyOutput, env: process.env });
   void probeKittyGraphicsApc({
     output: liveTtyOutput,
     timeoutMs: 80,
@@ -2079,6 +2213,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         argv: flags.rawArgv,
         onQuit: shutdown,
         onOpenExternalUrl: openExternalUrl,
+        terminalAlerts,
       });
       installThemePolarityAction(liveStore);
       installServerLaunchAction(liveStore);
@@ -2140,7 +2275,7 @@ export function startT3Tui(argv: readonly string[] = cliArgvFromProcess()): void
         scheduleRedraw?.();
       });
       // What opening the app does: `t3-tui <dir>` opens that folder, otherwise a draft opens in the most recent project.
-      runStartupLaunch(liveStore, { directory: flags.openDirectory, cwd: process.cwd() });
+      runStartupLaunch(liveStore, { directory: flags.openDirectory, threadId: flags.openThreadId, cwd: process.cwd() });
       scheduleServerLaunchOnboarding(liveStore);
       scheduleRedraw?.();
     }, 0);

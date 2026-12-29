@@ -48,11 +48,11 @@ describe("row payloads (web KeybindingRowMenu, resetKeybinding, unassignKeybindi
   });
 
   test("a custom rule with no default offers Remove and the target removeKeybinding sends", () => {
-    const rows = rowsFor([{ command: "script.build.run", key: "mod+shift+u" }, { command: "thread.stop", key: "mod+." }]);
-    const row = rowOf(rows, "thread.stop");
+    const rows = rowsFor([{ command: "script.build.run", key: "mod+shift+u" }, { command: "thread.popout", key: "mod+." }]);
+    const row = rowOf(rows, "thread.popout");
     expect(row.defaultKey).toBeNull();
     expect(kb.keybindingRowMenu(row)).toEqual({ reset: false, unassign: false, remove: true });
-    expect(kb.rowKeybindingTarget(row)).toEqual({ command: "thread.stop", key: "mod+." });
+    expect(kb.rowKeybindingTarget(row)).toEqual({ command: "thread.popout", key: "mod+." });
     expect(kb.resetInput(row)).toBeNull();
     expect(kb.keybindingRowMenu(rowOf(rows, "script.build.run")).unassign).toBe(false);
     expect(kb.rowKeybindingTarget(rowOf(rowsFor([{ command: "chat.new", key: "mod+9", when: "!terminalFocus" }]), "chat.new", "!terminalFocus"))).toEqual({
@@ -66,6 +66,18 @@ describe("row payloads (web KeybindingRowMenu, resetKeybinding, unassignKeybindi
     const row = rowOf(rowsFor([{ command: "composer.sendBackground", key: "mod+alt+enter", when: "false" }]), "composer.sendBackground", "false");
     expect(row.isUnassigned).toBe(true);
     expect(kb.keybindingRowMenu(row)).toEqual({ reset: row.source === "Custom" && row.defaultKey !== null, unassign: false, remove: false });
+  });
+});
+
+describe("a command with no shortcut (web buildKeybindingRows)", () => {
+  test("is listed unassigned, offers no row action, and saves without a replace target", () => {
+    const row = rowOf(rowsFor(), "thread.popout");
+    expect([row.key, row.when, row.isUnassigned, row.binding]).toEqual(["", "", true, null]);
+    expect(kb.keybindingRowMenu(row)).toEqual({ reset: false, unassign: false, remove: false });
+    expect(kb.unassignInput(row)).toBeNull();
+    const draft = kb.setDraftKey(row, kb.createKeybindingRowDraft(row), "mod+alt+p");
+    expect(kb.rowSaveInput(row, draft)).toEqual({ command: "thread.popout", key: "mod+alt+p" });
+    expect(kb.filterKeybindingRows(rowsFor(), "unassigned", PLATFORM).map((candidate) => candidate.command)).toContain("thread.popout");
   });
 });
 
@@ -132,16 +144,23 @@ describe("new binding (web useNewKeybindingDraft)", () => {
 describe("when tree (web WhenExpressionNodeEditor / WhenExpressionBuilder)", () => {
   const expr = (node: KeybindingWhenNode | undefined) => whenAstToExpression(node);
 
-  test("adds a default condition and a group at the root, anding with what is there", () => {
-    expect(expr(kb.addRootCondition(undefined))).toBe(kb.DEFAULT_WHEN_VARIABLE);
-    expect(expr(kb.addRootCondition(parse("composerFocus")))).toBe(`composerFocus && ${kb.DEFAULT_WHEN_VARIABLE}`);
+  /** What a draft holding `node` would save: a condition with no variable picked is left out. */
+  const saved = (node: KeybindingWhenNode | undefined) => kb.draftWhenExpression({ whenDraft: node });
+
+  test("adds an unset condition and a default group at the root, anding with what is there", () => {
+    const added = kb.addRootCondition(undefined);
+    expect(kb.whenConditionParts(added)).toEqual({ identifier: "", negated: false });
+    expect(saved(added)).toBe("");
+    expect(kb.whenConditionParts(kb.flattenWhenChildren(kb.addRootCondition(parse("composerFocus")), "and")[1]!)?.identifier).toBe("");
+    expect(saved(kb.addRootCondition(parse("composerFocus")))).toBe("composerFocus");
     expect(expr(kb.addRootGroup(undefined))).toBe(`${kb.DEFAULT_WHEN_VARIABLE} || !${kb.DEFAULT_WHEN_VARIABLE}`);
     expect(expr(kb.addRootGroup(parse("composerFocus")))).toBe(`composerFocus && (${kb.DEFAULT_WHEN_VARIABLE} || !${kb.DEFAULT_WHEN_VARIABLE})`);
   });
 
   test("adds a condition and a nested group of the other operator inside a group", () => {
     const group = parse("a && b");
-    expect(expr(kb.addWhenCondition(group))).toBe(`(a && b) && ${kb.DEFAULT_WHEN_VARIABLE}`);
+    expect(kb.flattenWhenChildren(kb.addWhenCondition(group)!, "and").map((child) => kb.whenConditionParts(child)?.identifier)).toEqual(["a", "b", ""]);
+    expect(saved(kb.addWhenCondition(group))).toBe("a && b");
     expect(expr(kb.addWhenGroup(group))).toBe(`(a && b) && (${kb.DEFAULT_WHEN_VARIABLE} || !${kb.DEFAULT_WHEN_VARIABLE})`);
     expect(expr(kb.addWhenGroup(parse("a || b")))).toBe(`(a || b) || (${kb.DEFAULT_WHEN_VARIABLE} && !${kb.DEFAULT_WHEN_VARIABLE})`);
   });
@@ -180,7 +199,7 @@ describe("when tree (web WhenExpressionNodeEditor / WhenExpressionBuilder)", () 
 });
 
 describe("writes (web KeybindingsSettings panel: saveKeybinding, removeKeybinding, openKeybindingsFile)", () => {
-  function setup(options: { readonly writable?: Record<string, boolean>; readonly operate?: boolean; readonly failing?: string; readonly path?: string | null } = {}) {
+  function setup(options: { readonly writable?: Record<string, boolean>; readonly operate?: boolean; readonly failing?: string; readonly path?: string | null; readonly projectScoped?: boolean } = {}) {
     const calls: unknown[] = [];
     const notices: unknown[] = [];
     const saving: unknown[] = [];
@@ -195,6 +214,7 @@ describe("writes (web KeybindingsSettings panel: saveKeybinding, removeKeybindin
         primaryEnvironmentId: environments[0]!,
         keybindingsConfigPath: options.path === undefined ? "/srv/keybindings.json" : options.path,
         availableEditors: ["vscode", "zed"] as never,
+        projectScoped: options.projectScoped ?? false,
       }),
       hasScope: (environmentId, scope) =>
         scope === AuthSettingsWriteScope ? options.writable?.[environmentId] ?? true : scope === AuthOrchestrationOperateScope ? options.operate ?? true : false,
@@ -239,6 +259,13 @@ describe("writes (web KeybindingsSettings panel: saveKeybinding, removeKeybindin
     const { settings, notices } = kbWithResult(createInterrupted());
     expect(await settings.save(upsertInput)).toBe(false);
     expect(notices.filter((notice) => notice !== null)).toEqual([]);
+  });
+
+  test("a project or checkout scope cannot write, since keybindings belong to the environment", async () => {
+    const { settings, calls } = setup({ projectScoped: true });
+    expect(settings.canWrite()).toBe(false);
+    expect(await settings.save(upsertInput)).toBe(false);
+    expect(calls).toEqual([]);
   });
 
   test("without settings:write on every environment nothing is sent", async () => {
@@ -289,7 +316,7 @@ function createInterrupted() {
 function kbWithResult(result: ReturnType<typeof createInterrupted>) {
   const notices: unknown[] = [];
   const settings = kb.createKeybindingsSettings({
-    scope: () => ({ connectedEnvironmentIds: ["env-a"] as EnvironmentId[], primaryEnvironmentId: null, keybindingsConfigPath: null, availableEditors: [] }),
+    scope: () => ({ connectedEnvironmentIds: ["env-a"] as EnvironmentId[], primaryEnvironmentId: null, keybindingsConfigPath: null, availableEditors: [], projectScoped: false }),
     hasScope: () => true,
     upsert: async () => result,
     remove: async () => result,

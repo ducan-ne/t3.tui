@@ -12,10 +12,25 @@ import {
   type StyleInput,
 } from "tui";
 import { createT3Styles } from "../ui/theme.ts";
+import { findNavigationDelta, formatThreadFindCount, renderFindBar } from "../ui/threadFind.ts";
+import {
+  closeTerminalFind,
+  createTerminalFind,
+  isTerminalFindKey,
+  openTerminalFind,
+  setTerminalFindQuery,
+  stepTerminalFind,
+  terminalLineText,
+  terminalMatchSpan,
+  type TerminalFind,
+} from "./find.ts";
 import { encodeKeyToVt } from "./keyEncoder.ts";
-import type { TerminalDrawerActions, TerminalDrawerState, TerminalSpanStyle } from "./types.ts";
+import type { TerminalDrawerActions, TerminalDrawerState, TerminalEmulator, TerminalSpanStyle } from "./types.ts";
 
 export const TERMINAL_SURFACE_FOCUS_ID = "t3-terminal-drawer/viewport";
+/** Under `t3-terminal`, so the find field keeps the terminal's keybinding context, as web's bar does. */
+const FIND_ID = "t3-terminal-find";
+const FIND_FIELD_ID = `${FIND_ID}/field`;
 export const COMPOSER_FALLBACK_FOCUS_ID = "t3-composer/field";
 
 export interface TerminalFocusCoordinator {
@@ -80,6 +95,7 @@ type Hit = {
     | "height-up"
     | "maximize"
     | "latest"
+    | "find"
     | "resize-border";
   readonly tabId?: string;
 };
@@ -90,7 +106,7 @@ type DrawerState = {
   hits: Hit[];
   dragging: boolean;
   restoreHeight: number | null;
-  scrollOffsets: Map<string, number>;
+  find: TerminalFind;
   resizeByTab: Map<string, string>;
   focusCoordinator: TerminalFocusCoordinator;
 };
@@ -132,7 +148,7 @@ export const TerminalDrawer = definePrimitive({
     hits: [],
     dragging: false,
     restoreHeight: null,
-    scrollOffsets: new Map(),
+    find: createTerminalFind(),
     resizeByTab: new Map(),
     focusCoordinator: createTerminalFocusCoordinator(),
   }),
@@ -153,30 +169,25 @@ export const TerminalDrawer = definePrimitive({
       state.rowsVisible = rows;
       props().actions.onResize(current.id, columns, rows);
     }
-    function scrolledRows(tabId: string): number {
-      const found = props().state.tabs.find((candidate) => candidate.id === tabId);
-      return Math.max(found?.scrollOffset ?? 0, state.scrollOffsets.get(tabId) ?? 0);
-    }
-    function scroll(tabId: string, delta: number): boolean {
-      const current = props().state.tabs.find((candidate) => candidate.id === tabId);
-      if (!current) return false;
-      const before = state.scrollOffsets.get(tabId) ?? 0;
-      const limit = Math.max(0, current.emulator.snapshot().scrollbackLines);
-      state.scrollOffsets.set(tabId, Math.max(0, Math.min(limit, before + delta)));
-      const scrollable = current.emulator as unknown as { scrollViewport?: (delta: number) => void };
-      if (typeof scrollable.scrollViewport === "function") scrollable.scrollViewport(delta);
+    function scroll(emulator: TerminalEmulator, delta: number): boolean {
+      emulator.scrollViewport(delta);
       return true;
     }
-    function scrollToLatest(tabId: string): void {
-      const rows = scrolledRows(tabId);
-      if (rows > 0) scroll(tabId, -rows);
-      state.scrollOffsets.set(tabId, 0);
+    function scrollToLatest(emulator: TerminalEmulator): void {
+      if (emulator.viewportOffset > 0) emulator.scrollViewport(-emulator.viewportOffset);
+    }
+    function openFind(frame: Frame): void {
+      const current = tab();
+      if (!current) return;
+      openTerminalFind(state.find, current.emulator);
+      frame.focused = FIND_FIELD_ID;
     }
     function setHeight(rows: number): void {
       props().actions.onSetHeight?.(Math.max(TERMINAL_DRAWER_MIN_ROWS, Math.round(rows)));
     }
     function handleKey(key: Key, frame: Frame): boolean {
-      void frame;
+      // The find field is drawn inside the drawer and inherits these keys: none of its keys are the shell's.
+      if (frame.focused === FIND_FIELD_ID) return false;
       const current = tab();
       const actions = props().actions;
       if (key.name === "escape" || (key.name === "newline" && key.ctrl && !key.alt) || (key.name === "char" && key.text.toLowerCase() === "j" && key.ctrl && !key.alt)) {
@@ -189,8 +200,12 @@ export const TerminalDrawer = definePrimitive({
         return true;
       }
       if (!current) return false;
-      if (key.name === "end" && !key.ctrl && !key.alt && !key.shift && scrolledRows(current.id) > 0) {
-        scrollToLatest(current.id);
+      if (isTerminalFindKey(key)) {
+        openFind(frame);
+        return true;
+      }
+      if (key.name === "end" && !key.ctrl && !key.alt && !key.shift && current.emulator.viewportOffset > 0) {
+        scrollToLatest(current.emulator);
         return true;
       }
       if (key.alt && !key.ctrl) {
@@ -204,7 +219,7 @@ export const TerminalDrawer = definePrimitive({
       const sequence = encodeKeyToVt(key);
       if (sequence === null) return false;
       if (sequence.length > 0) {
-        scrollToLatest(current.id);
+        scrollToLatest(current.emulator);
         actions.onInput(current.id, sequence);
       }
       return true;
@@ -220,8 +235,8 @@ export const TerminalDrawer = definePrimitive({
       const mouse = key.mouse;
       if (!mouse) return false;
       const current = tab();
-      if (mouse.action === "scroll-up") return current ? scroll(current.id, 3) : false;
-      if (mouse.action === "scroll-down") return current ? scroll(current.id, -3) : false;
+      if (mouse.action === "scroll-up") return current ? scroll(current.emulator, 3) : false;
+      if (mouse.action === "scroll-down") return current ? scroll(current.emulator, -3) : false;
       if (mouse.action === "drag" && state.dragging) {
         setHeight(rect.y + rect.rows - mouse.y);
         return true;
@@ -252,7 +267,8 @@ export const TerminalDrawer = definePrimitive({
           state.restoreHeight = height;
           setHeight(TERMINAL_DRAWER_MAXIMIZED_ROWS);
         }
-      } else if (hit.action === "latest" && current) scrollToLatest(current.id);
+      } else if (hit.action === "latest" && current) scrollToLatest(current.emulator);
+      else if (hit.action === "find") openFind(frame);
       else if (hit.action === "new") actions.onCreateTab();
       else if (hit.action === "drawer-close") {
         state.focusCoordinator.restore(frame);
@@ -264,7 +280,7 @@ export const TerminalDrawer = definePrimitive({
       else if (hit.action === "select" && hit.tabId) actions.onSelectTab(hit.tabId);
       return true;
     }
-    return { resize, scroll, scrolledRows, handleKey, mouse, tab };
+    return { resize, handleKey, mouse, tab };
   },
   keys: (key, part) => part.api.handleKey(key, part.frame),
   slots: (slot, Root) => {
@@ -275,6 +291,12 @@ export const TerminalDrawer = definePrimitive({
       draw: (viewport) => {
         const { frame, rect, props, state } = viewport;
         state.focusCoordinator.observe(frame, props.state.open, `${viewport.core.id}/viewport`);
+        // Find belongs to one terminal: hiding the drawer or showing another closes it.
+        const find = state.find;
+        if (find.emulator && (!props.state.open || viewport.api.tab()?.emulator !== find.emulator)) {
+          closeTerminalFind(find);
+          if (frame.focused === FIND_FIELD_ID) frame.focused = `${viewport.core.id}/viewport`;
+        }
         if (!props.state.open || rect.rows <= 0 || rect.columns <= 0) return;
         const height = Math.max(1, Math.min(rect.rows, props.state.heightRows));
         const drawerRect: Rect = { x: rect.x, y: rect.y, columns: rect.columns, rows: height };
@@ -348,6 +370,8 @@ export const TerminalDrawer = definePrimitive({
         }
         put("[clear]", { dim: true }, { action: "clear" });
         put(" ", {});
+        put("[find]", { dim: true }, { action: "find" });
+        put(" ", {});
         if (current?.mode === "observe") {
           put("[observe]", { fg: 6, bold: true });
           put(" ", {});
@@ -372,6 +396,57 @@ export const TerminalDrawer = definePrimitive({
           state.hits.push({ action: "drawer-close", y: headerY, x0: closeX, x1: closeX + closeWidth });
         }
 
+        // Over the border row, which leaves every terminal row readable; a drawer too short for one uses the header.
+        const renderBar = () => {
+          if (!find.emulator) return;
+          const y = hasBorder ? drawerRect.y : headerY;
+          const controls = hasBorder ? state.hits.filter((hit) => hit.y === y && hit.action !== "resize-border") : [];
+          const right = Math.min(drawerRect.x + drawerRect.columns, ...controls.map((hit) => hit.x0 - 1));
+          const barRect: Rect = { x: drawerRect.x, y, columns: right - drawerRect.x, rows: 1 };
+          paint(frame, barRect, {});
+          const total = find.matches.length;
+          const close = () => {
+            closeTerminalFind(find);
+            frame.focused = `${viewport.core.id}/viewport`;
+          };
+          renderFindBar(
+            frame,
+            barRect,
+            {
+              id: FIND_ID,
+              label: "Find in terminal",
+              query: find.query,
+              countLabel: find.query ? formatThreadFindCount(find.active, total) : "",
+              noResults: find.query.length > 0 && total === 0,
+              navigationDisabled: total === 0,
+              onQueryChange: (query) => setTerminalFindQuery(find, query),
+              onStep: (delta) => stepTerminalFind(find, delta > 0),
+              onClose: close,
+            },
+            t3Styles,
+          );
+          const field = frame.focusables.find((part) => part.id === FIND_FIELD_ID);
+          if (!field) return;
+          // Tab would move on to the terminal, where the next key goes to the shell.
+          field.acceptsTab = true;
+          const fieldKeys = field.keys;
+          field.keys = (key: Key) => {
+            if (key.name === "escape") {
+              close();
+              return true;
+            }
+            if (key.name === "tab" || isTerminalFindKey(key)) return true;
+            const delta = findNavigationDelta(key, true, find.stepped);
+            if (delta !== null) {
+              stepTerminalFind(find, delta > 0);
+              return true;
+            }
+            return fieldKeys(key);
+          };
+        };
+
+        renderBar();
+
         if (!current) {
           if (bodyRect.rows > 0) text(frame, bodyRect.x + 1, bodyRect.y, truncate(EMPTY_MESSAGE, Math.max(1, bodyRect.columns - 2)), { dim: true }, bodyRect);
           if (bodyRect.rows > 1 && bodyRect.columns > widthOf(NEW_TERMINAL_LABEL) + 1) {
@@ -391,6 +466,7 @@ export const TerminalDrawer = definePrimitive({
             bodyRect,
           );
         }
+        find.rows = terminalRect.rows;
         if (terminalRect.rows <= 0) return;
         const snapshot = current.emulator.snapshot();
         for (let row = 0; row < terminalRect.rows; row += 1) {
@@ -406,10 +482,25 @@ export const TerminalDrawer = definePrimitive({
             column += widthOf(value);
           }
         }
-        if (snapshot.cursor.visible && snapshot.cursor.y < terminalRect.rows && snapshot.cursor.x < terminalRect.columns) {
-          frame.cursor = { x: terminalRect.x + snapshot.cursor.x, y: terminalRect.y + snapshot.cursor.y };
+        const offset = current.emulator.viewportOffset;
+        const match = find.matches[find.active];
+        if (match) {
+          const row = match.row - (snapshot.scrollbackLines - offset);
+          const line = row >= 0 && row < terminalRect.rows ? terminalLineText(snapshot.lines[row] ?? []) : null;
+          const span = line === find.activeLine ? terminalMatchSpan(line, find.query, match.index) : null;
+          if (span && span.column < terminalRect.columns) {
+            const active = frame.styles.style({ inverse: true, bold: true });
+            const value = truncate(span.text, terminalRect.columns - span.column, "");
+            text(frame, terminalRect.x + span.column, terminalRect.y + row, value, active, terminalRect);
+          }
         }
-        if (viewport.api.scrolledRows(current.id) > 0 && terminalRect.columns > widthOf(LATEST_BADGE) + 1) {
+        // The cursor is a screen position, which scrolling moves down the viewport.
+        const cursorY = snapshot.cursor.y + offset;
+        const typing = frame.focused !== FIND_FIELD_ID;
+        if (typing && snapshot.cursor.visible && cursorY < terminalRect.rows && snapshot.cursor.x < terminalRect.columns) {
+          frame.cursor = { x: terminalRect.x + snapshot.cursor.x, y: terminalRect.y + cursorY };
+        }
+        if (offset > 0 && terminalRect.columns > widthOf(LATEST_BADGE) + 1) {
           const badgeX = terminalRect.x + terminalRect.columns - widthOf(LATEST_BADGE) - 1;
           const badgeY = terminalRect.y + terminalRect.rows - 1;
           text(frame, badgeX, badgeY, LATEST_BADGE, t3Styles.accent, terminalRect);

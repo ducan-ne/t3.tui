@@ -34,3 +34,8 @@ function store<T>(initializer: Initializer<T>) {
   };
   return hook;
 }
+
+/** Vanilla stores, as `createStore` and `useStore` of zustand: the same store, read through a selector. */
+export const createStore = create;
+export const useStore = <T, U = T>(source: { getState: () => T }, selector: (value: T) => U = (value) => value as unknown as U): U =>
+  selector(source.getState());

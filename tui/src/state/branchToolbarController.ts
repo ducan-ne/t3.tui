@@ -26,6 +26,7 @@ import {
   mergeBranchRefPages,
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
+  resolveCheckoutBranch,
   resolveConfirmedSelectedRef,
   resolveCurrentWorkspaceLabel,
   resolveDefaultWorktreeBaseBranch,
@@ -121,7 +122,7 @@ export interface BranchToolbarDeps {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly getState: () => TuiAppState;
   readonly vcs: BranchToolbarVcs;
-  readonly commands: { readonly updateMetadata: Command; readonly stopSession: Command };
+  readonly commands: { readonly updateMetadata: Command };
   readonly run: <T>(command: Command, request: object) => Promise<ProviderCommandResult<T>>;
   readonly session: (environmentId: string) => Parameters<typeof sessionHasScope>[0];
   readonly setPinned: (environmentId: EnvironmentId, pinned: boolean) => Promise<ProviderCommandResult<unknown>>;
@@ -267,7 +268,11 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
       envMode: context.envMode,
       activeWorktreePath: context.worktreePath,
       activeThreadBranch: context.threadBranch,
-      currentGitBranch: context.currentGitBranch,
+      // Web falls back to the listed current ref before the thread's branch while the status is unknown.
+      currentGitBranch: resolveCheckoutBranch(
+        state.activeVcsStatus as never,
+        refs.find((ref) => ref.current)?.name ?? context.threadBranch,
+      ),
     });
     const values = [...refs.map((ref) => ref.name), ...(createValue === null ? [] : [createValue])];
     const shown = normalized.length === 0
@@ -313,15 +318,7 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
           })()
         : null;
     const total = data?.totalCount ?? 0;
-    const status =
-      error ??
-      (loadingFirst
-        ? "Loading refs..."
-        : fetchingNext
-          ? "Loading more refs..."
-          : hasNextPage
-            ? `Showing ${refs.length} of ${total} refs`
-            : null);
+    const status = error ?? (fetchingNext ? "Loading more refs..." : hasNextPage ? `Showing ${refs.length} of ${total} refs` : null);
     return {
       picker: "branch",
       title: selectingBase ? "Base branch" : "Branch",
@@ -330,7 +327,7 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
       items,
       status,
       notice: refs.some((ref) => blockedFor(context, projectCheckoutRoot, ref, selectingBase)) ? WORKTREE_CHANGE_BLOCKED_MESSAGE : null,
-      emptyText: loadingFirst ? "" : "No refs found.",
+      emptyText: loadingFirst ? "Loading refs..." : "No refs found.",
       startFromOrigin: selectingBase ? context.startFromOrigin : null,
       hasNextPage,
       loading: loadingFirst,
@@ -406,11 +403,35 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
   }
 
   // ---- thread and draft writes (web `setThreadBranch`)
+  const reportSwitchFailure = (result: ProviderCommandResult<unknown>) => {
+    if (result._tag === "Success" || result.interrupted === true) return;
+    deps.notify(`Failed to switch ref. ${toBranchActionErrorMessage(failureOf(result))}`);
+  };
+
+  /** Web `moveServerThread`: moves a started thread's branch and checkout; false when the server refuses. */
+  const moveServerThread = async (
+    context: BranchToolbarContext,
+    branch: string | null,
+    worktreePath: string | null,
+    expectedBranch?: string,
+  ): Promise<boolean> => {
+    const result = await deps.run(deps.commands.updateMetadata, {
+      environmentId: context.environmentId,
+      input: { threadId: context.threadId!, branch, worktreePath, ...(expectedBranch === undefined ? {} : { expectedBranch }) },
+    });
+    // Once a later pick moved the thread on, the server rightly refuses to move it back.
+    const movedOn =
+      expectedBranch !== undefined &&
+      deps.getState().rawThreadShells?.find((thread) => String(thread.id) === context.threadId)?.branch !== expectedBranch;
+    if (!movedOn) reportSwitchFailure(result);
+    return result._tag === "Success";
+  };
+
   const setThreadBranch = (
     context: BranchToolbarContext,
     branch: string | null,
     worktreePath: string | null,
-    options: { readonly automatic?: boolean; readonly onMetadataFailure?: () => void } = {},
+    options: { readonly automatic?: boolean } = {},
   ): boolean => {
     const hasServerThread = context.thread !== null;
     if (hasServerThread && !hasScope(context.environmentId, AuthOrchestrationOperateScope)) return false;
@@ -423,16 +444,13 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
     }
     if (hasServerThread) {
       const threadId = context.threadId!;
-      if (latest.runtime !== null && worktreePath !== latest.worktreePath) {
-        void deps.run(deps.commands.stopSession, { environmentId: context.environmentId, input: { threadId } });
-      }
       void deps
         .run(deps.commands.updateMetadata, {
           environmentId: context.environmentId,
           input: { threadId, branch, worktreePath, ...(options.automatic === true ? { expectedEmpty: true } : {}) },
         })
         .then((result) => {
-          if (result._tag !== "Success") options.onMetadataFailure?.();
+          if (options.automatic !== true) reportSwitchFailure(result);
         });
       return true;
     }
@@ -527,16 +545,23 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
       : refName.name;
 
     await runBranchAction(context, async () => {
+      // The server refuses a move that would end background work, so ask it before Git changes
+      // the project's checkout, which other threads can share.
+      const movesThread = context.thread !== null && target.nextWorktreePath !== latest.worktreePath;
+      if (movesThread && !(await moveServerThread(context, selectedBranchName, target.nextWorktreePath))) return;
       const result = await deps.run<{ readonly refName?: string }>(deps.vcs.switchRef, {
         environmentId: context.environmentId,
         input: { cwd: target.checkoutCwd, refName: refName.name },
       });
       if (result._tag === "Success") {
         const nextBranchName = refName.isRemote ? (result.value.refName ?? selectedBranchName) : selectedBranchName;
+        // The move saved this branch, and saving it again could undo a later pick.
+        if (movesThread && nextBranchName === selectedBranchName) return;
         if (context.thread !== null || isCurrentPick()) setThreadBranch(context, nextBranchName, target.nextWorktreePath);
         return;
       }
-      if (result.interrupted !== true) deps.notify(`Failed to switch ref. ${toBranchActionErrorMessage(failureOf(result))}`);
+      reportSwitchFailure(result);
+      if (movesThread) await moveServerThread(context, latest.threadBranch, latest.worktreePath, selectedBranchName);
     });
   };
 
@@ -786,7 +811,7 @@ export function createBranchToolbarController(deps: BranchToolbarDeps): {
       if (context === null || context.draft === null) return true;
       // Web `planComposerTurn`: a New worktree send in a Git project needs a picked base branch.
       const needsBase =
-        context.envMode === "worktree" && context.worktreePath === null && context.isGitRepo && context.threadBranch === null && !context.isScratchProject;
+        context.envMode === "worktree" && context.worktreePath === null && context.requiresWorktreeBase && context.threadBranch === null && !context.isScratchProject;
       if (needsBase) deps.notify("Select a base branch before sending in New worktree mode.");
       return !needsBase;
     },

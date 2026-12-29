@@ -67,7 +67,7 @@ export function secretRequestSourcesFor(
 ): readonly SecretRequestSource[] {
   if (item.fields !== undefined) return [];
   if (!canUseReferences || !T3State.ServerState.hasFeatureFlag(config, "secretProviders")) return [];
-  return T3Features.SecretRequest.secretRequestSources(config, config?.settings.secretProviders ?? {});
+  return T3Features.SecretRequest.configuredSecretSources(config?.settings.secretProviders ?? {});
 }
 
 export interface SecretRequestsDeps {

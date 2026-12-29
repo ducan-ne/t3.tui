@@ -1,107 +1,66 @@
 /**
  * Settings › Providers, laid out as web's narrow layout stacks it (apps/web/src/components/settings/
- * ProviderSettingsPanel.tsx, ProviderInstanceCard.tsx, ProviderModelsSection.tsx): the environment's
- * provider instances and Add provider, then the selected instance's editor. Writes go through
- * `actions.providerInstances` (one `providerInstanceMutation` per change) and the model preference
- * patches web sends. The page's own state (selection, pending confirm, model filter, held placements)
- * lives in the settings pane and resets when another instance is selected, as web's editor remounts.
+ * ProviderSettingsPanel.tsx, ProviderInstanceDetail.tsx, ProviderModelsSection.tsx): the provider list and
+ * its header, then everything about the selected provider. What the page says and writes comes from the
+ * client-runtime modules web uses. The page's own state (selection, pending confirm, model filter, held
+ * placements) lives in the settings pane and resets when another instance is selected, as web's detail remounts.
  */
+import { mSource } from "gt-i18n";
+
 import {
   DEFAULT_SERVER_SETTINGS,
-  disallowedProviderMessage,
   isManagedDriverAllowed,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-  T3Connection,
-  T3Features,
+  T3Providers,
   T3State,
-  type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
+  type ServerConfig,
 } from "../../t3-bridge/index.ts";
-import type { CustomModelDefinition } from "../../state/customModelSaves.ts";
 import { readCodexSetupMode, redactedPlaceholder } from "../../state/providerAuthFlow.ts";
-import { resetTurnsProviderOff, storedCustomModels } from "../../state/providerInstanceWrites.ts";
-import {
-  customModelPlaceholder,
-  describeModelCapabilities,
-  filterModels,
-  groupModelsForDisplay,
-  hasReasoningControl,
-  listedModels,
-  MODEL_FILTER_THRESHOLD,
-  modelCountsLabel,
-  modelGroup,
-  modelListChanges,
-  type ModelGroup,
-  movedModelOrder,
-  nextHiddenModelsForBulkToggle,
-  placedHiddenModels,
-  providerModelsForDisplay,
-  validateCustomModelSlug,
-} from "../../state/providerModels.ts";
-import {
-  classifyProviderEnvironmentAccess,
-  providerInstanceListRows,
-  providerInstanceName,
-  providerLastCheckedAt,
-  type ProviderInstanceListRow,
-} from "../../state/providerSettings.ts";
+import { providerLastCheckedAt } from "../../state/providerSettings.ts";
 import {
   addCommandArgument,
-  clearSecretField,
   commitTextField,
-  configuredCommandArgs,
-  deriveProviderSettingsFields,
   editCommandArgument,
-  isLocalAcpConfig,
-  managedInstanceLocks,
   nextConfigForSelect,
-  nextProviderConfigWithFieldValue,
-  publishEnvironmentRows,
-  readProviderConfigBoolean,
-  readProviderConfigString,
   readSecretState,
-  readSelectValue,
   REJECTED_FIELD_TEXT,
   removeCommandArgument,
-  type ManagedInstanceLocks,
+  type ProviderSettingsFieldModel,
 } from "../../state/providerSettingsFields.ts";
-import {
-  getProviderStatusKey,
-  getProviderSummary,
-  getProviderVersionLabel,
-  providerAuthLabel,
-  type ProviderStatusKey,
-} from "../../state/providerStatus.ts";
 import { applyPendingScopedWrites } from "../../state/scopedSettings.ts";
 import { settingsScopeContextOf } from "../../state/settingsScopeContext.ts";
 import type { TuiAppActions, TuiAppState } from "../types.ts";
-import type { SettingRow } from "./catalog.ts";
+import { MIXED_VALUE, type SettingRow } from "./catalog.ts";
 import { acpSessionRows } from "./providerAcpSessions.ts";
-import {
-  info,
-  row,
-  section,
-  updateEnvironment,
-  type InstancePresentation,
-  type PageContext,
-} from "./providerPage.ts";
-import { codexManagedRuntimeRows, setupRows, urlAuthRows } from "./providerSetup.ts";
+import { info, row, section, updateInstance, type OpenProvider, type PageContext } from "./providerPage.ts";
+import { accountRows, codexCliSwitchRows, codexManagedRuntimeRows, urlAuthRows } from "./providerSetup.ts";
 import { textGeneratorRows } from "./providerTextGenerators.ts";
-import { instanceAdvisoryRows, providerUpdatesRows } from "./providerUpdates.ts";
+import { instanceAdvisoryRows, providerUpdatesRows, uncheckedProvidersNote } from "./providerUpdates.ts";
 import { usageSourceRows } from "./providerUsageSources.ts";
+
+const {
+  ProviderInstanceSettings: Instances,
+  ProviderStatus,
+  ProviderModels,
+  ModelOrdering,
+  CustomModelEditor,
+  ProviderSettingsForm,
+  ProviderEnvironmentVariables: Variables,
+  ProviderUpdate,
+  RelativeTime,
+} = T3Providers;
 
 export const PROVIDERS_FILTER_ROW_ID = "providers:filter:models";
 
 export interface ProvidersPageState {
-  /** The instance the editor shows; null shows the first listed one. */
+  /** The instance the detail shows; null shows the first listed one. */
   readonly selectedInstanceId: string | null;
-  /** A Delete or Reset waiting for its confirmation. */
-  readonly confirm: { readonly kind: "delete" | "reset"; readonly instanceId: string } | null;
+  /** A removal waiting for its confirmation: an instance, or one of its custom models. */
+  readonly confirm: { readonly kind: "remove" | "remove-model"; readonly instanceId: string; readonly slug?: string } | null;
   readonly modelFilter: string;
   /** Web's held placements: a model shown or hidden on its own keeps its group until the list regroups. */
   readonly heldPlacements: ReadonlyMap<string, boolean>;
@@ -141,11 +100,11 @@ export function detachedProvidersPageView(): ProvidersPageView {
   return { state: FRESH_PROVIDERS_PAGE_STATE, update: () => undefined, focusRow: () => undefined, refreshIn: () => undefined };
 }
 
-/** What the page's rows depend on besides the app state: its own state and the custom model saves in flight. */
+/** What the page's rows depend on besides the app state: its own state and the saves in flight. */
 export function providersPageKey(page: ProvidersPageState, actions: TuiAppActions): string {
   let held = "";
   for (const [slug, hidden] of page.heldPlacements) held += `${slug}${hidden ? "+" : "-"},`;
-  const confirm = page.confirm === null ? "" : `${page.confirm.kind}:${page.confirm.instanceId}`;
+  const confirm = page.confirm === null ? "" : `${page.confirm.kind}:${page.confirm.instanceId}:${page.confirm.slug ?? ""}`;
   return [
     page.selectedInstanceId ?? "",
     confirm,
@@ -162,79 +121,10 @@ export const providerListRowId = (instanceId: string) => `providers:instance:${i
 export const providerEditorRowId = (instanceId: string) => `providers:editor:${instanceId}`;
 export const providerModelRowId = (instanceId: string, slug: string) => `providers:model:${instanceId}:${slug}`;
 
-
-/** Web's PROVIDER_PRESENTATION (components/usage/usageProviders.ts): the drivers T3 Code reads usage for. */
-const USAGE_READING_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "claudeAgent",
-  "grok",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "muse",
-]);
-
-/** Web's UsageAccessReads: what turning on usage access lets T3 Code read for the agent. */
-function usageAccessReads(driver: string): string {
-  switch (driver) {
-    case "claudeAgent":
-      return "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.";
-    case "opencode":
-      return "Reads its usage database, and its Go key to ask OpenCode for your Go limits.";
-    case "antigravity":
-      return "Reads its conversation history, and its sign-in to ask Google for your limits.";
-    case "cursor":
-      return "Asks Grok Build for your account's usage, using the API key you gave T3 Code.";
-    default:
-      return "Reads its session history.";
-  }
-}
-
-const COMPATIBILITY_LABELS = { broken: "Incompatible", unsupported: "Unsupported" } as const;
-
-interface ProjectOverride {
-  /** The representative project's own override, when it has one. */
-  readonly value: boolean | undefined;
-  readonly effectiveEnabled: boolean;
-}
-
-
-function presentInstance(
-  listRow: ProviderInstanceListRow,
-  live: ServerProvider | undefined,
-  projectOverride: ProjectOverride | undefined,
-): InstancePresentation {
-  const instance = listRow.explicitInstance ?? ({ driver: listRow.driver } as ProviderInstanceConfig);
-  const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
-  const effectiveProvider = live === undefined ? undefined : { ...live, enabled };
-  const compatibility = enabled ? live?.compatibilityAdvisory : undefined;
-  const statusKey: ProviderStatusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
-  const summary = enabled ? getProviderSummary(effectiveProvider) : { headline: "Disabled", detail: null };
-  const hasCompatibilityWarning =
-    compatibility !== undefined && compatibility.status !== "supported" && compatibility.status !== "unknown";
-  const driverOption = T3Features.ProviderClients.providerClients.get(instance.driver);
-  return {
-    instance,
-    live,
-    driverOption,
-    enabled,
-    displayName: instance.displayName?.trim() || driverOption?.label || String(instance.driver),
-    accentColor: T3State.ProviderInstanceDisplayState.normalizeProviderAccentColor(instance.accentColor) ?? undefined,
-    statusKey,
-    headline: summary.headline,
-    inlineStatusDetail: hasCompatibilityWarning
-      ? (COMPATIBILITY_LABELS[compatibility.status as keyof typeof COMPATIBILITY_LABELS] ?? "Limited support")
-      : summary.detail,
-    needsAttention: statusKey === "warning" || statusKey === "error",
-    versionLabel: getProviderVersionLabel(live?.version),
-  };
-}
-
-
 /**
- * The Providers page rows: the scope's environment, its instances, the selected one's editor, then
- * `advancedRows` (the environment's Advanced section), which web shows only beside an editable list.
+ * The Providers page rows: the scope's environment, its instances, the selected one's detail, usage sources,
+ * text generators, then `advancedRows` (the environment's Advanced section), which web shows only beside an
+ * editable list.
  */
 export function providersPageRows(
   state: TuiAppState,
@@ -260,34 +150,23 @@ export function providersPageRows(
     ];
   }
   const environmentId = environment.environmentId;
-  const access = classifyProviderEnvironmentAccess({
+  const access = Instances.classifyProviderEnvironmentAccess({
     connectionPhase: environment.connection.phase,
     hasServerConfig: true,
     operateAccess: summary?.providerOperateAccess ?? "pending",
   });
   if (access.kind !== "editable" && access.kind !== "read-only") {
-    const title =
-      access.kind === "loading"
-        ? "Loading provider settings"
-        : access.kind === "error"
-          ? "Could not connect to this device"
-          : "Provider settings are unavailable";
-    const description =
-      access.kind === "loading"
-        ? access.reason === "permissions"
-          ? "Checking what this session is allowed to change."
-          : `Waiting for ${environment.label}'s configuration.`
-        : T3Connection.connectionStatusTitle({ phase: environment.connection.phase, error: summary?.errorMessage ?? null } as never);
-    return [section("providers", "Providers"), info("unavailable", title, { description })];
+    const text = Instances.providerEnvironmentUnavailableText(access, {
+      label: environment.label,
+      connection: { phase: environment.connection.phase, error: summary?.errorMessage ?? null } as never,
+    });
+    return [section("providers", "Providers"), info("unavailable", text.title, { description: text.description })];
   }
   // Web's `useEnvironmentSettings`: the environment's own settings, with this client's pending writes.
   const [withPending] = applyPendingScopedWrites([environment], state.pendingScopedWrites ?? []);
   const settings = withPending?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
   const scope = scopeContext.scope;
-  const projectIds =
-    scope.kind === "project" || scope.kind === "checkout"
-      ? scope.members.filter((member) => member.environmentId === environmentId).map((member) => member.id)
-      : [];
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const context: PageContext = {
     state,
     actions,
@@ -295,29 +174,21 @@ export function providersPageRows(
     environmentId,
     environmentLabel: environment.label,
     summary,
+    config: { ...(serverConfig as ServerConfig), settings },
     settings,
     providers: serverConfig.providers,
     readOnly: access.kind === "read-only",
     canWriteSettings: summary?.settingsWriteAllowed === true,
     managedPolicy: serverConfig.managedPolicy,
-    projectIds,
-    // Older servers silently ignore project provider overrides, so web hides them there.
-    showProjectOverride:
-      projectIds.length > 0 && serverConfig.environment.capabilities.projectProviderInstanceOverrides === true,
+    projectIds: projectScoped ? scope.members.filter((member) => member.environmentId === environmentId).map((member) => member.id) : null,
   };
-  return [...listRows(context), ...editorRows(context), ...usageSourceRows(context), ...textGeneratorRows(context), ...advancedRows()];
+  // The server drops text generators under a provider allow-list.
+  const generators = context.managedPolicy?.limits?.providers?.allowedDrivers === undefined ? textGeneratorRows(context) : [];
+  const { rows, open } = listRows(context);
+  return [...rows, ...(open === null ? [] : detailRows(context, open)), ...usageSourceRows(context), ...generators, ...advancedRows()];
 }
 
-function projectOverrideFor(context: PageContext, instanceId: ProviderInstanceId): ProjectOverride | undefined {
-  const projectId = context.projectIds[0];
-  if (!context.showProjectOverride || projectId === undefined) return undefined;
-  return {
-    value: context.settings.projectSettingsOverrides?.[projectId]?.providerInstances?.[instanceId]?.enabled,
-    effectiveEnabled: resolveProjectProviderInstanceEnabled(context.settings, projectId, instanceId),
-  };
-}
-
-/** The instance the editor shows. An instance the Add provider wizard created is selected until the user picks another (web's `onCreated={setSelectedInstanceId}`). */
+/** The instance the detail shows. An instance the Add provider wizard created is selected until the user picks another. */
 function selectedInstanceIdOf(context: PageContext): string | null {
   const created = context.state.providerCreated;
   if (created != null && created.environmentId === context.environmentId && context.view.state.sections.createdSeen !== created.token) {
@@ -326,18 +197,8 @@ function selectedInstanceIdOf(context: PageContext): string | null {
   return context.view.state.selectedInstanceId;
 }
 
-function instanceRows(context: PageContext): ProviderInstanceListRow[] {
-  const selected = selectedInstanceIdOf(context);
-  return providerInstanceListRows(context.settings, context.providers, (selected ?? undefined) as ProviderInstanceId | undefined);
-}
-
-function selectedListRow(context: PageContext, rows: readonly ProviderInstanceListRow[]): ProviderInstanceListRow | undefined {
-  const selected = selectedInstanceIdOf(context);
-  return rows.find((candidate) => candidate.instanceId === selected) ?? rows[0];
-}
-
-/** Selecting another instance remounts web's editor, which drops its filter, placements and confirm. */
-function selectInstance(context: PageContext, instanceId: string): void {
+/** Selecting another instance remounts web's detail, which drops its filter, placements and confirm. */
+function selectInstance(context: PageContext, instanceId: string | null): void {
   context.view.update({
     selectedInstanceId: instanceId,
     sections: { ...context.view.state.sections, createdSeen: context.state.providerCreated?.token ?? null },
@@ -346,26 +207,46 @@ function selectInstance(context: PageContext, instanceId: string): void {
     heldPlacements: new Map(),
     emailRevealed: false,
   });
-  context.view.focusRow(providerEditorRowId(instanceId));
+  if (instanceId !== null) context.view.focusRow(providerEditorRowId(instanceId));
 }
 
-function listRows(context: PageContext): SettingRow[] {
+/** Web's `ProviderInstanceEntry`: the instance as its detail shows and edits it. */
+function describeRow(context: PageContext, listRow: OpenProvider["row"]): OpenProvider {
+  const saved = context.actions.providerInstances?.instance?.(context.environmentId, listRow.instanceId);
+  const description = Instances.describeProviderInstance({
+    config: context.config,
+    providers: context.providers,
+    row: saved === undefined ? listRow : { ...listRow, explicitInstance: saved },
+    projectIds: context.projectIds,
+  });
+  const { enablement } = description;
+  return {
+    ...description,
+    // On in some of a project's checkouts still runs there, so its status shows.
+    enabled: enablement.enabled || enablement.mixed,
+    live: description.provider,
+  };
+}
+
+/** The list header (Checked, Refresh, updates, Add provider) and one row per instance. */
+function listRows(context: PageContext): { readonly rows: SettingRow[]; readonly open: OpenProvider | null } {
   const { actions, environmentId } = context;
   const refresh = context.state.providerRefresh?.[environmentId];
   const refreshing = refresh?.refreshing === true;
   const checkedAt = providerLastCheckedAt(context.providers, refresh?.stamp ?? null);
   const now = Date.now();
-  const checked = checkedAt === null ? undefined : providerCheckedLabel(checkedAt, now);
-  const nextLabelChange = checkedAt === null || refreshing ? null : msUntilCheckedLabelChange(checkedAt, now);
+  const checked = checkedAt === null ? "" : RelativeTime.formatRelativeTimeLabel(checkedAt, mSource, now);
+  const nextLabelChange = checkedAt === null || refreshing ? null : RelativeTime.msUntilRelativeTimeChange(checkedAt, now);
   if (nextLabelChange !== null) context.view.refreshIn(nextLabelChange);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider = !context.readOnly && context.managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
+  const note = uncheckedProvidersNote(context);
   const rows: SettingRow[] = [
-    section("providers", "Providers", context.environmentLabel),
+    section("providers", "Providers", note === null ? context.environmentLabel : `${context.environmentLabel} · ${note}`),
     row({
       id: "providers:action:refresh",
       label: "Refresh provider status",
-      valueText: refreshing ? "Refreshing providers" : (checked ?? "Refresh"),
+      valueText: refreshing ? "Checking…" : checked === "" ? "Refresh" : `Checked ${checked}`,
       description: "Re-checks every provider, reloads secrets and refreshes model lists.",
       searchTerms: ["refresh provider status checked models reload"],
       ...(refreshing || context.summary?.orchestrationReadAllowed !== true
@@ -381,14 +262,6 @@ function listRows(context: PageContext): SettingRow[] {
       }),
     );
   }
-  const instances = instanceRows(context);
-  const selected = selectedListRow(context, instances);
-  for (const listRow of instances) {
-    const live = context.providers.find((provider) => provider.instanceId === listRow.instanceId);
-    const projectOverride = projectOverrideFor(context, listRow.instanceId);
-    const presentation = presentInstance(listRow, live, projectOverride);
-    rows.push(providerListRow(context, listRow, presentation, projectOverride, selected?.instanceId === listRow.instanceId));
-  }
   if (canAddProvider) {
     rows.push(
       row({
@@ -401,271 +274,237 @@ function listRows(context: PageContext): SettingRow[] {
       }),
     );
   }
-  if (instances.length === 0) rows.push(info("none", "No providers configured."));
-  return rows;
+  const selected = selectedInstanceIdOf(context);
+  const instances = Instances.deriveProviderInstanceRows(
+    context.settings,
+    context.providers,
+    (selected ?? undefined) as ProviderInstanceId | undefined,
+  );
+  // A provider that was asked for but is gone is not swapped for another account.
+  const openRow = instances.find((candidate) => selected === null || candidate.instanceId === selected);
+  let open: OpenProvider | null = null;
+  for (const listRow of instances) {
+    const described = describeRow(context, listRow);
+    if (listRow === openRow) open = described;
+    rows.push(providerListRow(context, described, listRow === openRow));
+  }
+  if (instances.length === 0) rows.push(info("none", "No providers yet. Add one to start working with an agent."));
+  else if (openRow === undefined) rows.push(info("gone", "This provider is no longer available on this device."));
+  return { rows, open };
 }
 
-function providerListRow(
-  context: PageContext,
-  listRow: ProviderInstanceListRow,
-  presentation: InstancePresentation,
-  projectOverride: ProjectOverride | undefined,
-  selected: boolean,
-): SettingRow {
-  const { actions, environmentId } = context;
-  const { instance, enabled, displayName } = presentation;
-  const managedDriverReason = isManagedDriverAllowed(context.managedPolicy, instance.driver)
-    ? undefined
-    : disallowedProviderMessage(context.managedPolicy?.organization, presentation.driverOption?.label ?? String(instance.driver));
-  // The policy refuses switching it on; switching it off stays the user's call.
-  const toggleBlocked =
-    String(instance.driver) === "grok" ||
-    context.readOnly ||
-    (projectOverride !== undefined && !context.canWriteSettings) ||
-    (!enabled && managedDriverReason !== undefined);
-  // Web's ProjectOverrideInheritance: the project's value applies, over the device's.
-  const overrideSource =
-    projectOverride?.value === undefined
-      ? null
-      : `Overridden for this project · device ${resolveProviderInstanceEnabled(instance) ? "On" : "Off"}`;
-  const summary = [
-    `${presentation.headline}${presentation.needsAttention && presentation.inlineStatusDetail ? ` · ${presentation.inlineStatusDetail}` : ""}`,
-    overrideSource,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const resetOverride =
-    projectOverride?.value === undefined || context.readOnly || !context.canWriteSettings
-      ? undefined
-      : () => void actions.providerInstances?.writeProjectOverride(environmentId, context.projectIds, listRow.instanceId, undefined);
+function providerListRow(context: PageContext, open: OpenProvider, selected: boolean): SettingRow {
+  const { instance, live, enabled, name } = open;
+  const instanceId = open.row.instanceId;
+  const version = ProviderUpdate.providerVersionState(live, { enabled, dispatching: isDispatching(context, instanceId) });
+  const versionNotice = version.problem ?? version.advisory?.title;
+  // Next to a green dot, the plan alone says it is signed in.
+  const status = version.progress ?? open.summary.account ?? open.summary.headline;
+  const accentColor = T3State.ProviderInstanceDisplayState.normalizeProviderAccentColor(instance.accentColor);
   return row({
-    id: providerListRowId(listRow.instanceId),
+    id: providerListRowId(instanceId),
     kind: "provider",
     dense: true,
-    label: displayName,
-    valueText: enabled ? "On" : "Off",
-    description: managedDriverReason !== undefined && !enabled ? `${summary} · ${managedDriverReason}` : summary,
-    searchTerms: ["provider instance agent", displayName, listRow.instanceId, listRow.driver],
+    label: name,
+    description: [open.versionLabel, status, versionNotice].filter(Boolean).join(" · "),
+    searchTerms: ["provider instance agent", name, instanceId, open.row.driver],
     provider: {
-      instanceId: listRow.instanceId,
-      driver: listRow.driver,
-      ...(presentation.accentColor === undefined ? {} : { accentColor: presentation.accentColor }),
-      displayName,
+      instanceId,
+      driver: open.row.driver,
+      ...(accentColor ? { accentColor } : {}),
+      displayName: name,
       enabled,
       selected,
-      statusKey: presentation.statusKey,
-      summary,
-      ...(presentation.versionLabel === null ? {} : { versionLabel: presentation.versionLabel }),
-      ...(projectOverride?.value === undefined ? {} : { projectOverride: projectOverride.value }),
+      tone: ProviderStatus.providerStatusTone(live, enabled),
+      status,
+      ...(open.versionLabel === null ? {} : { versionLabel: open.versionLabel }),
+      ...(versionNotice === undefined
+        ? {}
+        : {
+            versionNotice: {
+              text: versionNotice,
+              warning: version.problem !== null || (enabled && ProviderUpdate.hasProviderCompatibilityWarning(live)),
+            },
+          }),
     },
-    open: () => selectInstance(context, listRow.instanceId),
-    ...(toggleBlocked
-      ? {}
-      : {
-          run: () => {
-            if (projectOverride !== undefined) {
-              void actions.providerInstances?.writeProjectOverride(environmentId, context.projectIds, listRow.instanceId, !enabled);
-              return;
-            }
-            void actions.providerInstances?.update(environmentId, listRow.instanceId, instance, { ...instance, enabled: !enabled });
-          },
-        }),
-    ...(resetOverride === undefined ? {} : { reset: resetOverride }),
+    open: () => selectInstance(context, instanceId),
   });
 }
 
-const MINUTE_MS = 60_000;
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
+export const isDispatching = (context: PageContext, instanceId: ProviderInstanceId): boolean =>
+  context.state.providerUpdates?.updating.includes(`${context.environmentId}\u0000${instanceId}`) === true;
 
-/** Web's `msUntilRelativeTimeChange`: how long the "Checked …" label keeps its text, at most a day. */
-export function msUntilCheckedLabelChange(isoDate: string, nowMs: number): number | null {
-  const time = Date.parse(isoDate);
-  if (Number.isNaN(time)) return null;
-  const elapsedMs = Math.max(0, nowMs - time);
-  const unitMs = elapsedMs < HOUR_MS ? MINUTE_MS : elapsedMs < DAY_MS ? HOUR_MS : DAY_MS;
-  return Math.min(time + (Math.floor(elapsedMs / unitMs) + 1) * unitMs - nowMs, DAY_MS);
-}
-
-/** Web's "Checked …" label: "just now" under a minute, then the elapsed minutes, hours or days. */
-export function providerCheckedLabel(isoDate: string, nowMs: number): string {
-  const time = Date.parse(isoDate);
-  if (Number.isNaN(time)) return "Checked unavailable";
-  const elapsedMs = Math.max(0, nowMs - time);
-  const minutes = Math.floor(elapsedMs / 60_000);
-  if (minutes < 1) return "Checked just now";
-  if (minutes < 60) return `Checked ${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `Checked ${hours}h ago`;
-  return `Checked ${Math.floor(hours / 24)}d ago`;
-}
-
-function editorRows(context: PageContext): SettingRow[] {
-  const instances = instanceRows(context);
-  const listRow = selectedListRow(context, instances);
-  if (listRow === undefined) return [];
-  const live = context.providers.find((provider) => provider.instanceId === listRow.instanceId);
-  const projectOverride = projectOverrideFor(context, listRow.instanceId);
-  const presentation = presentInstance(listRow, live, projectOverride);
+/** Everything about one provider: how it is doing, its account, how it starts, and its models. */
+function detailRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const account = accountRows(context, open);
   return [
-    ...identityRows(context, listRow, presentation),
-    ...setupRows(context, listRow, presentation),
-    ...runtimeRows(context, listRow, presentation),
-    ...environmentRows(context, listRow, presentation),
-    ...acpSessionRows(context, listRow, presentation),
-    ...modelRows(context, listRow, presentation),
+    ...headerRows(context, open, account.length > 0),
+    ...accountSection(context, open, account),
+    ...launchRows(context, open),
+    ...appearanceRows(context, open),
+    ...acpSessionRows(context, open),
+    ...modelRows(context, open),
   ];
 }
 
-/** The editor's first section: status, name and colour, usage access, and Delete or Reset. */
-function identityRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
-  const { actions, environmentId, view } = context;
-  const { instance, live, enabled, displayName } = presentation;
-  const instanceId = listRow.instanceId;
-  const update = (next: ProviderInstanceConfig) => actions.providerInstances?.update(environmentId, instanceId, instance, next);
-  const badge = presentation.driverOption?.badgeLabel;
+/** The detail's header: name, its switch, its menu (remove or reset), then what needs attention. */
+function headerRows(context: PageContext, open: OpenProvider, hasAccount: boolean): SettingRow[] {
+  const { actions, environmentId } = context;
+  const { instance, live, name, enablement } = open;
+  const instanceId = open.row.instanceId;
   const rows: SettingRow[] = [
     row({
       id: providerEditorRowId(instanceId),
       kind: "section",
-      label: displayName,
-      description: [String(instanceId), badge, presentation.versionLabel].filter(Boolean).join(" · "),
+      label: name,
+      description: [open.versionLabel, open.summary.headline].filter(Boolean).join(" · "),
     }),
   ];
 
-  // Status: the account (its email redacted until revealed) or the summary, then notices.
-  const authEmail = live?.auth.email?.trim();
-  const isAuthenticated = enabled && live?.auth.status === "authenticated";
-  const authLabel = isAuthenticated && live !== undefined ? (providerAuthLabel(live.auth) ?? null) : null;
-  const shownEmail = authEmail && (view.state.emailRevealed ? authEmail : redactedPlaceholder(authEmail));
-  const status =
-    isAuthenticated && authEmail
-      ? [`Authenticated as ${shownEmail}`, authLabel, presentation.inlineStatusDetail].filter(Boolean).join(" · ")
-      : [presentation.headline, presentation.inlineStatusDetail].filter(Boolean).join(" · ");
+  const deviceEnabled = enablement.deviceEnabled;
+  const switchedOn = enablement.enabled;
+  const fixed = Instances.isProviderSwitchFixed(open.row.driver);
+  const session = context.summary?.sessionState;
+  const canOverride =
+    enablement.projectDenial === undefined &&
+    context.canWriteSettings &&
+    // Resending a project's whole entry can take more than settings:write.
+    (!session || Instances.canWriteProviderOverride(session, context.settings, context.projectIds ?? [], instanceId));
+  const blocked = fixed || (enablement.projectScoped ? !canOverride : context.readOnly);
+  const denial =
+    enablement.projectDenial !== undefined
+      ? open.enablementNote
+      : switchedOn || enablement.mixed || isManagedDriverAllowed(context.managedPolicy, instance.driver)
+        ? undefined
+        : open.enableDenial;
+  const note = enablement.projectScoped
+    ? [
+        open.enablementNote,
+        enablement.overridden ? `Device ${deviceEnabled ? "On" : "Off"}` : undefined,
+        "Turning it on or off applies to this project. Everything below applies to the whole environment.",
+      ]
+    : [denial];
+  const toggle = () => {
+    const next = !switchedOn && open.enableDenial === undefined;
+    if (enablement.projectScoped) {
+      void actions.providerInstances?.writeProjectOverride(environmentId, context.projectIds ?? [], instanceId, next);
+      return;
+    }
+    void updateInstance(context, open, Instances.withProviderEnabled(instance, next));
+  };
   rows.push(
     row({
-      id: `providers:status:${instanceId}`,
-      kind: isAuthenticated && authEmail ? "action" : "info",
-      label: "Status",
-      valueText: isAuthenticated && authEmail ? (view.state.emailRevealed ? "Hide email" : "Reveal email") : undefined,
-      description: status,
-      searchTerms: ["provider status authenticated version", status],
-      ...(isAuthenticated && authEmail ? { run: () => view.update({ emailRevealed: !view.state.emailRevealed }) } : {}),
+      id: `providers:enabled:${instanceId}`,
+      kind: "boolean",
+      label: `Enable ${name}`,
+      valueText: enablement.mixed ? MIXED_VALUE : switchedOn ? "On" : "Off",
+      description: note.filter(Boolean).join(" · "),
+      searchTerms: ["enable disable turn on off provider", name],
+      ...(blocked || (denial !== undefined && !switchedOn) ? { readOnly: true } : { run: toggle }),
+      ...(enablement.overridden && canOverride
+        ? { reset: () => void actions.providerInstances?.writeProjectOverride(environmentId, context.projectIds ?? [], instanceId, undefined) }
+        : {}),
     }),
   );
+  if (!context.readOnly) rows.push(...removalRows(context, open));
 
-  rows.push(...instanceAdvisoryRows(context, listRow, presentation), ...urlAuthRows(context, listRow, presentation));
+  rows.push(...codexCliSwitchRows(context, open, "notice"));
 
-  const editable = !context.readOnly;
-  rows.push(
-    row({
-      id: `providers:display-name:${instanceId}`,
-      kind: "text",
-      label: "Display name",
-      valueText: instance.displayName ?? "",
-      textValue: instance.displayName ?? "",
-      description: `Empty uses ${presentation.driverOption?.label ?? "the instance label"}.`,
-      searchTerms: ["provider display name label rename"],
-      ...(editable
-        ? {
-            saveText: (value: string) => {
-              const trimmed = value.trim();
-              const { displayName: _omit, ...rest } = instance;
-              void update((trimmed.length > 0 ? { ...rest, displayName: trimmed } : rest) as ProviderInstanceConfig);
-            },
-          }
-        : { readOnly: true }),
-    }),
-    row({
-      id: `providers:accent-color:${instanceId}`,
-      kind: "text",
-      label: "Accent color",
-      valueText: presentation.accentColor ?? "",
-      textValue: presentation.accentColor ?? "",
-      description: "A hex color like #2563eb marks this instance; empty clears it.",
-      searchTerms: ["provider accent color hex badge"],
-      ...(editable
-        ? {
-            validateText: (value: string) =>
-              value.trim().length === 0 || T3State.ProviderInstanceDisplayState.normalizeProviderAccentColor(value) !== undefined
-                ? null
-                : "Enter a hex color like #2563eb.",
-            saveText: (value: string) => {
-              const normalized = T3State.ProviderInstanceDisplayState.normalizeProviderAccentColor(value.trim());
-              const { accentColor: _omit, ...rest } = instance;
-              void update((normalized ? { ...rest, accentColor: normalized } : rest) as ProviderInstanceConfig);
-            },
-          }
-        : { readOnly: true }),
-    }),
-  );
-  if (USAGE_READING_DRIVERS.has(String(instance.driver))) {
-    const allowed = instance.usageAccess === "allowed";
+  if (enablement.projectScoped && hasAccount && !resolveProviderInstanceEnabled(instance)) {
     rows.push(
       row({
-        id: `providers:usage-access:${instanceId}`,
-        kind: "boolean",
-        label: "Usage access",
-        valueText: allowed ? "On" : "Off",
-        description: usageAccessReads(String(instance.driver)),
-        searchTerms: ["usage access quota limits read"],
-        ...(editable
-          ? { run: () => void update({ ...instance, usageAccess: allowed ? "denied" : "allowed" }) }
-          : { readOnly: true }),
+        id: `providers:turn-on:${instanceId}`,
+        label: `${name} is off for this environment`,
+        valueText: "Turn on",
+        description: "Turn it on there to install it or sign in.",
+        ...(context.readOnly || open.enableDenial !== undefined
+          ? { readOnly: true }
+          : { run: () => void updateInstance(context, open, Instances.withProviderEnabled(instance, true)) }),
       }),
     );
   }
-  rows.push(...removalRows(context, listRow, presentation));
+
+  if (live?.auth.action !== undefined && !context.readOnly) rows.push(...urlAuthRows(context, open));
+  else rows.push(...problemRows(context, open));
+  rows.push(...instanceAdvisoryRows(context, open));
   return rows;
 }
 
-/** Delete (an added instance) or Reset (a configured default slot), each confirmed first. */
-function removalRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
+/** Why it is not working, where no account row already offers the fix. */
+function problemRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { instance, live, enabled, name } = open;
+  const instanceId = open.row.instanceId;
+  const tone = ProviderStatus.providerStatusTone(live, enabled);
+  const version = ProviderUpdate.providerVersionState(live, { enabled, dispatching: isDispatching(context, instanceId) });
+  const fixedByAccountRow =
+    !context.readOnly &&
+    live !== undefined &&
+    (live.installed
+      ? live.auth.status === "unauthenticated" && Instances.canManageProviderAccount(live)
+      : live.setup?.canInstall === true);
+  if ((tone !== "warning" && tone !== "danger") || fixedByAccountRow || version.isReinstall || version.progress !== null) return [];
+  const missing = Instances.missingProviderProgram(live, instance.config);
+  const detail = missing?.detail ?? open.summary.detail;
+  const rows: SettingRow[] = [
+    info(`problem:${instanceId}`, (missing?.title ?? open.summary.headline).replaceAll("`", ""), {
+      ...(detail ? { description: detail.replaceAll("`", "") } : {}),
+    }),
+  ];
+  const command = missing?.installCommand;
+  if (command !== undefined) {
+    rows.push(
+      row({
+        id: `providers:action:copy-install-command:${instanceId}`,
+        label: "Copy install command",
+        valueText: "Copy",
+        description: command,
+        searchTerms: ["copy install command", name],
+        run: () => context.actions.providerUpdates?.copyInstallCommand(command, name),
+      }),
+    );
+  }
+  return rows;
+}
+
+/** The header menu's "Remove provider" (an added instance) or "Reset to defaults" (saved settings), confirmed. */
+function removalRows(context: PageContext, open: OpenProvider): SettingRow[] {
   const { actions, environmentId, view } = context;
-  const instanceId = listRow.instanceId;
-  const kind = !listRow.isDefault ? "delete" : listRow.isDirty ? "reset" : null;
-  if (kind === null) return [];
-  const name = providerInstanceName(presentation.instance);
-  // Web's accessible names for the editor header's trash and reset buttons.
-  const label =
-    kind === "delete"
-      ? `Delete instance ${instanceId}`
-      : `Reset ${presentation.driverOption?.label ?? String(listRow.driver)} provider settings to default`;
-  const valueText = kind === "delete" ? "Delete" : "Reset";
-  if (context.readOnly) return [row({ id: `providers:${kind}:${instanceId}`, label, valueText, readOnly: true })];
-  const confirming = view.state.confirm?.kind === kind && view.state.confirm.instanceId === instanceId;
+  const instanceId = open.row.instanceId;
+  const { isDefault } = open.row;
+  if (isDefault && open.row.explicitInstance === undefined) return [];
+  const label = isDefault ? "Reset to defaults" : "Remove provider";
+  const id = `providers:remove:${instanceId}`;
+  if (open.removalDenial !== undefined) {
+    return [row({ id, label, valueText: isDefault ? "Reset" : "Remove", description: open.removalDenial, readOnly: true })];
+  }
+  const confirming = view.state.confirm?.kind === "remove" && view.state.confirm.instanceId === instanceId;
   if (!confirming) {
     return [
       row({
-        id: `providers:${kind}:${instanceId}`,
+        id,
         label,
-        valueText,
-        description: kind === "delete" ? "Removes this provider instance." : "Removes this provider's saved settings.",
+        valueText: isDefault ? "Reset" : "Remove",
         searchTerms: ["delete remove reset provider instance defaults"],
         run: () => {
-          view.update({ confirm: { kind, instanceId } });
+          view.update({ confirm: { kind: "remove", instanceId } });
           view.focusRow(`providers:confirm:${instanceId}`);
         },
       }),
     ];
   }
-  const question =
-    kind === "delete" ? `Remove the ${name} provider instance?` : `Reset the ${name} provider to its defaults?`;
-  const consequence =
-    kind === "reset" && resetTurnsProviderOff(context.settings, listRow.driver) ? " It will also be turned off." : "";
+  const { question, consequence } = Instances.providerInstanceRemovalPrompt(open.row);
   return [
-    info(`confirm-question:${instanceId}`, question, {
-      description: `Its saved settings, including any custom binary path, will be removed.${consequence}`,
-    }),
+    info(`confirm-question:${instanceId}`, question, { description: consequence }),
     row({
       id: `providers:confirm:${instanceId}`,
-      label: kind === "delete" ? "Yes, delete it" : "Yes, reset it",
-      valueText,
+      label: isDefault ? "Yes, reset it" : "Yes, remove it",
+      valueText: isDefault ? "Reset" : "Remove",
       description: "Confirm",
       run: () => {
         view.update({ confirm: null });
-        if (kind === "delete") void actions.providerInstances?.remove(environmentId, instanceId, presentation.instance);
-        else void actions.providerInstances?.resetDefault(environmentId, listRow.driver);
+        void actions.providerInstances?.remove(environmentId, open.row).then((removed) => {
+          if (removed && !isDefault) selectInstance(context, null);
+        });
       },
     }),
     row({
@@ -675,56 +514,88 @@ function removalRows(context: PageContext, listRow: ProviderInstanceListRow, pre
       description: "Keep the provider as it is.",
       run: () => {
         view.update({ confirm: null });
-        view.focusRow(`providers:${kind}:${instanceId}`);
+        view.focusRow(id);
       },
     }),
   ];
 }
 
+/** The Account section: the account, the fields that decide how it signs in, and its usage access. */
+function accountSection(context: PageContext, open: OpenProvider, account: readonly SettingRow[]): SettingRow[] {
+  const { instance, live, name, definition } = open;
+  const instanceId = open.row.instanceId;
+  const rows: SettingRow[] = [...account, ...codexCliSwitchRows(context, open, "switchBack")];
+  const email = live?.auth.email?.trim();
+  if (email && live?.auth.status === "authenticated") {
+    const revealed = context.view.state.emailRevealed;
+    rows.push(
+      row({
+        id: `providers:account-email:${instanceId}`,
+        label: `Signed in as ${revealed ? email : redactedPlaceholder(email)}`,
+        valueText: revealed ? "Hide email" : "Reveal email",
+        searchTerms: ["account email signed in"],
+        run: () => context.view.update({ emailRevealed: !revealed }),
+      }),
+    );
+  }
+  if (definition !== undefined) rows.push(...formRows(context, open, "signIn"));
+  const reads = T3State.UsageAccessState.usageAccessReadsSentence(open.row.driver);
+  if (reads !== null) {
+    const allowed = instance.usageAccess === "allowed";
+    rows.push(
+      row({
+        id: `providers:usage-access:${instanceId}`,
+        kind: "boolean",
+        label: "Show in Usage",
+        valueText: allowed ? "On" : "Off",
+        description: reads,
+        searchTerms: ["usage access quota limits read show in usage", name],
+        ...(context.readOnly
+          ? { readOnly: true }
+          : { run: () => void updateInstance(context, open, { ...instance, usageAccess: allowed ? "denied" : "allowed" }) }),
+      }),
+    );
+  }
+  return rows.length === 0 ? [] : [section(`account:${instanceId}`, "Account"), ...rows];
+}
 
+/** The driver's schema-derived fields: the ones that decide how it signs in, or the ones it launches with. */
+function formRows(context: PageContext, open: OpenProvider, part: "signIn" | "launch"): SettingRow[] {
+  return open.configFields
+    .filter((field) => (field.signIn === true) === (part === "signIn"))
+    .map((field) => configFieldRow(context, open, field));
+}
 
-/** Runtime: the driver's schema-derived config form, or why an unknown driver's config is kept as is. */
-function runtimeRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
-  const { instance, driverOption, live } = presentation;
-  const instanceId = listRow.instanceId;
-  if (driverOption === undefined) {
+function updateConfig(context: PageContext, open: OpenProvider, config: Record<string, unknown> | undefined) {
+  return updateInstance(context, open, Instances.withProviderConfig(open.instance, config));
+}
+
+/** Launch settings: the program's fields and environment variables. */
+function launchRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { instance, definition, live } = open;
+  const instanceId = open.row.instanceId;
+  const rows: SettingRow[] = [section(`launch:${instanceId}`, "Launch settings")];
+  if (open.row.driver === "codex" && readCodexSetupMode(instance.config) === "managed") {
+    // Managed Codex shows its runtime's paths instead of the form.
+    rows.push(...codexManagedRuntimeRows(context, open));
+  } else if (definition === undefined) {
     const reason =
       (String(instance.driver) === "grok" ? live?.unavailableReason : undefined) ??
-      `This instance uses ${String(instance.driver)}, which is not available in this build. Its configuration is preserved.`;
-    return [section(`runtime:${instanceId}`, "Runtime"), info(`driver:${instanceId}`, "Driver", { description: reason })];
+      `This provider uses ${String(instance.driver)}, which this version of T3 Code doesn't include. Its settings are kept.`;
+    rows.push(info(`driver:${instanceId}`, "Not supported", { description: reason }));
+  } else {
+    rows.push(...formRows(context, open, "launch"));
+    if (open.hasCommandArguments) rows.push(...commandArgumentRows(context, open));
   }
-  // Managed Codex shows its runtime's paths instead of the form.
-  if (String(instance.driver) === "codex" && readCodexSetupMode(instance.config) === "managed") {
-    return codexManagedRuntimeRows(context, listRow, presentation);
-  }
-  if (deriveProviderSettingsFields(driverOption).length === 0) return [];
-  const locks = managedInstanceLocks(context.managedPolicy, instance.driver);
-  const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
-    const { config: _omit, ...rest } = instance;
-    return context.actions.providerInstances?.update(
-      context.environmentId,
-      instanceId,
-      instance,
-      (nextConfig === undefined ? rest : { ...rest, config: nextConfig }) as ProviderInstanceConfig,
-    );
-  };
-  const rows: SettingRow[] = [section(`runtime:${instanceId}`, "Runtime")];
-  for (const field of deriveProviderSettingsFields(driverOption, instance.config)) {
-    rows.push(configFieldRow(context, instanceId, instance.config, field, locks, updateConfig));
-  }
-  if (isLocalAcpConfig(driverOption, instance.config)) rows.push(...commandArgumentRows(context, instanceId, instance.config, locks, updateConfig));
+  rows.push(...environmentRows(context, open));
   return rows;
 }
 
 /** Web's ProviderCommandArguments: a local ACP command's literal arguments, each change writing the whole list. */
-function commandArgumentRows(
-  context: PageContext,
-  instanceId: string,
-  config: unknown,
-  locks: ManagedInstanceLocks | undefined,
-  updateConfig: (next: Record<string, unknown> | undefined) => unknown,
-): SettingRow[] {
-  const managedReason = locks?.configKeys.has("commandArgs") === true ? locks.reason : undefined;
+function commandArgumentRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const instanceId = open.row.instanceId;
+  const config = open.instance.config;
+  const managedReason = open.locks?.configKeys.has("commandArgs") === true ? open.locks.reason : undefined;
   const inert = context.readOnly || managedReason !== undefined;
   const description = ["One literal argument per row, in launch order.", managedReason].filter(Boolean).join(" · ");
   return [
@@ -734,9 +605,9 @@ function commandArgumentRows(
       valueText: "Add argument",
       description,
       searchTerms: ["arguments command args launch"],
-      ...(inert ? { readOnly: true } : { run: () => void updateConfig(addCommandArgument(config)) }),
+      ...(inert ? { readOnly: true } : { run: () => void updateConfig(context, open, addCommandArgument(config)) }),
     }),
-    ...configuredCommandArgs(config).map((argument, index) =>
+    ...ProviderSettingsForm.configuredCommandArgs(config).map((argument, index) =>
       row({
         id: `providers:arg:${instanceId}:${index}`,
         kind: "text",
@@ -748,29 +619,25 @@ function commandArgumentRows(
         ...(inert
           ? { readOnly: true }
           : {
-              saveText: (value: string) => void updateConfig(editCommandArgument(config, index, value)),
-              reset: () => void updateConfig(removeCommandArgument(config, index)),
+              saveText: (value: string) => void updateConfig(context, open, editCommandArgument(config, index, value)),
+              reset: () => void updateConfig(context, open, removeCommandArgument(config, index)),
             }),
       }),
     ),
   ];
 }
 
-function configFieldRow(
-  context: PageContext,
-  instanceId: string,
-  config: unknown,
-  field: ReturnType<typeof deriveProviderSettingsFields>[number],
-  locks: ManagedInstanceLocks | undefined,
-  updateConfig: (next: Record<string, unknown> | undefined) => unknown,
-): SettingRow {
-  const id = `providers:config:${instanceId}:${field.key}`;
-  const locked = locks?.configKeys.has(field.key) === true;
-  const description = [field.description, locked ? locks?.reason : undefined].filter(Boolean).join(" · ") || field.key;
+function configFieldRow(context: PageContext, open: OpenProvider, field: ProviderSettingsFieldModel): SettingRow {
+  const config = open.instance.config;
+  const id = `providers:config:${open.row.instanceId}:${field.key}`;
+  const locked = open.locks?.configKeys.has(field.key) === true;
+  const description = [field.description, locked ? open.locks?.reason : undefined].filter(Boolean).join(" · ") || field.key;
   const searchTerms = ["provider runtime config", field.key, field.label];
   const inert = context.readOnly || locked ? { readOnly: true } : null;
+  const write = (next: Record<string, unknown> | undefined) => void updateConfig(context, open, next);
+  const next = ProviderSettingsForm.nextProviderConfigWithFieldValue;
   if (field.control === "switch") {
-    const checked = readProviderConfigBoolean(config, field.key, field.defaultBooleanValue);
+    const checked = ProviderSettingsForm.readProviderConfigBoolean(config, field.key, field.defaultBooleanValue);
     return row({
       id,
       kind: "boolean",
@@ -778,12 +645,12 @@ function configFieldRow(
       valueText: checked ? "On" : "Off",
       description,
       searchTerms,
-      ...(inert ?? { run: () => void updateConfig(nextProviderConfigWithFieldValue(config, field, !checked)) }),
+      ...(inert ?? { run: () => write(next(config, field, !checked)) }),
     });
   }
   if (field.control === "select") {
     const options = field.options ?? [];
-    const current = readSelectValue(config, field.key, options);
+    const current = ProviderSettingsForm.readSelectValue(config, field.key, options);
     const index = Math.max(0, options.findIndex((option) => option.value === current));
     return row({
       id,
@@ -798,15 +665,16 @@ function configFieldRow(
           ? { readOnly: true }
           : {
               run: (direction: 1 | -1) => {
-                const next = options[(index + direction + options.length) % options.length];
-                if (next !== undefined) void updateConfig(nextConfigForSelect(config, field, next.value));
+                const chosen = options[(index + direction + options.length) % options.length];
+                if (chosen !== undefined) write(nextConfigForSelect(config, field, chosen.value));
               },
             })),
     });
   }
+  const value = ProviderSettingsForm.readProviderConfigString(config, field.key);
   if (field.secret) {
     const secret = readSecretState(config, field);
-    const configured = field.acceptsSecretReference ? secret.configured : readProviderConfigString(config, field.key).length > 0;
+    const configured = field.acceptsSecretReference ? secret.configured : value.length > 0;
     return row({
       id,
       kind: "text",
@@ -823,14 +691,13 @@ function configFieldRow(
       secretInput: true,
       ...(inert ?? {
         // An empty entry keeps the saved secret; `r` clears it.
-        saveText: (value: string) => {
-          if (value.length > 0) void updateConfig(nextProviderConfigWithFieldValue(config, field, value));
+        saveText: (typed: string) => {
+          if (typed.length > 0) write(next(config, field, typed));
         },
-        ...(configured ? { reset: () => void updateConfig(clearSecretField(config, field)) } : {}),
+        ...(configured ? { reset: () => write(next(config, field, "")) } : {}),
       }),
     });
   }
-  const value = readProviderConfigString(config, field.key);
   return row({
     id,
     kind: "text",
@@ -842,44 +709,61 @@ function configFieldRow(
     searchTerms,
     ...(field.control === "password" ? { secretInput: true } : {}),
     ...(inert ?? {
-      validateText: (next: string) => (commitTextField(config, field, next).rejected ? REJECTED_FIELD_TEXT : null),
-      saveText: (next: string) => {
-        const outcome = commitTextField(config, field, next);
-        if (!outcome.rejected) void updateConfig(outcome.config);
+      validateText: (typed: string) => (commitTextField(config, field, typed).rejected ? REJECTED_FIELD_TEXT : null),
+      saveText: (typed: string) => {
+        const outcome = commitTextField(config, field, typed);
+        if (!outcome.rejected) write(outcome.config);
       },
     }),
   });
 }
 
-/** Web's ProviderEnvironmentSection: the instance's own variables, other than the driver's Setup fields. */
-function environmentRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
-  const { instance, driverOption } = presentation;
-  const instanceId = listRow.instanceId;
-  const locks = managedInstanceLocks(context.managedPolicy, instance.driver);
-  const fieldNames = new Set((driverOption?.environmentFields ?? []).map((field) => field.name));
-  const dedicated = (instance.environment ?? []).filter((variable) => fieldNames.has(variable.name));
-  const generic = (instance.environment ?? []).filter((variable) => !fieldNames.has(variable.name));
+/** Web's ProviderEnvironmentSection: the instance's own variables, other than the sign-in key. */
+function environmentRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { locks, environment, environmentFieldNames } = open;
+  const instanceId = open.row.instanceId;
   const inert = context.readOnly || locks?.wholeEnvironment === true;
   // Every change publishes the whole list, unless a row would hold it back.
   const publish = (next: readonly ProviderInstanceEnvironmentVariable[]) => {
-    const published = publishEnvironmentRows(next.map((variable) => ({ ...variable, sensitive: variable.sensitive })));
-    if (published !== null) void updateEnvironment(context, listRow, instance, [...dedicated, ...published]);
+    const published = Variables.publishEnvironmentRows(next.map((variable, index) => ({ ...variable, id: String(index) })));
+    if (published !== null) void updateInstance(context, open, open.withEnvironment(published));
   };
   const replace = (name: string, next: ProviderInstanceEnvironmentVariable | null) =>
-    publish(generic.flatMap((variable) => (variable.name !== name ? [variable] : next === null ? [] : [next])));
-  const rows: SettingRow[] = [
-    section(
-      `environment:${instanceId}`,
-      "Environment",
-      locks?.wholeEnvironment === true ? locks.reason : "API keys, base URLs, and other per-instance CLI settings.",
-    ),
-  ];
-  for (const variable of generic) {
+    publish(environment.flatMap((variable) => (variable.name !== name ? [variable] : next === null ? [] : [next])));
+  const hasStored = environment.some((variable) => variable.valueRedacted === true);
+  const rows: SettingRow[] = [];
+  if (!inert) {
+    rows.push(
+      row({
+        id: `providers:env-add:${instanceId}`,
+        kind: "text",
+        label: "Add variable",
+        valueText: "",
+        textValue: "",
+        description: "Environment variables are set each time this provider starts, for example an API key or a base URL.",
+        searchTerms: ["add environment variable"],
+        validateText: (name: string) => {
+          const edited = Variables.editProviderEnvironmentVariable(
+            environment,
+            null,
+            { name, sensitive: true, value: "" },
+            { fieldNames: environmentFieldNames, managedNames: locks?.environmentNames },
+          );
+          return "issue" in edited ? Variables.environmentVariableIssueText(edited.issue, locks?.reason) : null;
+        },
+        saveText: (name: string) => publish([...environment, { name: name.trim(), value: "", sensitive: true }]),
+      }),
+    );
+  } else if (locks?.wholeEnvironment === true) {
+    rows.push(info(`env-managed:${instanceId}`, "Environment variables", { description: locks.reason }));
+  }
+  for (const variable of environment) {
     // A row named like a pinned variable is the policy's, with no way to edit or remove it.
     const locked = inert || locks?.environmentNames.has(variable.name) === true;
     const reference = typeof variable.value === "object" ? variable.value : undefined;
-    const configured = variable.valueRedacted === true;
-    const value = configured || typeof variable.value !== "string" ? "" : variable.value;
+    const stored = variable.valueRedacted === true;
+    const value = stored || typeof variable.value !== "string" ? "" : variable.value;
+    const state = variable.sensitive ? "Secret, hidden once saved" : "Plain text";
     rows.push(
       row({
         id: `providers:env:${instanceId}:${variable.name}`,
@@ -888,32 +772,30 @@ function environmentRows(context: PageContext, listRow: ProviderInstanceListRow,
         valueText:
           reference !== undefined
             ? `${reference.provider} · ${reference.reference}`
-            : configured
+            : stored
               ? "Configured"
               : variable.sensitive && value.length > 0
                 ? "••••••"
                 : value,
         textValue: variable.sensitive ? "" : value,
-        description: [variable.sensitive ? "Sensitive, stored separately" : "Plain text", locked ? locks?.reason : undefined]
-          .filter(Boolean)
-          .join(" · "),
+        description: [state, locked ? locks?.reason : undefined].filter(Boolean).join(" · "),
         searchTerms: ["environment variable", variable.name],
         ...(variable.sensitive ? { secretInput: true } : {}),
         ...(locked
           ? { readOnly: true }
           : {
               saveText: (next: string) => {
-                if (variable.sensitive && configured && next === "") return;
+                if (variable.sensitive && stored && next === "") return;
                 replace(variable.name, { ...variable, value: next, valueRedacted: false });
               },
               reset: () => replace(variable.name, null),
               // A stored secret is replaced before it can be marked plain text.
-              ...(configured
+              ...(stored
                 ? {}
                 : {
                     secondary: {
                       key: "s",
-                      label: variable.sensitive ? "Sensitive" : "Plain text",
+                      label: variable.sensitive ? "Secret" : "Plain text",
                       run: () => {
                         const sensitive = !variable.sensitive;
                         replace(variable.name, {
@@ -930,75 +812,129 @@ function environmentRows(context: PageContext, listRow: ProviderInstanceListRow,
       }),
     );
   }
-  if (!inert) {
-    rows.push(
-      row({
-        id: `providers:env-add:${instanceId}`,
-        kind: "text",
-        label: "Add variable",
-        valueText: "",
-        textValue: "",
-        description: "Its name; a new variable is sensitive until marked plain text.",
-        searchTerms: ["add environment variable"],
-        validateText: (name: string) =>
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name.trim())
-            ? generic.some((variable) => variable.name === name.trim()) || fieldNames.has(name.trim())
-              ? "That variable is already set."
-              : locks?.environmentNames.has(name.trim()) === true
-                ? locks.reason
-                : null
-            : "Use letters, digits and underscores, not starting with a digit.",
-        saveText: (name: string) => publish([...generic, { name: name.trim(), value: "", sensitive: true }]),
-      }),
-    );
-  } else if (generic.length === 0) {
-    rows.push(info(`env-none:${instanceId}`, "No variables."));
+  if (hasStored && !inert) {
+    rows.push(info(`env-stored-note:${instanceId}`, "To rename a saved secret or make it plain text, enter its value again."));
   }
   return rows;
 }
 
+/** Appearance: the accent colour and the name shown in the model picker and in threads. */
+function appearanceRows(context: PageContext, open: OpenProvider): SettingRow[] {
+  const { instance, definition } = open;
+  const instanceId = open.row.instanceId;
+  const normalize = T3State.ProviderInstanceDisplayState.normalizeProviderAccentColor;
+  const accentColor = normalize(instance.accentColor) ?? "";
+  const write = (next: ProviderInstanceConfig) => void updateInstance(context, open, next);
+  return [
+    section(`appearance:${instanceId}`, "Appearance"),
+    row({
+      id: `providers:display-name:${instanceId}`,
+      kind: "text",
+      label: "Display name",
+      valueText: instance.displayName ?? "",
+      textValue: instance.displayName ?? "",
+      placeholder: definition?.label ?? "Provider name",
+      description: "Shown in the model picker and in threads.",
+      searchTerms: ["provider display name label rename"],
+      ...(context.readOnly ? { readOnly: true } : { saveText: (value: string) => write(Instances.withProviderDisplayName(instance, value)) }),
+    }),
+    row({
+      id: `providers:accent-color:${instanceId}`,
+      kind: "text",
+      label: "Accent color",
+      valueText: accentColor,
+      textValue: accentColor,
+      description: "A hex color like #2563eb marks this instance; empty clears it.",
+      searchTerms: ["provider accent color hex badge"],
+      ...(context.readOnly
+        ? { readOnly: true }
+        : {
+            validateText: (value: string) =>
+              value.trim().length === 0 || normalize(value) !== undefined ? null : "Enter a hex color like #2563eb.",
+            saveText: (value: string) => write(Instances.withProviderAccentColor(instance, value.trim())),
+          }),
+    }),
+  ];
+}
+
+interface BulkUndo {
+  readonly instanceId: string;
+  readonly message: string;
+  readonly slugs: readonly string[];
+  /** What the toggled models were before. */
+  readonly hidden: boolean;
+}
+
 /** Models: the reported and custom models with their picker preferences, and Add custom model. */
-function modelRows(context: PageContext, listRow: ProviderInstanceListRow, presentation: InstancePresentation): SettingRow[] {
+function modelRows(context: PageContext, open: OpenProvider): SettingRow[] {
   const { actions, environmentId, view } = context;
-  const { instance, live, driverOption } = presentation;
-  if (driverOption === undefined) return [];
-  const instanceId = listRow.instanceId;
-  const driver = String(instance.driver);
-  const customModels: readonly CustomModelDefinition[] =
-    actions.providerInstances?.customModels(environmentId, instanceId, instance) ?? storedCustomModels(instance);
-  const models = providerModelsForDisplay(live?.models, customModels);
-  const preferences = context.settings.providerModelPreferences?.[instanceId];
-  const hiddenModels = preferences?.hiddenModels ?? [];
-  const modelOrder = preferences?.modelOrder ?? [];
-  const favoriteModels = (context.settings.favorites ?? [])
-    .filter((favorite) => String(favorite.provider) === String(instanceId))
-    .map((favorite) => favorite.model);
-  const favoriteSet = new Set(favoriteModels);
-  const hiddenSet = new Set(hiddenModels);
-  const listed = listedModels(models, favoriteModels);
-  const placed = placedHiddenModels(listed, hiddenModels, view.state.heldPlacements);
-  const display = groupModelsForDisplay(listed, { favoriteModels: favoriteSet, hiddenModels: placed, modelOrder });
-  const favoriteCount = display.filter((model) => favoriteSet.has(model.slug)).length;
-  const hiddenCount = display.filter((model) => !model.isCustom && hiddenSet.has(model.slug)).length;
-  const flagMissingReasoning = models.some(hasReasoningControl);
-  const showFilter = models.length > MODEL_FILTER_THRESHOLD;
-  const isFiltering = showFilter && view.state.modelFilter.trim().length > 0;
-  const visible = isFiltering ? filterModels(display, view.state.modelFilter) : display;
-  const builtInModels = models.filter((model) => !model.isCustom);
-  const allBuiltInHidden = builtInModels.length > 0 && builtInModels.every((model) => hiddenModels.includes(model.slug));
+  const { instance, live, definition } = open;
+  if (definition === undefined) return [];
+  const instanceId = open.row.instanceId;
+  const driver = open.row.driver;
+  const customModels =
+    actions.providerInstances?.customModels(environmentId, instanceId, instance) ?? CustomModelEditor.readInstanceCustomModels(instance);
+  const lists = {
+    ...ProviderModels.providerModelLists({
+      description: open,
+      providers: context.providers,
+      settings: context.settings,
+      writes: [],
+    }),
+    customModels,
+    models: ProviderModels.providerModelsForDisplay(live?.models, customModels),
+  };
+  const listing = ProviderModels.listProviderModels(lists, view.state.heldPlacements, view.state.modelFilter);
+  const { rows: all, shown, filterable, filtering, builtIn, favoriteCount, flagMissingReasoning } = listing;
   const canWritePreferences = context.canWriteSettings;
   const canManageCustomModels = !context.readOnly;
-  const counts = modelCountsLabel(models.length, favoriteCount, hiddenCount);
-  const updatePreferences = (patch: Record<string, unknown>) => void actions.updateModelPreferences?.(patch, environmentId);
+  const canAddModels = canManageCustomModels && CustomModelEditor.supportsCustomModels(driver);
+  const counts = ProviderModels.providerModelCounts(lists.models, listing, mSource);
+  const updatePreferences = (patch: object) => void actions.updateModelPreferences?.(patch as Record<string, unknown>, environmentId);
+  const setModelsHidden = (slugs: readonly string[], value: boolean) =>
+    updatePreferences(ProviderModels.hideModelsPatch(instanceId, slugs, value));
+  const setProviderModelOrder = (order: readonly string[]) => updatePreferences(ProviderModels.orderModelsPatch(instanceId, order));
 
-  const rows: SettingRow[] = [
-    section(
-      `models:${instanceId}`,
-      "Models",
-      "Model preferences and custom models are saved on the selected environment and shared across connected devices.",
-    ),
-  ];
-  if (showFilter) {
+  const note =
+    all.length === 0
+      ? "No models yet. They appear here once this provider is set up."
+      : !canWritePreferences
+        ? "This connection lacks permission to change settings on the selected environment."
+        : builtIn.length > 0
+          ? "Turn a model off to hide it from the model picker."
+          : undefined;
+  const rows: SettingRow[] = [section(`models:${instanceId}`, "Models", note)];
+
+  if (canAddModels) {
+    rows.push(
+      row({
+        id: `providers:add-custom-model:${instanceId}`,
+        kind: "text",
+        label: "Add custom model",
+        valueText: "",
+        textValue: "",
+        description: `Model ID, e.g. ${CustomModelEditor.customModelPlaceholder(driver)}.`,
+        searchTerms: ["add custom model id slug"],
+        validateText: (value: string) =>
+          CustomModelEditor.customModelSlugProblem(value.trim(), lists.models, customModels, mSource),
+        saveText: async (value: string) => {
+          const slug = value.trim();
+          if (CustomModelEditor.customModelSlugProblem(slug, lists.models, customModels, mSource) !== null) return false;
+          const saved =
+            (await actions.providerInstances?.saveCustomModels(environmentId, instanceId, instance, [
+              ...customModels,
+              { slug, name: slug, capabilities: null },
+            ])) ?? false;
+          if (saved) {
+            view.update({ modelFilter: "" });
+            view.focusRow(providerModelRowId(instanceId, slug));
+          }
+          return saved;
+        },
+      }),
+    );
+  }
+  if (filterable) {
     rows.push(
       row({
         id: PROVIDERS_FILTER_ROW_ID,
@@ -1006,83 +942,146 @@ function modelRows(context: PageContext, listRow: ProviderInstanceListRow, prese
         label: "Filter models",
         valueText: view.state.modelFilter,
         textValue: view.state.modelFilter,
-        description: isFiltering ? `${visible.length} of ${display.length} models · Esc clears` : "Type to narrow the list by name or slug.",
+        description: filtering ? `${shown.length} of ${all.length} models · Esc clears` : counts,
         searchTerms: ["filter models search"],
         saveText: () => undefined,
       }),
     );
   }
-  if (builtInModels.length > 0) {
+
+  const bulk = ProviderModels.bulkHideModels(listing);
+  if (canWritePreferences && builtIn.length > 1 && bulk.slugs.length > 0) {
+    const count = bulk.slugs.length;
+    const matches = count === 1 ? "match" : "matches";
     rows.push(
       row({
         id: `providers:models-bulk:${instanceId}`,
-        label: allBuiltInHidden ? "Enable all" : "Disable all",
-        valueText: counts,
-        description: allBuiltInHidden ? "Shows every built-in model in the picker." : "Hides every built-in model from the picker.",
-        searchTerms: ["enable disable all models picker hide show"],
-        ...(canWritePreferences
-          ? {
-              run: () => {
-                view.update({ heldPlacements: new Map() });
-                const next = new Set(nextHiddenModelsForBulkToggle(models, hiddenModels));
-                updatePreferences({
-                  setModelsHidden: builtInModels.map((model) => ({ provider: instanceId, model: model.slug, hidden: next.has(model.slug) })),
-                });
-              },
-            }
-          : { readOnly: true }),
+        label: filtering ? `${bulk.hidden ? "Hide" : "Show"} ${count} ${matches}` : bulk.hidden ? "Hide all" : "Show all",
+        valueText: bulk.hidden ? "Hide" : "Show",
+        searchTerms: ["hide show all models picker"],
+        run: () => {
+          const undo: BulkUndo = {
+            instanceId,
+            message: `${count} ${count === 1 ? "model" : "models"} ${bulk.hidden ? "hidden from" : "shown in"} the model picker`,
+            slugs: bulk.slugs,
+            hidden: !bulk.hidden,
+          };
+          view.update({ heldPlacements: new Map(), sections: { ...view.state.sections, bulkUndo: undo } });
+          setModelsHidden(bulk.slugs, bulk.hidden);
+        },
       }),
     );
-  } else {
-    rows.push(info(`models-count:${instanceId}`, counts));
   }
-  if (visible.length === 0) {
-    rows.push(info(`models-empty:${instanceId}`, isFiltering ? "No models match." : "No models reported for this provider yet."));
+  const undo = view.state.sections.bulkUndo as BulkUndo | null | undefined;
+  if (undo && undo.instanceId === instanceId && canWritePreferences) {
+    rows.push(
+      row({
+        id: `providers:models-bulk-undo:${instanceId}`,
+        label: undo.message,
+        valueText: "Undo",
+        run: () => {
+          view.update({ sections: { ...view.state.sections, bulkUndo: null } });
+          setModelsHidden(undo.slugs, undo.hidden);
+        },
+      }),
+    );
+  }
+  if (filtering && shown.length === 0) {
+    rows.push(
+      row({
+        id: `providers:models-empty:${instanceId}`,
+        label: "No models match.",
+        valueText: "Clear filter",
+        run: () => view.update({ modelFilter: "" }),
+      }),
+    );
   }
 
-  const groupOf = (model: ServerProviderModel): ModelGroup => modelGroup(model, favoriteSet, placed);
-  const setHidden = (slug: string, hidden: boolean) => {
-    if (!canWritePreferences || hidden === hiddenSet.has(slug)) return;
+  const hidden = new Set(lists.hiddenModels);
+  const setHidden = (slug: string, next: boolean) => {
+    if (!canWritePreferences || next === hidden.has(slug)) return;
     if (!view.state.heldPlacements.has(slug)) {
-      view.update({ heldPlacements: new Map(view.state.heldPlacements).set(slug, hiddenSet.has(slug)) });
+      view.update({ heldPlacements: new Map(view.state.heldPlacements).set(slug, hidden.has(slug)) });
     }
-    updatePreferences({ setModelsHidden: [{ provider: instanceId, model: slug, hidden }] });
+    setModelsHidden([slug], next);
   };
-  const move = (slug: string, direction: -1 | 1) => {
+  const move = (slug: string, direction: "up" | "down") => {
     if (!canWritePreferences) return;
-    const next = movedModelOrder(display, favoriteSet, placed, slug, direction);
-    if (next !== null) updatePreferences({ setProviderModelOrder: { provider: instanceId, modelOrder: next } });
+    const order = ProviderModels.moveProviderModel(all, slug, direction);
+    if (order === null) return;
+    keep(slug);
+    setProviderModelOrder(order);
   };
+  // A row that was just moved or starred stays on screen even if it lands below the fold.
+  const showAll = view.state.sections.showAllModels === instanceId;
+  const kept = view.state.sections.keptModels as { readonly instanceId: string; readonly slugs: readonly string[] } | undefined;
+  const keptSlugs = new Set(kept?.instanceId === instanceId ? kept.slugs : []);
+  const keep = (slug: string) => {
+    if (keptSlugs.has(slug)) return;
+    view.update({ sections: { ...view.state.sections, keptModels: { instanceId, slugs: [...keptSlugs, slug] } } });
+  };
+  const folded = ProviderModels.foldProviderModels(shown, keptSlugs);
+  const visible = showAll ? shown : folded;
+
   const removeCustom = (slug: string) => {
     if (!canManageCustomModels) return;
-    void actions.providerInstances?.saveCustomModels(
+    view.update({ confirm: { kind: "remove-model", instanceId, slug } });
+    view.focusRow(`providers:model-confirm:${instanceId}`);
+  };
+  const forget = async (slug: string) => {
+    const saved = await actions.providerInstances?.saveCustomModels(
       environmentId,
       instanceId,
       instance,
       customModels.filter((entry) => entry.slug !== slug),
     );
-    updatePreferences({ setProviderModelOrder: { provider: instanceId, modelOrder: modelOrder.filter((model) => model !== slug) } });
-    updatePreferences({
-      setModelFavorites: modelListChanges(favoriteModels, favoriteModels.filter((model) => model !== slug)).map(
-        ({ model, selected }) => ({ provider: instanceId, model, favorite: selected }),
-      ),
-    });
+    if (saved !== true) return;
+    if (!canWritePreferences) return;
+    const patch = ProviderModels.forgetModelPatch(
+      context.settings,
+      context.providers,
+      instanceId,
+      lists,
+      { lists: null, favorites: null },
+      slug,
+    );
+    if (patch !== null) updatePreferences(patch);
   };
+  const confirmSlug =
+    view.state.confirm?.kind === "remove-model" && view.state.confirm.instanceId === instanceId ? view.state.confirm.slug : undefined;
+  if (confirmSlug !== undefined) {
+    const name = customModels.find((entry) => entry.slug === confirmSlug)?.name ?? confirmSlug;
+    rows.push(
+      info(`model-confirm-question:${instanceId}`, `Remove ${name}?`, {
+        description: "This also removes its options, favorite and place in the list.",
+      }),
+      row({
+        id: `providers:model-confirm:${instanceId}`,
+        label: "Yes, remove it",
+        valueText: "Remove",
+        run: () => {
+          view.update({ confirm: null });
+          void forget(confirmSlug);
+        },
+      }),
+      row({
+        id: `providers:model-confirm-cancel:${instanceId}`,
+        label: "No, keep it",
+        valueText: "Cancel",
+        run: () => view.update({ confirm: null }),
+      }),
+    );
+  }
 
-  visible.forEach((model, index) => {
-    const group = groupOf(model);
-    const previous = visible[index - 1];
-    if (previous === undefined || groupOf(previous) !== group) {
-      if (group === "favorite" && favoriteCount > 0) rows.push(info(`group-favorite:${instanceId}`, "Favorites"));
-      if (group === "visible" && favoriteCount > 0) rows.push(info(`group-all:${instanceId}`, "All"));
-      if (group === "hidden") rows.push(info(`group-hidden:${instanceId}`, "Hidden from picker"));
+  const groupLabel = { favorite: "Favorites", visible: "All", hidden: "Hidden from picker" } as const;
+  visible.forEach((listed, index) => {
+    const { model, group } = listed;
+    if (visible[index - 1]?.group !== group && (group === "hidden" || favoriteCount > 0)) {
+      rows.push(info(`group-${group}:${instanceId}`, groupLabel[group]));
     }
-    const at = display.indexOf(model);
-    const before = display[at - 1];
-    const after = display[at + 1];
-    const isHidden = !model.isCustom && hiddenSet.has(model.slug);
-    const movable = !isHidden && !isFiltering && canWritePreferences;
-    const capabilities = describeModelCapabilities(model, flagMissingReasoning);
+    const at = all.indexOf(listed);
+    const movable = !filtering && canWritePreferences && !listed.hidden;
+    const capabilities = ProviderModels.describeModelCapabilities(model, flagMissingReasoning, mSource);
     rows.push(
       row({
         id: providerModelRowId(instanceId, model.slug),
@@ -1098,12 +1097,19 @@ function modelRows(context: PageContext, listRow: ProviderInstanceListRow, prese
           name: model.name,
           isCustom: model.isCustom,
           favorite: group === "favorite",
-          hidden: isHidden,
+          hidden: listed.hidden,
           capabilities,
-          ...(canWritePreferences ? { toggleFavorite: () => void actions.toggleModelFavorite?.(instanceId, model.slug, environmentId) } : {}),
-          ...(canWritePreferences && !model.isCustom ? { toggleHidden: () => setHidden(model.slug, !isHidden) } : {}),
-          ...(movable && before !== undefined && groupOf(before) === group ? { moveUp: () => move(model.slug, -1) } : {}),
-          ...(movable && after !== undefined && groupOf(after) === group ? { moveDown: () => move(model.slug, 1) } : {}),
+          ...(canWritePreferences
+            ? {
+                toggleFavorite: () => {
+                  keep(model.slug);
+                  void actions.toggleModelFavorite?.(instanceId, model.slug, environmentId);
+                },
+              }
+            : {}),
+          ...(canWritePreferences && !model.isCustom ? { toggleHidden: () => setHidden(model.slug, !listed.hidden) } : {}),
+          ...(movable && all[at - 1]?.group === group ? { moveUp: () => move(model.slug, "up") } : {}),
+          ...(movable && all[at + 1]?.group === group ? { moveDown: () => move(model.slug, "down") } : {}),
           ...(model.isCustom && canManageCustomModels
             ? {
                 edit: () => actions.openCustomModelEditor?.(environmentId, instanceId, model.slug, { returnTo: "settings" }),
@@ -1114,39 +1120,15 @@ function modelRows(context: PageContext, listRow: ProviderInstanceListRow, prese
       }),
     );
   });
-
-  if (driver !== "antigravity" && canManageCustomModels) {
+  if (folded.length < shown.length) {
     rows.push(
       row({
-        id: `providers:add-custom-model:${instanceId}`,
-        kind: "text",
-        label: "Add custom model",
-        valueText: "",
-        textValue: "",
-        description: `A model slug the provider accepts, e.g. ${customModelPlaceholder(driver)}.`,
-        searchTerms: ["add custom model slug"],
-        validateText: (value: string) => {
-          const result = validateCustomModelSlug(value, models, customModels);
-          return "error" in result ? result.error : null;
-        },
-        saveText: async (value: string) => {
-          const result = validateCustomModelSlug(value, models, customModels);
-          if ("error" in result) return false;
-          const saved =
-            (await actions.providerInstances?.saveCustomModels(environmentId, instanceId, instance, [
-              ...customModels,
-              { slug: result.slug, name: result.slug, capabilities: null },
-            ])) ?? false;
-          if (saved) {
-            view.update({ modelFilter: "" });
-            view.focusRow(providerModelRowId(instanceId, result.slug));
-          }
-          return saved;
-        },
+        id: `providers:models-show-all:${instanceId}`,
+        label: showAll ? "Show less" : filtering ? `Show all ${shown.length} matches` : `Show all ${shown.length} models`,
+        valueText: showAll ? "Less" : "More",
+        run: () => view.update({ sections: { ...view.state.sections, showAllModels: showAll ? null : instanceId } }),
       }),
     );
   }
   return rows;
 }
-
-export type { ProviderDriverKind };

@@ -1,14 +1,14 @@
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   isProviderAvailable,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
   T3Shared,
+  T3Providers,
 } from "../t3-bridge/index.ts";
-import { sortModelsForProviderInstance } from "./providerModels.ts";
 
 type ProviderModelPreferences = {
   readonly hiddenModels?: ReadonlyArray<string>;
@@ -117,7 +117,7 @@ export function pickerVisibleModels(
     ...(snapshot.models ?? []).filter((model) => !model.isCustom),
     ...customModelsForInstance(settings, snapshot),
   ];
-  return sortModelsForProviderInstance(
+  return T3Providers.ModelOrdering.sortModelsForProviderInstance(
     models.filter((model) =>
       model.slug !== ANTIGRAVITY_DEFAULT_MODEL && (model.isCustom === true || !hidden.has(model.slug))
     ),
@@ -127,7 +127,7 @@ export function pickerVisibleModels(
 
 /** The project-aware enabled rule web applies before a provider appears in composer surfaces. */
 export function providerInstanceEnabledForPicker(
-  snapshot: Pick<ServerProvider, "instanceId" | "enabled">,
+  snapshot: ServerProvider,
   settingsInput: Partial<ServerSettings> | null | undefined,
   projectId: string | null,
 ): boolean {
@@ -135,7 +135,7 @@ export function providerInstanceEnabledForPicker(
   const hasSettingsShape = settingsInput !== null && settingsInput !== undefined &&
     (Object.hasOwn(settingsInput, "providerInstances") || Object.hasOwn(settingsInput, "projectSettingsOverrides"));
   return hasSettingsShape
-    ? resolveProjectProviderInstanceEnabled(settings, projectId as ProjectId | null, snapshot.instanceId)
+    ? resolveReportedProviderEnabled(settings, projectId as ProjectId | null, snapshot)
     : snapshot.enabled !== false;
 }
 

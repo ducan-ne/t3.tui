@@ -36,8 +36,8 @@ const shell = (id: string, overrides: Record<string, unknown> = {}) => ({
   snoozedUntil: null, lastVisitedAt: null, archivedAt: null, pinnedAt: null, tags: [], ...overrides,
 });
 
-const config = (label: string) => ({
-  environment: { label, serverVersion: "3.0.0", capabilities: {}, platform: { os: "linux", arch: "x64", machine: label } },
+const config = (label: string, capabilities: Record<string, unknown> = {}) => ({
+  environment: { label, serverVersion: "3.0.0", capabilities, platform: { os: "linux", arch: "x64", machine: label } },
   settings: DEFAULT_SERVER_SETTINGS, keybindings: [], issues: [], providers: [],
 });
 
@@ -66,6 +66,7 @@ interface Options {
   readonly threads?: readonly Record<string, unknown>[];
   readonly pinned?: readonly string[];
   readonly status?: Record<string, unknown>;
+  readonly capabilities?: Record<string, unknown>;
   readonly page?: (input: any) => typeof FIRST_PAGE | typeof SECOND_PAGE;
 }
 
@@ -74,7 +75,7 @@ function mounted(options: Options = {}) {
   const { store, services } = live;
   connectEnvironments(
     services,
-    { "env-a": config("Laptop"), "env-b": config("Studio") },
+    { "env-a": config("Laptop", options.capabilities), "env-b": config("Studio") },
     options.permissions ?? ["orchestration:operate", "source-control:write"],
   );
   Reflect.set(services.projects, "projectsAtom", Atom.make([project("env-a", "p-a", "/work/repo"), project("env-b", "p-b", "/srv/repo")] as unknown[]));
@@ -182,6 +183,16 @@ describe("the branch picker lists refs through vcs.listRefs (BranchToolbarBranch
   });
 });
 
+describe("the picker's loading texts (BranchPicker `ComboboxEmpty`)", () => {
+  test("the first page reads Loading refs... in the empty list, not as a status line", () => {
+    const { store } = mountedThread();
+    Reflect.set(store.liveServices!.vcs, "listRefs", () => Atom.make(AsyncResult.initial(true)) as never);
+    store.actions.branchToolbar!.open("branch");
+    expect(picker(store).emptyText).toBe("Loading refs...");
+    expect(picker(store).status).toBeNull();
+  });
+});
+
 describe("choosing a ref on a started thread (selectBranch → vcs.switchRef → thread.metadata.update)", () => {
   test("a local branch is checked out in the thread's checkout, then written to the thread", async () => {
     const { store, calls } = mountedThread();
@@ -219,7 +230,7 @@ describe("choosing a ref on a started thread (selectBranch → vcs.switchRef →
     expect(store.getState().statusMessage).toContain("local changes would be overwritten");
   });
 
-  test("a ref checked out in another worktree moves the thread there, after Git confirms it, and stops a live session", async () => {
+  test("a ref checked out in another worktree moves the thread there, after Git confirms it, without stopping its session", async () => {
     const { store, calls, record } = mountedThread({
       threads: [shell("t1", { runtime: { status: "idle", activeRunId: null, providerInstanceId: "codex" } })],
       page: () => ({ ...FIRST_PAGE, refs: [ref("main", { current: true }), ref("wt-branch", { worktreePath: "/work/repo-wt" })] }),
@@ -229,9 +240,61 @@ describe("choosing a ref on a started thread (selectBranch → vcs.switchRef →
     calls.length = 0;
     store.actions.branchToolbar!.select("wt-branch");
     await settle();
-    expect(calls.map((call) => call.command)).toEqual(["readRefs", "stopSession", "updateMetadata"]);
+    expect(calls.map((call) => call.command)).toEqual(["readRefs", "updateMetadata"]);
     expect(calls[0]!.request.input).toEqual({ cwd: "/work/repo-wt", query: "wt-branch", refKind: "local", limit: 1 });
-    expect(calls[2]!.request.input).toEqual({ threadId: "t1", branch: "wt-branch", worktreePath: "/work/repo-wt" });
+    expect(calls[1]!.request.input).toEqual({ threadId: "t1", branch: "wt-branch", worktreePath: "/work/repo-wt" });
+  });
+
+  const fromWorktree = () =>
+    mountedThread({
+      threads: [shell("t1", { branch: "feat/wt", worktreePath: "/work/repo-wt" })],
+      status: { isRepo: true, refName: "feat/wt", workingTree: { rootPath: "/work/repo-wt" } },
+    });
+  const toRoot = { command: "updateMetadata", request: { environmentId: "env-a", input: { threadId: "t1", branch: "main", worktreePath: null } } };
+  const checkoutMain = { command: "switchRef", request: { environmentId: "env-a", input: { cwd: "/work/repo", refName: "main" } } };
+
+  test("a pick that moves the thread writes the thread before Git changes the shared checkout", async () => {
+    const { store, calls } = fromWorktree();
+    store.actions.branchToolbar!.open("branch");
+    calls.length = 0;
+    store.actions.branchToolbar!.select("main");
+    await settle();
+    expect(calls).toEqual([toRoot, checkoutMain]);
+  });
+
+  test("a refused move leaves Git untouched and says why", async () => {
+    const { store, calls, record } = fromWorktree();
+    record(store.liveServices!.commands, "updateMetadata", () => Effect.fail(new Error("background work is still running")));
+    store.actions.branchToolbar!.open("branch");
+    calls.length = 0;
+    store.actions.branchToolbar!.select("main");
+    await settle();
+    expect(commandsOf(calls)).toEqual(["updateMetadata"]);
+    expect(store.getState().statusMessage).toBe("Failed to switch ref. background work is still running");
+  });
+
+  test("a checkout that fails after the move puts the thread back", async () => {
+    const { store, calls, record } = fromWorktree();
+    record(store.liveServices!.vcs, "switchRef", () => Effect.fail(new Error("local changes would be overwritten")));
+    store.actions.branchToolbar!.open("branch");
+    calls.length = 0;
+    store.actions.branchToolbar!.select("main");
+    await settle();
+    expect(calls).toEqual([
+      toRoot,
+      { command: "switchRef", request: expect.anything() },
+      { command: "updateMetadata", request: { environmentId: "env-a", input: { threadId: "t1", branch: "feat/wt", worktreePath: "/work/repo-wt", expectedBranch: "main" } } },
+    ]);
+    expect(store.getState().statusMessage).toContain("local changes would be overwritten");
+  });
+
+  test("a thread.metadata.update that fails after a checkout says so", async () => {
+    const { store, record } = mountedThread();
+    record(store.liveServices!.commands, "updateMetadata", () => Effect.fail(new Error("thread is gone")));
+    store.actions.branchToolbar!.open("branch");
+    store.actions.branchToolbar!.select("feature/x");
+    await settle();
+    expect(store.getState().statusMessage).toBe("Failed to switch ref. thread is gone");
   });
 
   test("a running turn blocks a worktree change: the ref is disabled with web's notice", () => {
@@ -467,6 +530,22 @@ describe("the New worktree send (useComposerSend `planComposerTurn` + the prepar
     expect(on.prepareWorktree).toEqual({ projectCwd: "/work/repo", baseBranch: "feature/x", startFromOrigin: true });
     expect(off.prepareWorktree).toEqual({ projectCwd: "/work/repo", baseBranch: "feature/x" });
     expect(on.runSetupScript).toBe(true);
+  });
+
+  test("before the checkout's status is known, a server that launches without a base gets none", () => {
+    const { store, calls, record } = mountedDraft({ status: {}, capabilities: { worktreeLaunchWithoutBaseRef: true }, page: () => ({ ...FIRST_PAGE, refs: [] }) }, { envMode: "worktree" });
+    record(store.liveServices!.commands, "startTurn");
+    expect(store.actions.branchToolbar!.checkDraftSendReady()).toBe(true);
+    send(store, { branch: null, plainProjectBaseBranch: "release" });
+    expect(startTurns(calls)[0]!.request.input.bootstrap.prepareWorktree).toEqual({ projectCwd: "/work/repo", plainProjectBaseBranch: "release" });
+  });
+
+  test("an older server still needs a base while the status is unknown", () => {
+    const { store, calls, record } = mountedDraft({ status: {}, page: () => ({ ...FIRST_PAGE, refs: [] }) }, { envMode: "worktree" });
+    record(store.liveServices!.commands, "startTurn");
+    expect(store.actions.branchToolbar!.checkDraftSendReady()).toBe(false);
+    send(store, { branch: null });
+    expect(startTurns(calls)).toEqual([]);
   });
 
   test("a draft on a previous worktree carries its path and skips prepareWorktree", () => {
